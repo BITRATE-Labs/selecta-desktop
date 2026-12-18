@@ -1,7 +1,8 @@
 //! The browser's Rust behind a small C ABI, loaded by an AudioWorklet: the
 //! room crate's `Listener` (the page owns the WebSockets and passes binary
 //! frames in and out; nothing here touches the network), and the practice
-//! desk (`desk_*`, see desk.rs).
+//! desk (`desk_*`, see desk.rs). A Worker loads the same module to read,
+//! decode and measure tracks off the audio thread (`work_*`).
 mod desk;
 use selecta_room::stage::listen::Listener;
 use std::cell::RefCell;
@@ -256,18 +257,29 @@ fn on_desk(f: impl FnOnce(&mut desk::Desk) -> anyhow::Result<Vec<u8>>) -> i32 {
     })
 }
 /// # Safety
-/// Both are slices passed with `alloc`: saved settings and saved track
-/// edits as JSON, or empty.
+/// All are slices passed with `alloc`: saved settings, saved demo edits
+/// and the saved catalogue as JSON, or empty; the demo rows as JSON.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn desk_open(
     settings: *const u8,
     settings_len: usize,
     edits: *const u8,
     edits_len: usize,
+    shelf: *const u8,
+    shelf_len: usize,
+    demos: *const u8,
+    demos_len: usize,
 ) -> i32 {
     // SAFETY: see the function contract.
-    let (settings, edits) = unsafe { (slice(settings, settings_len), slice(edits, edits_len)) };
-    match desk::Desk::open(settings, edits) {
+    let (settings, edits, shelf, demos) = unsafe {
+        (
+            slice(settings, settings_len),
+            slice(edits, edits_len),
+            slice(shelf, shelf_len),
+            slice(demos, demos_len),
+        )
+    };
+    match desk::Desk::open(settings, edits, shelf, demos) {
         Ok(d) => {
             DESK.with_borrow_mut(|x| *x = Some(d));
             OK
@@ -317,7 +329,8 @@ pub extern "C" fn desk_render(frames: usize) -> *const f32 {
         None => std::ptr::null(),
     })
 }
-/// 0 when nothing changed; 1 with settings or 2 with track edits in `out`.
+/// 0 when nothing changed; 1 with settings, 2 with demo edits or 3 with the
+/// catalogue in `out`.
 #[unsafe(no_mangle)]
 pub extern "C" fn desk_store() -> i32 {
     let saved = DESK.with_borrow_mut(|d| d.as_mut().and_then(desk::Desk::store));
@@ -344,6 +357,149 @@ pub extern "C" fn desk_captured() -> i32 {
 }
 thread_local! {
     static MASTER: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Where the page writes the first frames of a clip of `frames` stereo
+/// frames (interleaved f32), or null with the error in `out`.
+#[unsafe(no_mangle)]
+pub extern "C" fn desk_clip_begin(frames: usize) -> *mut f32 {
+    clip_step(|d| d.clip_begin(frames))
+}
+/// The page wrote `frames` more; where the next go.
+#[unsafe(no_mangle)]
+pub extern "C" fn desk_clip_fill(frames: usize) -> *mut f32 {
+    clip_step(|d| d.clip_fill(frames))
+}
+fn clip_step(f: impl FnOnce(&mut desk::Desk) -> anyhow::Result<*mut f32>) -> *mut f32 {
+    let mut p = std::ptr::null_mut();
+    on_desk(|d| {
+        p = f(d)?;
+        Ok(vec![])
+    });
+    p
+}
+/// # Safety
+/// All are slices passed with `alloc`: the edit ID in hex, the peaks and
+/// the measurement as JSON (`null` if none).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn desk_clip_end(
+    id: *const u8,
+    id_len: usize,
+    peaks: *const u8,
+    peaks_len: usize,
+    analysis: *const u8,
+    analysis_len: usize,
+) -> i32 {
+    // SAFETY: see the function contract.
+    let (id, peaks, analysis) = unsafe {
+        (
+            slice(id, id_len),
+            slice(peaks, peaks_len),
+            slice(analysis, analysis_len),
+        )
+    };
+    on_desk(|d| {
+        let id = selecta_engine::Id::try_from(String::from_utf8_lossy(id).into_owned())?;
+        d.clip_end(id, peaks, analysis)?;
+        Ok(vec![])
+    })
+}
+
+// The Worker's side: read, decode and measure one track, or make one demo
+// study. The last clip stays here until the page copies it out.
+thread_local! {
+    static WORK: RefCell<Option<std::sync::Arc<selecta_engine::Clip>>> = const { RefCell::new(None) };
+}
+/// # Safety
+/// `bytes` comes from `alloc(len)` and is handed over: the caller must not
+/// free it. No copy is made of a large file.
+unsafe fn take(bytes: *mut u8, len: usize) -> Vec<u8> {
+    // SAFETY: see the function contract; `alloc` made capacity len.max(1).
+    unsafe { Vec::from_raw_parts(bytes, len, len.max(1)) }
+}
+fn work(f: impl FnOnce() -> anyhow::Result<serde_json::Value>) -> i32 {
+    match f() {
+        Ok(v) => with(|s| {
+            s.out = serde_json::to_vec(&v).unwrap_or_default();
+            OK
+        }),
+        Err(e) => with(|s| {
+            text(s, format!("{e:#}"));
+            RETRY
+        }),
+    }
+}
+/// # Safety
+/// `name` is a slice passed with `alloc`; `bytes` as for `take`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn work_scan(
+    name: *const u8,
+    name_len: usize,
+    bytes: *mut u8,
+    len: usize,
+) -> i32 {
+    // SAFETY: see the function contract.
+    let (name, bytes) = unsafe { (slice(name, name_len), take(bytes, len)) };
+    let name = String::from_utf8_lossy(name).into_owned();
+    work(|| {
+        Ok(serde_json::json!(selecta_engine::scan_bytes(
+            name.as_ref(),
+            bytes
+        )?))
+    })
+}
+/// # Safety
+/// `entry` is a slice passed with `alloc` (the row as JSON); `bytes` as
+/// for `take`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn work_decode(
+    entry: *const u8,
+    entry_len: usize,
+    bytes: *mut u8,
+    len: usize,
+) -> i32 {
+    // SAFETY: see the function contract.
+    let (entry, bytes) = unsafe { (slice(entry, entry_len), take(bytes, len)) };
+    work(|| {
+        let entry: selecta_engine::Entry = serde_json::from_slice(entry)?;
+        let clip = selecta_engine::decode_bytes(&entry, bytes, &|| true)?;
+        Ok(keep(clip))
+    })
+}
+/// Demo study `n`: its row and clip.
+#[unsafe(no_mangle)]
+pub extern "C" fn work_study(n: usize) -> i32 {
+    work(|| {
+        let (row, clip) = desk::study(n)?;
+        let mut v = keep(std::sync::Arc::new(clip));
+        v["row"] = serde_json::json!(row);
+        Ok(v)
+    })
+}
+/// Hold the clip for the page; the measurement `Library::measure` makes.
+fn keep(clip: std::sync::Arc<selecta_engine::Clip>) -> serde_json::Value {
+    use selecta_engine::{Clip, rhythm};
+    let n = clip.data.len();
+    let analysis = rhythm::detect(&clip.peaks, Clip::peak_stride(n), n);
+    WORK.with_borrow_mut(|w| *w = Some(clip));
+    serde_json::json!({"frames": n, "analysis": analysis})
+}
+/// The held clip's interleaved samples (`frames` from the last answer).
+#[unsafe(no_mangle)]
+pub extern "C" fn work_samples() -> *const f32 {
+    WORK.with_borrow(|w| {
+        w.as_ref()
+            .map_or(std::ptr::null(), |c| c.data.as_ptr().cast())
+    })
+}
+/// The held clip's peaks in `out`; the clip is let go.
+#[unsafe(no_mangle)]
+pub extern "C" fn work_peaks() {
+    let peaks = WORK
+        .with_borrow_mut(Option::take)
+        .map(|c| c.peaks.as_flattened().to_vec())
+        .unwrap_or_default();
+    with(|s| s.out = peaks)
 }
 /// The captured master, little-endian f32 pairs, in `out`.
 #[unsafe(no_mangle)]

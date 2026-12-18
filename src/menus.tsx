@@ -11,6 +11,12 @@ type Item = {
   selected?: boolean;
   hidden?: boolean;
 };
+// The website marks items whose feature it lacks (web/PARITY.md, menu
+// items) with the reason; Selecta for Windows defines no such function.
+const lacking = (item: Item) =>
+  (
+    globalThis as { selectaUnavailable?: (item: string) => string | undefined }
+  ).selectaUnavailable?.(item.id ?? item.name);
 export function MenuBar({ items }: { items: Record<string, Item[]> }) {
   const root = useRef<HTMLDivElement>(null);
   const [menu, pick] = useState("");
@@ -116,7 +122,8 @@ export function MenuBar({ items }: { items: Record<string, Item[]> }) {
                   data-id={item.id}
                   role={item.selected == null ? "menuitem" : "menuitemcheckbox"}
                   aria-checked={item.selected}
-                  disabled={item.unavailable}
+                  disabled={item.unavailable || !!lacking(item)}
+                  title={lacking(item)}
                   onClick={() => {
                     close();
                     item.run();

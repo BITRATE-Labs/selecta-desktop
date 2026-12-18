@@ -1,10 +1,10 @@
 // Practice: the desktop UI (../../src) on the browser desk. A click starts
-// the audio (browsers require one), the worklet generates the demo crate,
-// then the desktop app renders into #root as it does on Windows.
+// the audio (browsers require one) and the worklet's desk, then the desktop
+// app renders into #root as it does on Windows.
 import { StrictMode, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { unsupported } from "./room";
-import { start, capture, captured, invoke, type Load } from "./tauri";
+import { start, capture, captured, invoke, timings, type Load } from "./tauri";
 import "./practice.css";
 
 // web/check-practice.mjs reads the desk and the audio-thread load, and
@@ -14,11 +14,14 @@ const hook = window as {
   selectaRead?: typeof invoke;
   selectaCapture?: typeof capture;
   selectaCaptured?: typeof captured;
+  selectaTimings?: typeof timings;
+  selectaContext?: AudioContext;
 };
 hook.selectaLoad = [];
 hook.selectaRead = invoke;
 hook.selectaCapture = capture;
 hook.selectaCaptured = captured;
+hook.selectaTimings = timings;
 
 function Start() {
   const [state, set] = useState<"idle" | "preparing" | string>("idle");
@@ -26,7 +29,7 @@ function Start() {
   const go = async () => {
     set("preparing");
     try {
-      await start((l) => hook.selectaLoad!.push(l));
+      hook.selectaContext = await start((l) => hook.selectaLoad!.push(l));
       await import("../../src/main.tsx");
       root.unmount();
     } catch (e) {
@@ -37,9 +40,9 @@ function Start() {
     <>
       <h1>Practice</h1>
       <p>
-        Mix the four demo tracks on Selecta’s decks, in this tab. Nothing is
-        uploaded.
+        Mix the demo tracks or your own music on Selecta’s decks, in this tab.
       </p>
+      <p>Your tracks are read on this computer, never uploaded or changed.</p>
       {problem ? (
         <p role="alert">{problem}</p>
       ) : state === "idle" ? (
@@ -47,7 +50,7 @@ function Start() {
           Start practice
         </button>
       ) : state === "preparing" ? (
-        <p role="status">Preparing the demo crate…</p>
+        <p role="status">Opening the decks…</p>
       ) : (
         <p role="alert">{state}</p>
       )}

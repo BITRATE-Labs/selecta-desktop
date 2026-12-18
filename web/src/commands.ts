@@ -13,9 +13,29 @@ export function readTable(markdown: string) {
   return rows;
 }
 
+/** `| \`menu item\` | \`command\` |` rows: what each menu item leads to. */
+export function readMenu(markdown: string) {
+  const items = new Map<string, string>();
+  for (const line of markdown.split("\n")) {
+    const m = /^\| `([^`]+)` \| `(\w+)` \|\s*$/.exec(line);
+    if (m) items.set(m[1], m[2]);
+  }
+  return items;
+}
+
+// Your own music needs Workers and the DOM; tauri.ts fills these in.
+export const music: {
+  import?: (o: { nested?: boolean; analyze?: boolean }) => Promise<unknown>;
+  cancel?: () => void;
+} = {};
+
 // Each has a `page` row in PARITY.md.
 export const page: Record<string, (args: Record<string, unknown>) => unknown> =
   {
+    // A folder picked (or its files, where the browser can't remember a
+    // folder), read here, never uploaded.
+    import: (args) => music.import!(args.req as { nested?: boolean }),
+    cancel_import: () => void music.cancel?.(),
     log: (args) => {
       const req = args.req as { action?: string; text?: string };
       if (req.action === "crashed") return false;
