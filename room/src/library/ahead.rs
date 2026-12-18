@@ -99,6 +99,12 @@ impl Library {
             }
         }
     }
+    /// Drop every cached clip no deck holds. A tab keeps only what plays.
+    pub fn release(&self) {
+        let mut cache = self.cache.lock();
+        cache.played.retain(|c| Arc::strong_count(c) > 1);
+        cache.ahead.clear();
+    }
     // Only decoders for the same SHA wait for one another. If a foreground
     // job joins a speculative decode, keep it alive through pointer leave.
     fn gate(&self, id: Id) -> Arc<Mutex<()>> {

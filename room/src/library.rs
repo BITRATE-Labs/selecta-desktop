@@ -121,6 +121,13 @@ impl Library {
         })
         .clone()
     }
+    /// A measurement made where the clip was decoded (a browser Worker),
+    /// as `measure` would have made it.
+    pub fn measured(&self, id: Id, analysis: Option<rhythm::Analysis>) {
+        let slot: Draft = Default::default();
+        let _ = slot.set(analysis.map(Arc::new));
+        self.drafts.lock().insert(id, slot);
+    }
     pub(super) fn draft_for(&self, d: Deck) -> Option<Marks> {
         let slot = self.drafts.lock().get(&d.id)?.clone();
         let result = slot.get()?.as_ref()?;
