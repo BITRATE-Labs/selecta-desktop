@@ -4,15 +4,12 @@
 
 Mix on two or four decks. Play solo or go back to back with a friend using music from both of your libraries.
 
-## Play your first set
+## Getting around
 
-- 🎧 **Set your output.** Open **Audio**, choose your speakers and click **Open outputs**. If you have a second stereo pair, assign it to your headphones.
-- 📁 **Add your music.** Selecta opens your Rekordbox collection if it finds one. To add local tracks, click **Add music folder**.
-- 🎵 **Load two tracks.** Double-click each track to fill the next empty deck, or drag tracks onto decks.
-- 🔴 **Want a recording?** Press **Record** before you start. Click the gold flag to mark a moment.
-- ▶️ **Start deck 1.** Raise its channel fader and press **A**.
-- 🎚️ **Mix in deck 2.** Lower its fader first. If you have a separate headphone output, turn on **Cue** for channel 2. Press **L** and line up the beats. Raise the fader when you’re ready.
-- ✂️ **Keep the good bit.** Stop recording and open **Recordings** to jump to a flag or save a clip.
+- 🎧 **Audio** routes your master and headphones to separate outputs.
+- 📁 **Library** opens your Rekordbox collection when available. You can also use **Add music folder**.
+- 🎵 **Double-click a track** to load the next empty deck, or drag it to a specific deck.
+- 🚩 **Flag a moment** next to **Record**. Jump back to it in **Recordings** to save a clip or try the mix again.
 
 ## Explore
 
