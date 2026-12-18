@@ -2,7 +2,8 @@
 //! audio callback, such as a web page. It uses the desktop guest's handshake,
 //! messages, verified pages, clock and mixer, and never sends a deck action.
 use super::*;
-use crate::link::Cipher;
+use guest::Guest;
+pub use guest::{AUDIO, CONTROL};
 use media::{inspect, unpack, valid};
 use rejoin::Clips;
 use selecta_engine::{
@@ -14,20 +15,11 @@ use socket::Hello;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod host;
 
-pub const CONTROL: usize = 0;
-pub const AUDIO: usize = 1;
 const BLOCK: usize = 96;
 const WINDOW: u64 = RATE as u64;
 /// Mixing before "now" after a skip, to settle stretchers and filters.
 /// Within the page the clock keeps behind each playhead (media::LOOKBACK).
 const PREROLL: u64 = PAGE as u64;
-
-enum Lane {
-    Challenge,
-    Echo(Cipher, [u8; 32], f64),
-    Version(Cipher),
-    Open(Cipher),
-}
 
 /// One digest per second of mixer frames, with the device frame that
 /// carried its first sample. Equal digests mean bit-identical mixes. The
@@ -83,13 +75,7 @@ pub struct Listener {
     route: Route,
     name: String,
     cookie: Cookie,
-    pair: u64,
-    lanes: [Lane; 2],
-    peers: [Option<Build>; 2],
-    out: VecDeque<(usize, Vec<u8>)>,
-    sent: [f64; 2],
-    heard: [f64; 2],
-    handshake_ms: u64,
+    guest: Guest,
     role: Actor,
     playout: Playout,
     welcomed: bool,
@@ -118,15 +104,56 @@ pub struct Listener {
     notices: u64,
     ended: Option<Exit>,
     pub live: Live,
-    // Device output, as the desktop renderer: one conversion phase that
-    // follows only the room clock. The mixer keeps exact 48 kHz frames.
+    device: Device,
+    pub witness: Witness,
+}
+
+/// Device output, as the desktop renderer: one conversion phase that
+/// follows only the room clock. The mixer keeps exact 48 kHz frames.
+pub struct Device {
     rate: DeviceRate<2>,
     block: [Output; BLOCK],
     at: usize,
     frac: f64,
     base: f64,
-    device_frame: u64,
-    pub witness: Witness,
+    /// Device frames rendered so far.
+    pub frame: u64,
+}
+impl Device {
+    pub fn new(device_rate: u32) -> Self {
+        Self {
+            rate: DeviceRate::new(RATE, device_rate),
+            block: [Output::default(); BLOCK],
+            at: BLOCK,
+            frac: 1.,
+            base: HZ / f64::from(device_rate.max(1)),
+            frame: 0,
+        }
+    }
+    /// Interleaved stereo master at the device rate, as the desktop renderer
+    /// does; `witness` notes each second of mixer frames.
+    pub fn render(&mut self, live: &mut Live, out: &mut [f32], witness: &mut Witness) {
+        for frame in out.as_chunks_mut::<2>().0 {
+            while self.frac >= 1. {
+                if self.at == BLOCK {
+                    self.rate.follow(live.clock.is_some());
+                    let start = live.mix.frame;
+                    live.render(&mut self.block);
+                    self.at = 0;
+                    // The filter delay is constant; the block enters it here.
+                    witness.note(start, live.mix.frame, &self.block, self.frame);
+                }
+                let s = self.block[self.at];
+                self.rate.push([s.master, s.phones]);
+                self.at += 1;
+                self.frac -= 1.;
+            }
+            let [master, _] = self.rate.at(self.frac);
+            self.frac += self.base * live.clock.as_ref().map_or(1., RoomClock::ratio);
+            *frame = master.map(|x| x.clamp(-1., 1.));
+            self.frame += 1;
+        }
+    }
 }
 
 impl Listener {
@@ -150,13 +177,7 @@ impl Listener {
             route,
             name: label(name, 28),
             cookie: random(),
-            pair: u64::from_le_bytes(random()),
-            lanes: [Lane::Challenge, Lane::Challenge],
-            peers: [None, None],
-            out: VecDeque::new(),
-            sent: [0.; 2],
-            heard: [0.; 2],
-            handshake_ms: 0,
+            guest: Guest::new(0.),
             role: Actor::Dj(0),
             playout: Playout::default(),
             welcomed: false,
@@ -181,12 +202,7 @@ impl Listener {
             notices: 0,
             ended: None,
             live,
-            rate: DeviceRate::new(RATE, device_rate),
-            block: [Output::default(); BLOCK],
-            at: BLOCK,
-            frac: 1.,
-            base: HZ / f64::from(device_rate.max(1)),
-            device_frame: 0,
+            device: Device::new(device_rate),
             witness: Witness::default(),
         })
     }
@@ -206,12 +222,7 @@ impl Listener {
         if self.online {
             self.reconnects += 1;
         }
-        self.pair = u64::from_le_bytes(random());
-        self.lanes = [Lane::Challenge, Lane::Challenge];
-        self.peers = [None, None];
-        self.out.clear();
-        self.sent = [now; 2];
-        self.heard = [now; 2];
+        self.guest = Guest::new(now);
         self.welcomed = false;
         self.syncing = false;
         self.online = false;
@@ -238,6 +249,25 @@ impl Listener {
         self.name = label(name, 28);
     }
 
+    /// The ticket that takes this person into the room as a DJ once the
+    /// host accepts them (`Session::polled_room`): the same route and
+    /// identity, so the clock keeps their place and their new access.
+    pub fn promotion(&self) -> String {
+        let r = &self.route;
+        format!(
+            "promoted/{}/{}/{}/{}/{}",
+            r.room.map(hex::encode).unwrap_or_default(),
+            hex::encode(r.key),
+            hex::encode(r.admission),
+            hex::encode(self.cookie),
+            if r.remote() {
+                String::new()
+            } else {
+                r.addr.to_string()
+            }
+        )
+    }
+
     /// One of the room's fixed reactions, by its wire name ("fire", ...).
     /// The clock drops it if reactions are off or it comes too fast.
     pub fn react(&mut self, kind: &str, now: f64) -> Result<()> {
@@ -254,17 +284,11 @@ impl Listener {
 
     /// Sealed frames to send, tagged with their lane.
     pub fn outgoing(&mut self) -> Option<(usize, Vec<u8>)> {
-        self.out.pop_front()
+        self.guest.out.pop_front()
     }
 
     fn seal(&mut self, lane: usize, plain: &[u8], now: f64) -> Result<()> {
-        let (Lane::Echo(c, ..) | Lane::Version(c) | Lane::Open(c)) = &mut self.lanes[lane] else {
-            bail!("Lane is not open")
-        };
-        let data = c.seal(plain)?.into_data().to_vec();
-        self.out.push_back((lane, data));
-        self.sent[lane] = now;
-        Ok(())
+        self.guest.seal(lane, plain, now)
     }
 
     fn send(&mut self, m: &Msg, now: f64) -> Result<()> {
@@ -274,8 +298,6 @@ impl Listener {
     /// One binary WebSocket message. An error means: close both sockets,
     /// wait, `restart` and dial again, unless `ended` is set.
     pub fn receive(&mut self, lane: usize, packet: &[u8], now: f64) -> Result<()> {
-        ensure!(lane < 2, "Unknown lane");
-        self.heard[lane] = now;
         let result = self.lane(lane, packet, now);
         if let Err(e) = &result
             && let Some(m) = e.downcast_ref::<Mismatch>()
@@ -290,67 +312,39 @@ impl Listener {
     }
 
     fn lane(&mut self, lane: usize, packet: &[u8], now: f64) -> Result<()> {
-        let message = || tungstenite::Message::Binary(packet.to_vec().into());
-        match std::mem::replace(&mut self.lanes[lane], Lane::Challenge) {
-            Lane::Challenge => {
-                let challenge: [u8; 32] = packet.try_into().context("Invalid challenge")?;
-                let mut c = Cipher::guest(self.route.key, challenge);
-                let nonce = random::<32>();
-                let data = c.seal(&nonce)?.into_data().to_vec();
-                self.out.push_back((lane, data));
-                self.lanes[lane] = Lane::Echo(c, nonce, now);
-            }
-            Lane::Echo(mut c, nonce, since) => {
-                ensure!(c.open(message())? == nonce, "Host authentication failed");
-                self.handshake_ms = (now - since).max(0.) as u64;
-                self.lanes[lane] = Lane::Version(c);
-                self.seal(lane, &serde_json::to_vec(&Build::default())?, now)?;
-            }
-            Lane::Version(mut c) => {
-                let other: Build =
-                    serde_json::from_slice(&c.open(message())?).map_err(|_| Mismatch::Invalid)?;
-                Build::default().check(&other, false)?;
-                self.lanes[lane] = Lane::Open(c);
-                let hello = Hello {
-                    profile: None,
-                    cookie: self.cookie,
-                    admission: self.route.admission,
-                    pair: self.pair,
-                    bulk: lane == AUDIO,
-                    name: self.name.clone(),
-                    skip: !self.exact,
-                };
-                self.seal(lane, &serde_json::to_vec(&hello)?, now)?;
-                self.peers[lane] = Some(other);
-                if let [Some(a), Some(b)] = &self.peers {
-                    ensure!(a == b, "The clock changed while joining. Try again.");
-                }
-            }
-            Lane::Open(mut c) => {
-                let bytes = c.open(message())?;
-                self.lanes[lane] = Lane::Open(c);
-                if bytes.is_empty() {
-                    return Ok(());
-                }
-                if lane == AUDIO {
-                    self.page(&bytes, now)?
-                } else {
-                    match serde_json::from_slice(&bytes) {
-                        Ok(msg) => self.message(msg, now)?,
-                        // A newer clock of the same protocol version may add
-                        // message kinds. A listener can skip what it can't read.
-                        Err(e) if e.to_string().starts_with("unknown variant") => {}
-                        Err(e) => return Err(e.into()),
-                    }
-                }
+        let hello = Hello {
+            profile: None,
+            cookie: self.cookie,
+            admission: self.route.admission,
+            pair: 0,
+            bulk: false,
+            name: self.name.clone(),
+            skip: !self.exact,
+        };
+        let Some(bytes) = self
+            .guest
+            .receive(lane, packet, now, self.route.key, &hello)?
+        else {
+            return Ok(());
+        };
+        if lane == AUDIO {
+            self.page(&bytes, now)
+        } else {
+            match serde_json::from_slice(&bytes) {
+                Ok(msg) => self.message(msg, now),
+                // A newer clock of the same protocol version may add
+                // message kinds. A listener can skip what it can't read.
+                Err(e) if e.to_string().starts_with("unknown variant") => Ok(()),
+                Err(e) => Err(e.into()),
             }
         }
-        Ok(())
     }
 
     fn page(&mut self, b: &[u8], now: f64) -> Result<()> {
         if let Some(copy) = timing::Report::read(b) {
-            let minor = self.peers[AUDIO].as_ref().map_or(0, |p| p.network.minor);
+            let minor = self.guest.peers[AUDIO]
+                .as_ref()
+                .map_or(0, |p| p.network.minor);
             if self.playout == Playout::Internet
                 && minor >= timing::MINOR
                 && self.welcomed
@@ -543,7 +537,7 @@ impl Listener {
         mix.levels = Levels::default();
         let at = mix.frame;
         self.live.mix = mix;
-        let flight = self.playout.transit(self.handshake_ms);
+        let flight = self.playout.transit(self.guest.handshake_ms);
         self.live
             .clock
             .as_mut()
@@ -557,14 +551,7 @@ impl Listener {
 
     /// Keepalives, timeouts and the desktop guest's clock checks. Call often.
     pub fn tick(&mut self, now: f64) -> Result<()> {
-        for lane in [CONTROL, AUDIO] {
-            if matches!(self.lanes[lane], Lane::Open(_)) {
-                if now - self.sent[lane] >= 450. {
-                    self.seal(lane, &[], now)?;
-                }
-                ensure!(now - self.heard[lane] < 3000., "Room connection lost");
-            }
-        }
+        self.guest.keepalive(now)?;
         if let Some(w) = &mut self.warm {
             w.target = w.target.max(self.buffer_at);
             // A quarter second of mixing per audio callback while joining.
@@ -593,36 +580,7 @@ impl Listener {
 
     /// Interleaved stereo at the device rate, as the desktop renderer does.
     pub fn render(&mut self, out: &mut [f32]) {
-        for frame in out.as_chunks_mut::<2>().0 {
-            while self.frac >= 1. {
-                if self.at == BLOCK {
-                    self.next_block();
-                }
-                let s = self.block[self.at];
-                self.rate.push([s.master, s.phones]);
-                self.at += 1;
-                self.frac -= 1.;
-            }
-            let [master, _] = self.rate.at(self.frac);
-            self.frac += self.base * self.speed();
-            *frame = master.map(|x| x.clamp(-1., 1.));
-            self.device_frame += 1;
-        }
-    }
-
-    fn speed(&self) -> f64 {
-        self.live.clock.as_ref().map_or(1., RoomClock::ratio)
-    }
-
-    fn next_block(&mut self) {
-        self.rate.follow(true);
-        let start = self.live.mix.frame;
-        self.live.render(&mut self.block);
-        self.at = 0;
-        let end = self.live.mix.frame;
-        // The filter delay is constant; the block enters it at this frame.
-        let device = self.device_frame;
-        self.witness.note(start, end, &self.block, device);
+        self.device.render(&mut self.live, out, &mut self.witness)
     }
 
     /// The page's view: names, decks and what is reaching the master.
@@ -687,7 +645,7 @@ impl Listener {
             "frame": self.live.mix.frame,
             "received": self.received,
             "reconnects": self.reconnects,
-            "network": self.peers[CONTROL].as_ref().map(|b| b.network.to_string()),
+            "network": self.guest.peers[CONTROL].as_ref().map(|b| b.network.to_string()),
         })
     }
 }

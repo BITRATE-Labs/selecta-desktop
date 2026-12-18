@@ -183,6 +183,146 @@ mod tests {
         assert!(e.to_string().starts_with("unknown variant"), "{e}");
     }
 
+    /// A web page's sockets for a polled DJ: what `Action`s ask for.
+    struct Page {
+        lanes: Vec<(
+            u32,
+            [tungstenite::WebSocket<MaybeTlsStream<std::net::TcpStream>>; 2],
+        )>,
+    }
+    impl Page {
+        fn serve(&mut self, dj: &Session, now: f64) {
+            let mut room = dj.net().unwrap();
+            room.tick(now);
+            while let Some(a) = room.action() {
+                match a {
+                    Action::Dial(conn, url) => {
+                        let addr = url
+                            .strip_prefix("ws://")
+                            .unwrap()
+                            .trim_end_matches("/selecta");
+                        let dial = || {
+                            let s = std::net::TcpStream::connect(addr).unwrap();
+                            let (ws, _) =
+                                tungstenite::client(url.as_str(), MaybeTlsStream::Plain(s))
+                                    .unwrap();
+                            if let MaybeTlsStream::Plain(s) = ws.get_ref() {
+                                s.set_nonblocking(true).unwrap();
+                            }
+                            ws
+                        };
+                        self.lanes.push((conn, [dial(), dial()]));
+                    }
+                    Action::Send(conn, lane, data) => {
+                        if let Some((_, ws)) = self.lanes.iter_mut().find(|(c, _)| *c == conn) {
+                            let _ = ws[lane].send(Message::Binary(data.into()));
+                        }
+                    }
+                    Action::Close(conn) => self.lanes.retain(|(c, _)| *c != conn),
+                }
+            }
+            for (conn, lanes) in &mut self.lanes {
+                for (lane, ws) in lanes.iter_mut().enumerate() {
+                    let _ = ws.flush();
+                    while let Ok(m) = ws.read() {
+                        if let Message::Binary(data) = m {
+                            room.receive(*conn, lane, &data, now);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // The browser's DJ: a polled room session, its sockets driven like a
+    // page's. It brings its own track, which the host does not have: the
+    // host mixes it from the DJ's pages, and both mixes match.
+    #[test]
+    fn a_polled_dj_supplies_its_deck_and_mixes_what_the_host_mixes() {
+        let dir = tempfile::tempdir().unwrap();
+        let (a, b) = (signal(dir.path(), 0), signal(dir.path(), 1));
+        let lib = Library::default();
+        lib.entries.write().insert(a.id, a.clone());
+        let host = Host::start(lib, Playout::Internet, false).unwrap();
+        host.press(|_| Change::select(0, a.id, a.marks, 0)).unwrap();
+        host.wait("deck A ready", LIVE, |s| {
+            let v = s.status.lock().group.clone().unwrap_or_default();
+            s.planned().decks[0].ready() && v.decks[0].as_ref().is_some_and(|x| !x.waiting)
+        })
+        .unwrap();
+        host.press(|s| s.change(0, Op::Fader, 1.)).unwrap();
+        host.press(|s| s.change(0, Op::Play, 0.)).unwrap();
+
+        let mine = Library::default();
+        mine.entries.write().insert(b.id, b.clone());
+        let dj = Session::polled_room(mine.clone(), &host.invite, "Web DJ").unwrap();
+        let mut page = Page { lanes: vec![] };
+        let start = Instant::now();
+        let now = || start.elapsed().as_secs_f64() * 1000.;
+        let mut device = Device::new(48_000);
+        let mut witness = Witness::default();
+        let mut out = vec![0f32; 480 * 2];
+        let mut frames = 0u64;
+        let mut step = 0;
+        let mut since = Instant::now();
+        while step < 4 {
+            assert!(
+                start.elapsed() < Duration::from_secs(90),
+                "Stuck at step {step}: {:?} {:?}",
+                dj.status.lock(),
+                dj.planned().decks.map(|d| (d.length, d.playing))
+            );
+            page.serve(&dj, now());
+            // The page decodes what the room waits for.
+            for id in dj.wanted() {
+                mine.remember(mine.load(id).unwrap());
+            }
+            while (frames as f64) < start.elapsed().as_secs_f64() * 48_000. {
+                device.render(&mut dj.live.lock(), &mut out, &mut witness);
+                frames += 480;
+            }
+            let online = dj.status.lock().online;
+            let d = dj.planned().decks[1];
+            match step {
+                0 if online => {
+                    dj.request(Change::select(1, b.id, b.marks, 0)).unwrap();
+                    step = 1
+                }
+                // As the deck UI does, press again until the room has
+                // the selected beat.
+                1 if d.ready() && dj.request(dj.change(1, Op::Play, 0.)).is_ok() => {
+                    dj.request(dj.change(1, Op::Fader, 0.7)).unwrap();
+                    step = 2
+                }
+                2 if host.session.planned().decks[1].playing => {
+                    since = Instant::now();
+                    step = 3
+                }
+                3 if since.elapsed() > Duration::from_secs(4) => step = 4,
+                _ => {}
+            }
+            thread::sleep(Duration::from_millis(2));
+        }
+        // The host had no copy of B: every frame of it came from the DJ.
+        let role = dj.status.lock().role;
+        let shared = host.session.status.lock().group.clone().unwrap();
+        assert_eq!(shared.decks[1].as_ref().unwrap().source, role);
+        assert!(dj.status.lock().group.as_ref().unwrap().sent > 0);
+        let me = shared.people.iter().find(|p| p.role == role).unwrap();
+        assert_eq!(me.access, Access::Member);
+        let host_proofs = host.witness.lock().proofs.clone();
+        let mut matched = 0;
+        for p in &witness.proofs {
+            if let Some(h) = host_proofs.iter().find(|h| h.window == p.window) {
+                for (x, y) in p.envelope.iter().zip(&h.envelope) {
+                    assert!((x - y).abs() <= 1e-3 * y.max(1e-3), "window {}", p.window);
+                }
+                matched += 1;
+            }
+        }
+        assert!(matched >= 3, "only {matched} common seconds");
+    }
+
     fn listen_across_a_drop(exact: bool) -> (Vec<Proof>, Vec<Proof>) {
         let dir = tempfile::tempdir().unwrap();
         let (a, b) = (signal(dir.path(), 0), signal(dir.path(), 1));

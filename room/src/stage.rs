@@ -6,6 +6,7 @@ pub use bridge::{Lead, Leadership, Proposal, Step};
 mod client;
 mod clock;
 mod edge;
+mod guest;
 pub mod listen;
 mod media;
 mod pointers;
@@ -19,6 +20,7 @@ mod timing;
 use super::*;
 use crate::link::{private, random};
 use crate::version::{Build, Mismatch, Network, ROOM};
+pub use client::{Action, PolledRoom};
 pub use clock::{Relay, keeping_time_for_others};
 use serde::Deserialize;
 use std::{
@@ -419,6 +421,34 @@ impl Route {
         )
     }
 }
+/// A listener's way back in as the same person: its route and cookie.
+fn promoted(ticket: &str) -> Result<(Route, Option<Cookie>)> {
+    let parts: Vec<&str> = ticket.split('/').collect();
+    let [room, key, admission, cookie, addr] = parts[..] else {
+        bail!("Join the room again")
+    };
+    let mut route = if addr.is_empty() {
+        let mut r = edge::route(&edge::code([0; 16]))?;
+        let mut id = [0; 32];
+        hex::decode_to_slice(room, &mut id)?;
+        r.room = Some(id);
+        r
+    } else {
+        Route {
+            coded: false,
+            room: None,
+            network: ROOM,
+            addr: addr.parse()?,
+            key: [0; 32],
+            admission: [0; 16],
+        }
+    };
+    hex::decode_to_slice(key, &mut route.key)?;
+    hex::decode_to_slice(admission, &mut route.admission)?;
+    let mut c = [0; 16];
+    hex::decode_to_slice(cookie, &mut c)?;
+    Ok((route, Some(c)))
+}
 /// Rehearsal only: the listener invitation for a loopback room.
 #[doc(hidden)]
 pub fn local_listener(invite: &str) -> Result<String> {
@@ -447,6 +477,21 @@ impl Session {
             "Choose a public profile again"
         );
         client::open(lib, Route::parse(invite)?, label(name, 28), profile, faults)
+    }
+    /// A DJ in a room without threads, for a web page that owns the sockets
+    /// and calls `room` often (see `PolledRoom`). `invite` is a room code, a
+    /// loopback invite, or a listener's `promotion` ticket: the same person,
+    /// accepted as a DJ, keeps their place.
+    pub fn polled_room(lib: Library, invite: &str, name: &str) -> Result<Self> {
+        let (route, cookie) = match invite.strip_prefix("promoted/") {
+            Some(ticket) => promoted(ticket)?,
+            None => (Route::parse(invite)?, None),
+        };
+        Ok(client::polled::open(lib, route, label(name, 28), cookie))
+    }
+    /// The polled room's sockets, loads and steps; None for other sessions.
+    pub fn net(&self) -> Option<parking_lot::MutexGuard<'_, PolledRoom>> {
+        self.room.as_ref().map(|r| r.lock())
     }
     /// Only an explicitly chosen, pre-cut buffer can cross this boundary.
     pub fn assign_sample(

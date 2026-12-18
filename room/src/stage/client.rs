@@ -3,6 +3,8 @@ mod handoff;
 use rejoin::Clips;
 use selecta_engine::take::RoomClock;
 use socket::{Input, Port};
+pub(super) mod polled;
+pub use polled::{Action, PolledRoom};
 enum Done {
     Source(Key, LoadJob, Result<Arc<Clip>>),
     Warm(u64, Result<Box<Mixer>>),
@@ -46,11 +48,30 @@ struct Client {
     waiting: VecDeque<Prepared>,
     playout: Playout,
     buffer_at: u64,
-    last_progress: Instant,
-    last_pulse: Instant,
+    last_progress: f64,
+    last_pulse: f64,
     welcomed: bool,
     ended: Option<Exit>,
     transfer: handoff::Transfer,
+    /// Milliseconds on this computer's clock: since `epoch` on the desktop,
+    /// or the page's time (`given`) for a member without threads.
+    epoch: Option<Instant>,
+    given: f64,
+    /// Without threads (a web page): the caller steps the join's warm-up
+    /// and opens a handoff's sockets.
+    polled: bool,
+    warm: Option<(u64, rejoin::Warm)>,
+    dialing: Option<(Epoch, Route, Cookie)>,
+}
+/// "I have this whole track" (`usize::MAX`) or "send me all of it"
+/// (`usize::MAX - 1`) as a 64-bit desktop writes them, also from wasm32.
+fn have_all(key: Key, local: bool, id: Id) -> Result<socket::Bytes> {
+    let mut v = serde_json::to_value(Msg::Have(key, 0, id))?;
+    v["Have"][1] = (u64::MAX - u64::from(!local)).into();
+    Ok(Arc::from(serde_json::to_vec(&v)?))
+}
+fn span(ms: f64) -> Duration {
+    Duration::from_secs_f64(ms.max(0.) / 1000.)
 }
 pub(super) fn open(
     lib: Library,
@@ -59,35 +80,10 @@ pub(super) fn open(
     profile: Option<Profile>,
     faults: Faults,
 ) -> Result<Session> {
-    let (local, rx) = bounded(1024);
-    let (tx, _) = bounded(1);
-    let live = Arc::new(Mutex::new(Live::default()));
-    live.lock().clock = Some(RoomClock::waiting());
-    let status = Arc::new(Mutex::new(Status {
-        role: Actor::Dj(0),
-        invite: route.invite(),
-        lead_ms: BUFFER as f64 / 48.,
-        group: Some(View {
-            clock: route.display(),
-            network: route.network,
-            phase: "Connecting".into(),
-            prefetch: true,
-            ..Default::default()
-        }),
-        ..Default::default()
-    }));
-    let session = Session {
-        tx,
-        live: live.clone(),
-        status: status.clone(),
-        stop: Default::default(),
-        cut: Default::default(),
-        group: Some(local),
-        polled: None,
-    };
-    let (done, results) = bounded(32);
-    let (jobs, work) = bounded::<(Key, LoadJob)>(16);
-    let (previews, background) = bounded::<(Key, LoadJob)>(8);
+    let (session, mut client, work, background) =
+        Client::new(lib, route, name, profile, faults, random());
+    client.epoch = Some(Instant::now());
+    let done = client.done.clone();
     // Always leave a loader available for explicit deck choices. The other
     // loader checks for foreground work before taking another preview.
     for worker in 0..2 {
@@ -97,7 +93,7 @@ pub(super) fn open(
         } else {
             background.clone()
         };
-        let lib = lib.clone();
+        let lib = client.lib.clone();
         let done = done.clone();
         thread::Builder::new()
             .name("room-prepare".into())
@@ -119,59 +115,119 @@ pub(super) fn open(
                 }
             })?;
     }
-    let mut client = Client {
-        route,
-        name,
-        profile,
-        cookie: random(),
-        lib,
-        live,
-        status,
-        stop: session.stop.clone(),
-        cut: session.cut.clone(),
-        rx,
-        done,
-        results,
-        jobs,
-        previews,
-        delay: faults.delay,
-        omit_pulse: faults.omit_pulse,
-        unreachable_first_clock: faults.unreachable_first_clock,
-        ticket: 0,
-        issued: [0; 4],
-        approved: Default::default(),
-        sample_offers: Default::default(),
-        authorized: Default::default(),
-        sources: Clips::new(),
-        clips: Clips::new(),
-        specs: Default::default(),
-        role: Actor::Dj(0),
-        connected: false,
-        history: vec![],
-        syncing: false,
-        waiting: VecDeque::new(),
-        playout: Playout::default(),
-        buffer_at: 0,
-        last_progress: Instant::now(),
-        last_pulse: Instant::now(),
-        welcomed: false,
-        ended: None,
-        transfer: Default::default(),
-    };
     thread::Builder::new()
         .name("room-member".into())
         .spawn(move || client.run())?;
     Ok(session)
 }
+type Queue = Receiver<(Key, LoadJob)>;
 impl Client {
+    fn new(
+        lib: Library,
+        route: Route,
+        name: String,
+        profile: Option<Profile>,
+        faults: Faults,
+        cookie: Cookie,
+    ) -> (Session, Self, Queue, Queue) {
+        let (local, rx) = bounded(1024);
+        let (tx, _) = bounded(1);
+        let live = Arc::new(Mutex::new(Live::default()));
+        live.lock().clock = Some(RoomClock::waiting());
+        let status = Arc::new(Mutex::new(Status {
+            role: Actor::Dj(0),
+            invite: route.invite(),
+            lead_ms: BUFFER as f64 / 48.,
+            group: Some(View {
+                clock: route.display(),
+                network: route.network,
+                phase: "Connecting".into(),
+                prefetch: true,
+                ..Default::default()
+            }),
+            ..Default::default()
+        }));
+        let session = Session {
+            tx,
+            live: live.clone(),
+            status: status.clone(),
+            stop: Default::default(),
+            cut: Default::default(),
+            group: Some(local),
+            polled: None,
+            room: None,
+        };
+        let (done, results) = bounded(32);
+        let (jobs, work) = bounded::<(Key, LoadJob)>(16);
+        let (previews, background) = bounded::<(Key, LoadJob)>(8);
+        let client = Client {
+            route,
+            name,
+            profile,
+            cookie,
+            lib,
+            live,
+            status,
+            stop: session.stop.clone(),
+            cut: session.cut.clone(),
+            rx,
+            done,
+            results,
+            jobs,
+            previews,
+            delay: faults.delay,
+            omit_pulse: faults.omit_pulse,
+            unreachable_first_clock: faults.unreachable_first_clock,
+            ticket: 0,
+            issued: [0; 4],
+            approved: Default::default(),
+            sample_offers: Default::default(),
+            authorized: Default::default(),
+            sources: Clips::new(),
+            clips: Clips::new(),
+            specs: Default::default(),
+            role: Actor::Dj(0),
+            connected: false,
+            history: vec![],
+            syncing: false,
+            waiting: VecDeque::new(),
+            playout: Playout::default(),
+            buffer_at: 0,
+            last_progress: 0.,
+            last_pulse: 0.,
+            welcomed: false,
+            ended: None,
+            transfer: Default::default(),
+            epoch: None,
+            given: 0.,
+            polled: false,
+            warm: None,
+            dialing: None,
+        };
+        (session, client, work, background)
+    }
+    fn now(&self) -> f64 {
+        self.epoch
+            .map_or(self.given, |e| e.elapsed().as_secs_f64() * 1000.)
+    }
     fn run(&mut self) {
         self.status.lock().control_scheduled = scheduler::playback();
-        let mut report = Instant::now() - Duration::from_secs(10);
+        let mut report = self.now() - 10_000.;
         while !self.stop.load(Ordering::Acquire) {
             let result = self.connect();
             if self.stop.load(Ordering::Acquire) {
                 break;
             }
+            let Some(wait) = self.closed(result, &mut report) else {
+                break;
+            };
+            thread::sleep(wait)
+        }
+    }
+    /// After a connection ends: keep the incident, finish a recording, and
+    /// say whether the room ended (None) or how long to wait to rejoin.
+    fn closed(&mut self, result: Result<()>, report: &mut f64) -> Option<Duration> {
+        {
             let (recorder, incident) = {
                 let mut l = self.live.lock();
                 let clock = l.clock.as_ref().unwrap();
@@ -185,7 +241,7 @@ impl Client {
                     frame: l.mix.frame,
                     recorded_frames: l.recorder.as_ref().map(|r| r.accepted_frames()),
                     confirmed_through: clock.through,
-                    since_pulse_ms: self.last_pulse.elapsed().as_millis() as u64,
+                    since_pulse_ms: (self.now() - self.last_pulse).max(0.) as u64,
                     held_frames: clock.held,
                     writer_failed: l.recorder.as_ref().is_some_and(|r| r.failed),
                 });
@@ -232,7 +288,7 @@ impl Client {
                 {
                     self.notice("Could not finish the local recording");
                 }
-                break;
+                return None;
             }
             if let Some(rec) = recorder {
                 let s = self.status.clone();
@@ -249,12 +305,12 @@ impl Client {
             }
             self.phase("Reconnecting", false);
             if let Err(e) = result
-                && report.elapsed() >= Duration::from_secs(4)
+                && self.now() - *report >= 4000.
             {
                 self.notice(format!("Room offline. Retrying ({e})"));
-                report = Instant::now();
+                *report = self.now();
             }
-            thread::sleep(Duration::from_millis(if self.route.remote() {
+            Some(Duration::from_millis(if self.route.remote() {
                 1200
             } else {
                 180
@@ -288,6 +344,28 @@ impl Client {
             control,
             bulk,
         };
+        self.linked();
+        while !self.stop.load(Ordering::Acquire) {
+            if self.cut.swap(false, Ordering::AcqRel) {
+                bail!("Link interrupted")
+            }
+            crossbeam_channel::select! {
+                recv(self.rx)->m=>match m{
+                    Ok(a)=>self.local(&link,a),
+                    Err(_)=>break
+                },
+                recv(self.results)->m=>self.complete(&link,m?)?,
+                recv(net)->m=>self.input(&mut link,&mut net,m?)?,
+                default(Duration::from_millis(20))=>{}
+            }
+            self.periodic()?;
+        }
+        let _ = link.control.send(&Msg::Leave);
+        thread::sleep(self.delay.min(Duration::from_millis(500)) + Duration::from_millis(12));
+        Ok(())
+    }
+    /// A new pair of sockets has been admitted: start its join afresh.
+    fn linked(&mut self) {
         self.status.lock().socket_scheduled = true;
         self.waiting.clear();
         self.history.clear();
@@ -296,41 +374,43 @@ impl Client {
         self.syncing = false;
         self.buffer_at = 0;
         self.welcomed = false;
-        self.last_pulse = Instant::now();
+        self.warm = None;
+        self.last_pulse = self.now();
         self.rx.try_iter().for_each(drop);
-        while !self.stop.load(Ordering::Acquire) {
-            if self.cut.swap(false, Ordering::AcqRel) {
-                bail!("Link interrupted")
+    }
+    /// One press, load or room action from this desk.
+    fn local(&mut self, link: &SessionLink, a: Local) {
+        match a {
+            Local::Pointer(_) if self.transfer.barrier || !self.status.lock().online => {}
+            _ if self.transfer.barrier => {
+                self.notice("The room clock is switching. Press again in a moment.")
             }
-            crossbeam_channel::select! {
-                recv(self.rx)->m=>match m{
-                    Ok(Local::Pointer(_)) if self.transfer.barrier || !self.status.lock().online => {},
-                    Ok(_) if self.transfer.barrier=>self.notice("The room clock is switching. Press again in a moment."),
-                    Ok(a) if self.status.lock().online=>{
-                        if let Err(e)=self.action(&link,a){self.notice(e)}
-                    },
-                    Ok(_)=>self.notice("Room resynchronizing. Press again when live"),
-                    Err(_)=>break
-                },
-                recv(self.results)->m=>self.complete(&link,m?)?,
-                recv(net)->m=>match m?{
-                    Input::Json(n,m) if n==link.pair=>match *m{
-                        Msg::Bridge(msg)=>self.cross(&mut link,&mut net,*msg)?,
-                        m=>self.message(&link,m)?
-                    },
-                    Input::Page(n,b,digest) if n==link.pair=>self.receive_page(&link,b,digest)?,
-                    Input::End(n) if n==link.pair=>bail!("Connection lost"),
-                    _=>{}
-                },
-                default(Duration::from_millis(20))=>{}
+            a if self.status.lock().online => {
+                if let Err(e) = self.action(link, a) {
+                    self.notice(e)
+                }
             }
-            if self.last_progress.elapsed() >= Duration::from_millis(120) {
-                self.last_progress = Instant::now();
-                self.measure()?;
-            }
+            _ => self.notice("Room resynchronizing. Press again when live"),
         }
-        let _ = link.control.send(&Msg::Leave);
-        thread::sleep(self.delay.min(Duration::from_millis(500)) + Duration::from_millis(12));
+    }
+    /// One message or audio page from the room, or the end of a socket.
+    fn input(&mut self, link: &mut SessionLink, net: &mut Receiver<Input>, m: Input) -> Result<()> {
+        match m {
+            Input::Json(n, m) if n == link.pair => match *m {
+                Msg::Bridge(msg) => self.cross(link, net, *msg)?,
+                m => self.message(link, m)?,
+            },
+            Input::Page(n, b, digest) if n == link.pair => self.receive_page(link, b, digest)?,
+            Input::End(n) if n == link.pair => bail!("Connection lost"),
+            _ => {}
+        }
+        Ok(())
+    }
+    fn periodic(&mut self) -> Result<()> {
+        if self.now() - self.last_progress >= 120. {
+            self.last_progress = self.now();
+            self.measure()?;
+        }
         Ok(())
     }
     fn note_mix(&self) {
@@ -348,9 +428,7 @@ impl Client {
         // A short, proven output gap must not terminate a healthy connection
         // or recording when ordered data resumes. Never wait for more data
         // here, and let the device acquire the mixer between small blocks.
-        while self.last_pulse.elapsed() < Duration::from_millis(500)
-            && l.recover_confirmed_chunk() != 0
-        {
+        while self.now() - self.last_pulse < 500. && l.recover_confirmed_chunk() != 0 {
             parking_lot::MutexGuard::unlock_fair(l);
             l = self.live.lock();
         }
@@ -381,7 +459,7 @@ impl Client {
             };
             ensure!(ahead < limit, InterruptionKind::OutputBehind);
             ensure!(
-                self.last_pulse.elapsed() < Duration::from_millis(500),
+                self.now() - self.last_pulse < 500.,
                 InterruptionKind::ClockPaused
             )
         }
@@ -476,8 +554,8 @@ impl Client {
                 let seq = live.mix.accepted_sequence();
                 let clock = live.clock.as_mut().unwrap();
                 if clock.running && copy.usable(self.buffer_at, clock.through, seq) {
-                    let now = Instant::now();
-                    clock.confirm(copy.through, now - self.last_pulse);
+                    let now = self.now();
+                    clock.confirm(copy.through, span(now - self.last_pulse));
                     self.last_pulse = now;
                     drop(live);
                     let mut status = self.status.lock();
@@ -551,7 +629,7 @@ impl Client {
                 drop(l);
                 drop(previous);
                 self.syncing = false;
-                self.last_pulse = Instant::now();
+                self.last_pulse = self.now();
                 link.control.send(&Msg::Live(at))?;
                 self.phase("Confirming mix", false);
             }
@@ -691,12 +769,12 @@ impl Client {
                     let clock = live.clock.as_mut().unwrap();
                     // The control socket can resume with older reports.
                     if t > clock.through {
-                        let now = Instant::now();
-                        clock.confirm(t, now - self.last_pulse);
+                        let now = self.now();
+                        clock.confirm(t, span(now - self.last_pulse));
                         self.last_pulse = now;
                     }
                 } else {
-                    self.last_pulse = Instant::now();
+                    self.last_pulse = self.now();
                 }
             }
             Msg::Notice(text) => self.notice(text),
@@ -788,11 +866,7 @@ impl Client {
                     .previews
                     .insert(id, Arc::new(spec.peaks.clone()));
                 self.specs.insert(key, spec);
-                link.control.send(&Msg::Have(
-                    key,
-                    if local { usize::MAX } else { usize::MAX - 1 },
-                    id,
-                ))?
+                link.control.bytes(have_all(key, local, id)?)?
             }
             Msg::Forget(key) => {
                 self.clips.remove(&key);
@@ -827,6 +901,15 @@ impl Client {
             Msg::CatchUp(t) if self.syncing => {
                 let history = std::mem::take(&mut self.history);
                 self.transfer.mirror = history.iter().cloned().collect();
+                if self.polled {
+                    // Join at "now" (Hello::skip) in bounded steps: the
+                    // caller warms between reading its sockets.
+                    let mut w = rejoin::Warm::new(history, self.clips.clone(), t);
+                    w.skip(PAGE as u64)?;
+                    self.warm = Some((link.pair, w));
+                    self.phase("Catching up", false);
+                    return Ok(());
+                }
                 let done = self.done.clone();
                 let clips = self.clips.clone();
                 let pair = link.pair;
@@ -862,7 +945,10 @@ impl Client {
                 }
                 if self.syncing {
                     p.validate()?;
-                    self.waiting.push_back(p);
+                    match &mut self.warm {
+                        Some((_, w)) => w.history.push_back(*m),
+                        None => self.waiting.push_back(p),
+                    }
                 } else {
                     let mut l = self.live.lock();
                     ensure!(
