@@ -8,6 +8,12 @@ import {
   type CSSProperties,
   type ReactNode,
 } from "react";
+import {
+  meterHeight,
+  markerPosition,
+  peakColor,
+  meterBands,
+} from "./level-scale";
 import { db, letter, meterLevel, type Side, type Snapshot } from "./api";
 import { watchMeter, type Bus } from "./motion";
 import { Icon } from "./icons";
@@ -60,6 +66,8 @@ export function ChannelMeter({
     <Meter
       bus={s.review ? undefined : i}
       horizontal={horizontal}
+      channel
+      rms={levels.pre_rms?.[i]}
       v={meterLevel(levels, i)}
       label={
         "Channel " + letter(i) + (legacy ? " after fader" : " before fader")
@@ -68,27 +76,38 @@ export function ChannelMeter({
   );
 }
 
+function bands(channel: boolean) {
+  return meterBands(channel).map((band, i) => (
+    <span key={i} style={{ flex: band.size, backgroundColor: band.color }} />
+  ));
+}
+const inputBands = bands(true),
+  outputBands = bands(false);
+
 export function Meter({
   v,
+  rms,
+  channel = false,
   label,
   bus,
   horizontal = false,
 }: {
   v: number;
+  rms?: number;
+  channel?: boolean;
   label: string;
   bus?: Bus;
   horizontal?: boolean;
 }) {
   const ref = useRef<HTMLElement>(null);
+  const tick = useRef<HTMLSpanElement>(null);
   useEffect(() => {
-    const el = ref.current;
-    if (bus != null && el) return watchMeter(bus, el, horizontal);
+    if (bus != null && ref.current && tick.current)
+      return watchMeter(bus, ref.current, tick.current, horizontal);
   }, [bus, horizontal]);
-  const pct = Math.min(
-    100,
-    Math.max(0, 100 + (2000 / 48) * Math.log10(Math.max(v, 0.00001))),
-  );
-  const value = db(v);
+  const pct = meterHeight(rms ?? v, channel) * 100;
+  const peak = meterHeight(v, channel);
+  const value = rms == null ? db(v) : db(rms) + " RMS, " + db(v) + " peak";
   return (
     <div
       className={"vu " + (horizontal ? "horizontal" : "vertical")}
@@ -100,7 +119,7 @@ export function Meter({
       aria-valuemin={0}
       aria-valuemax={100}
     >
-      <i />
+      <i aria-hidden="true">{channel ? inputBands : outputBands}</i>
       <b
         key={bus ?? "offline"}
         ref={ref}
@@ -109,6 +128,16 @@ export function Meter({
             (horizontal ? "scaleX(" : "scaleY(") +
             (bus != null ? 1 : 1 - pct / 100) +
             ")",
+        }}
+      />
+      <span
+        ref={tick}
+        className="peakMark"
+        aria-hidden="true"
+        key={"mark" + (bus ?? "offline")}
+        style={{
+          transform: markerPosition(bus == null ? peak : 0, horizontal),
+          color: peakColor(bus == null ? peak : 0, channel),
         }}
       />
     </div>

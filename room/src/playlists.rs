@@ -65,6 +65,11 @@ pub enum Edit {
         key: String,
         id: Id,
     },
+    Insert {
+        key: String,
+        ids: Vec<Id>,
+        anchor: Option<Anchor>,
+    },
     Place {
         key: String,
         id: Id,
@@ -126,6 +131,17 @@ fn locate(lists: &[List], key: &str) -> Result<usize> {
         .context("Select a native playlist. Copy a linked playlist first")
 }
 
+fn insertion(ids: &[String], anchor: Option<Anchor>) -> Result<usize> {
+    if let Some(row) = anchor {
+        ensure!(
+            ids.get(row.index) == Some(&row.id.to_string()),
+            "The playlist changed. Drop the track again"
+        );
+        return Ok(row.index + usize::from(row.after));
+    }
+    Ok(ids.len())
+}
+
 impl Edit {
     /// Validate before changing a list. A failed edit is a no-op.
     pub fn apply(
@@ -183,6 +199,13 @@ impl Edit {
                 }
                 Ok(key)
             }
+            Self::Insert { key, ids, anchor } => {
+                let i = locate(native, &key)?;
+                let rows = &mut native[i].ids;
+                let at = insertion(rows, anchor)?;
+                rows.splice(at..at, validated(ids, lib)?);
+                Ok(key)
+            }
             Self::Place {
                 key,
                 id,
@@ -193,14 +216,7 @@ impl Edit {
                 lib.lookup(id)?;
                 let ids = &mut native[i].ids;
                 let token = id.to_string();
-                let mut at = ids.len();
-                if let Some(row) = anchor {
-                    ensure!(
-                        ids.get(row.index) == Some(&row.id.to_string()),
-                        "The playlist changed. Drop the track again"
-                    );
-                    at = row.index + usize::from(row.after);
-                }
+                let mut at = insertion(ids, anchor)?;
                 if let Some(old) = from {
                     ensure!(
                         ids.get(old) == Some(&token),
@@ -296,6 +312,13 @@ mod tests {
         )
         .unwrap();
         assert_eq!(native[0].ids, [a.to_string(), b.to_string()]);
+        let mut insertions = native.clone();
+        let drop = |ids: Vec<Id>, anchor: Id| json!({"action":"insert","key":"mine-0","ids":ids,"anchor":{"index":1,"id":anchor,"after":false}});
+        assert!(run(drop(vec![b, Id([9; 32])], b), &mut insertions).is_err());
+        assert!(run(drop(vec![b, a], a), &mut insertions).is_err());
+        assert_eq!(insertions[0].ids, native[0].ids);
+        run(drop(vec![b, a, a], b), &mut insertions).unwrap();
+        assert_eq!(insertions[0].ids, [a, b, a, a, b].map(|id| id.to_string()));
         run(
             json!({"action":"move","key":"mine-0","from":1,"to":2}),
             &mut native,

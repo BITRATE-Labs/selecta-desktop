@@ -1,4 +1,5 @@
 import { complain, send, type Song } from "./api";
+import { hasFiles, importDrop, dropSummary } from "./explorer";
 import { exactId } from "./rekordbox";
 import type { Playlist } from "./music";
 import { changeAdditions, type Placement } from "./playlist-additions";
@@ -15,7 +16,16 @@ const listType = (key: string) =>
 type Origin = { list: Playlist; index: number } | { deck: number };
 
 export function acceptsTrack(data: DataTransfer, deck: number) {
-  return data.types.includes(musicType) && !data.types.includes(deckType(deck));
+  return (
+    hasFiles(data) ||
+    (data.types.includes(musicType) && !data.types.includes(deckType(deck)))
+  );
+}
+export function acceptsPlaylist(data: DataTransfer, list: Playlist) {
+  return (
+    (list.overlay != null || list.key.startsWith("mine-")) &&
+    (hasFiles(data) || data.types.includes(musicType))
+  );
 }
 export function movingRow(data: DataTransfer, list: Playlist) {
   return data.types.includes(listType(list.key));
@@ -79,7 +89,7 @@ export function grabTrack(data: DataTransfer, song: Song, origin?: Origin) {
 
 export async function saveAddition(
   list: Playlist,
-  id: string,
+  id: string | string[],
   from?: number,
   target?: Placement | "remove",
 ) {
@@ -101,8 +111,36 @@ export async function placeTrack(
   anchor?: Placement,
 ) {
   // Read the native drag payload before awaiting any background import.
+  if (!acceptsPlaylist(data, list)) return;
+  if (hasFiles(data)) {
+    const result = await importDrop(data);
+    const ids = result.ids;
+    try {
+      if (list.overlay) await saveAddition(list, ids, undefined, anchor);
+      else
+        await send("playlist", {
+          action: "insert",
+          key: list.key,
+          ids,
+          anchor,
+        });
+    } catch (error) {
+      throw Error(dropSummary(result) + ". " + String(error));
+    }
+    complain(
+      dropSummary(
+        result,
+        "Added " +
+          (ids.length === 1 ? "" : ids.length + " tracks ") +
+          "to " +
+          list.name +
+          (list.overlay ? " · Only in Selecta" : ""),
+      ),
+    );
+    return ids[0];
+  }
   const track = data.getData(musicType);
-  if (!track || (!list.overlay && !list.key.startsWith("mine-"))) return;
+  if (!track) return;
   const from = movingRow(data, list)
     ? Number(data.getData(positionType))
     : undefined;

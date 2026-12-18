@@ -697,3 +697,19 @@ footer .guide.bare {
     height: 24px;
   }
 }
+
+body[data-drop-files]::after {
+  content: attr(data-drop-files);
+  pointer-events: none;
+  position: fixed;
+  z-index: 1500;
+  bottom: 38px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: #12252b;
+  border: 1px solid #5fada9;
+  border-radius: 3px;
+  padding: 7px 14px;
+  color: #bcf4ef;
+  font-weight: 600;
+}

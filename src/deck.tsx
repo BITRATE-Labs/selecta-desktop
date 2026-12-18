@@ -29,6 +29,7 @@ import { CueButton } from "./mixer";
 import { TrackParts } from "./track-parts";
 import { external } from "./api";
 import { PassDeck } from "./pass-deck";
+import { hasFiles } from "./explorer";
 import { acceptsTrack, grabTrack, musicType } from "./track-drag";
 import { Cover } from "./cover";
 
@@ -118,6 +119,7 @@ export function Strip({
   layout,
   stacked,
   load,
+  dropFiles,
   quant,
   setQuant,
   canLoad,
@@ -134,6 +136,7 @@ export function Strip({
   layout: Layout;
   stacked: boolean;
   load: (i: Side, id?: string) => void;
+  dropFiles: (i: Side, data: DataTransfer, available: boolean) => void;
   quant: boolean;
   setQuant: () => void;
   canLoad: boolean;
@@ -201,7 +204,8 @@ export function Strip({
       onDrop={(e) => {
         e.preventDefault();
         highlight(false);
-        if (accept(e)) load(i, e.dataTransfer.getData(musicType));
+        if (hasFiles(e.dataTransfer)) dropFiles(i, e.dataTransfer, canLoad);
+        else if (accept(e)) load(i, e.dataTransfer.getData(musicType));
       }}
     >
       <div className="deckBody">

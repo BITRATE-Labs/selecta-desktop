@@ -84,7 +84,7 @@ export function withAdditions(
 
 export function changeAdditions(
   list: Playlist,
-  id: string,
+  id: string | string[],
   from?: number,
   target?: Placement | "remove",
 ) {
@@ -118,7 +118,8 @@ export function changeAdditions(
       near = { row, nth, after };
     }
   }
-  rows.splice(insert, 0, { id, near });
+  const ids = typeof id === "string" ? [id] : id;
+  rows.splice(insert, 0, ...ids.map((id) => ({ id, near })));
   if (from != null) {
     const old = positions.indexOf(from);
     rows.splice(old + Number(insert <= old), 1);

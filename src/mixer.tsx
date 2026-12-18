@@ -271,7 +271,7 @@ export function Mixer({
                   ? "bad"
                   : reduction >= 0.05
                     ? "reducing"
-                    : levels.master >= 0.99
+                    : levels.master >= 1
                       ? "bad"
                       : ""
               }

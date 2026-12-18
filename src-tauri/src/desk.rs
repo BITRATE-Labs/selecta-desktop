@@ -221,6 +221,8 @@ pub struct Desk {
     rack: Mutex<cuts::Rack>,
     clip: Mutex<Option<Arc<clips::SelectionSource>>>,
     plays: Plays,
+    #[cfg(windows)]
+    pub drops: Arc<crate::explorer::Drops>,
     importing: Mutex<Importing>,
     grid_jobs: Mutex<catalog::grids::Queue>,
     discovery: crate::exchange::Discovery,
@@ -316,7 +318,9 @@ impl Desk {
             || qa.starts_with("auto-")
             || qa.starts_with("beatport-")
             || qa.starts_with("updates-")
-            || qa.starts_with("pointers-");
+            || qa.starts_with("pointers-")
+            || qa == "meters-one"
+            || qa == "drops-one";
         discovery.personal = personal;
         if qa.starts_with("auto-") || qa.starts_with("beatport-") {
             discovery.database = root.join("Imports/master.db").is_file();
@@ -374,6 +378,8 @@ impl Desk {
             plays,
             pads: Mutex::new(preferences.get().pads()),
             preferences,
+            #[cfg(windows)]
+            drops: Arc::default(),
             importing: Mutex::default(),
             grid_jobs: Mutex::default(),
             discovery,
@@ -1235,6 +1241,10 @@ impl Desk {
             | "cues" | "pads" | "bank" | "pad" => {
                 return self.library_request(cmd, &v);
             }
+            #[cfg(windows)]
+            "drop_files" => {
+                return self.add_files(self.drops.take(&field::<String>(&v, "ticket")?)?);
+            }
             "import" => return self.add_folder(&v),
             "control" => {
                 let approval = v["allowRoom"]
@@ -1550,6 +1560,8 @@ impl Desk {
                     || self.qa.starts_with("mapping-")
                     || self.qa == "diagnostics-one"
                     || self.qa.starts_with("pointers-")
+                    || self.qa == "meters-one"
+                    || self.qa == "drops-one"
                     || self.qa.starts_with("updates-")
                     || self.qa.starts_with("group-")
                     || self.qa.starts_with("connections-")

@@ -20,7 +20,12 @@ import {
 } from "./api";
 import { OpenBeatport } from "./beatport";
 import { here, type Point } from "./crate";
-import { movingRow, musicType, placeTrack, saveAddition } from "./track-drag";
+import {
+  acceptsPlaylist,
+  movingRow,
+  placeTrack,
+  saveAddition,
+} from "./track-drag";
 import { withAdditions } from "./playlist-additions";
 import { useSources, type WalkSources } from "./source-window";
 import { exactId, sourceEpoch } from "./rekordbox";
@@ -522,7 +527,7 @@ export const SourceTree = memo(function SourceTree({
         className={"playlistItem " + (source === list.key ? "chosen" : "")}
         onContextMenu={kind === "list" ? (e) => actions(here(e)) : undefined}
         onDragOver={(e) => {
-          if (e.dataTransfer.types.includes(musicType)) {
+          if (acceptsPlaylist(e.dataTransfer, list)) {
             e.preventDefault();
             e.dataTransfer.dropEffect = movingRow(e.dataTransfer, list)
               ? "move"
@@ -536,7 +541,7 @@ export const SourceTree = memo(function SourceTree({
         }}
         onDrop={(e) => {
           e.currentTarget.classList.remove("dropping");
-          if (!e.dataTransfer.types.includes(musicType)) return;
+          if (!acceptsPlaylist(e.dataTransfer, list)) return;
           e.preventDefault();
           void placeTrack(e.dataTransfer, list).catch(complain);
         }}

@@ -133,6 +133,43 @@ const viewOf = (rows, source = base, link = book) =>
     ]),
     link,
   );
+const multi = viewOf(
+  changeAdditions(viewOf([]), ["d", "b", "e"], undefined, {
+    id: "b",
+    index: 2,
+    after: false,
+  }),
+);
+assert.deepEqual(multi.ids, ["a", "b", "d", "b", "e", "b"]);
+assert.deepEqual(
+  viewOf(
+    changeAdditions(multi, ["a", "b"], undefined, {
+      id: "d",
+      index: 2,
+      after: true,
+    }),
+  ).ids,
+  ["a", "b", "d", "a", "b", "b", "e", "b"],
+);
+assert.deepEqual(viewOf(changeAdditions(multi, ["b", "a"])).ids, [
+  "a",
+  "b",
+  "d",
+  "b",
+  "e",
+  "b",
+  "b",
+  "a",
+]);
+assert.throws(
+  () =>
+    changeAdditions(multi, ["a", "b"], undefined, {
+      id: "b",
+      index: 2,
+      after: true,
+    }),
+  /changed/,
+);
 let view = viewOf([]);
 view = viewOf(changeAdditions(view, "b"));
 assert.deepEqual(view.ids, ["a", "b", "b", "b"]);

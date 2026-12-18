@@ -355,6 +355,7 @@ export type Board = {
 };
 export type Levels = {
   pre_fader?: Four<number>;
+  pre_rms?: Four<number>;
   limiting?: number;
   compression?: number;
   boost?: number;

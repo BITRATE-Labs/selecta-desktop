@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { meterHeight, markerPosition, peakColor } from "./level-scale";
 import { meterLevel, type Side } from "./api";
 import { anchor, now, type Anchor, type Motion } from "./transport-view";
 
@@ -106,7 +107,15 @@ export function wakeMotion() {
 }
 
 export type Bus = Side | "master" | "phones";
-type Meter = { bus: Bus; el: HTMLElement; horizontal: boolean; level: number };
+type Meter = {
+  bus: Bus;
+  el: HTMLElement;
+  horizontal: boolean;
+  level: number;
+  marker: HTMLElement;
+  peak: number;
+  holdUntil: number;
+};
 const meters = new Set<Meter>();
 let lastAt = 0,
   lastPacket: Anchor | undefined;
@@ -124,26 +133,56 @@ function paintLevels(t: number) {
       : typeof m.bus === "number"
         ? meterLevel(latest.levels, m.bus)
         : latest.levels[m.bus];
-    const peak = Math.min(
-      1,
-      Math.max(0, 1 + (20 / 48) * Math.log10(Math.max(v, 0.00001))),
-    );
-    const level = Math.max(peak, m.level - dt / 580);
+    const channel = typeof m.bus === "number";
+    const rms =
+      fresh && typeof m.bus === "number"
+        ? latest.levels.pre_rms?.[m.bus]
+        : undefined;
+    const peak = meterHeight(v, channel);
+    const body = rms == null ? peak : meterHeight(rms, channel);
+    // Hold the isolated peak briefly. No level stays pegged after a stall.
+    const marker =
+      peak >= m.peak
+        ? peak
+        : Math.max(
+            peak,
+            m.peak - Math.min(dt, Math.max(0, t - m.holdUntil)) / 650,
+          );
+    if (peak > 0 && peak >= m.peak) m.holdUntil = t + (channel ? 145 : 280);
+    if (marker !== m.peak) {
+      m.peak = marker;
+      m.marker.style.transform = markerPosition(marker, m.horizontal);
+      m.marker.style.color = peakColor(marker, channel);
+    }
+    const level = Math.max(body, m.level - dt / (rms == null ? 580 : 390));
     if (level !== m.level) {
       m.level = level;
       const rest = (1 - level).toFixed(4);
       m.el.style.transform =
         (m.horizontal ? "scaleX(" : "scaleY(") + rest + ")";
     }
-    decaying ||= level > 0;
+    decaying ||= level > 0 || marker > 0;
   }
   if (decaying) id = requestAnimationFrame(paintLevels);
 }
 listen((frame) => {
   if (frame && meters.size && !id) id = requestAnimationFrame(paintLevels);
 });
-export function watchMeter(bus: Bus, el: HTMLElement, horizontal: boolean) {
-  const item = { bus, el, horizontal, level: -1 };
+export function watchMeter(
+  bus: Bus,
+  el: HTMLElement,
+  marker: HTMLElement,
+  horizontal: boolean,
+) {
+  const item = {
+    bus,
+    el,
+    horizontal,
+    level: -1,
+    marker,
+    peak: 0,
+    holdUntil: 0,
+  };
   meters.add(item);
   return () => {
     meters.delete(item);

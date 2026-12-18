@@ -79,9 +79,48 @@ fn input_meters_follow_the_signal_with_every_fader_down() {
     assert_eq!(std::mem::take(&mut m.levels).pre_fader, Some(m.pre_fader));
     let mut old = serde_json::to_value(levels).unwrap();
     old.as_object_mut().unwrap().remove("pre_fader");
+    old.as_object_mut().unwrap().remove("pre_rms");
     let old: Levels = serde_json::from_value(old).unwrap();
     assert_eq!(old.pre_fader, None);
+    assert_eq!(old.pre_rms, None);
     assert_eq!(old.channels(), levels.channels());
+}
+
+#[test]
+fn channel_meters_separate_energy_from_brief_peaks_without_opening_a_fader() {
+    let mut m = four();
+    let mut sparse = vec![[0.; 2]; 8192];
+    sparse[240] = [1., -1.];
+    let id = m.board.decks[0].id;
+    m.clips[0] = Some(Arc::new(Clip::new(id, sparse)));
+    for i in 0..4 {
+        set(&mut m, i, Op::Fader, 0.);
+    }
+    let mut out = [Output::default(); 480];
+    let level = m.render(&mut out);
+    assert_eq!(level.pre_fader.unwrap()[0], 1.);
+    let rms = level.pre_rms.unwrap();
+    assert!(
+        (0.012..0.018).contains(&rms[0]),
+        "single full scale click {}",
+        rms[0]
+    );
+    let power = (SOURCE[2][0].powi(2) + SOURCE[2][1].powi(2)) / 2.;
+    let expected = (power * (1. - (-0.010_f32 / 0.080).exp())).sqrt();
+    assert!(
+        (rms[2] - expected).abs() < 0.00001,
+        "stereo power {}",
+        rms[2]
+    );
+    assert_eq!(level.master, 0.);
+    assert_eq!(level.channels(), [0.; 4]);
+    assert!(out.iter().all(|f| f.master == [0.; 2]));
+    let tail = m.render(&mut out);
+    assert!(tail.pre_rms.unwrap()[0] < rms[0]);
+    assert_eq!(m.levels.pre_rms, tail.pre_rms);
+    assert_eq!(m.levels.pre_fader.unwrap()[0], 1.);
+    set(&mut m, 2, Op::Pause, 0.);
+    assert_eq!(m.render(&mut out).pre_rms.unwrap()[2], 0.);
 }
 
 #[test]

@@ -59,6 +59,45 @@ fn playlist(file: &Path, index: &HashMap<String, Id>) -> Result<(Vec<String>, us
 }
 
 impl Batch {
+    fn read_track(&mut self, path: &Path) -> Option<Id> {
+        match scan(path) {
+            Ok(entry) => {
+                let id = entry.id;
+                self.entries.push(entry);
+                Some(id)
+            }
+            Err(e) => {
+                self.errors.push(format!(
+                    "{} · {e}",
+                    path.file_name().unwrap_or_default().to_string_lossy()
+                ));
+                None
+            }
+        }
+    }
+    #[cfg(any(windows, test))]
+    fn dropped(
+        paths: Vec<PathBuf>,
+        mut report: impl FnMut(usize, usize) -> Result<()>,
+    ) -> Result<Self> {
+        let mut batch = Self::default();
+        let total = paths.len();
+        for (i, path) in paths.into_iter().enumerate() {
+            report(i, total)?;
+            if path.is_absolute() && music_file(&path) && path.is_file() {
+                batch.read_track(&path);
+            } else {
+                batch.skipped += 1;
+            }
+        }
+        report(total, total)?;
+        ensure!(
+            !batch.entries.is_empty(),
+            "No playable audio files in this selection."
+        );
+        Ok(batch)
+    }
+
     fn collect(
         root: &Path,
         nested: bool,
@@ -76,17 +115,10 @@ impl Batch {
         for path in tree.songs {
             report(read, total)?;
             read += 1;
-            match scan(&path) {
-                Ok(e) => {
-                    if playlists {
-                        index.insert(lookup_key(&path), e.id);
-                    }
-                    batch.entries.push(e);
-                }
-                Err(e) => batch.errors.push(format!(
-                    "{} · {e}",
-                    path.file_name().unwrap_or_default().to_string_lossy()
-                )),
+            if let Some(id) = batch.read_track(&path)
+                && playlists
+            {
+                index.insert(lookup_key(&path), id);
             }
         }
         if playlists {
@@ -200,15 +232,50 @@ impl Desk {
         } else {
             self.root.join("Input")
         };
+        self.import_music(private, v["analyze"] == true, false, || {
+            Batch::collect(&path, nested, lists, |i, n| self.advance_import(i, n))
+        })
+    }
+
+    #[cfg(windows)]
+    pub(in crate::desk) fn add_files(self: &Arc<Self>, paths: Vec<PathBuf>) -> Result<Value> {
+        self.mode.lock().session()?;
+        if !self.qa.is_empty() {
+            let fixture = self
+                .root
+                .parent()
+                .context("No test root")?
+                .join("Selection")
+                .canonicalize()?;
+            ensure!(
+                self.qa == "drops-one"
+                    && paths.iter().all(|path| {
+                        path.canonicalize()
+                            .is_ok_and(|p| p.parent() == Some(fixture.as_path()))
+                    }),
+                "Only the file-drop exercise may use its test files"
+            );
+        }
+        self.import_music(false, true, true, || {
+            Batch::dropped(paths, |i, n| self.advance_import(i, n))
+        })
+    }
+    fn import_music(
+        self: &Arc<Self>,
+        private: bool,
+        analyze: bool,
+        dropped: bool,
+        collect: impl FnOnce() -> Result<Batch>,
+    ) -> Result<Value> {
         let mut can_match = false;
         let report = self.import_job(true, || {
-            let batch = Batch::collect(&path, nested, lists, |i, n| self.advance_import(i, n))?;
+            let batch = collect()?;
             can_match = batch
                 .entries
                 .iter()
                 .any(|e| exchange::beatport::file_id(e).is_some());
             self.mode.lock().session()?;
-            let untagged = if v["analyze"] == true {
+            let untagged = if analyze {
                 batch
                     .entries
                     .iter()
@@ -218,7 +285,15 @@ impl Desk {
             } else {
                 Vec::new()
             };
-            let result = batch.merge(&self.lib, &mut self.data.lock().catalog, private);
+            let ids = dropped.then(|| batch.entries.iter().map(|e| e.id).collect::<Vec<_>>());
+            let mut result = batch.merge(&self.lib, &mut self.data.lock().catalog, private);
+            if let Some(ids) = ids
+                && let Some(&first) = ids.first()
+            {
+                result["ids"] = json!(ids);
+                result["first"] = json!(self.lib.lookup(first)?);
+                result["first"]["privateTrack"] = json!(self.data.lock().catalog.protected(first));
+            }
             self.persist_library()?;
             if private {
                 self.clear_previews();
@@ -239,6 +314,39 @@ impl Desk {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn dropped_files_only_scan_the_selection_and_keep_occurrences() -> Result<()> {
+        let t = tempfile::tempdir()?;
+        let dir = t.path();
+        let first = dir.join("1.wav");
+        let second = dir.join("Δ 2.WAV");
+        super::super::tests::original(&first);
+        let mut bytes = fs::read(&first)?;
+        bytes[64] = 99;
+        fs::write(&second, &bytes)?;
+        fs::write(dir.join("Unselected.wav"), &bytes)?;
+        fs::write(dir.join("broken.wav"), b"not audio")?;
+        let sel = vec![
+            second.clone(),
+            dir.join("other.txt"),
+            first.clone(),
+            dir.join("broken.wav"),
+            first,
+            dir.to_path_buf(),
+        ];
+        let b = Batch::dropped(sel, |_, _| Ok(()))?;
+        assert_eq!(b.skipped, 2);
+        assert_eq!(b.errors.len(), 1);
+        let ids = b.entries.iter().map(|e| e.id).collect::<Vec<_>>();
+        assert_eq!(ids.len(), 3);
+        assert_eq!(ids[0], scan(&second)?.id);
+        assert_ne!(ids[0], ids[1]);
+        assert_eq!(ids[1], ids[2]);
+        assert!(Batch::dropped(vec![dir.to_path_buf()], |_, _| Ok(())).is_err());
+        assert!(Batch::dropped(vec![second.clone()], |_, _| bail!("cancel")).is_err());
+        assert_eq!(fs::read(second)?, bytes);
+        Ok(())
+    }
     #[test]
     fn tree_import_obeys_folder_privacy_and_preserves_playlist_order() -> Result<()> {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"))

@@ -54,6 +54,7 @@ import { Headset } from "./headset";
 import { useTextSize, TextSize, TextScale } from "./display";
 import { Wave } from "./waves";
 import { Strip, Zoom, loadError, owned } from "./deck";
+import { hasFiles, useExplorer } from "./explorer";
 import { acceptsTrack, musicType } from "./track-drag";
 import { Mixer } from "./mixer";
 import {
@@ -216,6 +217,7 @@ function App() {
     },
     [openBeatport],
   );
+  const dropFiles = useExplorer(latest, put, canLoad);
   const close = useCallback(() => show(""), []);
   const loadFromBeatport = useCallback(
     (song: Song) => {
@@ -872,6 +874,7 @@ function App() {
       layout={layout}
       stacked={stacked}
       load={loadTrack}
+      dropFiles={dropFiles}
       canLoad={can(i)}
       quant={!!q(i)}
       setQuant={() => issue("midi_view", { side: i, quant: !q(i) })}
@@ -1413,6 +1416,11 @@ function App() {
                     }}
                     onDrop={(e) => {
                       e.currentTarget.classList.remove("dropWave");
+                      if (hasFiles(e.dataTransfer)) {
+                        e.preventDefault();
+                        dropFiles(i, e.dataTransfer, can(i));
+                        return;
+                      }
                       const id = e.dataTransfer.getData(musicType);
                       if (can(i) && id && acceptsTrack(e.dataTransfer, i)) {
                         e.preventDefault();

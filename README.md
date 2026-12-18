@@ -8,7 +8,7 @@ Mix on two or four decks. Play solo or go back to back with a friend using music
 
 - 🎧 **Audio** routes your master and headphones to separate outputs.
 - 📁 **Library** opens your Rekordbox collection when available. You can also use **Add music folder**.
-- 🎵 **Double-click a track** to load the next empty deck, or drag it to a specific deck.
+- 🎵 **Drag files from Explorer** onto a playlist or deck. Double-click a library track to load the next empty deck.
 - 🚩 **Flag a moment** next to **Record**. Jump back to it in **Recordings** to save a clip or try the mix again.
 
 ## Explore

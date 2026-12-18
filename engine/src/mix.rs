@@ -1110,6 +1110,10 @@ pub struct Levels {
     /// Recordings made before input meters were added have no such reading.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pre_fader: Option<[f32; DECKS]>,
+    /// Short-term stereo RMS before faders. Last value wins when combining
+    /// blocks. Only the separate peak reading holds the largest sample.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pre_rms: Option<[f32; DECKS]>,
     #[serde(default, skip_serializing_if = "performance::zero")]
     pub limiting: f32,
     #[serde(default, skip_serializing_if = "performance::zero")]
@@ -1133,6 +1137,9 @@ impl Levels {
         [self.a, self.b, self.c, self.d]
     }
     pub fn merge(&mut self, x: Self) {
+        if x.pre_rms.is_some() {
+            self.pre_rms = x.pre_rms;
+        }
         if let Some(peaks) = x.pre_fader {
             for (level, value) in self
                 .pre_fader
@@ -1559,6 +1566,7 @@ pub struct Mixer {
     strips: [color::Strip; DECKS],
     beat_delays: [beat_fx::Delay; DECKS],
     pub pre_fader: [f32; DECKS],
+    meter_power: [f32; DECKS],
     tails: [continuation::Tail; DECKS],
     pending: VecDeque<Prepared>,
     pub late: u64,
@@ -1598,6 +1606,11 @@ impl Mixer {
     }
     pub fn install(&mut self, p: Prepared) {
         let e = p.event;
+        for (i, next) in e.board.decks.iter().enumerate() {
+            if next.id != self.board.decks[i].id || next.rev != self.board.decks[i].rev {
+                self.meter_power[i] = 0.;
+            }
+        }
         self.board = e.board;
         if e.at < self.frame {
             self.late += 1;
@@ -1636,6 +1649,7 @@ impl Mixer {
             tail.clear()
         }
         self.pre_fader = [0.; DECKS];
+        self.meter_power = [0.; DECKS];
         for delay in &mut self.beat_delays {
             delay.clear()
         }
@@ -1800,6 +1814,7 @@ impl Mixer {
         self.processors.prepare(b, &h);
         let mut peak = Levels::default();
         let mut inputs = [0_f32; DECKS];
+        let mut energy = [0_f32; DECKS];
         for (index, frame) in out.iter_mut().enumerate() {
             let external = input.frames.get(index);
             let mut sum = [0.; 2];
@@ -1848,6 +1863,7 @@ impl Mixer {
                     sample = sample.map(|x| x * scratch_gain);
                 }
                 inputs[i] = inputs[i].max(sample[0].abs().max(sample[1].abs()));
+                energy[i] += sample[0] * sample[0] + sample[1] * sample[1];
                 for k in 0..2 {
                     channels[i][k] = sample[k] * gains[i];
                     // The master effect processes each open contribution independently.
@@ -1907,6 +1923,20 @@ impl Mixer {
         // Hardware feedback and the display drain their peaks independently.
         for (light, value) in self.pre_fader.iter_mut().zip(inputs) {
             *light = light.max(value);
+        }
+        // Integrate squared samples on the audio clock. A short transient
+        // should move the peak marker without filling the entire column.
+        if !out.is_empty() {
+            let frames = out.len() as f32;
+            let weight = -(-frames / (0.080 * RATE as f32)).exp_m1();
+            peak.pre_rms = Some(std::array::from_fn(|i| {
+                let power = &mut self.meter_power[i];
+                *power += (energy[i] / (2. * frames) - *power) * weight;
+                if *power < 1e-12 || (inputs[i] == 0. && !b.decks[i].playing) {
+                    *power = 0.;
+                }
+                power.sqrt()
+            }));
         }
         peak.pre_fader = Some(inputs);
         bus.meter(&mut peak);

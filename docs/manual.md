@@ -83,6 +83,10 @@ Edits are identified by the entire file's SHA-256. Retagging can change the iden
 
 Use **+** beside Playlists to make your own list. Open the menu on a track to add it. You can work entirely from local files.
 
+Drag audio files from File Explorer to a playlist name to append them. Drop between tracks to insert them in that order. On a linked Rekordbox playlist, the additions stay in Selecta. Drop on a deck or its upper waveform to load the first playable track, paused. Selecta imports the other tracks too. A protected deck keeps playing. Drop elsewhere to add files to **All tracks** without loading a deck.
+
+Selecta reads the files where they are. Moving them later can break the link. Drop up to 512 files at once or use **Add music folder** for a folder.
+
 Open **Library → Rekordbox** to choose a different local database or XML file, pause automatic checks or refresh the linked collection. The link is one-way. Edits made under **Grid & cues** keep the fields you changed. Tempo and the first beat stay together as one grid. A starting cue is separate from pad assignments. On the same pad your cue takes priority. Remove it to reveal the imported cue. Hide an imported cue here and restore it later from the cue list. Make a local copy of a playlist to keep its order independent of refreshes. [Read about refresh and missing tracks](Rekordbox.md).
 
 **Beat jump** starts with −1, +1, −4 and +4 beats across the top. The bottom row uses 16 and 64 beats. Change any slot with the settings icon in the pad bank. On the keyboard, tab into the bank and use the arrows to move between pads. Press Enter or Space to play the selected pad. **Hot cue** stores a position on an empty pad and jumps to a filled one. **Loop** uses the length printed on the pad. Jump, cue and loop leave a paused deck paused. The page number switches between two sets of eight. Open **…** for Pad FX, Keyboard and Key Shift. Holding Keyboard can preview a paused track. Choose **Sampler** to play the 16 built-in hits or [cut your own](Library-and-pads.md#cut-a-sample) from a file or a deck. The [pad table](DDJ-FLX10.md#eight-pads-and-two-pages) covers every mode.
@@ -91,7 +95,7 @@ Open **Library → Rekordbox** to choose a different local database or XML file,
 
 The tempo fader starts at **±6%**. Use the menu above it for **±10%**, **±12%**, **±16%** or **±100%**. At −100% the track holds its position in silence. Raise the fader to keep playing or go all the way to +100% for double speed. A synced deck follows its master through the stop and restart. If the next beat is more than four seconds away, Quantize leaves the press unqueued. Raise the tempo or turn off Quantize, then press again.
 
-Hold **Shift** as you begin to drag for finer tempo steps. Double-click the rail to center it. Each channel’s headphone button sits beside its number. The channel meter shows signal even with the fader closed. Check the center master meter for the output. See [keeping the mix in time](Performance.md) for device rates and rehearsal checks.
+Hold **Shift** as you begin to drag for finer tempo steps. Double-click the rail to center it. Each channel’s headphone button sits beside its number. The channel meter works with the fader closed. The bar shows average level over roughly 80 ms and the line follows peaks. Channel meters have 6 dB of headroom above digital full scale. The center meter shows the actual master output, with its peak warning at full scale. See [keeping the mix in time](Performance.md) for device rates and rehearsal checks.
 
 | Action | Deck 1 | Deck 2 | Deck 3 | Deck 4 |
 | --- | --- | --- | --- | --- |

@@ -29,6 +29,7 @@ await Promise.all([
     "vrdex",
     "motion",
     "order",
+    "level-scale",
     "envelope",
     "visible-audio",
     "key-names",

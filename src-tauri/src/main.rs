@@ -6,6 +6,8 @@ mod clock_guard;
 mod desk;
 mod display;
 mod exchange;
+#[cfg(windows)]
+mod explorer;
 mod headset;
 mod https;
 mod midi;
@@ -180,6 +182,8 @@ fn launch() -> anyhow::Result<()> {
             matches!(
                 scenario.as_str(),
                 "fresh"
+                    | "meters-one"
+                    | "drops-one"
                     | "pointers-host"
                     | "pointers-friend"
                     | "resume"
@@ -325,6 +329,7 @@ fn launch() -> anyhow::Result<()> {
     let data = root.join("WebView");
     fs::create_dir_all(&data)?;
     let trial = !qa.is_empty();
+    let file_lab = qa == "drops-one";
     let small = qa == "small";
     let resize_lab = matches!(
         qa.as_str(),
@@ -353,8 +358,10 @@ fn launch() -> anyhow::Result<()> {
         .invoke_handler(tauri::generate_handler![caption::caption,request,headset_pixels,transport_view,library_index,waveform,part_window])
         .setup(move |app|{
             let frame=WebviewWindowBuilder::new(app,"main",WebviewUrl::default());
+            #[cfg(windows)]
+            let frame=frame.initialization_script(explorer::script(app));
             let frame=if trial {
-                frame.initialization_script(include_str!("lab-input.js"))
+                frame.initialization_script(format!("{}({file_lab});", include_str!("lab-input.js")))
                     .additional_browser_args("--disable-features=msEdgeSidebarV2,msWebOOUI,CalculateNativeWinOcclusion --disable-backgrounding-occluded-windows --disable-background-networking --disable-renderer-backgrounding --disable-background-timer-throttling --no-first-run")
             }else{
                 frame.additional_browser_args("--disable-features=msEdgeSidebarV2,msWebOOUI --disable-background-networking --disable-renderer-backgrounding --disable-background-timer-throttling --no-first-run")
@@ -372,6 +379,8 @@ fn launch() -> anyhow::Result<()> {
                 .build()?;
             #[cfg(windows)]
             caption::taskbar_icon(&w)?;
+            #[cfg(windows)]
+            explorer::attach(&w, app.state::<Arc<Desk>>().drops.clone())?;
             #[cfg(windows)]
             if !trial {
                 app.state::<Arc<Desk>>().beatport_window(w.hwnd()?.0 as isize);

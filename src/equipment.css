@@ -481,6 +481,7 @@
   background: color-mix(in srgb, var(--color) 15%, #171a21);
 }
 .vu {
+  overflow: hidden;
   position: relative;
   background: #323a40;
   min-width: 4px;
@@ -498,7 +499,11 @@
 .vu i {
   position: absolute;
   inset: 0;
-  background: #49d89b;
+  display: flex;
+  flex-direction: column-reverse;
+}
+.vu.horizontal i {
+  flex-direction: row;
 }
 .vu b {
   position: absolute;
@@ -510,22 +515,23 @@
 .vu.horizontal b {
   transform-origin: right;
 }
-.vu i::before,
-.vu i::after {
+.vu .peakMark {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  will-change: transform;
+}
+.vu .peakMark::before {
   content: "";
   position: absolute;
-  inset: 0 0 74%;
-  background: #efb949;
+  background: currentColor;
+  inset: 0 0 auto;
+  height: 4px;
 }
-.vu i::after {
-  bottom: 92%;
-  background: #f45f66;
-}
-.vu.horizontal i::before {
-  inset: 0 0 0 74%;
-}
-.vu.horizontal i::after {
-  inset: 0 0 0 92%;
+.vu.horizontal .peakMark::before {
+  inset: 0 0 0 auto;
+  height: auto;
+  width: 4px;
 }
 .monitor {
   background: #12171f;

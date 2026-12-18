@@ -1,9 +1,13 @@
 // Only embedded in an explicitly launched --lab rehearsal. Real input may
 // land on the window while the lab simulates its own mouse, keys and MIDI.
-(() => {
+((allowFileDrops) => {
   const counts = Object.create(null);
   const block = (event) => {
     if (!event.isTrusted) return;
+    // The file-drop exercise accepts trusted WebView drag events. Rust
+    // additionally requires every selected file to belong to its fixture.
+    if (allowFileDrops && (event.type === "dragover" || event.type === "drop") &&
+        event.dataTransfer?.types.includes("Files")) return;
     if (event.type !== "pointermove" && event.type !== "mousemove")
       counts[event.type] = (counts[event.type] || 0) + 1;
     event.stopImmediatePropagation();
@@ -43,4 +47,4 @@
     true,
   );
   Object.defineProperty(window, "labInput", { get: () => ({ ...counts }) });
-})();
+})

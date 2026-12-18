@@ -23,7 +23,12 @@ import {
 import { type Column, columnName } from "./layout";
 import { displayKey, keyHint, djPlays, tempo, type Playlist } from "./music";
 import { Icon } from "./icons";
-import { grabTrack, movingRow, musicType, placeTrack } from "./track-drag";
+import {
+  acceptsPlaylist,
+  grabTrack,
+  movingRow,
+  placeTrack,
+} from "./track-drag";
 import { playlistPositions } from "./playlist-additions";
 
 export type Sort = { by: "title" | Column | "order"; desc: boolean };
@@ -253,7 +258,7 @@ export const CrateRows = memo(function CrateRows({
       style={style}
       onScroll={(e) => scroll(e.currentTarget.scrollTop)}
       onDragOver={(e) => {
-        if (!playlist || !e.dataTransfer.types.includes(musicType)) return;
+        if (!playlist || !acceptsPlaylist(e.dataTransfer, playlist)) return;
         e.preventDefault();
         e.dataTransfer.dropEffect = movingRow(e.dataTransfer, playlist)
           ? "move"
@@ -266,7 +271,7 @@ export const CrateRows = memo(function CrateRows({
       }}
       onDrop={(e) => {
         insertion(undefined);
-        if (!playlist || !e.dataTransfer.types.includes(musicType)) return;
+        if (!playlist || !acceptsPlaylist(e.dataTransfer, playlist)) return;
         e.preventDefault();
         const { n, after } = destination(e);
         const anchor =

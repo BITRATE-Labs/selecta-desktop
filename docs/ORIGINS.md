@@ -36,6 +36,8 @@ The [AlphaTheta DDJ-FLX10 MIDI Message List E1](https://downloads.support.alphat
 
 ## Library compatibility
 
+Windows file drops use [WebView2 file objects](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/javascript/webview#postmessagewithadditionalobjects) via [webview2-com](https://crates.io/crates/webview2-com/0.39.1) (MIT). The Windows test uses local WebView2 drag events and temporary files.
+
 The parser reads the published [Rekordbox collection XML format](https://cdn.rekordbox.com/files/20200410160904/xml_format_list.pdf). The [manufacturer’s export instructions](https://cdn.rekordbox.com/files/20260409151936/rekordbox7.214_manual_EN.pdf#page=246) describe how to create a file. The parser uses quick-xml and url. The test collection, names, tones, edits, playlists, hot cues and loops are all generated for these checks. No existing DJ database, application code, images, mappings or music are included. The link is optional and supports local files only. The two libraries remain independent.
 
 The conversion in src/music.ts implements the key relationships on the [Camelot wheel](https://mixedinkey.com/camelot-wheel-/). Selecta uses the numerical key relationships and draws no chart from that site. Product names identify compatible formats and notation. The software is independent of their vendors.

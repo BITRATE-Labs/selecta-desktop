@@ -174,7 +174,9 @@ export async function trial(name: string) {
     await wait(
       () =>
         document.querySelector(
-          name === "auto-empty" ||
+          name === "meters-one" ||
+            name === "drops-one" ||
+            name === "auto-empty" ||
             name.startsWith("updates-") ||
             name.startsWith("pointers-")
             ? ".emptyLibrary"
@@ -199,7 +201,13 @@ export async function trial(name: string) {
       "Record must require a press",
     );
     await sleep(130);
-    if (name.startsWith("pointers-")) {
+    if (name === "drops-one") {
+      const { testDrops } = await import("./drops-test");
+      await testDrops(notes, harness);
+    } else if (name === "meters-one") {
+      const { testMeters } = await import("./meters-test");
+      await testMeters(notes, harness);
+    } else if (name.startsWith("pointers-")) {
       const { testPointers } = await import("./pointers-test");
       await testPointers(name.endsWith("host"), notes, harness);
     } else if (name.startsWith("beatport-index-")) {
