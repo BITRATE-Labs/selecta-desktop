@@ -115,6 +115,68 @@ fn native_account_keeps_order_downloads_once_and_never_triggers_a_deck() -> Resu
     Ok(())
 }
 #[test]
+fn rekordbox_cache_lists_follow_rekordbox_without_sign_in() -> Result<()> {
+    let (dir, desk) = fresh()?;
+    let cache = desk.root.join("Imports/rekordbox-beatport");
+    fs::create_dir_all(&cache)?;
+    let upl = |ids: &[u32]| {
+        let rows: String = ids
+            .iter()
+            .map(|id| {
+                format!(r#"<Playlist playlist_id="{id}" track_count="3" title="Cached {id}"/>"#)
+            })
+            .collect();
+        fs::write(cache.join("upl"), format!("<rekordbox>{rows}</rekordbox>"))
+    };
+    upl(&[92, 93])?;
+    fs::write(
+        cache.join("plt92"),
+        r#"<rekordbox><Tracks track_id="100001" title="Bright" artist="River" duration="2000" bpm="174" key="Ab Minor"/></rekordbox>"#,
+    )?;
+    let connect = || desk.import_source(&json!({"method":"connect"}));
+    let sets = |desk: &Desk| desk.collection()["catalog"]["beatport"]["sets"].clone();
+    assert_eq!(desk.bp_account()["signed"], false);
+    connect()?;
+    let view = sets(&desk);
+    assert_eq!(view["bp-rekordbox-92"]["items"][0]["key"], "1A");
+    assert_eq!(view["bp-rekordbox-92"]["listed"], 3);
+    assert!(view["bp-rekordbox-92"]["cached"].as_u64().is_some());
+    assert_eq!(view["bp-rekordbox-93"]["items"], json!([]));
+    assert!(view["bp-rekordbox-93"].get("cached").is_none());
+    // Paused sources are left alone.
+    desk.data.lock().catalog.source_paused = true;
+    upl(&[92])?;
+    connect()?;
+    assert!(sets(&desk).get("bp-rekordbox-93").is_some());
+    desk.data.lock().catalog.source_paused = false;
+    connect()?;
+    assert!(sets(&desk).get("bp-rekordbox-93").is_none());
+    // Saving the playlist through the account replaces the cached copy.
+    desk.beatport_request(&json!({"op":"signin"}))?;
+    let save = json!({"op":"save_playlist","track":"92","kind":"playlist","name":"Rim"});
+    desk.beatport_request(&save)?;
+    connect()?;
+    let view = sets(&desk);
+    assert!(view.get("bp-rekordbox-92").is_none());
+    assert_eq!(view["bp-playlist-92"]["items"].as_array().unwrap().len(), 3);
+    desk.beatport_request(&json!({"op":"forget_playlist","track":"92","kind":"playlist"}))?;
+    connect()?;
+    assert!(sets(&desk).get("bp-rekordbox-92").is_some());
+    // Saved with the profile, and Rekordbox's folder is never written.
+    let names = || -> Result<Vec<_>> {
+        Ok(fs::read_dir(&cache)?
+            .map(|e| e.map(|e| e.file_name()))
+            .collect::<Result<_, _>>()?)
+    };
+    let before = names()?;
+    let root = desk.root.clone();
+    drop(desk);
+    let again = Desk::new(root, dir.path().to_owned(), "beatport-review".into())?;
+    assert_eq!(sets(&again)["bp-rekordbox-92"]["items"][0]["id"], "100001");
+    assert_eq!(names()?, before);
+    Ok(())
+}
+#[test]
 fn download_reads_the_current_index_even_if_the_window_still_shows_missing() -> Result<()> {
     let (_dir, desk) = fresh()?;
     desk.beatport_request(&json!({"op":"signin"}))?;

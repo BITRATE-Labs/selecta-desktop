@@ -38,6 +38,16 @@ pub fn standard() -> Option<PathBuf> {
     .map(|name| base.join(name))
     .find(|p| p.is_file())
 }
+/// Rekordbox's cache of the account's Beatport streaming playlists. It sits
+/// in the versioned settings folder next to the library folder.
+pub fn beatport_cache() -> Option<PathBuf> {
+    let base = PathBuf::from(std::env::var_os("APPDATA")?);
+    ["Pioneer", "AlphaTheta"]
+        .into_iter()
+        .flat_map(|vendor| ["rekordbox7", "rekordbox6", "rekordbox"].map(|v| (vendor, v)))
+        .map(|(vendor, v)| base.join(vendor).join(v).join(".cache/.beatport"))
+        .find(|dir| dir.join("upl").is_file())
+}
 fn parts(path: &Path) -> [PathBuf; 3] {
     ["", "-wal", "-shm"].map(|tail| {
         let mut p = path.as_os_str().to_owned();

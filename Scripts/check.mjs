@@ -26,6 +26,7 @@ await Promise.all([
     "feed",
     "selecta",
     "beatport",
+    "beatport-cache",
     "vrdex",
     "motion",
     "order",

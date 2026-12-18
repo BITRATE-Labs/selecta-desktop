@@ -407,6 +407,11 @@ impl Desk {
             return self.other_library(v);
         }
         let method = field::<String>(v, "method")?;
+        if !matches!(method.as_str(), "pause" | "resume" | "rebind")
+            && !(method == "connect" && self.data.lock().catalog.source_paused)
+        {
+            self.sync_bp_cache();
+        }
         if matches!(
             method.as_str(),
             "native" | "connect" | "pause" | "resume" | "database" | "restore"

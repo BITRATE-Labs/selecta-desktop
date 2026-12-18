@@ -666,6 +666,18 @@ export const Beatport = memo(function Beatport({
                   <Icon name="arrow" reverse />
                 </button>
                 <h3>{current?.name ?? activeSource?.name}</h3>
+                {tab === "local" &&
+                  (activeSource?.note || activeSource?.warning) && (
+                    <small
+                      className={
+                        "bpGroupNote" + (activeSource.warning ? " bpWarn" : "")
+                      }
+                    >
+                      {[activeSource.note, activeSource.warning]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </small>
+                  )}
                 {current && account?.signed && (
                   <button
                     data-id="bp-save"

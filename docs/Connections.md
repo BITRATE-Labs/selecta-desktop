@@ -56,6 +56,14 @@ flowchart TD
 
 Changes affect future loads. A playing deck stays on its original audio. New files added through the Beatport window start private. Existing files keep their privacy settings. See [sharing in a room](Rooms.md) before placing a private track on a shared deck.
 
+### Beatport playlists from Rekordbox
+
+When Rekordbox is on this computer, your Beatport streaming playlists appear under **Beatport → From Rekordbox** in the playlist list, without signing in. Selecta reads the copy Rekordbox keeps for its Beatport browser (`%APPDATA%\Pioneer\rekordbox6\.cache\.beatport`, or the `rekordbox7` folder). It reads it again whenever it reads your Rekordbox library, and **Refresh** in the Rekordbox source does the same. Nothing is written there, and nothing is sent anywhere.
+
+This is Rekordbox's cache, so it can be out of date. Each list says when Rekordbox last cached it. A list marked "84 of 120 tracks cached" has rows missing: open it in Rekordbox's Beatport browser and Selecta picks up the change. Playlists Rekordbox has never opened are listed under **Not cached yet**. A list disappears only when Rekordbox no longer lists the playlist. Saving the same playlist through a Beatport account replaces the cached copy.
+
+Tracks without a local file show as missing rows, as in any Beatport list.
+
 ### Pick up browser downloads
 
 If you only want to check a browser folder for numbered purchases while the Beatport window is open, choose **Settings → Browser purchases → Watch a folder** there. This checks finished files in the folder itself. Partial downloads and unrecognized files stay in place. Use **Music folders** for ongoing checks and subfolders.

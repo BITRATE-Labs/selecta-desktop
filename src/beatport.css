@@ -146,6 +146,12 @@ dialog .bpStudio nav button[aria-pressed="true"] {
   text-overflow: ellipsis;
   overflow: hidden;
 }
+.bpGroupNote {
+  flex-basis: 100%;
+  order: 1;
+  padding-left: 4.2rem;
+  color: var(--muted);
+}
 dialog .bpFilter label:not(.check) {
   display: flex;
   align-items: center;
