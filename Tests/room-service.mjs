@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import relay, { Room, Directory } from "../Rooms/worker.mjs";
 const { LANES, LISTED, EXPIRY } = Room.limits;
-const watch = Directory.watch;
 
 // The Worker runtime supplies these globals. Model open/closed and attachment
 // state separately from object instances to exercise hibernation and restart.
@@ -75,13 +74,11 @@ function service() {
     limit: async () => ({ success: allowed[name] }),
   });
   const dir = new Directory({ storage: storage() });
-  const mail = [];
   const env = {
     ADMIN_TOKEN: "secret",
     OPENS: limiter("OPENS"),
     LEADS: limiter("LEADS"),
     LISTS: limiter("LISTS"),
-    ALERTS: { send: async (m) => mail.push(m) },
     DIRECTORY: {
       idFromName: (n) => n,
       get: () => ({ fetch: (url, init) => dir.fetch(new Request(url, init)) }),
@@ -162,7 +159,6 @@ function service() {
     list,
     admin,
     alarms,
-    mail,
     env,
     allowed,
     room: (name = id) => env.ROOMS.get(name),
@@ -454,31 +450,6 @@ test("the operator can delist a room and pause the directory", async () => {
   await s.admin({ directory: true });
   await announce(s, lead);
   assert.equal(lead.sent.at(-1), "listed");
-  await s.admin({ alert: "test" });
-  assert.equal(s.mail.at(-1).subject, "Selecta rooms: test alert");
   delete s.env.ADMIN_TOKEN;
   assert.equal((await s.admin({ directory: false }, "undefined")).status, 404);
-});
-
-test("the relay alarm emails once per incident, repeats after six hours and reports recovery", async () => {
-  const s = service();
-  const fail = async () => {
-    throw Error("guest lane timed out");
-  };
-  const pass = async () => {};
-  await watch(s.env, pass);
-  assert.equal(s.mail.length, 0);
-  await watch(s.env, fail);
-  await watch(s.env, fail);
-  assert.equal(s.mail.length, 1);
-  assert.equal(s.mail[0].to, "basic@basicbit.net");
-  assert.match(s.mail[0].text, /guest lane timed out/);
-  now += 6 * 3600000;
-  await watch(s.env, fail);
-  assert.equal(s.mail.length, 2);
-  assert.match(s.mail[1].subject, /still failing/);
-  await watch(s.env, pass);
-  await watch(s.env, pass);
-  assert.equal(s.mail.length, 3);
-  assert.match(s.mail[2].subject, /recovered/);
 });

@@ -37,9 +37,5 @@
       "namespace_id": "6192745",
       "simple": { "limit": 20, "period": 60 }
     }
-  ],
-  // Every five minutes: pair two lanes in a room object and check the list.
-  "triggers": { "crons": ["*/5 * * * *"] },
-  // basic@basicbit.net must be a verified Email Routing destination.
-  "send_email": [{ "name": "ALERTS", "destination_address": "basic@basicbit.net" }]
+  ]
 }

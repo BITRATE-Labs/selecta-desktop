@@ -84,7 +84,7 @@ The first run checks the desktop, controller learning, library, sampler, graphic
 | Directory | Responsibility |
 | --- | --- |
 | engine | Standalone Rust mixer, decoders, SHA-256 edit identity, synthesis, sample clock, transport, event history, WAV writer, part separation, paired transport, Color and Beat FX, source positions for continuing DSP state and isolated offline player |
-| Rooms | Cloudflare relay for outbound desktop sockets, the public room list and the relay alarm. The module, rate limits, cron and Durable Object bindings live together here. |
+| Rooms | Cloudflare relay for outbound desktop sockets, and the public room list. The module, rate limits and Durable Object bindings live together here. |
 | room | Shared coordinator for offline and private sessions, WebSocket, a standalone private room clock, seek-prioritized transfer, exact edit checks, ownership, network and rehearsal executables, common playlist editor and the local SelectaTool command line |
 | src-tauri | Tauri 2 Windows desktop, WASAPI and selectable ASIO routing, DDJ-FLX4, FLX6 and FLX10 input, feedback and diagnostics, device-specific MIDI Learn, local collection, optional XML import, recording and explicit isolated QA modes |
 | src | React and TypeScript decks, stacked waveform drawing, four-channel mixer, switchable pad banks, split library, saved layouts, replay and an isolated desktop test driver |
@@ -121,14 +121,12 @@ It needs the **Workers Paid** plan (about $5 a month). The free plan allows 100,
 One-time setup, in the Cloudflare account that owns basicbit.net:
 
 1. Upgrade the account to Workers Paid.
-2. Open **basicbit.net → Email → Email Routing** and enable it. Accept the MX and SPF records it offers. Under **Destination addresses**, add `basic@basicbit.net` and click the link in the verification email. The alarm can only email a verified destination. If the dashboard asks you to onboard the domain for sending, do that too. The alarm sends from `selecta-rooms@basicbit.net`.
-3. Make sure no DNS record exists for `selecta-rooms.basicbit.net`. Deploying creates it.
-4. Choose an operator token and store it: `npx wrangler secret put ADMIN_TOKEN --config Rooms/wrangler.jsonc`.
-5. Deploy from the repository root: `npx wrangler deploy --config Rooms/wrangler.jsonc`. This adds the custom domain, the `Directory` object, the two new rate limits and the five-minute cron. Changing the source here never deploys it.
-6. Check it: `curl https://selecta-rooms.basicbit.net/health` returns `{"service":"selecta-rooms","relay":2}`, and `curl https://selecta-rooms.basicbit.net/v1/rooms` returns `{"rooms":[]}`.
-7. Send yourself a test alert: `curl -X POST https://selecta-rooms.basicbit.net/v1/admin -H "authorization: Bearer $TOKEN" -d '{"alert":"test"}'`.
+2. Make sure no DNS record exists for `selecta-rooms.basicbit.net`. Deploying creates it.
+3. Choose an operator token and store it: `npx wrangler secret put ADMIN_TOKEN --config Rooms/wrangler.jsonc`.
+4. Deploy from the repository root: `npx wrangler deploy --config Rooms/wrangler.jsonc`. This adds the custom domain, the `Directory` object and the two new rate limits. Changing the source here never deploys it.
+5. Check it: `curl https://selecta-rooms.basicbit.net/health` returns `{"service":"selecta-rooms","relay":2}`, and `curl https://selecta-rooms.basicbit.net/v1/rooms` returns `{"rooms":[]}`.
 
-Every five minutes the cron opens a leader, a guest and a return lane inside a room object, exchanges the first two frames and reads the public list. The first failure emails basic@basicbit.net. A failure that continues sends a reminder every six hours, and recovery sends one more. A full public list also counts as a failure, since it suggests abuse. The cron runs inside Cloudflare, so it cannot report a Cloudflare-wide outage or a broken DNS record. Add an outside uptime check on `/health` if that matters.
+Nothing watches the deployed relay. Cloudflare's Workers dashboard shows its requests, errors and logs.
 
 Operator controls, all with `-H "authorization: Bearer $TOKEN"` against `POST /v1/admin`:
 
@@ -138,7 +136,6 @@ Operator controls, all with `-H "authorization: Bearer $TOKEN"` against `POST /v
 | `{"allow":"<room>"}` | Lifts that block. |
 | `{"directory":false}` | Empties the public list and refuses new listings. Private rooms keep working. |
 | `{"directory":true}` | Opens the list again. |
-| `{"alert":"test"}` | Sends a test alert email. |
 
 Without `ADMIN_TOKEN` the endpoint answers 404.
 
