@@ -346,7 +346,7 @@ impl History {
         let mut moves = BufWriter::new(File::create(path.with_extension("actions.csv"))?);
         writeln!(
             moves,
-            "frame_48000,seconds,change_id,who,side,control,value,SHA256,edit_revision,cue,drop,bpm,grid,quantized,color_fx,color,beat_fx,beat_target,beat_enabled,beat_length,beat_depth,sampler_level,sampler_mask,semitones,key_pad,fx_pad,touch,reverse,slip,parts,fx_parts,part_eq,paired_side,paired_SHA256,paired_revision,paired_parts,sample_SHA256,sample_in,sample_out,tempo_master,bar_offset,phrase_offset"
+            "frame_48000,seconds,change_id,who,side,control,value,SHA256,edit_revision,cue,drop,bpm,grid,quantized,color_fx,color,beat_fx,beat_target,beat_enabled,beat_length,beat_depth,sampler_level,sampler_mask,semitones,key_pad,fx_pad,touch,reverse,slip,parts,fx_parts,part_eq,paired_side,paired_SHA256,paired_revision,paired_parts,sample_SHA256,sample_in,sample_out,tempo_master,bar_offset,phrase_offset,input"
         )?;
         for e in &self.events {
             let c = e.change;
@@ -374,7 +374,7 @@ impl History {
             )?;
             writeln!(
                 moves,
-                ",{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
+                ",{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
                 fx.name(),
                 fx.destination(),
                 fx.on,
@@ -409,7 +409,8 @@ impl History {
                 c.cut.map_or_else(String::new, |cut| cut.end.to_string()),
                 e.board.tempo_master.map_or("", |i| NAMES[i]),
                 d.marks.bar_offset,
-                d.marks.phrase_offset
+                d.marks.phrase_offset,
+                c.input.label()
             )?;
         }
         moves.flush()?;

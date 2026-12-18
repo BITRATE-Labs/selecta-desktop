@@ -78,6 +78,7 @@ function Channel({
   const partEQ = d.part_eq && !external(s.audio, i);
   return (
     <section
+      data-point={"channel" + i}
       className={"channel " + cssSide(i) + (partEQ ? " partEQ" : "")}
       aria-label={"Mixer channel " + label}
     >
@@ -222,6 +223,7 @@ export function Mixer({
         (!layout.mixer ? "meterOnly " : "") +
         (layout.mirror ? "reverse" : "")
       }
+      data-point="mixer"
       aria-label="Mixer"
       data-section="mixer"
       data-fx={b.fx}

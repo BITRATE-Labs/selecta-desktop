@@ -28,6 +28,15 @@ impl Clock {
             .get_mut(&who)
             .context("DJ left the room")?;
         match msg {
+            Msg::Pointer(point) => {
+                if p.person.live
+                    && p.person.connected
+                    && p.person.build.network.minor >= pointers::MINOR
+                {
+                    self.pointers.put(who, point);
+                }
+                return Ok(());
+            }
             Msg::Pong(t) if t >= p.rtt_seen && t <= self.now => {
                 p.rtt_seen = t;
                 p.person.rtt_ms = ((self.now - t) / 48).min(30_000) as u32;

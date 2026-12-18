@@ -180,6 +180,8 @@ fn launch() -> anyhow::Result<()> {
             matches!(
                 scenario.as_str(),
                 "fresh"
+                    | "pointers-host"
+                    | "pointers-friend"
                     | "resume"
                     | "beatport-one"
                     | "beatport-review"

@@ -7,8 +7,8 @@ use std::fmt;
 pub const APP: &str = env!("CARGO_PKG_VERSION");
 pub const ROOM: Network = Network {
     major: 2,
-    // All peers must understand the same master EQ points and band dynamics.
-    minor: 4,
+    // 2.5 adds optional room pointers. Audio and controls still work with 2.4.
+    minor: 5,
     min_minor: 4,
 };
 

@@ -150,4 +150,75 @@ export async function diagnosticTest(
     starts: 1,
     afterClose: (await status()).midi.messages,
   };
+
+  // A new recording should distinguish the source of each move. The map
+  // deliberately excludes earlier input and checks on the wire monitor.
+  check(!(await status()).controls.hits.length, "counted without opting in");
+  await open();
+  await click("diagnostic-count-toggle");
+  await wait(async () => (await status()).controls.active, "start counting");
+  const close = () =>
+    document
+      .querySelector<HTMLButtonElement>('dialog button[aria-label="Close"]')!
+      .click();
+  close();
+  await sleep(180);
+  const key = await send<string>("start", { replay: true, wav: false });
+  const press = (id: string, type: string) => {
+    const el = document.querySelector<HTMLButtonElement>(
+      '[data-midi="' + id + '"]',
+    )!;
+    el.dispatchEvent(
+      new PointerEvent("click", {
+        bubbles: true,
+        detail: 1,
+        pointerType: type,
+        isPrimary: true,
+      }),
+    );
+  };
+  const locked = (await snap()).view.board.decks[0].lock;
+  press("a.lock", "mouse");
+  await until("mouse lock", (s) => s.view.board.decks[0].lock !== locked);
+  await sleep(120);
+  press("a.lock", "pen");
+  await until("pen lock", (s) => s.view.board.decks[0].lock === locked);
+  press("b.lock", "touch");
+  document.body.dispatchEvent(
+    new KeyboardEvent("keydown", { key: "a", bubbles: true }),
+  );
+  await until("keyboard play", (s) => s.view.board.decks[0].playing);
+  await midi([
+    [144, 11, 127],
+    [144, 11, 0],
+  ]);
+  await until("MIDI pause", (s) => !s.view.board.decks[0].playing);
+  await send("stop");
+  await open();
+  await click("diagnostic-count-toggle");
+  await wait(async () => !(await status()).controls.active, "pause counting");
+  const { hits } = (await status()).controls;
+  notes.hits = hits;
+  check(
+    hits.length === 5 && hits.every((h) => h.count === 1),
+    "unexpected counts " + JSON.stringify(hits),
+  );
+  for (const [id, source] of [
+    ["a.lock", "mouse"],
+    ["a.play", "midi"],
+    ["a.play", "keyboard"],
+    ["a.lock", "pen"],
+    ["b.lock", "touch"],
+  ])
+    check(
+      hits.some((h) => h.control === id && h.input === source),
+      "missing " + source + " on " + id,
+    );
+  await wait(() => el("map"), "heat map");
+  await photo("map");
+  await click("diagnostic-count-clear");
+  await wait(async () => !(await status()).controls.hits.length, "clear");
+  close();
+  await send("review", { key });
+  await send("export");
 }

@@ -7,6 +7,7 @@ import type {
   Progress,
 } from "./music";
 import { displayKey } from "./music";
+import { stamp } from "./input-source";
 import { invoke } from "@tauri-apps/api/core";
 export const HZ = 48000;
 export const blank = "0".repeat(64);
@@ -65,7 +66,17 @@ export type SamplePad = {
   ready: boolean;
   failed: boolean;
 };
+export type RoomPointer = {
+  role: Role;
+  target: number;
+  x: number;
+  y: number;
+  click: boolean;
+  pulse: number;
+  seq: number;
+};
 export type RoomGroup = {
+  pointers?: RoomPointer[];
   network: NetworkVersion;
   samples: SamplePad[];
   people: Person[];
@@ -616,7 +627,7 @@ export type Midi = {
 export const send = <T = void>(
   cmd: string,
   params: Record<string, unknown> = {},
-) => invoke<T>("request", { req: { cmd, ...params } });
+) => invoke<T>("request", { req: { cmd, ...stamp(cmd, params) } });
 // Send the first action immediately. A continuous drag may replace its own
 // last unsent position, but never a button press, an edit or another control.
 type Pending = {
@@ -631,6 +642,7 @@ export function issue(
   params: Record<string, unknown> = {},
   slider?: string,
 ) {
+  params = stamp(cmd, params);
   if (slider && tail?.slider === slider) {
     tail.params = params;
     return tail.done;

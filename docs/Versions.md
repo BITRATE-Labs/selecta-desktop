@@ -15,7 +15,9 @@ flowchart TD
     E --> A
 ```
 
-Selecta 0.6.3 uses room **2.4**. Every participant needs the new master EQ and dynamics processing to hear the same mix. A friend using a 2.3 room needs a compatible copy and a fresh invite.
+Selecta 0.6.4 uses room **2.5** and can still play with 0.6.3 on **2.4**. Shared cursors need a 2.5 leader and two or more DJs using 2.5. A 2.4 client can still mix and record. It skips cursors and may omit input types in recordings.
+
+Rooms older than 2.4 lack the current master EQ and dynamics. A friend using a 2.3 room needs a compatible copy and a fresh invite.
 
 New recordings use replay format 4. This build reads formats 2 and 3 using the mixer behavior saved for those versions. Your existing recordings stay as they are.
 

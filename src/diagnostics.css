@@ -120,3 +120,45 @@
   border-radius: 5px;
   user-select: text;
 }
+
+.controlMap {
+  display: grid;
+  gap: 0.9rem;
+  min-width: 0;
+}
+.controlMap .diagButtons select {
+  width: min(19rem, 55%);
+  min-width: 10rem;
+}
+.controlHeat {
+  overflow: auto;
+  max-height: min(23rem, 32vh);
+  scrollbar-gutter: stable;
+}
+.controlHeat table {
+  width: 100%;
+  border-spacing: 2px;
+  font-size: 1.32rem;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.controlHeat th,
+.controlHeat td {
+  padding: 0.4rem 0.6rem;
+}
+.controlHeat thead th {
+  position: sticky;
+  top: 0;
+  background: #141b22;
+  color: var(--muted);
+}
+.controlHeat th:first-child {
+  text-align: left;
+}
+.controlHeat tbody th {
+  font-weight: 500;
+}
+.controlHeat td {
+  width: 12%;
+  background: rgb(50 194 184 / var(--level, 0.025));
+}

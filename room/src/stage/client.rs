@@ -210,6 +210,7 @@ impl Client {
                 v.ended = Some(reason);
                 v.ballot = None;
                 v.people.clear();
+                v.pointers.clear();
                 v.transfers.clear();
                 v.decks = Default::default();
                 v.previews.clear();
@@ -289,6 +290,7 @@ impl Client {
             }
             crossbeam_channel::select! {
                 recv(self.rx)->m=>match m{
+                    Ok(Local::Pointer(_)) if self.transfer.barrier || !self.status.lock().online => {},
                     Ok(_) if self.transfer.barrier=>self.notice("The room clock is switching. Press again in a moment."),
                     Ok(a) if self.status.lock().online=>{
                         if let Err(e)=self.action(&link,a){self.notice(e)}
@@ -367,7 +369,9 @@ impl Client {
         Ok(())
     }
     fn action(&mut self, link: &SessionLink, a: Local) -> Result<()> {
-        self.ticket += 1;
+        if !matches!(&a, Local::Pointer(_)) {
+            self.ticket += 1;
+        }
         let ticket = self.ticket;
         let preview = matches!(a, Local::Prime(..));
         let mut card = |id| -> Result<Card> {
@@ -379,6 +383,12 @@ impl Client {
             Ok(c)
         };
         match a {
+            Local::Pointer(point) => {
+                if let Ok(data) = socket::pack(&Msg::Pointer(point)) {
+                    link.control.pointer(&data);
+                }
+                Ok(())
+            }
             Local::DelayReceiver(delay) => {
                 thread::sleep(delay);
                 Ok(())
@@ -552,6 +562,11 @@ impl Client {
                     s.rtt_ms = me.rtt_ms as f64;
                 }
                 let g = s.group.as_mut().unwrap();
+                g.pointers.retain(|entry| {
+                    people
+                        .iter()
+                        .any(|p| p.live && p.connected && p.role == entry.role)
+                });
                 g.people = people;
                 g.timing = timing;
                 if !voting {
@@ -576,6 +591,11 @@ impl Client {
                 v.transfers = transfers;
                 drop(s);
                 self.note_mix();
+            }
+            Msg::Pointers(frame) => {
+                if let Some(group) = self.status.lock().group.as_mut() {
+                    group.receive_pointers(self.role, frame);
+                }
             }
             Msg::Ping(t) => link.control.send(&Msg::Pong(t))?,
             Msg::Pulse(t) => {

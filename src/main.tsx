@@ -1,4 +1,5 @@
 import "./upgrade-preferences";
+import { RoomPointers } from "./pointers";
 import { useAnalysis } from "./auto-cues";
 import {
   Suspense,
@@ -1850,6 +1851,7 @@ function App() {
             <Selecta close={close} reload={reload} recording={beatportPanel} />
           )}
         </main>
+        {live && room?.group && <RoomPointers room={room} />}
       </TextScale.Provider>
     </OpenSampler.Provider>
   );

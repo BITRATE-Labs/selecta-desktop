@@ -190,3 +190,11 @@ Use **Favorite here** at as many moments as you like. Reopening the recording go
 **Try again** starts a separate offline recording with Replay on and the selected WAV setting. **Leave review** opens empty offline practice. Personal recordings live under **Data/Takes**. Replay reconstructs sound from local originals. For a shared track you don't have, the timeline remains available and you can listen if you also recorded the stereo WAV. You need the exact local files to retry. If a deck is already playing when you start recording, the replay can include a few seconds of source positions and effect settings needed to reconstruct the opening sound. The visible timeline starts with your press. A replay never includes audio samples. For WAV-only recordings open **master.wav** there. Allow about 461 MB per 20 minutes of stereo float WAV, plus replay files. Keep **Data** private and back it up separately.
 
 **Recording buffered** appears if the drive falls more than two seconds behind. Keep the app open and pause other disk work. The recorder catches up in the background. Its memory is finite. If you see **Recording incomplete**, stop recording, check the drive and start another. Live sound continues. An incomplete capture stays out of the Recordings list. If the drive is writable, **incomplete.json** gives the reason and last captured frame. **Verify.ps1** checks the supplied files and skips personal data.
+
+## Which controls do I use?
+
+In **Help → Diagnostics**, select **Count controls**, close the window and mix. Reopen Diagnostics to compare controls by deck and input. A continuous fader movement counts once. A pause of at least a quarter of a second starts another movement. The control map tracks mapped deck and mixer controls. It ignores pointers from other DJs.
+
+Counting starts off. **Pause** keeps the totals. **Stop and clear** erases them. Quitting clears them too. A saved diagnostic report includes the counts you reviewed. The map stays on this computer.
+
+You can use the map without recording. Independently, when you record a replay, the exported actions CSV includes the input used for each move when available. Older recordings and moves with no identifiable input say **unknown**.

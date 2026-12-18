@@ -266,6 +266,7 @@ export function Wave({
   const left = (t: number) => ((t - from) / span) * 100 + "%";
   return (
     <div
+      data-point={(stacked ? "wave" : overview ? "overview" : "detail") + i}
       data-preparing={preparing || undefined}
       data-loaded-id={d.id}
       data-layer={layer !== peaks ? "stems" : undefined}

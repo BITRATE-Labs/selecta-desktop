@@ -3,6 +3,7 @@ mod bench;
 pub mod feedback;
 pub mod flx10;
 mod learn;
+pub(crate) use learn::shape;
 mod ports;
 mod runtime;
 mod trace;

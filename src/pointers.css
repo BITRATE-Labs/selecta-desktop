@@ -1,0 +1,67 @@
+.roomHeading .roomPointerToggle.bare {
+  gap: 4px;
+  font-size: 1.15rem;
+  padding: 4px 7px;
+  color: #97a5ba;
+  border: 1px solid #3e495b;
+}
+.roomHeading .roomPointerToggle[aria-pressed="true"] {
+  color: var(--accent);
+  background: #193435;
+  border-color: #385f60;
+}
+.friendPointer {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  z-index: 18;
+  color: var(--pointer);
+  pointer-events: none;
+  user-select: none;
+  will-change: transform;
+}
+.friendPointer * {
+  pointer-events: none;
+}
+.friendPointer svg {
+  position: absolute;
+  left: -1px;
+  top: -1px;
+}
+.friendPointer bdi {
+  position: absolute;
+  left: 12px;
+  top: 16px;
+  max-width: min(156px, 21vw);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 2px 6px;
+  border-radius: 2px;
+  background: var(--pointer);
+  color: #10141c;
+  font-size: clamp(11px, 1.07rem, 16px);
+  line-height: 1.3;
+  font-weight: 650;
+  outline: 1px solid #0e131c;
+}
+.friendPointer[data-edge="true"] bdi {
+  left: auto;
+  right: 3px;
+}
+.friendPointer[data-bottom="true"] bdi {
+  top: auto;
+  bottom: 3px;
+}
+.friendPointer i {
+  position: absolute;
+  top: -14px;
+  left: -14px;
+  width: 28px;
+  height: 28px;
+  opacity: 0;
+  border-radius: 50%;
+  border: 2px solid currentColor;
+}

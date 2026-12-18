@@ -275,6 +275,16 @@ impl Desk {
         Ok(((delta + 6).rem_euclid(12) - 6) as f64)
     }
     pub fn midi_gesture(&self, g: Gesture) -> Result<()> {
+        let hit = self.activity.enabled().then(|| (g.target.clone(), g.down));
+        let result = input::from(InputSource::Midi, || self.perform_midi(g));
+        if result.is_ok()
+            && let Some((target, down)) = hit
+        {
+            self.activity.note(&target, InputSource::Midi, down);
+        }
+        result
+    }
+    fn perform_midi(&self, g: Gesture) -> Result<()> {
         let (side, name) = g.target.split_once('.').context("Unknown control")?;
         let i = match side {
             "a" | "mix" => 0,
@@ -561,7 +571,7 @@ impl Desk {
                     }
                     return Ok(());
                 }
-                let change = Change::new(i, Op::BeatJump, by).on(&d);
+                let change = input::tag(Change::new(i, Op::BeatJump, by).on(&d));
                 self.control(change)?;
                 let now = Instant::now();
                 self.pads.lock().repeats[i] = Some(catalog::Repeat {

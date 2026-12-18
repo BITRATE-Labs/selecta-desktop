@@ -74,7 +74,27 @@ A higher-quality copy might be a different edit. A future Selecta comparison cou
 
 ## What can a listener see?
 
-Keep rooms private until a DJ chooses to go public. A listener gets the finished program and any track labels the DJ has chosen to share. Keep source audio, headphone cue, room credentials and live controls on the performer side. A request to join goes to a moderator. Approval should create a new performer connection with its own permissions. Leaving the lineup should end that access.
+**Proposed.** A public room would let anyone watch and ask to play. Today an invitation is for performers only. Keep rooms private by default. Make going public a separate decision from starting a room or recording.
+
+```mermaid
+flowchart TD
+    A[Public listing or watch link] --> B[Watch the finished mix]
+    B --> C[Ask to join]
+    C --> D{Owner or moderator approves?}
+    D -->|No or timed out| B
+    D -->|Yes| E[Accept a performer invitation]
+    F[Direct invitation from a moderator] --> E
+    E --> G{Invitation valid and audio ready?}
+    G -->|No| B
+    G -->|Yes| H[Join as a DJ with no deck assigned]
+    H --> I[Take a free deck or accept a handoff]
+    H -->|Leave the lineup| B
+    I -->|Leave the lineup| B
+```
+
+Use one program feed for listeners. They receive the finished output and any track labels the DJs choose to share. A slow viewer or a failed broadcast must leave the private mix running. Keep source files, preload traffic, headphone cue, DJ cursors, room credentials and live controls off the public connection. Stop listing and delivering the program when the owner goes private.
+
+Approval gives one person a short-lived, single-use invitation. Exchange it for a separate performer connection. Recheck that the room is open, the invitation is current and the person can still join. Revoke that access when they leave the lineup or are removed. Changing the clock leader should never change who can admit people.
 
 Open questions include who can publish a shared set, how delayed the listener feed should be, how to revoke access and who covers delivery costs. Test listener mode independently before opening a room to the public.
 

@@ -4,7 +4,7 @@
 
 ## Before inviting anyone
 
-Give each DJ a separate extracted copy of Selecta 0.6.3 or a [compatible build](Versions.md) on the same trusted private network. The person who creates the room leads the clock first. You can move it while the set plays. A wired connection helps. Keep **SelectaClock.exe** beside **Selecta.exe**. Pause the decks, finish any recording and close external audio inputs before switching modes.
+Give each DJ a separate extracted copy of Selecta 0.6.4 or a [compatible build](Versions.md) on the same trusted private network. The person who creates the room leads the clock first. You can move it while the set plays. A wired connection helps. Keep **SelectaClock.exe** beside **Selecta.exe**. Pause the decks, finish any recording and close external audio inputs before switching modes.
 
 Use **Library → Music folders** to keep checking local folders. New tracks start private. **Library → Import folders & playlists** copies M3U or M3U8 lists once and preserves order and repeated tracks. Each entry must resolve to music in the selected folders. An unchanged list is skipped. A changed one becomes a separate editable copy. The original files stay untouched.
 
@@ -41,6 +41,12 @@ flowchart TD
   J --> K[Recordings and offline review]
   K -->|I have the edits| L[Try again in practice]
 ~~~
+
+### Point to a control
+
+Move across a deck, waveform or mixer control. A friend sees your name beside the pointer and a short ring when you press. The pointer follows the control on their layout, even when your windows differ in size. It fades when you stop. The library, dialogs and headphones stay private.
+
+Open **B2B → Cursors** to hide the pointers and stop sharing yours. Selecta remembers this on your computer. Cursor movements never enter the mix or the recording. The clock can skip an update if the connection is busy.
 
 ### Mix by hand
 

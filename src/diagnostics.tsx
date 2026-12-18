@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { send, complain, type BuildInfo } from "./api";
 import { Pop } from "./widgets";
 import { Icon } from "./icons";
+import { ControlMap, type Counts, type CountAction } from "./control-map";
 import "./diagnostics.css";
 type Packet = {
   input: number;
@@ -43,6 +44,7 @@ export type Report = {
     writer_failed?: boolean;
   };
   usage_enabled: boolean;
+  controls: Counts;
 };
 export type ReportPreview = { text: string; id: string };
 const ask = (action: string) => send<Report>("diagnostics", { action });
@@ -170,7 +172,9 @@ export function Diagnostics({ close }: { close: () => void }) {
       window.clearTimeout(timer);
     };
   }, [busy, preview]);
-  async function act(action: "listen" | "stop" | "clear" | "preview" | "save") {
+  async function act(
+    action: CountAction | "listen" | "stop" | "clear" | "preview" | "save",
+  ) {
     warn("");
     save("");
     working(true);
@@ -255,6 +259,7 @@ export function Diagnostics({ close }: { close: () => void }) {
         ) : state && m ? (
           <>
             <Activity report={state} />
+            <ControlMap counts={state.controls} act={act} busy={busy} />
             <section className="diagInput">
               <div className="diagTitle">
                 <div>

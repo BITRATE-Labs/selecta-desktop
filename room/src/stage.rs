@@ -8,7 +8,9 @@ mod clock;
 mod lan;
 mod media;
 pub use lan::addresses;
+mod pointers;
 mod rejoin;
+pub use pointers::{Pointer, Visible};
 mod roles;
 pub use roles::{Access, Ballot, Exit, Manage};
 mod socket;
@@ -175,6 +177,13 @@ pub struct View {
     pub network: Network,
     pub samples: Vec<RoomPad>,
     pub people: Vec<Person>,
+    #[serde(
+        default,
+        skip_deserializing,
+        serialize_with = "pointers::recent",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub pointers: Vec<Visible>,
     pub ballot: Option<Ballot>,
     pub ended: Option<Exit>,
     pub timing: Leadership,
@@ -208,6 +217,7 @@ pub enum Reason {
     Hover,
 }
 pub(super) enum Local {
+    Pointer(Pointer),
     // Local rehearsal only. Never serialized onto either socket.
     DelayReceiver(std::time::Duration),
     Change(Box<Change>, bool),
@@ -230,6 +240,8 @@ struct Move {
 }
 #[derive(Debug, Serialize, Deserialize)]
 enum Msg {
+    Pointer(Pointer),
+    Pointers(Vec<(Actor, Pointer)>),
     Welcome(Actor, Vec<Key>, Playout),
     Roster {
         people: Vec<Person>,
@@ -371,6 +383,14 @@ impl Session {
     pub fn prefetch(&self, id: Option<Id>, reason: Reason) -> Result<()> {
         ensure!(reason != Reason::Load, "Choose hover or next track");
         self.stage_action(Local::Prime(id, reason))
+    }
+    pub fn pointer(&self, point: Pointer) {
+        if point.valid()
+            && let Some(chan) = &self.group
+            && chan.len() < 2
+        {
+            let _ = chan.try_send(Local::Pointer(point));
+        }
     }
     pub fn lead(&self, action: Lead) -> Result<()> {
         self.stage_action(Local::Lead(action))

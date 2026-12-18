@@ -170,6 +170,7 @@ struct Clock {
     last: u64,
     last_load: u64,
     last_ping: u64,
+    pointers: pointers::Pending,
     last_data: u64,
     last_roster: u64,
     background: u64,
@@ -207,6 +208,26 @@ impl Clock {
                 self.advance(now)?;
                 self.last = now;
                 self.broadcast(&Msg::Pulse(now), true);
+            }
+            if let Some(mut frame) = self.pointers.take(now) {
+                frame.retain(|(who, _)| {
+                    self.participants
+                        .get(who)
+                        .is_some_and(|p| p.person.live && p.person.connected)
+                });
+                if !frame.is_empty()
+                    && let Ok(bytes) = socket::pack(&Msg::Pointers(frame))
+                {
+                    for peer in self
+                        .participants
+                        .values()
+                        .filter(|p| p.person.live && p.person.connected)
+                    {
+                        if let Some(port) = &peer.ports.control {
+                            port.pointer(&bytes);
+                        }
+                    }
+                }
             }
             if self.last_ping + 24000 <= now {
                 self.last_ping = now;
@@ -425,6 +446,7 @@ impl Clock {
             return;
         };
         self.interrupt("A connection changed. The clock stayed here.");
+        self.pointers.forget(who);
         let p = self.participants.get_mut(&who).unwrap();
         p.ports = Channel::default();
         p.person.live = false;
@@ -468,6 +490,7 @@ impl Clock {
         }
     }
     fn depart(&mut self, who: Actor) {
+        self.pointers.forget(who);
         let Some(peer) = self.participants.remove(&who) else {
             return;
         };

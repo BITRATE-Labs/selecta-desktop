@@ -1,12 +1,12 @@
 """Exercise a bounded MIDI check and compare the saved bytes to the visible preview."""
 from release_path import APP_PATH, app_argument
 from pathlib import Path
-import sys,json
+import sys,json,csv
 from room_lab import digest,run_desktops
 root=Path(sys.argv[1]).resolve()
 app=Path(sys.argv[2] if len(sys.argv)>2 else APP_PATH).resolve(strict=True)
 root.mkdir(parents=True)
-pictures=("connections","listener","report")
+pictures=("connections","listener","report","map")
 r=run_desktops(root,app,["one"],"diagnostics",{k:"one" for k in pictures},timeout=85)["one"]
 files=list((root/"one"/"Checks").glob("*"))
 assert len(files)==1 and files[0].read_bytes()==r["preview"].encode()
@@ -24,7 +24,14 @@ assert len(midi["events"])==128 and midi["dropped_from_report"]==88
 assert [e["input"] for e in midi["events"][-4:]]==[2,2,2,1]
 assert [e["status"] for e in midi["events"][-4:]]==[226,146,130,144]
 assert [e["us"] for e in midi["events"]]==sorted(e["us"] for e in midi["events"])
+assert report["controls"] == {"active":False,"hits":[]}
+with next((root/"one"/"Exports").glob("*.actions.csv")).open(encoding="utf8",newline="") as f:
+    actions=list(csv.DictReader(f))
+assert all(None not in row and row["input"] for row in actions)
+expected = {("Lock","mouse"), ("Lock","touch"), ("Lock","pen"), ("Play","keyboard"), ("Pause","midi")}
+assert expected <= {(row["control"],row["input"]) for row in actions},[(r["control"],r["input"]) for r in actions]
 results={
+"counts":r["hits"],"exported_inputs":sorted(expected),
 "exe_sha256":digest((app/"Selecta.exe").read_bytes()),
 "rerun":f"python -B Tests/diagnostics.py work/another-check {app_argument(app)}",
 "simulated":True,"preview_matched":True,

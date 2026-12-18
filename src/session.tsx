@@ -1,3 +1,4 @@
+import { PointerToggle } from "./pointers";
 import { resolveRow } from "./rekordbox";
 import { useState, useEffect } from "react";
 import {
@@ -193,6 +194,7 @@ function RoomHeader({ r, g }: Group) {
           )}
         </div>
       </div>
+      {g.network.minor >= 5 && <PointerToggle />}
       <Invite key={r.invite} room={r} />
     </div>
   );

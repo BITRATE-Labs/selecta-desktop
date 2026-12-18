@@ -185,6 +185,7 @@ export function Strip({
   return (
     <section
       className={"deck " + which + (over && canLoad ? " over" : "")}
+      data-point={"deck" + i}
       aria-label={"Deck " + name}
       onDragOver={(e) => {
         if (accept(e)) {

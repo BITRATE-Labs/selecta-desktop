@@ -3,6 +3,7 @@ mod clips;
 mod cuts;
 mod diagnostics;
 mod hardware;
+mod input;
 mod monitor;
 pub(crate) mod motion;
 mod obs;
@@ -195,6 +196,7 @@ pub struct Desk {
     pub headset: crate::headset::Monitor,
     pub qa: String,
     diagnostic_preview: Mutex<Option<diagnostics::Preview>>,
+    activity: input::Activity,
     usage: Usage,
     updates: crate::updates::Updates,
     services: crate::services::Services,
@@ -313,7 +315,8 @@ impl Desk {
         let personal = qa.is_empty()
             || qa.starts_with("auto-")
             || qa.starts_with("beatport-")
-            || qa.starts_with("updates-");
+            || qa.starts_with("updates-")
+            || qa.starts_with("pointers-");
         discovery.personal = personal;
         if qa.starts_with("auto-") || qa.starts_with("beatport-") {
             discovery.database = root.join("Imports/master.db").is_file();
@@ -361,6 +364,7 @@ impl Desk {
             clip: Mutex::new(None),
             updates: crate::updates::Updates::new(&root, &qa, &app_dir),
             diagnostic_preview: Mutex::new(None),
+            activity: input::Activity::default(),
             usage: Usage::new(&root, &app_dir, !qa.is_empty()),
             services: crate::services::Services::new(&root, &qa),
             stems: stems::Jobs::new(&app_dir),
@@ -810,6 +814,7 @@ impl Desk {
         mut m: Change,
         approval: Option<(&str, Id)>,
     ) -> Result<()> {
+        m = input::tag(m);
         ensure!(m.side < DECKS, "Unknown deck");
         ensure!(
             m.op != Op::DetailedParts,
@@ -1068,7 +1073,7 @@ impl Desk {
             marks.validate(d.length)?;
             let mut change = Change::new(side, Op::Grid, 0.).on(&d);
             change.marks = Some(marks);
-            s.request(change)?;
+            s.request(input::tag(change))?;
         }
         {
             // Keep the same lock order as a simultaneous export refresh.
@@ -1098,6 +1103,25 @@ impl Desk {
         self.save()
     }
     pub fn dispatch(self: &Arc<Self>, v: Value) -> Result<Value> {
+        let source = input::source(&v);
+        if source == InputSource::Unknown {
+            return self.command(v);
+        }
+        let target = self
+            .activity
+            .enabled()
+            .then(|| v["gesture"].as_str().map(str::to_owned))
+            .flatten();
+        let down = v["down"] != false && v["change"]["op"] != "cue_off";
+        let result = input::from(source, || self.command(v));
+        if result.is_ok()
+            && let Some(target) = target
+        {
+            self.activity.note(&target, source, down);
+        }
+        result
+    }
+    fn command(self: &Arc<Self>, v: Value) -> Result<Value> {
         let cmd = v["cmd"].as_str().context("Missing command")?;
         if matches!(
             cmd,
@@ -1197,6 +1221,14 @@ impl Desk {
             }
             "build" => return Ok(json!(selecta_room::version::Build::default())),
             "room_addresses" => return Ok(json!(selecta_room::stage::addresses())),
+            "pointer" => {
+                if let Some(mode) = self.mode.try_lock()
+                    && let Ok(s) = mode.session()
+                {
+                    s.pointer(field(&v, "point")?);
+                }
+                return Ok(Value::Null);
+            }
             "preview" | "manage" | "lead" => self.room_request(cmd, &v)?,
             "beatport" => return self.beatport_request(&v),
             "privacy" | "previews" | "xml" | "cancel_xml" | "cancel_import" | "playlist"
@@ -1517,6 +1549,7 @@ impl Desk {
                     || self.qa.starts_with("resize-")
                     || self.qa.starts_with("mapping-")
                     || self.qa == "diagnostics-one"
+                    || self.qa.starts_with("pointers-")
                     || self.qa.starts_with("updates-")
                     || self.qa.starts_with("group-")
                     || self.qa.starts_with("connections-")

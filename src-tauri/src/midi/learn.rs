@@ -23,7 +23,7 @@ pub struct Binding {
     pub reverse: bool,
 }
 
-pub(super) fn shape(target: &str) -> Option<&'static str> {
+pub(crate) fn shape(target: &str) -> Option<&'static str> {
     static ACTIONS: OnceLock<Value> = OnceLock::new();
     let (side, action) = target.split_once('.')?;
     let group = match side {

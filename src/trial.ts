@@ -174,7 +174,9 @@ export async function trial(name: string) {
     await wait(
       () =>
         document.querySelector(
-          name === "auto-empty" || name.startsWith("updates-")
+          name === "auto-empty" ||
+            name.startsWith("updates-") ||
+            name.startsWith("pointers-")
             ? ".emptyLibrary"
             : ".song",
         ),
@@ -197,7 +199,10 @@ export async function trial(name: string) {
       "Record must require a press",
     );
     await sleep(130);
-    if (name.startsWith("beatport-index-")) {
+    if (name.startsWith("pointers-")) {
+      const { testPointers } = await import("./pointers-test");
+      await testPointers(name.endsWith("host"), notes, harness);
+    } else if (name.startsWith("beatport-index-")) {
       const { testIndex } = await import("./music-folders-test");
       await testIndex(name, notes, harness);
     } else if (name.startsWith("beatport-")) {

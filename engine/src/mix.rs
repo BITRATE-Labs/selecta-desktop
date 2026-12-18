@@ -179,8 +179,41 @@ pub struct Alignment {
     pub rev: u64,
     pub at: f64,
 }
+/// How a performance gesture originated. Independent of the DJ who sent it.
+/// This field is descriptive only and must never affect control permissions.
+#[derive(
+    Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum InputSource {
+    #[default]
+    Unknown,
+    Mouse,
+    Keyboard,
+    Touch,
+    Pen,
+    Midi,
+}
+impl InputSource {
+    fn unknown(&self) -> bool {
+        *self == Self::Unknown
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Unknown => "unknown",
+            Self::Mouse => "mouse",
+            Self::Keyboard => "keyboard",
+            Self::Touch => "touch",
+            Self::Pen => "pen",
+            Self::Midi => "midi",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct Change {
+    #[serde(default, skip_serializing_if = "InputSource::unknown")]
+    pub input: InputSource,
     pub side: usize,
     pub op: Op,
     #[serde(default)]
@@ -274,6 +307,7 @@ impl Change {
 
     pub fn new(side: usize, op: Op, value: f64) -> Self {
         Self {
+            input: InputSource::Unknown,
             side,
             op,
             value,

@@ -1,4 +1,4 @@
-# Selecta 0.6.3
+# Selecta 0.6.4
 
 Start with [how to play](manual.md) or the [build and test guide](BUILD.md). The links below pair visible features with their implementation and checks.
 
@@ -32,6 +32,8 @@ Start with [how to play](manual.md) or the [build and test guide](BUILD.md). The
 | Import folders and playlists, link a collection XML, add local cues | [Catalog](../src-tauri/src/desk/catalog.rs), [XML](../src-tauri/src/exchange.rs), [decoders](../engine/src/track.rs) | [Refresh rules](Library-and-pads.md), [formats](../Tests/music-files.py) |
 | Play pads, change jump sizes, trim, preview, save and share samples | [Pads](../src/pads.tsx), [cut editor](../src/sample-editor.tsx), [source cuts](../src-tauri/src/desk/cuts.rs), [voices](../engine/src/mix/sampler.rs) | [Sample reconstruction](../Tests/sampler.py) |
 | Join with different tracks, move a playhead and pass a deck | [Session](../src/session.tsx), [clock](../room/src/stage/clock.rs), [transfer](../room/src/stage/clock/transfer.rs) | [Four processes](../Tests/room.py), [audio](../Tests/room-audio.mjs) |
+| Point to a deck or mixer control in a room | [Display](../src/pointers.tsx), [clock](../room/src/stage/pointers.rs) | [Different window layouts](../Tests/pointers.py) |
+| Compare mouse, keyboard, controller, touch and pen input | [Control map](../src/control-map.tsx), [local counters](../src-tauri/src/desk/input.rs), [action export](../engine/src/take.rs) | [Windows diagnostics and recorded input](../Tests/diagnostics.py) |
 | Choose a room buffer and join across app versions | [Clock and drift](../engine/src/take/clock.rs), [version rules](../room/src/version.rs) | [Two releases](../Tests/room-versions.py), [six full sets](../Scripts/verify-room.ps1), [timing](../Tests/room.mjs) |
 | Change leader, moderator or owner, remove a DJ or vote | [People](../src/room-people.tsx), [roles](../room/src/stage/clock/members.rs), [handoff](../room/src/stage/clock/handoff.rs) | [Five processes](../Tests/membership.py), [handoff failures](../room/src/bin/room-check/handoff.rs) |
 | Save independent WAVs and replays, inspect both entries, favorite, annotate, export or retry offline | [Recorder](../engine/src/take.rs), [review](../src/review.tsx) | [Screen timing](../Tests/display.mjs), [reconstruction](../engine/src/bin/replay-check.rs), [20 minutes](../Tests/long-set.py), [delayed messages](../Tests/set_recovery.py) |

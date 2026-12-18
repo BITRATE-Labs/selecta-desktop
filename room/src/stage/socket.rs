@@ -49,6 +49,16 @@ impl Drop for Port {
     }
 }
 impl Port {
+    // Decorative packets never wait behind controls, force a reconnect or
+    // reach a peer which predates support for this optional message.
+    pub(super) fn pointer(&self, data: &Bytes) {
+        if self.peer.network.minor >= pointers::MINOR
+            && self.tx.len() < 3
+            && self.tx.try_send(data.clone()).is_ok()
+        {
+            self.outbound.wake();
+        }
+    }
     pub fn send(&self, m: &Msg) -> Result<()> {
         self.bytes(pack(m)?)
     }
