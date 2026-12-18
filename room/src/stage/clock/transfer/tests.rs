@@ -355,3 +355,35 @@ fn a_blocked_sample_needs_a_new_press_and_the_exact_cut() -> Result<()> {
     assert_eq!(c.board.sampler.mask, 0);
     Ok(())
 }
+#[test]
+fn a_listener_without_the_audio_never_holds_up_a_deck() -> Result<()> {
+    let mut c = room();
+    let key = select(&mut c, OWNER, 0, 60)?;
+    publish(&mut c, key, 0..48)?;
+    // A browser that has nothing yet, live in the room.
+    let listener = Actor::Dj(3);
+    c.participants.insert(
+        listener,
+        Peer {
+            person: Person {
+                role: listener,
+                live: true,
+                connected: true,
+                access: Access::Listener,
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    );
+    assert!(c.ready_at(key, 0));
+    assert!(c.loading(0).unwrap().waiting_on.is_empty());
+    act(&mut c, OWNER, 0, Op::Play, 0.)?;
+    for n in 1..=8 {
+        c.advance((n * PAGE) as u64)?
+    }
+    assert!(c.board.decks[0].playing, "A listener paused the deck");
+    // A DJ without the audio still holds it up.
+    c.participants.get_mut(&listener).unwrap().person.access = Access::Member;
+    assert!(!c.ready_at(key, 0));
+    Ok(())
+}

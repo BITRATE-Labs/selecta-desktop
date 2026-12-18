@@ -18,6 +18,9 @@ pub const CONTROL: usize = 0;
 pub const AUDIO: usize = 1;
 const BLOCK: usize = 96;
 const WINDOW: u64 = RATE as u64;
+/// Mixing before "now" after a skip, to settle stretchers and filters.
+/// Within the page the clock keeps behind each playhead (media::LOOKBACK).
+const PREROLL: u64 = PAGE as u64;
 
 enum Lane {
     Challenge,
@@ -100,10 +103,19 @@ pub struct Listener {
     history: Vec<Move>,
     warm: Option<rejoin::Warm>,
     people: Vec<Person>,
+    settings: Settings,
+    requests: Vec<Actor>,
+    reactions: VecDeque<Reacted>,
+    /// Replay the room's whole history on join, as the desktop does, for a
+    /// bit-identical mix. Off, the listener joins at "now" (`Warm::skip`)
+    /// and the clock admits it with only the audio around each playhead.
+    pub exact: bool,
     decks: [Option<Loading>; DECKS],
     leader: Option<Actor>,
     received: u64,
+    /// The clock's latest answer to something this listener sent.
     notice: String,
+    notices: u64,
     ended: Option<Exit>,
     pub live: Live,
     // Device output, as the desktop renderer: one conversion phase that
@@ -118,12 +130,24 @@ pub struct Listener {
 }
 
 impl Listener {
-    /// `code` is a room code, or a direct loopback invite for local tests.
+    /// `code` is a room code, a public listing's `listen/<room>/<key>`, or a
+    /// direct loopback invite for local tests. Every way in proves the
+    /// listener key, so the clock admits an `Access::Listener`: never a DJ,
+    /// never counted in votes, never the next owner.
     pub fn new(code: &str, name: &str, device_rate: u32) -> Result<Self> {
         let mut live = Live::default();
         live.clock = Some(RoomClock::waiting());
+        let mut route = Route::parse(code)?;
+        if route.room.is_none() {
+            if route.remote() {
+                let mut id = [0; 32];
+                hex::decode_to_slice(edge::lookup(route.admission), &mut id)?;
+                route.room = Some(id);
+            }
+            route.key = edge::listen_key(route.admission);
+        }
         Ok(Self {
-            route: Route::parse(code)?,
+            route,
             name: label(name, 28),
             cookie: random(),
             pair: u64::from_le_bytes(random()),
@@ -146,10 +170,15 @@ impl Listener {
             history: vec![],
             warm: None,
             people: vec![],
+            settings: Settings::default(),
+            requests: vec![],
+            reactions: VecDeque::new(),
+            exact: false,
             decks: Default::default(),
             leader: None,
             received: 0,
             notice: String::new(),
+            notices: 0,
             ended: None,
             live,
             rate: DeviceRate::new(RATE, device_rate),
@@ -166,7 +195,7 @@ impl Listener {
     /// code, or a loopback WebSocket address for a direct local invite.
     pub fn endpoint(&self) -> String {
         if self.route.remote() {
-            format!("relay:{}", edge::lookup(self.route.admission))
+            format!("relay:{}", self.route.relay_room())
         } else {
             format!("ws://{}/selecta", self.route.addr)
         }
@@ -196,6 +225,26 @@ impl Listener {
 
     pub fn ended(&self) -> Option<Exit> {
         self.ended
+    }
+
+    /// The room fixes a name at join. Call `restart` after this to rejoin
+    /// as the same person with the new name.
+    pub fn rename(&mut self, name: &str) {
+        self.name = label(name, 28);
+    }
+
+    /// One of the room's fixed reactions, by its wire name ("fire", ...).
+    /// The clock drops it if reactions are off or it comes too fast.
+    pub fn react(&mut self, kind: &str, now: f64) -> Result<()> {
+        let kind: Reaction = serde_json::from_value(kind.into()).context("Unknown reaction")?;
+        ensure!(self.online, "Room is catching up");
+        self.send(&Msg::React(kind), now)
+    }
+
+    /// Ask the host to play. The answer arrives in the roster.
+    pub fn request(&mut self, now: f64) -> Result<()> {
+        ensure!(self.online, "Room is catching up");
+        self.send(&Msg::Manage(Manage::Request), now)
     }
 
     /// Sealed frames to send, tagged with their lane.
@@ -264,6 +313,7 @@ impl Listener {
                     pair: self.pair,
                     bulk: lane == AUDIO,
                     name: self.name.clone(),
+                    skip: !self.exact,
                 };
                 self.seal(lane, &serde_json::to_vec(&hello)?, now)?;
                 self.peers[lane] = Some(other);
@@ -280,7 +330,13 @@ impl Listener {
                 if lane == AUDIO {
                     self.page(&bytes, now)?
                 } else {
-                    self.message(serde_json::from_slice(&bytes)?, now)?
+                    match serde_json::from_slice(&bytes) {
+                        Ok(msg) => self.message(msg, now)?,
+                        // A newer clock of the same protocol version may add
+                        // message kinds. A listener can skip what it can't read.
+                        Err(e) if e.to_string().starts_with("unknown variant") => {}
+                        Err(e) => return Err(e.into()),
+                    }
                 }
             }
         }
@@ -338,12 +394,20 @@ impl Listener {
                 self.welcomed = true;
             }
             Msg::Live(_) if self.welcomed && !self.syncing => self.online = true,
-            Msg::Roster { people, timing, .. } => {
+            Msg::Roster {
+                people,
+                timing,
+                settings,
+                requests,
+                ..
+            } => {
                 let rtt = people
                     .iter()
                     .find(|p| p.role == self.role)
                     .map(|p| p.rtt_ms);
                 self.people = people;
+                self.settings = settings;
+                self.requests = requests;
                 self.leader = timing.leader;
                 if self.playout == Playout::Internet
                     && let Some(ms) = rtt.filter(|ms| *ms > 0 || !self.route.remote())
@@ -366,7 +430,11 @@ impl Listener {
                 }
                 self.last_pulse = now;
             }
-            Msg::Notice(text) | Msg::Update(text) => self.notice = text,
+            Msg::Notice(text) => {
+                self.notice = text;
+                self.notices += 1;
+            }
+            Msg::Update(_) => {}
             Msg::Admission(ticket) => self.route.refresh(ticket),
             Msg::Ended(reason) => {
                 self.ended = Some(reason);
@@ -407,7 +475,13 @@ impl Listener {
             Msg::History(mut part) if self.syncing => self.history.append(&mut part),
             Msg::CatchUp(t) if self.syncing => {
                 let history = std::mem::take(&mut self.history);
-                self.warm = Some(rejoin::Warm::new(history, self.clips.clone(), t));
+                let mut w = rejoin::Warm::new(history, self.clips.clone(), t);
+                // A long set would take seconds to fetch and replay on the
+                // audio thread.
+                if !self.exact {
+                    w.skip(PREROLL)?;
+                }
+                self.warm = Some(w);
             }
             Msg::Commit(m) => {
                 let p = rejoin::prepare(&m, &self.clips);
@@ -427,16 +501,20 @@ impl Listener {
                     mix.queue(p)?;
                 }
             }
-            // A listener holds no deck, sample offer or clock. It answers a
-            // planned clock move by reconnecting; see web/README.md.
+            // As the desktop: ids count reactions seen on this computer.
+            Msg::Reacted(role, kind) => {
+                let id = self.reactions.back().map_or(1, |r| r.id + 1);
+                self.reactions.push_back(Reacted { id, role, kind });
+                if self.reactions.len() > 32 {
+                    self.reactions.pop_front();
+                }
+            }
+            // The clock sends listeners away before it moves. A DJ accepted
+            // from the browser still holds no clock, so it rejoins.
             Msg::Bridge(_) => bail!("The room clock is moving. Reconnecting"),
-            Msg::Pointers(_)
-            | Msg::Ballot(_)
-            | Msg::Received(_)
-            | Msg::Reject(_)
-            | Msg::Pull(..)
-            | Msg::Produce { .. } => {}
-            _ => bail!("Unexpected clock response"),
+            // Deck offers, ballots, pointers and supplier traffic are for
+            // DJs with a desk. A listener has nothing to do with them.
+            _ => {}
         }
         Ok(())
     }
@@ -568,9 +646,22 @@ impl Listener {
         let people: Vec<_> = self
             .people
             .iter()
-            .filter(|p| p.role != self.role && p.connected)
+            .filter(|p| p.role != self.role && p.connected && p.access != Access::Listener)
             .map(|p| serde_json::json!({"name": p.name, "role": p.role, "leader": Some(p.role) == self.leader}))
             .collect();
+        // The desktop's room group shape, so the page reuses its rules
+        // (src/shell-rules.ts readRoom) for the audience, requests and
+        // reactions.
+        let group = serde_json::json!({
+            "ended": self.ended,
+            "people": self.people.iter().map(|p| serde_json::json!({
+                "role": p.role, "name": p.name, "access": p.access,
+                "live": p.live, "connected": p.connected,
+            })).collect::<Vec<_>>(),
+            "settings": self.settings,
+            "requests": self.requests,
+            "reactions": self.reactions,
+        });
         serde_json::json!({
             "phase": if self.ended.is_some() { "ended" }
                 else if self.online { "live" }
@@ -579,7 +670,10 @@ impl Listener {
                 else { "connecting" },
             "ended": self.ended,
             "notice": self.notice,
+            "notices": self.notices,
             "people": people,
+            "role": self.role,
+            "group": group,
             "decks": decks,
             "master": levels.master,
             "buffer_ms": clock.through.saturating_sub(self.live.mix.frame) as f64 / 48.,

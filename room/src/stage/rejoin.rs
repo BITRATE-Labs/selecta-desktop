@@ -42,6 +42,20 @@ pub(super) fn bind(mix: &mut Mixer, sampler: &Sampler, clips: &Clips) -> Result<
     Ok(())
 }
 
+fn check(p: &Prepared) -> Result<()> {
+    ensure!(
+        p.event
+            .board
+            .decks
+            .iter()
+            .all(|d| d.leader < DECKS && d.length <= MAX_FRAMES)
+            && p.event.board.beat_fx.valid()
+            && p.event.board.sampler.valid(),
+        "Invalid deck history"
+    );
+    Ok(())
+}
+
 pub(super) fn warm(history: Vec<Move>, clips: Clips, target: u64) -> Result<Mixer> {
     let mut w = Warm::new(history, clips, target);
     w.step(u64::MAX)?;
@@ -70,6 +84,31 @@ impl Warm {
             clips,
         }
     }
+    /// Join near the target instead of replaying the whole history: start
+    /// from the board of the last move before `target - preroll`, advanced
+    /// to that frame, and replay only the rest. The board is the room's
+    /// canonical state; the preroll settles the stretchers and filters.
+    /// Effect tails older than the preroll are lost, and the mix is no longer
+    /// bit-identical to the host's.
+    pub(super) fn skip(&mut self, preroll: u64) -> Result<()> {
+        let start = self.target.saturating_sub(preroll);
+        let mut last = None;
+        while self.history.front().is_some_and(|m| m.event.at <= start) {
+            last = self.history.pop_front();
+        }
+        let Some(item) = last else { return Ok(()) };
+        ensure!(
+            item.event.seq > self.mix.seq,
+            "Room history is out of order"
+        );
+        let p = prepare(&item, &self.clips);
+        check(&p)?;
+        self.mix.frame = start;
+        bind(&mut self.mix, &p.event.board.sampler, &self.clips)?;
+        self.mix.install(p);
+        self.mix.late = 0;
+        Ok(())
+    }
     /// Render at most about `budget` frames. True once at the target.
     pub(super) fn step(&mut self, budget: u64) -> Result<bool> {
         let stop = self.mix.frame.saturating_add(budget);
@@ -93,16 +132,7 @@ impl Warm {
                 "Room history is out of order"
             );
             let p = prepare(&item, &self.clips);
-            ensure!(
-                p.event
-                    .board
-                    .decks
-                    .iter()
-                    .all(|d| d.leader < DECKS && d.length <= MAX_FRAMES)
-                    && p.event.board.beat_fx.valid()
-                    && p.event.board.sampler.valid(),
-                "Invalid deck history"
-            );
+            check(&p)?;
             forward(mix, item.event.at);
             // A historical, stopped pad may have been replaced before the DJ joined.
             bind(mix, &p.event.board.sampler, &self.clips)?;

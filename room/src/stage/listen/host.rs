@@ -6,7 +6,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 pub struct Host {
     pub session: Arc<Session>,
-    /// The direct loopback invite a listener dials. Never leaves the machine.
+    /// What a listener dials: the direct loopback invite, or the room code
+    /// when the clock registers with a relay. Neither leaves the machine.
     pub invite: String,
     /// Proofs whose `at` is the wall time in microseconds since the epoch.
     pub witness: Arc<Mutex<Witness>>,
@@ -25,11 +26,18 @@ fn wall_us() -> u64 {
 }
 
 impl Host {
-    pub fn start(lib: Library, playout: Playout) -> Result<Self> {
-        let relay = Relay::bind(Ipv4Addr::LOCALHOST, 0)?.with_playout(playout);
-        let invite = relay.invite();
+    /// `coded` registers the clock with the relay (SELECTA_ROOMS_LOCAL for a
+    /// local `wrangler dev`) and listeners join by room code or public list.
+    pub fn start(lib: Library, playout: Playout, coded: bool) -> Result<Self> {
+        let relay = if coded {
+            Relay::coded()?
+        } else {
+            Relay::bind(Ipv4Addr::LOCALHOST, 0)?
+        }
+        .with_playout(playout);
+        let home = relay.bootstrap();
         thread::spawn(move || relay.run(Duration::from_secs(30)));
-        let session = Arc::new(Session::room(lib, &invite, "Host", Faults::default())?);
+        let session = Arc::new(Session::room(lib, &home, "Host", Faults::default())?);
         let stop = Arc::new(AtomicBool::new(false));
         let witness = Arc::new(Mutex::new(Witness::default()));
         let (live, done, proofs) = (session.live.clone(), stop.clone(), witness.clone());
@@ -51,13 +59,14 @@ impl Host {
                 );
             }
         });
-        let host = Self {
+        let mut host = Self {
             session,
-            invite,
+            invite: String::new(),
             witness,
             stop,
         };
         host.wait("host online", 15., |s| s.status.lock().online)?;
+        host.invite = host.session.status.lock().invite.clone();
         Ok(host)
     }
 
@@ -129,15 +138,52 @@ mod tests {
     // and a paced 44.1 kHz "device". It must mix the host's exact frames.
     #[test]
     fn listener_mixes_the_hosts_exact_frames() {
+        let (ear, host) = listen_across_a_drop(true);
+        let mut matched = 0;
+        for p in &ear {
+            if let Some(h) = host.iter().find(|h| h.window == p.window) {
+                assert_eq!(h.sha256, p.sha256, "window {}", p.window);
+                matched += 1;
+            }
+        }
+        assert!(matched >= 4, "only {matched} common seconds");
+    }
+
+    // A long set joins at "now" instead of replaying it. The mix is then no
+    // longer bit-identical, but every 10 ms of it must match the host's.
+    #[test]
+    fn a_skipped_join_mixes_what_the_host_mixes() {
+        let (ear, host) = listen_across_a_drop(false);
+        let mut matched = 0;
+        for p in &ear {
+            if let Some(h) = host.iter().find(|h| h.window == p.window) {
+                for (x, y) in p.envelope.iter().zip(&h.envelope) {
+                    assert!((x - y).abs() <= 1e-3 * y.max(1e-3), "window {}", p.window);
+                }
+                matched += 1;
+            }
+        }
+        assert!(matched >= 4, "only {matched} common seconds");
+    }
+
+    #[test]
+    fn a_newer_message_kind_is_recognisable() {
+        // listen.rs skips these instead of reconnecting.
+        let e = serde_json::from_slice::<Msg>(br#"{"Future":[1,2]}"#).unwrap_err();
+        assert!(e.to_string().starts_with("unknown variant"), "{e}");
+    }
+
+    fn listen_across_a_drop(exact: bool) -> (Vec<Proof>, Vec<Proof>) {
         let dir = tempfile::tempdir().unwrap();
         let (a, b) = (signal(dir.path(), 0), signal(dir.path(), 1));
         let lib = Library::default();
         lib.entries.write().insert(a.id, a.clone());
         lib.entries.write().insert(b.id, b.clone());
-        let host = Host::start(lib, Playout::Internet).unwrap();
+        let host = Host::start(lib, Playout::Internet, false).unwrap();
         host.play(&a, &b).unwrap();
 
         let mut ear = Listener::new(&host.invite, "Ear", 44_100).unwrap();
+        ear.exact = exact;
         let url = ear.endpoint();
         let addr = url
             .strip_prefix("ws://")
@@ -201,20 +247,21 @@ mod tests {
         }
         let view = ear.view();
         assert_eq!(view["phase"], "live", "{view}");
-        let host_proofs = host.witness.lock().proofs.clone();
-        let mut matched = 0;
-        for p in &ear.witness.proofs {
-            if let Some(h) = host_proofs.iter().find(|h| h.window == p.window) {
-                assert_eq!(h.sha256, p.sha256, "window {}", p.window);
-                matched += 1;
-            }
-        }
-        assert!(matched >= 4, "only {matched} common seconds");
         assert_eq!(view["reconnects"], 1, "{view}");
         assert!(
             view["gaps"].as_u64() <= Some(1),
             "only the rejoin may hold: {view}"
         );
         assert!(view["decks"][0]["playing"] == true, "{view}");
+        // The browser key makes this a listener, not a DJ.
+        let me = &view["group"]["people"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["role"] == view["role"])
+            .cloned();
+        assert_eq!(me.as_ref().unwrap()["access"], "listener", "{view}");
+        let proofs = host.witness.lock().proofs.clone();
+        (std::mem::take(&mut ear.witness.proofs), proofs)
     }
 }

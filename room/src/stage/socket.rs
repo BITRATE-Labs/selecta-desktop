@@ -18,6 +18,11 @@ pub(super) struct Hello {
     pub pair: u64,
     pub bulk: bool,
     pub name: String,
+    /// The guest joins at "now" instead of replaying the room's history
+    /// (the browser listener), so it needs only the audio around each
+    /// playhead to start. Older clocks ignore it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub skip: bool,
 }
 
 pub(super) enum Input {
@@ -39,6 +44,8 @@ pub(super) struct Port {
     pub bulk: bool,
     /// The guest proved the listener key, not the DJ key.
     pub listener: bool,
+    /// See `Hello::skip`.
+    pub skip: bool,
     pub local: Ipv4Addr,
     pub remote: Ipv4Addr,
     tx: Sender<Bytes>,
@@ -156,6 +163,7 @@ pub(super) fn accept(
 fn lane(
     bulk: bool,
     listener: bool,
+    skip: bool,
     stream: &impl Transport,
     peer: Build,
     profile: Option<Profile>,
@@ -172,6 +180,7 @@ fn lane(
             outbound: Arc::new(Event::new()?),
             bulk,
             listener,
+            skip,
             tx,
             close: Default::default(),
         },
@@ -200,7 +209,14 @@ fn accept_lane<S: Transport>(
     // Optional profile cards are part of the 2.0 baseline. connect() has
     // already negotiated the protocol before either side sends a Hello.
     let profile = hello.profile.filter(Profile::valid);
-    let (port, rx) = lane(hello.bulk, key == 1, ws.get_ref(), peer, profile)?;
+    let (port, rx) = lane(
+        hello.bulk,
+        key == 1,
+        hello.skip,
+        ws.get_ref(),
+        peer,
+        profile,
+    )?;
     let outbound = port.outbound.clone();
     let close = port.close.clone();
     let pair = hello.pair;
@@ -240,6 +256,7 @@ pub(super) fn dial(
             pair,
             bulk,
             name: name.to_string(),
+            skip: false,
         };
         if route.remote() {
             let stream = edge::guest(&route.relay_room())?;
@@ -270,7 +287,7 @@ fn open_lane<S: Transport>(
 ) -> Result<Port> {
     let (bulk, pair) = (hello.bulk, hello.pair);
     ws.send(cipher.seal(&serde_json::to_vec(&hello)?)?)?;
-    let (mut port, rx) = lane(bulk, false, ws.get_ref(), peer, None)?;
+    let (mut port, rx) = lane(bulk, false, false, ws.get_ref(), peer, None)?;
     port.handshake_ms = cipher.handshake_ms;
     let pump = Pump {
         pair,

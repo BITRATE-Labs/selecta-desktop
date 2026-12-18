@@ -58,7 +58,7 @@ impl Clock {
                     "Wait for each deck to be ready"
                 );
             }
-            let covered = ranges((0..s.pages.len()).map(|j| self.all_have(key, j)));
+            let covered = ranges((0..s.pages.len()).map(|j| self.all_have(key, j, false)));
             ensure!(
                 self.live(s.source) || (covered.len() == 1 && covered[0] == [0, s.pages.len()]),
                 "Wait for the DJ sharing the track to reconnect"
