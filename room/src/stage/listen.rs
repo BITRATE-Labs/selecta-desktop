@@ -227,6 +227,11 @@ impl Listener {
         self.ended
     }
 
+    /// In sync with the room and playing its mix: the page's "Live".
+    pub fn live(&self) -> bool {
+        self.online
+    }
+
     /// The room fixes a name at join. Call `restart` after this to rejoin
     /// as the same person with the new name.
     pub fn rename(&mut self, name: &str) {
