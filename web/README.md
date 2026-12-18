@@ -57,12 +57,29 @@ This runs `web-host`, a loopback static server and headless Edge (or Chrome) thr
 
 The browser's mix is not bit-identical to the desktop's. Its floating-point maths functions come from Rust's own library instead of the Windows C runtime. The 10 ms envelopes agree to about 3 parts in 10 million.
 
-## Deploy (one time, by the author)
+## Deploy (by the author)
+
+The site is a Worker with static assets only (`web/wrangler.jsonc`, Worker `selecta-web`, custom domain `selecta.basicbit.net`).
 
 1. Deploy the relay (`Rooms/worker.mjs`, browser close codes and `v=1` lanes) to `selecta-rooms.basicbit.net`, and make sure its `ORIGINS` lists the site.
-2. In Cloudflare, create a Pages project (or a Worker with static assets) from this repository with build command `npm ci && npm run web:build` and output directory `web/dist`. Set `VITE_SELECTA_RELAY` if the relay host differs.
-3. Add the custom domain `selecta.basicbit.net`.
-4. Open the site, join a room from the desktop app, and check the browser console shows no CSP errors.
+2. Build and deploy the site from the repository root:
+
+   ```
+   npm ci
+   npm run web:build
+   npx wrangler deploy --config web/wrangler.jsonc
+   ```
+
+   Set `VITE_SELECTA_RELAY` for the build if the relay host differs.
+3. Keep Cloudflare Web Analytics (automatic setup) off for `selecta.basicbit.net`. It injects a beacon script that the CSP blocks, so every page logs a CSP error.
+4. Check the deployed site and live relay. Both list a room publicly on the live relay while they run:
+
+   ```
+   SELECTA_SITE=https://selecta.basicbit.net node web/check-relay.mjs 300 200
+   SELECTA_SITE=https://selecta.basicbit.net node web/check-practice.mjs
+   ```
+
+   Each result's `console` must show no CSP or CORS errors.
 
 The site has no server code, analytics or third-party scripts. Practice keeps deck settings, the catalogue and folder handles in the browser's IndexedDB; music files are read where they are and never uploaded; listening stores nothing. No cross-origin isolation headers are needed.
 

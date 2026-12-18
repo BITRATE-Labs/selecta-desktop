@@ -33,7 +33,7 @@ export async function serve(site) {
   return server;
 }
 
-export async function browser(profile, shots) {
+export async function browser(profile, shots, extra = []) {
   const exe = [
     `${process.env["ProgramFiles(x86)"]}/Microsoft/Edge/Application/msedge.exe`,
     `${process.env.ProgramFiles}/Microsoft/Edge/Application/msedge.exe`,
@@ -52,6 +52,7 @@ export async function browser(profile, shots) {
       "--disable-background-networking",
       "--disable-component-update",
       "--autoplay-policy=no-user-gesture-required",
+      ...extra,
       "about:blank",
     ],
     { stdio: "ignore" },
@@ -89,6 +90,9 @@ export async function browser(profile, shots) {
         logs.push(JSON.stringify(m.params.exceptionDetails).slice(0, 400));
       if (m.method === "Runtime.consoleAPICalled")
         logs.push(m.params.args.map((a) => a.value ?? a.description).join(" "));
+      // CSP, CORS and network refusals arrive here, not on the console API.
+      if (m.method === "Log.entryAdded")
+        logs.push(`${m.params.entry.level}: ${m.params.entry.text}`);
       pending.get(m.id)?.(m);
       pending.delete(m.id);
     };
@@ -114,6 +118,7 @@ export async function browser(profile, shots) {
       writeFileSync(join(shots, name + ".png"), Buffer.from(data, "base64"));
     };
     await call("Runtime.enable");
+    await call("Log.enable");
     await call("Emulation.setDeviceMetricsOverride", {
       width: 1280,
       height: 800,
