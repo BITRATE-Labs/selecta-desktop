@@ -65,8 +65,10 @@ def verify(root, app, roles, results, ids):
         waves[who], moves[who] = inspect(root / who, report, side)
     assert ids[0] != ids[1] and moves["one"] == moves["two"]
     assert results["one"]["switch"] == results["two"]["switch"]
+    apps = app if isinstance(app, dict) else dict.fromkeys(roles, app)
     proof = {
-        "executable": digest((app / "Selecta.exe").read_bytes()),
+        "executable": digest((apps["one"] / "Selecta.exe").read_bytes()),
+        "friend_executable": digest((apps["two"] / "Selecta.exe").read_bytes()),
         "worker": "selecta-rooms",
         "copied_code": results["one"]["copied"],
         "kept_local_deck_on_refusal": results["two"].get("refused"),
@@ -90,6 +92,8 @@ def verify(root, app, roles, results, ids):
 
 if __name__ == "__main__":
     root, app = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
+    if "--friend-app" in sys.argv[3:]:
+        app = {"one": app, "two": Path(sys.argv[sys.argv.index("--friend-app") + 1]).resolve(strict=True)}
     if "--inspect" in sys.argv[3:]:
         names = ["one", "two"]
         reports = {n: read(root / n / f"internet-{n}.json") for n in names}

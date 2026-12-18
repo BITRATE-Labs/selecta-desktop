@@ -46,7 +46,7 @@ python -B -X utf8 Tests/meters.py work/check-meters $app
 python -B -X utf8 Tests/replay.py work/check-replay $app
 ~~~
 
-The drop check sends drag events with local files through the test window’s WebView2 debugging port. It checks the visible order after a linked playlist refresh, the playing deck, and the original XML and audio hashes. The meter check plays the same signal on two channels with both faders closed. Only the boosted peak should turn red. The master should stay silent.
+The drop check sends drag events with local files through the test window’s WebView2 debugging port. It checks the visible order after a linked playlist refresh, the playing deck, and the original XML and audio hashes. The meter check plays a steady tone on channels 1 and 2 and a 174 BPM drum signal on 3 and 4. Channel 2 has double trim and channel 4 has a quarter. Only the boosted peak should turn red. With all four faders closed the master should stay silent.
 
 The replay check records without a WAV, drives the slider in the isolated test window and checks the exact frame after release. A second drag sends 600 input changes while listening. See `proof.json` for the number of seeks, preview positions and full desk updates.
 
@@ -86,7 +86,10 @@ The default check runs the relay pairing tests in memory. The following optional
 
 ~~~powershell
 cargo run --release --locked -p selecta-room --bin room-check -- work/relay-check hosted
+# Withhold 24 consecutive timing messages while both decks are playing.
+cargo run --release --locked -p selecta-room --bin room-check -- work/relay-gap hosted --timing-gap
 python -B Tests/hosted.py work/desktop-code-check $app
+# To check a compatible earlier build, append --friend-app followed by its app folder.
 ~~~
 
 The first checks reconnect, a change of leader, removal, code rotation and a late arrival. The second starts two isolated desktop processes with different source rates and compares their WAV files at the same room frames. Add `--inspect` to the second command to repeat the comparison without another network session. The deployed relay is separate from the updater. Changing its source does not publish the service.

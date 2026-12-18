@@ -13,6 +13,7 @@ pub use pointers::{Pointer, Visible};
 mod roles;
 pub use roles::{Access, Ballot, Exit, Manage};
 mod socket;
+mod timing;
 use super::*;
 use crate::link::{private, random};
 use crate::version::{Build, Mismatch, Network, ROOM};
@@ -194,6 +195,9 @@ pub struct View {
     pub sent: u64,
     pub gaps: u64,
     pub during_play: u64,
+    /// Largest interval a redundant report confirmed beyond the last primary one.
+    #[serde(default)]
+    pub timing_bridge_frames: u64,
     pub waits: Vec<selecta_engine::take::ClockWait>,
     pub held: u64,
     #[serde(default)]

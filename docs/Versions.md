@@ -17,6 +17,8 @@ flowchart TD
 
 **Room codes** need the new desktop on each computer. A code replaces the old address-based invitation. Relay version 1 handles pairing. Both encrypted connections then check the mixer protocol before any music moves.
 
+**Room 2.7** adds a backup timing message on the audio connection. It works when the leader and the receiving DJ both use 2.7. A DJ using 2.6 can still join, play and lead with the original timing messages.
+
 **Room 2.6** adds adjustable upward compression. Everyone in a room needs 2.6 or a compatible later mixer. Earlier versions cap the threshold at −12 dBFS and cannot reproduce the new gain settings. Update both computers and start a new room. Offline recordings and saved profiles keep their previous sound.
 
 Selecta 0.6.4 uses room **2.5** and can still play with 0.6.3 on **2.4**. Shared cursors need a 2.5 leader and two or more DJs using 2.5. A 2.4 client can still mix and record. It skips cursors and may omit input types in recordings.

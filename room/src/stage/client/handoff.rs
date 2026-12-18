@@ -190,7 +190,7 @@ impl Client {
                 status.invite = self.route.invite();
                 let g = status.group.as_mut().unwrap();
                 g.clock = self.route.display();
-                g.network = self.route.network;
+                g.network = link.control.peer.network;
                 g.transfers.clear();
                 g.previews
                     .retain(|id, _| self.specs.values().any(|s| s.id == *id));

@@ -29,6 +29,7 @@ struct Client {
     jobs: Sender<(Key, LoadJob)>,
     previews: Sender<(Key, LoadJob)>,
     delay: Duration,
+    omit_pulse: Option<fn(u64) -> bool>,
     unreachable_first_clock: bool,
     ticket: u64,
     issued: [u64; DECKS],
@@ -133,6 +134,7 @@ pub(super) fn open(
         jobs,
         previews,
         delay: faults.delay,
+        omit_pulse: faults.omit_pulse,
         unreachable_first_clock: faults.unreachable_first_clock,
         ticket: 0,
         issued: [0; 4],
@@ -459,6 +461,31 @@ impl Client {
         }
     }
     fn receive_page(&mut self, link: &SessionLink, b: socket::Bytes, digest: Id) -> Result<()> {
+        if let Some(copy) = timing::Report::read(&b) {
+            // Only a paired leader can send copies. Never move the
+            // ordered control cursor or apply a move from this socket.
+            if self.playout == Playout::Internet
+                && link.bulk.peer.network.minor >= timing::MINOR
+                && self.welcomed
+                && !self.syncing
+                && copy.through > self.buffer_at
+            {
+                let mut live = self.live.lock();
+                let seq = live.mix.accepted_sequence();
+                let clock = live.clock.as_mut().unwrap();
+                if clock.running && copy.usable(self.buffer_at, clock.through, seq) {
+                    let now = Instant::now();
+                    clock.confirm(copy.through, now - self.last_pulse);
+                    self.last_pulse = now;
+                    drop(live);
+                    let mut status = self.status.lock();
+                    let view = status.group.as_mut().unwrap();
+                    view.timing_bridge_frames =
+                        view.timing_bridge_frames.max(copy.through - self.buffer_at);
+                }
+            }
+            return Ok(());
+        }
         let (key, page) = media::inspect(&b)?;
         let Some(spec) = self.specs.get(&key) else {
             return Ok(());
@@ -534,7 +561,13 @@ impl Client {
         match msg {
             Msg::Welcome(who, keys, playout) => {
                 self.playout = playout;
-                self.status.lock().lead_ms = playout.frames() as f64 / 48.;
+                {
+                    let mut s = self.status.lock();
+                    s.lead_ms = playout.frames() as f64 / 48.;
+                    // Public codes have no version suffix. Use the actual
+                    // leader's authenticated version after connecting.
+                    s.group.as_mut().unwrap().network = link.control.peer.network;
+                }
                 if who != self.role {
                     self.clips.clear();
                     self.specs.clear();
@@ -633,16 +666,20 @@ impl Client {
             }
             Msg::Ping(t) => link.control.send(&Msg::Pong(t))?,
             Msg::Pulse(t) => {
+                if self.omit_pulse.is_some_and(|omit| omit(t)) {
+                    return Ok(());
+                }
                 ensure!(t >= self.buffer_at, "Clock moved backwards");
                 self.buffer_at = t;
                 if !self.syncing {
                     let mut live = self.live.lock();
-                    let now = Instant::now();
-                    live.clock
-                        .as_mut()
-                        .unwrap()
-                        .confirm(t, now - self.last_pulse);
-                    self.last_pulse = now;
+                    let clock = live.clock.as_mut().unwrap();
+                    // The control socket can resume with older reports.
+                    if t > clock.through {
+                        let now = Instant::now();
+                        clock.confirm(t, now - self.last_pulse);
+                        self.last_pulse = now;
+                    }
                 } else {
                     self.last_pulse = Instant::now();
                 }
@@ -814,7 +851,7 @@ impl Client {
                 } else {
                     let mut l = self.live.lock();
                     ensure!(
-                        l.mix.forecast().1 + 1 == p.event.seq && p.event.at >= l.mix.frame,
+                        l.mix.accepted_sequence() + 1 == p.event.seq && p.event.at >= l.mix.frame,
                         InterruptionKind::ControlOrder
                     );
                     rejoin::bind(&mut l.mix, &p.event.board.sampler, &self.clips)?;

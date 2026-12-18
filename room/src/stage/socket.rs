@@ -50,6 +50,14 @@ impl Drop for Port {
     }
 }
 impl Port {
+    pub(super) fn timing(&self, data: &Bytes) {
+        if self.peer.network.minor >= timing::MINOR
+            && self.tx.is_empty()
+            && self.tx.try_send(data.clone()).is_ok()
+        {
+            self.outbound.wake();
+        }
+    }
     // Decorative packets never wait behind controls, force a reconnect or
     // reach a peer which predates support for this optional message.
     pub(super) fn pointer(&self, data: &Bytes) {
@@ -329,6 +337,15 @@ impl Pump {
         while !self.close.load(Ordering::Acquire) {
             while buffer.len() < if self.bulk { 16 } else { 512 } {
                 let Ok(m) = self.rx.try_recv() else { break };
+                if pace && timing::Report::read(&m).is_some() {
+                    // Pages may already be queued for their next send slot.
+                    // Use the idle time before that slot. Under actual socket
+                    // pressure drop the copy rather than delaying any page.
+                    if !backpressure {
+                        buffer.push_front((Instant::now() + self.delay, m));
+                    }
+                    continue;
+                }
                 let at = (Instant::now() + self.delay).max(send_after);
                 if pace && !m.is_empty() {
                     send_after = at + Duration::from_millis(36);

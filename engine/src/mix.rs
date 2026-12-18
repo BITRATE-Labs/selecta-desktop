@@ -1582,6 +1582,10 @@ impl Mixer {
             reader.modern = version >= 4;
         }
     }
+    /// Last accepted action, including actions waiting in the audio queue.
+    pub fn accepted_sequence(&self) -> u64 {
+        self.pending.back().map_or(self.seq, |p| p.event.seq)
+    }
     pub fn forecast(&self) -> (u64, u64, Board, [Option<Arc<Clip>>; DECKS]) {
         if let Some(x) = self.pending.back() {
             (x.event.at, x.event.seq, x.event.board, x.clips.clone())

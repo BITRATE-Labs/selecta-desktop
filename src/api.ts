@@ -121,6 +121,7 @@ export type RoomGroup = {
   sent: number;
   gaps: number;
   during_play: number;
+  timing_bridge_frames?: number;
   waits: {
     frame: number;
     through: number;

@@ -17,7 +17,13 @@ Two later checks found issues that a WAV comparison alone would miss.
 
 The Windows rerun matched 262,771 stereo frames with one deliberate reconnect and no holds during playback. A separate test involving new arrivals still detected a 4 ms hold at frame 367,929 after the clock transfer. Timing messages were 69.92 ms apart. The relay now schedules cleanup of unanswered connection attempts without waiting for a storage write before forwarding clock messages. The test logs the room frame for each join, removal and code check.
 
-On the updated relay the first two clients matched 626,880 frames. The late arrival matched 24,832 frames. No client held output during playback. One waited for two timing updates before either track started (5 ms and 130 ms). A clean repeat cannot establish the cause of the earlier gap or guarantee uninterrupted playback on other connections.
+On the updated relay the first two clients matched 626,880 frames. The late arrival matched 24,832 frames. No client held output during playback. One waited for two timing updates before either track started (5 ms and 130 ms). A separate Windows run recorded a 135 ms wait starting 6,176 frames after both decks paused. A clean repeat cannot establish the cause of the earlier gap or guarantee uninterrupted playback on other connections.
+
+**Delayed clock test.** Run the hosted rehearsal with `--timing-gap`. The guest discards 24 consecutive primary clock reports while both decks play. The original test held 3,600 frames at room frame 169,748 and disconnected. The first backup also failed because it waited behind queued audio pages. Room 2.7 sends a small copy between pages. In the repeat it confirmed 9,131 extra frames. The first two clients matched over 660,734 stereo frames and the late arrival matched over 28,415. All three had zero holds. The test omits only timing messages. A connection that loses both paths or a control change can still interrupt playback.
+
+**Compatibility.** A 2.7 desktop created the room. A 2.6 desktop joined with the code, reconnected once and took over the clock at frame 346,356. The first desktop reported 2.6 after the switch. They matched 246,240 common stereo frames and neither reported a hold. The 2.6 participant received no backup reports.
+
+**Portable build.** The 0.6.5 ZIP passed the two-process check with room 2.7 on both sides. Joining with a bad code kept the local deck intact. The two processes shared different edits, switched leaders at frame 334,498 and matched all 240,295 common stereo frames. No recorded output waits, missed pages, repeated starts or cue leakage were detected.
 
 These runs used one PC. Matching samples on the room timeline do not measure when two physical sound cards play those samples.
 

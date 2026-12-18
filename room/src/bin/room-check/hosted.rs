@@ -2,6 +2,23 @@
 //! are mandatory. Never accept an existing library for this command.
 use super::*;
 use selecta_room::stage::{Access, Manage};
+use std::sync::atomic::{AtomicU64, AtomicUsize};
+
+const SKIP: usize = 24;
+static REMAINING: AtomicUsize = AtomicUsize::new(0);
+static FIRST: AtomicU64 = AtomicU64::new(0);
+static LAST: AtomicU64 = AtomicU64::new(0);
+fn omit_pulse(at: u64) -> bool {
+    let Ok(left) = REMAINING.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
+    else {
+        return false;
+    };
+    if left == SKIP {
+        FIRST.store(at, Ordering::Relaxed);
+    }
+    LAST.store(at, Ordering::Relaxed);
+    true
+}
 
 fn make_signal(root: &std::path::Path, index: usize) -> Result<Entry> {
     let path = root.join(format!("pulse-{index}.wav"));
@@ -43,7 +60,17 @@ pub(super) fn run(root: PathBuf) -> Result<()> {
         |route: &str, i, e| Desk::with_network(route, i, Some(e), started, Faults::default());
     let one = open(&home, 0, &a)?;
     eprintln!("Leader online");
-    let two = open(&first, 1, &b)?;
+    let gap = std::env::args().any(|s| s == "--timing-gap");
+    let two = Desk::with_network(
+        &first,
+        1,
+        Some(&b),
+        started,
+        Faults {
+            omit_pulse: gap.then_some(omit_pulse),
+            ..Default::default()
+        },
+    )?;
     eprintln!("Friend joined by code");
     one.wait("both online", |s| {
         s.metrics().people.iter().filter(|p| p.live).count() == 2
@@ -84,8 +111,16 @@ pub(super) fn run(root: PathBuf) -> Result<()> {
     two.act(1, Op::Play, 0.)?;
     two.wait("private attack", |d| d.audio.lock().private)?;
     two.act(1, Op::Fader, 0.45)?;
-    pause(750);
+    pause(250);
+    if gap {
+        REMAINING.store(SKIP, Ordering::Relaxed);
+    }
+    pause(500);
     eprintln!("Mixed two separate edits");
+    let bridged = two.metrics().timing_bridge_frames;
+    if gap {
+        eprintln!("Confirmed {bridged} extra frames across the gap");
+    }
     let before = one
         .metrics()
         .people
@@ -153,6 +188,16 @@ pub(super) fn run(root: PathBuf) -> Result<()> {
     });
     pause(550);
     summary["before_rtt_ms"] = json!(before);
+    if gap {
+        ensure!(
+            REMAINING.load(Ordering::Relaxed) == 0,
+            "Missing fault injection"
+        );
+        summary["omitted_control_pulses"] = json!({
+            "count":SKIP, "first":FIRST.load(Ordering::Relaxed), "last":LAST.load(Ordering::Relaxed),
+            "bridged_frames": bridged
+        });
+    }
     summary["first_devices"] = json!(first_devices);
     let final_one = one.metrics();
     let final_two = two.metrics();
@@ -164,6 +209,10 @@ pub(super) fn run(root: PathBuf) -> Result<()> {
         root.join("result.json"),
         serde_json::to_vec_pretty(&summary)?,
     )?;
+    ensure!(
+        !gap || bridged > playout().frames(),
+        "Failed to confirm audio across the injected timing gap"
+    );
     ensure!(
         [&one, &two, &new_dj]
             .iter()

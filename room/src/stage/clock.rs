@@ -215,6 +215,7 @@ impl Clock {
         let epoch = Instant::now();
         let base = self.now;
         let pulse = self.playout.pulse();
+        let mut last_copy = base;
         let mut seen = epoch;
         let local = self.turn.timing.leader;
         let hosted_here = self.turn.timing.generation > 0;
@@ -233,6 +234,25 @@ impl Clock {
                 self.advance(now)?;
                 self.last = now;
                 self.broadcast(&Msg::Pulse(now), true);
+                // A copy every third report can bridge a delayed control
+                // socket. Never interrupt an audio upload to make room.
+                if self.playout == Playout::Internet && now - last_copy >= 3 * pulse {
+                    last_copy = now;
+                    let report = timing::Report {
+                        through: now,
+                        seq: self.seq,
+                    }
+                    .encode();
+                    for peer in self.participants.values() {
+                        if peer.person.live
+                            && peer.person.connected
+                            && Some(peer.person.role) != self.turn.timing.leader
+                            && let Some(port) = &peer.ports.bulk
+                        {
+                            port.timing(&report);
+                        }
+                    }
+                }
             }
             if let Some(mut frame) = self.pointers.take(now) {
                 frame.retain(|(who, _)| {

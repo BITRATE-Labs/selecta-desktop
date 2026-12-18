@@ -22,6 +22,8 @@ export async function hosted(
       rtt: room.rtt_ms,
       interruption: room.group?.interruption,
       bufferMs: room.group?.buffer_ms,
+      backupFrames: room.group?.timing_bridge_frames,
+      protocol: room.group?.network,
     });
   }
   const mark = (phase: string) => send("qa_phase", { phase, set: true });
@@ -263,6 +265,11 @@ export async function hosted(
     s.view.board.decks.slice(0, 2).every((d) => !d.playing),
   );
   await sleep(250);
+  const last = await snap();
+  observe("both stopped", last);
+  notes.waits = last.room!.group!.waits;
+  notes.duringPlay = last.room!.group!.during_play;
+  notes.reconnects = last.room!.reconnects;
   await send("stop");
   await barrier("finished");
   await send("offline", { endShared: true });

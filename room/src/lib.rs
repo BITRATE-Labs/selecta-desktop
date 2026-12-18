@@ -30,6 +30,8 @@ pub struct Faults {
     pub scripted: bool,
     /// In loopback rehearsals, close one proposed listener before peers dial it.
     pub unreachable_first_clock: bool,
+    /// The room rehearsal can omit timing reports without discarding actions.
+    pub omit_pulse: Option<fn(u64) -> bool>,
 }
 
 #[derive(Default, Clone, Debug, Serialize)]
