@@ -21,7 +21,7 @@ struct FileState {
 #[derive(Default)]
 struct Inbox {
     folder: PathBuf,
-    stamp: Option<String>,
+    stamp: Option<std::time::SystemTime>,
     generation: u64,
     files: BTreeMap<PathBuf, FileState>,
     after: Option<PathBuf>,
@@ -77,7 +77,15 @@ impl Inbox {
                 ..Self::default()
             };
         }
-        let version = exchange::stamp(path).context("The purchases folder is unavailable.")?;
+        let version = path
+            .metadata()
+            .and_then(|d| d.modified())
+            .context("The purchases folder is unavailable.")?;
+        // A browser can rename its partial file in the same filesystem clock
+        // tick as the last scan. Only reuse a listing taken after that tick.
+        let reusable = version
+            .elapsed()
+            .is_ok_and(|age| age >= Duration::from_secs(2));
         if self.stamp.as_ref() == Some(&version)
             && self.generation == generation
             // Updating a file in place need not change the directory time.
@@ -123,7 +131,7 @@ impl Inbox {
         self.inspected = Some(Instant::now());
         self.files = latest;
         self.generation = generation;
-        self.stamp = (tree.errors == 0).then_some(version);
+        self.stamp = (reusable && tree.errors == 0).then_some(version);
         Ok(())
     }
 }
