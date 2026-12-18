@@ -152,6 +152,7 @@ struct Local {
     pending: bool,
     checked: bool,
     generation: u64,
+    restart: bool,
 }
 pub struct Updates {
     path: PathBuf,
@@ -213,6 +214,7 @@ impl Updates {
                 available,
                 checked: false,
                 generation: 0,
+                restart: false,
             }),
             job: Mutex::new(()),
         }
@@ -250,6 +252,15 @@ impl Updates {
                 }
                 state.generation += 1;
             }
+            "restart" => {
+                ensure!(
+                    !self.isolated && self.origin.is_some(),
+                    "Open Selecta again to finish updating"
+                );
+                let mut state = self.state.lock();
+                ensure!(state.pending, "No update is ready");
+                state.restart = true;
+            }
             "check" | "prepare" | "startup" => {
                 let _guard = self
                     .job
@@ -260,6 +271,21 @@ impl Updates {
             _ => bail!("Unknown update option"),
         }
         Ok(self.settings())
+    }
+    /// The window stayed open after a restart request, so finish normally.
+    pub fn keep_running(&self) {
+        self.state.lock().restart = false;
+    }
+    /// On exit after a restart request, the original launcher boots the
+    /// pending version with the usual one-attempt rollback.
+    pub fn relaunch(&self) -> Result<()> {
+        let state = self.state.lock();
+        if !(state.restart && state.pending) {
+            return Ok(());
+        }
+        let (_, store) = self.origin.as_ref().context("No update channel")?;
+        stage::spawn(store.top.parent().context("Missing program folder")?)?;
+        Ok(())
     }
     fn check(&self, op: &str, digest: Option<&str>, idle: impl Fn() -> bool) -> Result<()> {
         let (mode, generation, pending) = {

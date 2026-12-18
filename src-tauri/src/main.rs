@@ -414,6 +414,7 @@ fn launch() -> anyhow::Result<()> {
             && !clock_guard::confirm(app)
         {
             api.prevent_close();
+            ending.updates.keep_running();
         }
         if let tauri::RunEvent::ExitRequested { .. } = event {
             ending.stop_beatport();
@@ -425,6 +426,9 @@ fn launch() -> anyhow::Result<()> {
             if let Some(w) = app.get_webview_window("main") {
                 let _ = w.hide();
             }
+        }
+        if let tauri::RunEvent::Exit = event {
+            let _ = ending.updates.relaunch();
         }
     });
     Ok(())
