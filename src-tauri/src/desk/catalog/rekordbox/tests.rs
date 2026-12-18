@@ -1,0 +1,359 @@
+use super::super::tests::original;
+use super::*;
+use std::io::{Seek, SeekFrom, Write};
+
+fn profile() -> Result<(tempfile::TempDir, Arc<Desk>, PathBuf)> {
+    let root = tempfile::tempdir_in(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .join("work"),
+    )?;
+    let dir = root.path().join("Data");
+    fs::create_dir_all(dir.join("Imports"))?;
+    let a = dir.join("a.wav");
+    let b = dir.join("b.wav");
+    original(&a);
+    original(&b);
+    let mut track = fs::OpenOptions::new().write(true).open(&b)?;
+    track.seek(SeekFrom::Start(140))?;
+    track.write_all(&[1, 2, 3, 4])?;
+    drop(track);
+    let db = dir.join("Imports/master.db");
+    let bytes = serde_json::to_vec(&json!({
+        "schema":1,"folders":1,"skipped_refs":0,
+        "items":{
+            "rb:1":{"fields":{"Location":a,"Name":"Tide","Artist":"Lake","AverageBpm":"174"}},
+            "rb:2":{"fields":{"Location":b,"Name":"Tide","Artist":"Lake","AverageBpm":"174"}},
+            "rb:3":{"fields":{"Name":"Archive"},"issue":"No local audio"}},
+        "lists":[{"key":"rk-list-1","name":"Echo","folder":["Sets"],"ids":["rb:2","rb:1","rb:3","rb:2"]}]
+    }))?;
+    fs::write(&db, bytes)?;
+    let desk = Desk::new(dir, root.path().to_owned(), "auto-test".to_string())?;
+    desk.read_native("connect", &Value::Null)?;
+    Ok((root, desk, db))
+}
+
+#[test]
+fn linked_playlist_additions_are_private_persistent_and_source_scoped() -> Result<()> {
+    let (_root, desk, db) = profile()?;
+    let source = fs::read(&db)?;
+    let a: Entry = serde_json::from_value(desk.resolve_native(&json!({"epoch":1,"key":"rb:1"}))?)?;
+    let stamp = desk
+        .data
+        .lock()
+        .catalog
+        .linked
+        .as_ref()
+        .unwrap()
+        .stamp
+        .clone();
+    let mut add = json!({"key":"rk-list-1","source":db,"stamp":stamp,"rows":[
+        {"id":a.id,"near":{"row":"rb:2","nth":1,"after":false}},
+        {"id":a.id,"near":null}
+    ]});
+    desk.edit_additions(&add)?;
+    let on_disk = fs::read(desk.root.join("collection.json"))?;
+    let mut restored: Data = serde_json::from_slice(&on_disk)?;
+    assert_eq!(restored.catalog.added_tracks().count(), 2);
+    // Isolate the additional rows from the original list's protection.
+    restored.catalog.linked.as_mut().unwrap().lists[0]
+        .ids
+        .clear();
+    assert!(restored.catalog.automatic(a.id));
+    restored
+        .catalog
+        .private_lists
+        .insert("rk-list-1".to_owned());
+    assert!(!restored.catalog.automatic(a.id));
+    assert!(desk.edit_additions(&add).is_err());
+    add["revision"] =
+        serde_json::from_slice::<Value>(&on_disk)?["catalog"]["additions"][0]["revision"].clone();
+    add["source"] = json!(db.with_file_name("another.db"));
+    assert!(desk.edit_additions(&add).is_err());
+    add["source"] = json!(db);
+    add["stamp"] = json!("stale");
+    assert!(desk.edit_additions(&add).is_err());
+    assert_eq!(on_disk, fs::read(desk.root.join("collection.json"))?);
+    add["stamp"] = json!(stamp);
+    let copy = json!({"epoch":1,"action":"duplicate","key":"rk-list-1","name":"Keep this order"});
+    assert_eq!(desk.copy_playlist(&copy)?, json!({"copied":5,"skipped":1}));
+    {
+        let data = desk.data.lock();
+        let b = data.catalog.native_ids["rb:2"].id;
+        assert_eq!(
+            data.catalog.playlists[0].ids,
+            [b, a.id, a.id, b, a.id].map(|id| id.to_string())
+        );
+    }
+    add["rows"] = json!([]);
+    desk.edit_additions(&add)?;
+    assert_eq!(desk.data.lock().catalog.added_tracks().count(), 0);
+    assert_eq!(source, fs::read(db)?);
+    Ok(())
+}
+
+#[test]
+fn source_is_deferred_and_copy_prepares_occurrences_as_one_change() -> Result<()> {
+    let (_root, desk, db) = profile()?;
+    let bytes = fs::read(&db)?;
+    assert!(desk.lib.list().is_empty());
+    let packed = desk.native_index(1)?;
+    let cursor = flate2::read::GzDecoder::new(packed.as_slice());
+    let index: Value = serde_json::from_reader(cursor)?;
+    assert_eq!(
+        index["lists"][0]["ids"],
+        json!(["rb:2", "rb:1", "rb:3", "rb:2"])
+    );
+    assert_eq!(index["items"]["rb:1"]["fields"]["Name"], "Tide");
+    assert!(index.get("analysis").is_none());
+    let mut v = json!({"epoch":1,"action":"duplicate","key":"rk-list-1","name":""});
+    assert!(desk.copy_playlist(&v).is_err());
+    assert!(desk.lib.list().is_empty());
+    assert!(desk.data.lock().catalog.native_ids.is_empty());
+    v["name"] = json!("Local copy");
+    assert_eq!(desk.copy_playlist(&v)?, json!({"copied":3,"skipped":1}));
+    assert_eq!(desk.lib.list().len(), 2);
+    {
+        let d = desk.data.lock();
+        let lists = &d.catalog.playlists;
+        assert_eq!(lists.len(), 1);
+        let ids = &lists[0].ids;
+        assert_ne!(ids[0], ids[1]);
+        assert_eq!(ids[0], ids[2]);
+        assert_eq!(ids[0], d.catalog.native_ids["rb:2"].id.to_string());
+    }
+    let old = fs::read(desk.root.join("collection.json"))?;
+    assert!(desk.copy_playlist(&v).is_err());
+    assert_eq!(old, fs::read(desk.root.join("collection.json"))?);
+    assert_eq!(fs::read(db)?, bytes);
+    Ok(())
+}
+
+#[test]
+fn double_click_reserves_one_free_deck_per_file_even_before_the_first_paint() -> Result<()> {
+    let (_root, desk, _db) = profile()?;
+    let a = json!({"epoch":1,"key":"rb:1","side":0,"before":0,"emptyOnly":true});
+    let b = json!({"epoch":1,"key":"rb:2","side":0,"before":0,"emptyOnly":true});
+    let first = desk.reserve_native(&a)?;
+    let second = desk.reserve_native(&b)?;
+    assert_eq!((first.side, second.side), (0, 1));
+    let mut specific = b.clone();
+    specific["allowRoom"] = json!("one-deck-only");
+    assert!(desk.reserve_native(&specific).is_err());
+    let third = desk.reserve_native(&a)?;
+    let fourth = desk.reserve_native(&b)?;
+    assert_eq!((third.side, fourth.side), (2, 3));
+    assert!(desk.reserve_native(&b).is_err());
+    // Complete in reverse order. An older hash cannot choose a new deck.
+    desk.pick_native(&b, fourth)?;
+    desk.pick_native(&a, third)?;
+    desk.pick_native(&b, second)?;
+    desk.pick_native(&a, first)?;
+    let ids = {
+        let d = desk.data.lock();
+        let a = d.catalog.native_ids["rb:1"].id;
+        let b = d.catalog.native_ids["rb:2"].id;
+        [a, b, a, b]
+    };
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(4);
+    loop {
+        let board = desk.mode.lock().session()?.planned();
+        assert!(board.decks.iter().all(|d| !d.playing && d.starts == 0));
+        if board.decks.map(|d| d.id) == ids {
+            break;
+        }
+        ensure!(
+            std::time::Instant::now() < end,
+            "A reserved deck didn't load"
+        );
+        thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert!(desk.reserve_native(&b).is_err());
+    Ok(())
+}
+
+#[test]
+fn delayed_pick_and_stale_epoch_cannot_start_an_unwanted_edit() -> Result<()> {
+    let (_root, desk, _db) = profile()?;
+    let start = desk.mode.lock().session()?.planned().decks[0];
+    let a = json!({"epoch":1,"key":"rb:1","side":0,"before":start.rev});
+    let b = json!({"epoch":1,"key":"rb:2","side":0,"before":start.rev});
+    let late = desk.reserve_native(&a)?;
+    let next = desk.reserve_native(&b)?;
+    desk.pick_native(&a, late)?;
+    assert_eq!(
+        desk.mode.lock().session()?.planned().decks[0].rev,
+        start.rev
+    );
+    desk.pick_native(&b, next)?;
+    let b_id = desk.data.lock().catalog.native_ids["rb:2"].id;
+    // The session owns decoding. A successful pick only queues the change.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(4);
+    let current = loop {
+        let d = desk.mode.lock().session()?.planned().decks[0];
+        assert!(!d.playing && d.starts == 0);
+        if d.rev != start.rev {
+            assert_eq!(d.id, b_id);
+            if d.length != 0 {
+                break d;
+            }
+        }
+        assert!(std::time::Instant::now() < deadline, "Load never completed");
+        thread::sleep(std::time::Duration::from_millis(2))
+    };
+    assert_eq!(current.id, b_id);
+    assert!(!current.playing);
+    desk.read_native("refresh", &Value::Null)?;
+    assert!(desk.resolve_native(&a).is_err());
+    assert!(desk.reserve_native(&a).is_err());
+    let after = desk.mode.lock().session()?.planned().decks[0];
+    assert_eq!((after.id, after.playing), (b_id, false));
+    Ok(())
+}
+
+#[test]
+fn failed_refresh_keeps_last_good_library_and_revoked_edits_stay_unavailable() -> Result<()> {
+    let (_root, desk, db) = profile()?;
+    let a = json!({"epoch":1,"key":"rb:1"});
+    let b = json!({"epoch":1,"key":"rb:2"});
+    let item: Entry = serde_json::from_value(desk.resolve_native(&a)?)?;
+    let original = fs::read(&db)?;
+    fs::write(&db, b"{")?;
+    assert!(desk.read_native("refresh", &Value::Null).is_err());
+    assert_eq!(desk.native.summary()["epoch"], 1);
+    fs::write(&db, &original)?;
+    desk.read_native("pause", &Value::Null)?;
+    desk.read_native("connect", &Value::Null)?;
+    assert_eq!(desk.native.summary()["epoch"], 1);
+    desk.read_native("resume", &Value::Null)?;
+    let moved = desk.root.join("alternate.wav");
+    fs::rename(&item.path, &moved)?;
+    assert!(desk.resolve_native(&a).is_err());
+    assert!(desk.resolve_native(&b).is_ok());
+    desk.read_native("refresh", &Value::Null)?;
+    assert_eq!(desk.native.summary()["missing"], 2);
+    assert!(!desk.data.lock().catalog.native_ids.contains_key("rb:1"));
+    assert!(
+        desk.resolve_native(&json!({"epoch":2,"key":"rb:1"}))
+            .is_err()
+    );
+    Ok(())
+}
+#[test]
+fn rejected_refresh_keeps_the_offline_cache_and_held_cue_protects_deck() -> Result<()> {
+    let (_root, desk, db) = profile()?;
+    let path = desk.root.join("Rekordbox.index");
+    let before = fs::read(&path)?;
+    let mut newer: Value = serde_json::from_slice(&fs::read(&db)?)?;
+    newer["items"]["rb:1"]["fields"]["Name"] = json!("Remastered");
+    fs::write(db, serde_json::to_vec(&newer)?)?;
+    // Deterministically fail the collection commit after a valid new read.
+    fs::create_dir(desk.root.join("collection.tmp"))?;
+    assert!(desk.read_native("refresh", &Value::Null).is_err());
+    assert_eq!(desk.native.summary()["epoch"], 1);
+    assert_eq!(fs::read(path)?, before);
+    let pick = json!({"epoch":1,"key":"rb:2","side":0,"before":0});
+    {
+        let mode = desk.mode.lock();
+        let s = mode.session()?;
+        s.live.lock().mix.board.decks[0].holding = true;
+    }
+    assert!(desk.reserve_native(&pick).is_err());
+    Ok(())
+}
+
+#[test]
+fn private_confirmation_cannot_cross_room_or_edit_boundaries() -> Result<()> {
+    let (_root, desk, _db) = profile()?;
+    let a: Entry = serde_json::from_value(desk.resolve_native(&json!({"epoch":1,"key":"rb:1"}))?)?;
+    let mut change = Change::new(0, Op::Select, 0.);
+    change.id = a.id;
+    change.marks = Some(a.marks);
+    assert!(
+        desk.control_in(change, Some(("previous room", a.id)))
+            .is_err()
+    );
+    assert_ne!(desk.mode.lock().session()?.planned().decks[0].id, a.id);
+    Ok(())
+}
+
+#[test]
+fn cold_start_during_a_source_write_uses_last_good_index_and_retries() -> Result<()> {
+    let (_root, desk, db) = profile()?;
+    let original = fs::read(&db)?;
+    let old = fs::read(desk.root.join("Rekordbox.index"))?;
+    let stamp = desk
+        .data
+        .lock()
+        .catalog
+        .linked
+        .as_ref()
+        .unwrap()
+        .stamp
+        .clone();
+    desk.native.clear();
+    fs::write(&db, b"{")?;
+    desk.read_native("connect", &Value::Null)?;
+    assert_eq!(desk.native.summary()["records"], 3);
+    assert_eq!(desk.native.by_epoch(2)?.stamp, stamp);
+    assert_eq!(old, fs::read(desk.root.join("Rekordbox.index"))?);
+    let mut changed: Value = serde_json::from_slice(&original)?;
+    changed["items"]["rb:1"]["fields"]["Name"] = json!("After the save");
+    fs::write(&db, serde_json::to_vec(&changed)?)?;
+    desk.read_native("connect", &Value::Null)?;
+    assert_eq!(
+        desk.native.by_epoch(3)?.index.items["rb:1"].fields["Name"],
+        "After the save"
+    );
+    desk.read_native("pause", &Value::Null)?;
+    desk.read_native("refresh", &Value::Null)?;
+    assert!(desk.data.lock().catalog.source_paused);
+    Ok(())
+}
+
+#[test]
+fn switching_an_edit_keeps_old_playback_identity_out_of_the_browser() -> Result<()> {
+    let (_root, desk, db) = profile()?;
+    let row: Entry =
+        serde_json::from_value(desk.resolve_native(&json!({"epoch":1,"key":"rb:1"}))?)?;
+    assert_eq!(desk.collection()["songs"].as_array().unwrap().len(), 1);
+    let mut changed: Value = serde_json::from_slice(&fs::read(&db)?)?;
+    changed["items"]["rb:1"]["fields"]["Location"] = json!(desk.root.join("b.wav"));
+    fs::write(db, serde_json::to_vec(&changed)?)?;
+    desk.read_native("refresh", &Value::Null)?;
+    assert_eq!(desk.collection()["songs"], json!([]));
+    assert!(
+        desk.lib.lookup(row.id).is_ok(),
+        "an older take still needs the original edit"
+    );
+    let new: Entry =
+        serde_json::from_value(desk.resolve_native(&json!({"epoch":2,"key":"rb:1"}))?)?;
+    assert_ne!(new.id, row.id);
+    assert_eq!(desk.collection()["songs"].as_array().unwrap().len(), 1);
+    assert_eq!(desk.collection()["songs"][0]["id"], json!(new.id));
+    Ok(())
+}
+
+#[test]
+fn moved_source_does_not_drop_local_playlist_entries() -> Result<()> {
+    let (_root, desk, db) = profile()?;
+    desk.copy_playlist(
+        &json!({"epoch":1,"action":"duplicate","key":"rk-list-1","name":"Saved locally"}),
+    )?;
+    let mut changed: Value = serde_json::from_slice(&fs::read(&db)?)?;
+    changed["items"] = json!({});
+    changed["lists"] = json!([]);
+    fs::write(db, serde_json::to_vec(&changed)?)?;
+    desk.read_native("refresh", &Value::Null)?;
+    let view = desk.collection();
+    assert_eq!(view["songs"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        view["catalog"]["playlists"][0]["ids"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
+    Ok(())
+}

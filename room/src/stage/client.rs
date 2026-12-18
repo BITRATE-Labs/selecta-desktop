@@ -1,0 +1,776 @@
+use super::*;
+mod handoff;
+use rejoin::Clips;
+use selecta_engine::take::RoomClock;
+use socket::{Input, Port};
+enum Done {
+    Source(Key, LoadJob, Result<Arc<Clip>>),
+    Warm(u64, Result<Box<Mixer>>),
+    Handoff(Epoch, Result<handoff::PreparedLink>),
+}
+struct SessionLink {
+    pair: u64,
+    control: Port,
+    bulk: Port,
+}
+struct Client {
+    route: Route,
+    name: String,
+    profile: Option<Profile>,
+    cookie: Cookie,
+    lib: Library,
+    live: Arc<Mutex<Live>>,
+    status: Arc<Mutex<Status>>,
+    stop: Arc<AtomicBool>,
+    cut: Arc<AtomicBool>,
+    rx: Receiver<Local>,
+    done: Sender<Done>,
+    results: Receiver<Done>,
+    jobs: Sender<(Key, LoadJob)>,
+    previews: Sender<(Key, LoadJob)>,
+    delay: Duration,
+    unreachable_first_clock: bool,
+    ticket: u64,
+    issued: [u64; DECKS],
+    approved: BTreeMap<u64, (Id, bool)>,
+    sample_offers: BTreeMap<u64, Arc<Clip>>,
+    authorized: HashMap<Key, (Interest, Option<LoadJob>)>,
+    sources: Clips,
+    clips: Clips,
+    specs: HashMap<Key, Spec>,
+    role: Actor,
+    connected: bool,
+    history: Vec<Move>,
+    syncing: bool,
+    waiting: VecDeque<Prepared>,
+    playout: Playout,
+    buffer_at: u64,
+    last_progress: Instant,
+    last_pulse: Instant,
+    welcomed: bool,
+    ended: Option<Exit>,
+    transfer: handoff::Transfer,
+}
+pub(super) fn open(
+    lib: Library,
+    route: Route,
+    name: String,
+    profile: Option<Profile>,
+    faults: Faults,
+) -> Result<Session> {
+    let (local, rx) = bounded(1024);
+    let (tx, _) = bounded(1);
+    let live = Arc::new(Mutex::new(Live::default()));
+    live.lock().clock = Some(RoomClock::waiting());
+    let status = Arc::new(Mutex::new(Status {
+        role: Actor::Dj(0),
+        invite: route.invite(),
+        lead_ms: BUFFER as f64 / 48.,
+        group: Some(View {
+            clock: route.addr.to_string(),
+            network: route.network,
+            phase: "Connecting".into(),
+            prefetch: true,
+            ..Default::default()
+        }),
+        ..Default::default()
+    }));
+    let session = Session {
+        tx,
+        live: live.clone(),
+        status: status.clone(),
+        stop: Default::default(),
+        cut: Default::default(),
+        group: Some(local),
+    };
+    let (done, results) = bounded(32);
+    let (jobs, work) = bounded::<(Key, LoadJob)>(16);
+    let (previews, background) = bounded::<(Key, LoadJob)>(8);
+    // Always leave a loader available for explicit deck choices. The other
+    // loader checks for foreground work before taking another preview.
+    for worker in 0..2 {
+        let work = work.clone();
+        let low = if worker == 0 {
+            crossbeam_channel::never()
+        } else {
+            background.clone()
+        };
+        let lib = lib.clone();
+        let done = done.clone();
+        thread::Builder::new()
+            .name("room-prepare".into())
+            .spawn(move || {
+                while let Ok((key, job)) = crossbeam_channel::select_biased! {
+                    recv(work) -> msg => msg,
+                    recv(low) -> msg => msg,
+                } {
+                    if !job.claim() {
+                        continue;
+                    }
+                    if faults.slow == Some(job.id) {
+                        thread::sleep(Duration::from_millis(750));
+                    }
+                    let c = job.prepare(&lib);
+                    if job.current() && done.send(Done::Source(key, job, c)).is_err() {
+                        break;
+                    }
+                }
+            })?;
+    }
+    let mut client = Client {
+        route,
+        name,
+        profile,
+        cookie: random(),
+        lib,
+        live,
+        status,
+        stop: session.stop.clone(),
+        cut: session.cut.clone(),
+        rx,
+        done,
+        results,
+        jobs,
+        previews,
+        delay: faults.delay,
+        unreachable_first_clock: faults.unreachable_first_clock,
+        ticket: 0,
+        issued: [0; 4],
+        approved: Default::default(),
+        sample_offers: Default::default(),
+        authorized: Default::default(),
+        sources: Clips::new(),
+        clips: Clips::new(),
+        specs: Default::default(),
+        role: Actor::Dj(0),
+        connected: false,
+        history: vec![],
+        syncing: false,
+        waiting: VecDeque::new(),
+        playout: Playout::default(),
+        buffer_at: 0,
+        last_progress: Instant::now(),
+        last_pulse: Instant::now(),
+        welcomed: false,
+        ended: None,
+        transfer: Default::default(),
+    };
+    thread::Builder::new()
+        .name("room-member".into())
+        .spawn(move || client.run())?;
+    Ok(session)
+}
+impl Client {
+    fn run(&mut self) {
+        self.status.lock().control_scheduled = scheduler::playback();
+        let mut report = Instant::now() - Duration::from_secs(10);
+        while !self.stop.load(Ordering::Acquire) {
+            let result = self.connect();
+            if self.stop.load(Ordering::Acquire) {
+                break;
+            }
+            let (recorder, incident) = {
+                let mut l = self.live.lock();
+                let clock = l.clock.as_ref().unwrap();
+                let incident = (clock.running && self.ended.is_none()).then(|| Interruption {
+                    kind: result
+                        .as_ref()
+                        .err()
+                        .and_then(|e| e.downcast_ref::<InterruptionKind>())
+                        .copied()
+                        .unwrap_or(InterruptionKind::Link),
+                    frame: l.mix.frame,
+                    recorded_frames: l.recorder.as_ref().map(|r| r.accepted_frames()),
+                    confirmed_through: clock.through,
+                    since_pulse_ms: self.last_pulse.elapsed().as_millis() as u64,
+                    held_frames: clock.held,
+                    writer_failed: l.recorder.as_ref().is_some_and(|r| r.failed),
+                });
+                l.clock.as_mut().unwrap().running = false;
+                (l.recorder.take(), incident)
+            };
+            if let Some(incident) = incident {
+                self.status.lock().group.as_mut().unwrap().interruption = Some(incident);
+            }
+            if let Err(err) = &result
+                && let Some(problem) = err.downcast_ref::<Mismatch>()
+            {
+                self.ended = Some(match problem {
+                    Mismatch::GuestTooOld => Exit::UpdateApp,
+                    Mismatch::RoomTooOld => Exit::UpdateRoom,
+                    _ => Exit::Incompatible,
+                })
+            }
+            if let Some(reason) = self.ended {
+                let mut s = self.status.lock();
+                s.online = false;
+                s.invite.clear();
+                let v = s.group.as_mut().unwrap();
+                v.phase = reason.text().into();
+                v.ended = Some(reason);
+                v.ballot = None;
+                v.people.clear();
+                v.transfers.clear();
+                v.decks = Default::default();
+                v.previews.clear();
+                s.notice += 1;
+                s.message = reason.text().into();
+                drop(s);
+                if let Some(rec) = recorder
+                    && rec.close().is_err()
+                {
+                    self.notice("Could not finish the local recording");
+                }
+                break;
+            }
+            if let Some(rec) = recorder {
+                let s = self.status.clone();
+                thread::spawn(move || {
+                    let result = rec.close();
+                    let mut s = s.lock();
+                    s.message = if result.is_ok() {
+                        "Connection interrupted. Your recording ended at the last verified frame. Press Record again after rejoining".into()
+                    } else {
+                        "Could not save the interrupted recording".into()
+                    };
+                    s.notice += 1
+                });
+            }
+            self.phase("Reconnecting", false);
+            if let Err(e) = result
+                && report.elapsed() >= Duration::from_secs(4)
+            {
+                self.notice(format!("Room offline. Retrying ({e})"));
+                report = Instant::now();
+            }
+            thread::sleep(Duration::from_millis(180))
+        }
+    }
+    fn phase(&self, phase: &str, online: bool) {
+        let mut s = self.status.lock();
+        s.online = online;
+        s.group.as_mut().unwrap().phase = phase.into()
+    }
+    fn notice(&self, message: impl ToString) {
+        let mut s = self.status.lock();
+        s.message = message.to_string();
+        s.notice += 1;
+        s.blocked += 1;
+    }
+    fn connect(&mut self) -> Result<()> {
+        self.transfer = Default::default();
+        let (tx, mut net) = bounded(1024);
+        let (pair, control, bulk) = socket::dial(
+            self.route,
+            self.cookie,
+            &self.name,
+            self.profile.as_ref(),
+            tx,
+            self.delay,
+        )?;
+        let mut link = SessionLink {
+            pair,
+            control,
+            bulk,
+        };
+        self.status.lock().socket_scheduled = true;
+        self.waiting.clear();
+        self.history.clear();
+        self.approved.clear();
+        self.sample_offers.clear();
+        self.syncing = false;
+        self.buffer_at = 0;
+        self.welcomed = false;
+        self.last_pulse = Instant::now();
+        self.rx.try_iter().for_each(drop);
+        while !self.stop.load(Ordering::Acquire) {
+            if self.cut.swap(false, Ordering::AcqRel) {
+                bail!("Link interrupted")
+            }
+            crossbeam_channel::select! {
+                recv(self.rx)->m=>match m{
+                    Ok(_) if self.transfer.barrier=>self.notice("The room clock is switching. Press again in a moment."),
+                    Ok(a) if self.status.lock().online=>{
+                        if let Err(e)=self.action(&link,a){self.notice(e)}
+                    },
+                    Ok(_)=>self.notice("Room resynchronizing. Press again when live"),
+                    Err(_)=>break
+                },
+                recv(self.results)->m=>self.complete(&link,m?)?,
+                recv(net)->m=>match m?{
+                    Input::Json(n,m) if n==link.pair=>match *m{
+                        Msg::Bridge(msg)=>self.cross(&mut link,&mut net,*msg)?,
+                        m=>self.message(&link,m)?
+                    },
+                    Input::Page(n,b,digest) if n==link.pair=>self.receive_page(&link,b,digest)?,
+                    Input::End(n) if n==link.pair=>bail!("Connection lost"),
+                    _=>{}
+                },
+                default(Duration::from_millis(20))=>{}
+            }
+            if self.last_progress.elapsed() >= Duration::from_millis(120) {
+                self.last_progress = Instant::now();
+                self.measure()?;
+            }
+        }
+        let _ = link.control.send(&Msg::Leave);
+        thread::sleep(self.delay.min(Duration::from_millis(500)) + Duration::from_millis(12));
+        Ok(())
+    }
+    fn note_mix(&self) {
+        let mut live = self.live.lock();
+        let now = live.mix.frame;
+        if let Some(rec) = &mut live.recorder
+            && rec.replay
+        {
+            let status = self.status.lock();
+            status.group.as_ref().unwrap().remember(rec, now);
+        }
+    }
+    fn measure(&mut self) -> Result<()> {
+        let mut l = self.live.lock();
+        // A short, proven output gap must not terminate a healthy connection
+        // or recording when ordered data resumes. Never wait for more data
+        // here, and let the device acquire the mixer between small blocks.
+        while self.last_pulse.elapsed() < Duration::from_millis(500)
+            && l.recover_confirmed_chunk() != 0
+        {
+            parking_lot::MutexGuard::unlock_fair(l);
+            l = self.live.lock();
+        }
+        let g = l.clock.as_ref().unwrap();
+        let ahead = g.through.saturating_sub(l.mix.frame);
+        let (running, gaps, held, ppm) = (g.running, g.gaps, g.held, (g.ratio() - 1.) * 1e6);
+        let waits = g.waits;
+        let during_play = g.during_play;
+        let recovered = g.recovered;
+        drop(l);
+        let mut s = self.status.lock();
+        let v = s.group.as_mut().unwrap();
+        v.gaps = gaps;
+        v.waits.clear();
+        v.waits
+            .extend(waits.into_iter().take_while(|item| item.frames > 0));
+        v.during_play = during_play;
+        v.recovered = recovered;
+        v.held = held;
+        v.misses = self.clips.values().map(|c| c.misses()).sum();
+        v.buffer_ms = ahead as f64 / 48.;
+        v.correction = ppm;
+        if running {
+            ensure!(ahead < 4800, InterruptionKind::OutputBehind);
+            ensure!(
+                self.last_pulse.elapsed() < Duration::from_millis(500),
+                InterruptionKind::ClockPaused
+            )
+        }
+        Ok(())
+    }
+    fn action(&mut self, link: &SessionLink, a: Local) -> Result<()> {
+        self.ticket += 1;
+        let ticket = self.ticket;
+        let preview = matches!(a, Local::Prime(..));
+        let mut card = |id| -> Result<Card> {
+            let c = Card::from_entry(self.lib.lookup(id)?);
+            self.approved.insert(ticket, (id, preview));
+            while self.approved.len() > 128 {
+                self.approved.pop_first();
+            }
+            Ok(c)
+        };
+        match a {
+            Local::DelayReceiver(delay) => {
+                thread::sleep(delay);
+                Ok(())
+            }
+            Local::Assign(index, previous, offer) => {
+                let sample = if let Some((cut, clip, name)) = offer {
+                    ensure!(
+                        self.sample_offers.len() < 4,
+                        "Wait for earlier samples to finish"
+                    );
+                    self.sample_offers.insert(ticket, clip);
+                    Some((cut, name))
+                } else {
+                    None
+                };
+                link.control.send(&Msg::Assign {
+                    ticket,
+                    index,
+                    previous,
+                    sample,
+                })
+            }
+            Local::Prime(id, reason) => link.control.send(&Msg::Prime {
+                ticket,
+                // Do not decode an entire long recording on a hover.
+                card: id
+                    .map(card)
+                    .transpose()?
+                    .filter(|c| c.frames <= 15 * 60 * RATE as usize),
+                reason,
+            }),
+            Local::Lead(m) => link.control.send(&Msg::Lead(m)),
+            Local::Manage(m) => link.control.send(&Msg::Manage(m)),
+            Local::Change(mut m, retry) => {
+                let label = if m.op == Op::Select {
+                    number_selection(&mut m, &mut self.issued, &self.live.lock().mix.forecast().2)?;
+                    Some(card(m.id)?)
+                } else {
+                    None
+                };
+                let msg = Msg::Action {
+                    ticket,
+                    m,
+                    card: label.map(Box::new),
+                };
+                link.control.send(&msg)?;
+                if retry {
+                    link.control.send(&msg)?
+                }
+                Ok(())
+            }
+        }
+    }
+    fn receive_page(&mut self, link: &SessionLink, b: socket::Bytes, digest: Id) -> Result<()> {
+        let (key, page) = media::inspect(&b)?;
+        let Some(spec) = self.specs.get(&key) else {
+            return Ok(());
+        };
+        media::valid(&b, spec)?;
+        let clip = &self.clips[&key];
+        if clip.page(page).is_none() {
+            clip.publish(page, media::unpack(&b)?)?
+        } else {
+            ensure!(
+                media::digest(&media::pack(key, page, clip.page(page).unwrap())) == digest,
+                "Changed page"
+            )
+        }
+        self.status.lock().group.as_mut().unwrap().received += b.len() as u64;
+        link.control.send(&Msg::Have(key, page, digest))
+    }
+    fn complete(&mut self, link: &SessionLink, d: Done) -> Result<()> {
+        match d {
+            Done::Handoff(id, r) => self.staged(link, id, r)?,
+            Done::Source(key, job, c) if job.current() => {
+                let id = job.id;
+                let c = match c {
+                    Ok(c) => c,
+                    Err(e) => {
+                        self.notice(format!("Could not prepare your track ({e})"));
+                        return link.control.send(&Msg::Failed(key, String::new()));
+                    }
+                };
+                let spec = Spec {
+                    key,
+                    id,
+                    frames: c.frames(),
+                    peaks: media::overview(&c),
+                };
+                self.sources.insert(key, c);
+                link.control.send(&Msg::Publish(spec))?
+            }
+            Done::Warm(pair, result) if pair == link.pair => {
+                let mut mix = *result?;
+                while let Some(p) = self.waiting.pop_front() {
+                    ensure!(
+                        p.event.at >= mix.frame && p.event.seq == mix.seq + 1,
+                        "Room changed during join"
+                    );
+                    rejoin::forward(&mut mix, p.event.at);
+                    rejoin::bind(&mut mix, &p.event.board.sampler, &self.clips)?;
+                    mix.install(p)
+                }
+                rejoin::forward(&mut mix, self.buffer_at);
+                mix.levels = Levels::default();
+                let at = mix.frame;
+                let mut l = self.live.lock();
+                mix.phones = l.mix.phones;
+                let previous = std::mem::replace(&mut l.mix, mix);
+                l.clock.as_mut().unwrap().start(at, self.playout.frames());
+                drop(l);
+                drop(previous);
+                self.syncing = false;
+                self.last_pulse = Instant::now();
+                link.control.send(&Msg::Live(at))?;
+                self.phase("Confirming mix", false);
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+    fn message(&mut self, link: &SessionLink, msg: Msg) -> Result<()> {
+        match msg {
+            Msg::Welcome(who, keys, playout) => {
+                self.playout = playout;
+                self.status.lock().lead_ms = playout.frames() as f64 / 48.;
+                if who != self.role {
+                    self.clips.clear();
+                    self.specs.clear();
+                    self.sources.clear();
+                    self.authorized.clear();
+                }
+                self.authorized.retain(|k, _| keys.contains(k));
+                self.clips.retain(|k, _| keys.contains(k));
+                self.specs.retain(|k, _| keys.contains(k));
+                self.sources.retain(|k, _| keys.contains(k));
+                self.status.lock().group.as_mut().unwrap().previews.clear();
+                for (&key, c) in &self.sources {
+                    if !self.specs.contains_key(&key) {
+                        link.control.send(&Msg::Publish(Spec {
+                            key,
+                            id: c.id,
+                            frames: c.frames(),
+                            peaks: media::overview(c),
+                        }))?;
+                    }
+                }
+                self.role = who;
+                self.status.lock().role = who;
+                self.welcomed = true;
+                self.phase("Preparing decks", false)
+            }
+            Msg::Live(_) if self.welcomed && !self.syncing => {
+                let mut s = self.status.lock();
+                if self.connected {
+                    s.reconnects += 1
+                }
+                self.connected = true;
+                s.online = true;
+                s.group.as_mut().unwrap().phase = "In sync".into();
+            }
+            Msg::Roster {
+                people,
+                voting,
+                timing,
+                first_seq,
+            } => {
+                self.transfer.prune(first_seq);
+                let mut s = self.status.lock();
+                if let Some(me) = people.iter().find(|p| p.role == self.role) {
+                    s.rtt_ms = me.rtt_ms as f64;
+                }
+                let g = s.group.as_mut().unwrap();
+                g.people = people;
+                g.timing = timing;
+                if !voting {
+                    g.ballot = None;
+                }
+                drop(s);
+                self.note_mix();
+            }
+            Msg::Progress {
+                decks,
+                transfers,
+                samples,
+            } => {
+                ensure!(
+                    samples.len() <= 16 && samples.iter().all(|s| s.index < 16 && s.cut.valid()),
+                    "Invalid room pad"
+                );
+                let mut s = self.status.lock();
+                let v = s.group.as_mut().unwrap();
+                v.decks = *decks;
+                v.samples = samples;
+                v.transfers = transfers;
+                drop(s);
+                self.note_mix();
+            }
+            Msg::Ping(t) => link.control.send(&Msg::Pong(t))?,
+            Msg::Pulse(t) => {
+                ensure!(t >= self.buffer_at, "Clock moved backwards");
+                self.buffer_at = t;
+                if !self.syncing {
+                    let mut live = self.live.lock();
+                    let now = Instant::now();
+                    live.clock
+                        .as_mut()
+                        .unwrap()
+                        .confirm(t, now - self.last_pulse);
+                    self.last_pulse = now;
+                } else {
+                    self.last_pulse = Instant::now();
+                }
+            }
+            Msg::Notice(text) => self.notice(text),
+            Msg::Ballot(b) => self.status.lock().group.as_mut().unwrap().ballot = Some(b),
+            Msg::Update(text) => {
+                let mut s = self.status.lock();
+                s.notice += 1;
+                s.message = text;
+            }
+            Msg::Admission(ticket) => {
+                self.route.admission = ticket;
+                self.status.lock().invite = self.route.invite();
+            }
+            Msg::Ended(reason) => {
+                self.ended = Some(reason);
+                bail!("{}", reason.text());
+            }
+            Msg::Received(ticket) => {
+                self.sample_offers.remove(&ticket);
+            }
+            Msg::Produce { ticket, key, id } => {
+                if let Some(clip) = self.sample_offers.remove(&ticket) {
+                    ensure!(clip.id == id, "The requested sample changed");
+                    let spec = Spec {
+                        key,
+                        id,
+                        frames: clip.frames(),
+                        peaks: media::overview(&clip),
+                    };
+                    self.sources.insert(key, clip);
+                    return link.control.send(&Msg::Publish(spec));
+                }
+                let (_, preview) = self
+                    .approved
+                    .remove(&ticket)
+                    .filter(|(local, _)| *local == id)
+                    .context("Only a local load or preview may share audio")?;
+                let interest = Interest::default();
+                let job = interest.job(id);
+                self.authorized
+                    .insert(key, (interest, preview.then(|| job.clone())));
+                let queue = if preview { &self.previews } else { &self.jobs };
+                if queue.try_send((key, job)).is_err() {
+                    self.authorized.remove(&key);
+                    link.control.send(&Msg::Failed(key, String::new()))?
+                }
+            }
+            Msg::Reject(edits) => {
+                let message =
+                    "This selection is unavailable. Choose a different track or reload it.";
+                let mut s = self.status.lock();
+                for (i, id, rev) in edits {
+                    if let Some(slot) = s.loading_error.get_mut(i) {
+                        *slot = Some((id, rev, message.into()));
+                    }
+                }
+                drop(s);
+                self.notice(message);
+            }
+            Msg::Prepare(spec) => {
+                let Spec {
+                    key, id, frames, ..
+                } = spec;
+                ensure!(
+                    (1..=MAX_FRAMES).contains(&frames) && spec.peaks.len() <= 8192,
+                    "Invalid track overview"
+                );
+                let local = if let Some(c) = self.sources.get(&key) {
+                    ensure!(c.id == id && c.frames() == frames, "Selected edit changed");
+                    self.clips.insert(key, c.clone());
+                    true
+                } else {
+                    // Rejoining with the same slot can reuse immutable pages.
+                    if self
+                        .clips
+                        .get(&key)
+                        .is_none_or(|c| c.id != id || c.frames() != frames)
+                    {
+                        self.clips
+                            .insert(key, Arc::new(Clip::paged(id, frames, spec.peaks.clone())?));
+                    }
+                    false
+                };
+                self.status
+                    .lock()
+                    .group
+                    .as_mut()
+                    .unwrap()
+                    .previews
+                    .insert(id, Arc::new(spec.peaks.clone()));
+                self.specs.insert(key, spec);
+                link.control.send(&Msg::Have(
+                    key,
+                    if local { usize::MAX } else { usize::MAX - 1 },
+                    id,
+                ))?
+            }
+            Msg::Forget(key) => {
+                self.clips.remove(&key);
+                self.live.lock().mix.keep_samples(&[]);
+                self.sources.remove(&key);
+                self.authorized.remove(&key);
+                if let Some(spec) = self.specs.remove(&key) {
+                    self.status
+                        .lock()
+                        .group
+                        .as_mut()
+                        .unwrap()
+                        .previews
+                        .remove(&spec.id);
+                }
+            }
+            Msg::Pull(key, page) => {
+                if let Some(c) = self.sources.get(&key) {
+                    let data = c.page(page).context("Audio page outside track")?;
+                    let bytes = media::pack(key, page, data);
+                    self.status.lock().group.as_mut().unwrap().sent += bytes.len() as u64;
+                    link.bulk.bytes(bytes)?
+                }
+            }
+            Msg::First(t) => {
+                self.syncing = true;
+                self.buffer_at = t;
+                self.history.clear();
+                self.waiting.clear();
+            }
+            Msg::History(mut part) if self.syncing => self.history.append(&mut part),
+            Msg::CatchUp(t) if self.syncing => {
+                let history = std::mem::take(&mut self.history);
+                self.transfer.mirror = history.iter().cloned().collect();
+                let done = self.done.clone();
+                let clips = self.clips.clone();
+                let pair = link.pair;
+                self.phase("Catching up", false);
+                thread::Builder::new()
+                    .name("room-warm".into())
+                    .spawn(move || {
+                        let result = rejoin::warm(history, clips, t).map(Box::new);
+                        let _ = done.send(Done::Warm(pair, result));
+                    })?;
+            }
+            Msg::Commit(m) => {
+                let p = rejoin::prepare(&m, &self.clips);
+                self.transfer.mirror.push_back((*m).clone());
+                if m.event.change.op == Op::Select {
+                    let i = m.event.change.side;
+                    ensure!(i < DECKS, "Unknown room deck");
+                    self.status.lock().loading_error[i] = None;
+                    // A preview queued behind another long file gets first
+                    // priority when loaded. Reuse only the approved local job.
+                    if let Some(key) = m.slots[i]
+                        && let Some((_, pending)) = self.authorized.get_mut(&key)
+                        && let Some(job) = pending.take()
+                    {
+                        ensure!(
+                            job.id == m.event.change.id,
+                            "Selection no longer matches the preview"
+                        );
+                        // A full queue is harmless. The preview worker still
+                        // has its original request and each job can run once.
+                        let _ = self.jobs.try_send((key, job));
+                    }
+                }
+                if self.syncing {
+                    p.validate()?;
+                    self.waiting.push_back(p);
+                } else {
+                    let mut l = self.live.lock();
+                    ensure!(
+                        l.mix.forecast().1 + 1 == p.event.seq && p.event.at >= l.mix.frame,
+                        InterruptionKind::ControlOrder
+                    );
+                    rejoin::bind(&mut l.mix, &p.event.board.sampler, &self.clips)?;
+                    l.mix.queue(p)?;
+                    drop(l);
+                    self.status.lock().deltas += 1;
+                }
+            }
+            _ => bail!("Unexpected clock response"),
+        }
+        Ok(())
+    }
+}

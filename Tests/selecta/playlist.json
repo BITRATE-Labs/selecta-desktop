@@ -1,0 +1,92 @@
+{
+  "id": "playlist-a",
+  "ownerId": "demo-friend",
+  "name": "Practice pair",
+  "revision": 7,
+  "itemCount": 5,
+  "role": "editor",
+  "canEdit": true,
+  "canManage": false,
+  "items": [
+    {
+      "entryId": "occasion-1",
+      "position": 0,
+      "ref": {
+        "kind": "file",
+        "fileId": "file-1"
+      }
+    },
+    {
+      "entryId": "occasion-2",
+      "position": 1,
+      "ref": {
+        "kind": "platform",
+        "platformTrackId": "platform-a"
+      }
+    },
+    {
+      "entryId": "occasion-3",
+      "position": 2,
+      "ref": {
+        "kind": "file",
+        "fileId": "file-2"
+      }
+    },
+    {
+      "entryId": "occasion-4",
+      "position": 3,
+      "ref": {
+        "kind": "file",
+        "fileId": "file-1"
+      }
+    },
+    {
+      "entryId": "occasion-5",
+      "position": 4,
+      "ref": {
+        "kind": "file",
+        "fileId": "missing-file"
+      }
+    }
+  ],
+  "targets": [
+    {
+      "ref": {
+        "kind": "file",
+        "fileId": "file-1"
+      },
+      "audioSha": "cddf6beeca1938e3c1e00e2e42b50c034b08603f76fb949a9b5212e3a9d7d5db",
+      "title": "Glass Orchard",
+      "artist": "Selecta Lab"
+    },
+    {
+      "ref": {
+        "kind": "file",
+        "fileId": "file-2"
+      },
+      "audioSha": "14432d24f0c7fc9f8a0f7e47c876e5bf8248e43c763fa16c453091a1da793987",
+      "title": "Daybreak Wire",
+      "artist": "Selecta Lab"
+    },
+    {
+      "ref": {
+        "kind": "platform",
+        "platformTrackId": "platform-a"
+      },
+      "platform": {
+        "service": "beatport",
+        "externalRef": "example-only",
+        "title": "Lantern Drift"
+      }
+    },
+    {
+      "ref": {
+        "kind": "file",
+        "fileId": "missing-file"
+      },
+      "title": null,
+      "artist": null,
+      "audioSha": null
+    }
+  ]
+}

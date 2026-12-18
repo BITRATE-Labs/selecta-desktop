@@ -1,0 +1,172 @@
+use super::*;
+use sha2::{Digest, Sha256};
+use socket::Bytes;
+use std::ops::Range;
+pub(super) const LOOKBACK: usize = 2;
+pub(super) const LEAD: usize = 4;
+pub(super) const DEPTH: usize = 6;
+
+pub(super) fn digest(b: &[u8]) -> Id {
+    Id(Sha256::digest(b).into())
+}
+pub(super) fn inspect(b: &[u8]) -> Result<(Key, usize)> {
+    ensure!(
+        b.len() >= 13 && b.len() <= PAGE * 8 + 13,
+        "Invalid page size"
+    );
+    Ok((
+        u64::from_le_bytes(b[..8].try_into()?),
+        u32::from_le_bytes(b[8..12].try_into()?) as usize,
+    ))
+}
+pub(super) fn overview(c: &Clip) -> Vec<[u8; 4]> {
+    let stride = c.peaks.len().div_ceil(8192).max(1);
+    c.peaks
+        .chunks(stride)
+        .map(|block| {
+            let mut peak = [0; 4];
+            for x in block {
+                for j in 0..4 {
+                    peak[j] = peak[j].max(x[j]);
+                }
+            }
+            peak
+        })
+        .collect()
+}
+// The compact path is lossless, including the sign of a float zero. All
+// other samples (resampling, MP3, 24-bit sources) travel as IEEE-754 bits.
+pub(super) fn pack(key: Key, page: usize, data: &[Stereo]) -> Bytes {
+    let int = data
+        .iter()
+        .flatten()
+        .all(|&x| ((x * 32768.) as i16 as f32 / 32768.).to_bits() == x.to_bits());
+    let mut b = Vec::with_capacity(13 + data.len() * if int { 4 } else { 8 });
+    b.extend(key.to_le_bytes());
+    b.extend((page as u32).to_le_bytes());
+    b.push(if int { 2 } else { 4 });
+    for x in data.iter().flatten() {
+        if int {
+            b.extend(((*x * 32768.) as i16).to_le_bytes())
+        } else {
+            b.extend(x.to_le_bytes())
+        }
+    }
+    b.into()
+}
+pub(super) fn valid(b: &[u8], spec: &Spec) -> Result<usize> {
+    let (key, i) = inspect(b)?;
+    ensure!(
+        spec.key == key && i < spec.frames.div_ceil(PAGE),
+        "Obsolete page"
+    );
+    ensure!(
+        matches!(b[12], 2 | 4)
+            && b.len() == 13 + (spec.frames - i * PAGE).min(PAGE) * usize::from(b[12]) * 2,
+        "Page length mismatch"
+    );
+    Ok(i)
+}
+pub(super) fn unpack(b: &[u8]) -> Result<Box<[Stereo]>> {
+    let pcm = &b[13..];
+    let samples: Vec<Stereo> = match b[12] {
+        2 => pcm
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|p| {
+                [
+                    i16::from_le_bytes([p[0], p[1]]) as f32 / 32768.,
+                    i16::from_le_bytes([p[2], p[3]]) as f32 / 32768.,
+                ]
+            })
+            .collect(),
+        4 => pcm
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .map(|p| {
+                [
+                    f32::from_le_bytes(p[..4].try_into().unwrap()),
+                    f32::from_le_bytes(p[4..].try_into().unwrap()),
+                ]
+            })
+            .collect(),
+        _ => bail!("Unknown sample representation"),
+    };
+    ensure!(
+        samples.iter().flatten().all(|x| x.is_finite()),
+        "Invalid audio samples"
+    );
+    Ok(samples.into_boxed_slice())
+}
+pub(super) fn around(frames: usize, at: usize, before: usize, after: usize) -> Range<usize> {
+    let center = at.min(frames.saturating_sub(1)) / PAGE;
+    center.saturating_sub(before)..(center + after + 1).min(frames.div_ceil(PAGE))
+}
+// Send the touched page first, the two shoulders next, then lean into
+// playback. Never start a second sweep at zero on a seek to the middle.
+pub(super) fn near(
+    frames: usize,
+    at: usize,
+    reach: usize,
+    backwards: bool,
+) -> impl Iterator<Item = usize> {
+    let n = frames.div_ceil(PAGE);
+    let c = at.min(frames.saturating_sub(1)) / PAGE;
+    std::iter::once(c)
+        .chain((1..=reach).flat_map(move |i| {
+            let back = c.wrapping_sub(i);
+            let forward = c + i;
+            if backwards {
+                [back, forward]
+            } else {
+                [forward, back]
+            }
+        }))
+        .filter(move |i| *i < n)
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn halfway_seek_promotes_both_shoulders_before_the_intro() {
+        let plan = near(PAGE * 400, 200 * PAGE, 5, false).collect::<Vec<_>>();
+        assert_eq!(&plan[..5], &[200, 201, 199, 202, 198]);
+        assert_eq!(
+            near(PAGE * 3, 0, 5, false).collect::<Vec<_>>(),
+            vec![0, 1, 2]
+        );
+        assert_eq!(
+            near(PAGE * 3, PAGE * 3 - 1, 5, true).collect::<Vec<_>>(),
+            vec![2, 1, 0]
+        );
+    }
+    #[test]
+    fn exact_roundtrip_and_page_boundaries() {
+        for data in [
+            vec![[-1., 0.], [0.5, -0.25]],
+            vec![[0.000001, -0.], [-0.12345, 0.88888]],
+        ] {
+            let spec = Spec {
+                key: 4,
+                id: Id([4; 32]),
+                frames: data.len(),
+                peaks: vec![],
+            };
+            let b = pack(4, 0, &data);
+            assert_eq!(valid(&b, &spec).unwrap(), 0);
+            assert!(valid(&b[..b.len() - 1], &spec).is_err());
+            let got = unpack(&b).unwrap();
+            for (a, b) in data.iter().flatten().zip(got.iter().flatten()) {
+                assert_eq!(a.to_bits(), b.to_bits())
+            }
+        }
+        let clip = Clip::paged(Id([7; 32]), PAGE + 10, vec![]).unwrap();
+        clip.publish(1, vec![[1.; 2]; 10].into()).unwrap();
+        clip.publish(0, vec![[0.; 2]; PAGE].into()).unwrap();
+        assert_eq!(clip.sample(PAGE as f64 - 0.5), [0.5; 2]);
+        assert!(clip.publish(1, vec![[0.; 2]; 10].into()).is_err());
+        assert_eq!(clip.misses(), 0)
+    }
+}

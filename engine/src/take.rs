@@ -1,0 +1,987 @@
+//! Capture after rendering, on the sample clock. Only the worker touches disk.
+use super::*;
+mod clock;
+pub mod excerpt;
+use crate::mix::continuation::Pointer;
+use anyhow::{Context, Result, anyhow, ensure};
+pub use clock::{ClockWait, Playout, RoomClock};
+use crossbeam_channel::Sender;
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use std::{
+    collections::HashMap,
+    fs::{self, File},
+    io::{BufRead, BufReader, BufWriter, Write},
+    path::Path,
+    sync::Arc,
+};
+
+#[derive(Debug, Copy, Clone, Serialize, Deserialize)]
+pub struct Screen {
+    pub at: u64,
+    pub sampled: u64,
+    pub board: Board,
+    pub phones: Phones,
+    pub levels: Levels,
+}
+#[derive(Debug, Copy, Clone, Serialize, Deserialize)]
+pub struct Row {
+    pub at: u64,
+    pub n: u32,
+    pub seq: u64,
+    pub pos: [f64; DECKS],
+    pub play: [bool; DECKS],
+    pub levels: Levels,
+    pub phones: Phones,
+}
+impl Row {
+    pub fn start(m: &Mixer, n: usize) -> Self {
+        Self {
+            at: m.frame,
+            n: n as u32,
+            seq: m.seq,
+            pos: m.board.decks.map(|d| d.pos),
+            play: m.board.decks.map(|d| d.playing),
+            levels: Levels::default(),
+            phones: m.phones,
+        }
+    }
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Info {
+    pub version: u32,
+    pub frames: u64,
+    pub replay: bool,
+    pub wav: bool,
+    pub actor: Actor,
+    /// Absolute start on the room timeline, including WAV-only captures.
+    /// Older take files also deserialize. Their obsolete output field is ignored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub room_frame: Option<u64>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Passage {
+    pub side: usize,
+    pub id: Id,
+    pub start: u64,
+    pub end: u64,
+}
+#[derive(Serialize, Deserialize, Default)]
+pub struct RoomNotes {
+    #[serde(default)]
+    pub origin: u64,
+    pub people: Vec<Credit>,
+    pub tracks: Vec<TrackLabel>,
+    #[serde(default)]
+    pub leaders: Vec<(u64, Option<Actor>)>,
+}
+#[derive(Serialize, Deserialize)]
+pub struct Credit {
+    pub role: Actor,
+    pub name: String,
+}
+#[derive(Serialize, Deserialize)]
+pub struct TrackLabel {
+    pub id: Id,
+    pub title: String,
+    pub artist: String,
+    pub key: String,
+    pub frames: usize,
+    pub cue: usize,
+    pub drop: usize,
+}
+pub struct History {
+    pub notes: Option<RoomNotes>,
+    pub previews: HashMap<Id, Vec<[u8; 4]>>,
+    pub info: Info,
+    pub events: Vec<Event>,
+    pub rows: Vec<Row>,
+    pub screens: Vec<Screen>,
+    pub entries: Vec<Passage>,
+    pointers: Vec<Pointer>,
+}
+#[derive(Clone, Copy, Serialize)]
+pub struct Inspection {
+    pub sound: Board,
+    pub displayed: Option<Screen>,
+    pub row: Row,
+    pub last: Event,
+}
+
+fn lines<T: DeserializeOwned>(file: &Path) -> Result<Vec<T>> {
+    BufReader::new(File::open(file)?)
+        .lines()
+        .map(|l| Ok(serde_json::from_str(&l?)?))
+        .collect()
+}
+impl History {
+    pub fn sample_cuts(&self) -> impl Iterator<Item = SampleCut> + '_ {
+        self.events
+            .iter()
+            .flat_map(|e| e.board.sampler.cuts.iter().flatten().copied())
+    }
+    pub fn open(root: &Path) -> Result<Self> {
+        let info: Info = serde_json::from_slice(&fs::read(root.join("take.json"))?)?;
+        ensure!(
+            info.replay && matches!(info.version, 2..=4),
+            "No compatible replay"
+        );
+        let events: Vec<Event> = lines(&root.join("moves.jsonl"))?;
+        let rows: Vec<Row> = lines(&root.join("levels.jsonl"))?;
+        let screens: Vec<Screen> = lines(&root.join("display.jsonl"))?;
+        ensure!(
+            !events.is_empty() && !rows.is_empty() && events[0].at == 0 && rows[0].at == 0,
+            "Empty take"
+        );
+        ensure!(
+            events
+                .windows(2)
+                .all(|w| w[1].seq > w[0].seq && w[1].at >= w[0].at),
+            "Event order"
+        );
+        ensure!(
+            events.iter().all(|e| e.change.side < DECKS
+                && e.board.sampler.valid()
+                && e.board.output.valid()
+                && e.board.tempo_master.is_none_or(|i| i < DECKS)
+                && e.change.destination.is_none_or(|i| i < DECKS)
+                && e.board.beat_fx.valid()
+                && e.board.decks.iter().all(|d| d.leader < DECKS
+                    && d.parts <= 7
+                    && d.detail.is_none_or(|s| s.valid(d.length)))
+                && e.at <= info.frames),
+            "Invalid event outside the take"
+        );
+        ensure!(
+            screens.windows(2).all(|w| w[1].at >= w[0].at),
+            "Screen order"
+        );
+        let pointer_file = root.join("readers.jsonl");
+        let pointers: Vec<Pointer> = if pointer_file.is_file() {
+            lines(&pointer_file)?
+        } else {
+            vec![]
+        };
+        let mut previous = 0;
+        for (i, p) in pointers.iter().enumerate() {
+            ensure!(
+                (previous..=info.frames).contains(&p.at()),
+                "Invalid timing address"
+            );
+            p.validate(i)?;
+            previous = p.at();
+        }
+        let mut entries = vec![];
+        let mut prev: [Option<Passage>; DECKS] = std::array::from_fn(|_| None);
+        let mut pos = 0;
+        for row in &rows {
+            ensure!(
+                row.at == pos && row.n > 0 && row.n as usize <= BLOCK,
+                "Gap in captured levels at {pos}"
+            );
+            let e = &events[events
+                .binary_search_by_key(&row.seq, |e| e.seq)
+                .map_err(|_| anyhow!("Missing event"))?];
+            for (i, last) in prev.iter_mut().enumerate() {
+                let id = e.board.decks[i].id;
+                let audible = row.levels.channels()[i] > 0. && e.board.master > 0.;
+                if last.as_ref().is_some_and(|p| p.id != id || !audible) {
+                    entries.push(last.take().unwrap())
+                }
+                if audible {
+                    let p = last.get_or_insert(Passage {
+                        side: i,
+                        id,
+                        start: row.at,
+                        end: row.at,
+                    });
+                    p.end = row.at + row.n as u64;
+                }
+            }
+            pos += row.n as u64;
+        }
+        ensure!(pos == info.frames, "Incomplete levels");
+        entries.extend(prev.into_iter().flatten());
+        entries.sort_by_key(|p| p.start);
+        let read_extra = |name: &str| fs::read(root.join(name)).ok();
+        let notes = read_extra("room.json").and_then(|b| serde_json::from_slice(&b).ok());
+        let previews = read_extra("overviews.json")
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default();
+        Ok(Self {
+            notes,
+            previews,
+            info,
+            events,
+            rows,
+            screens,
+            entries,
+            pointers,
+        })
+    }
+    pub fn inspect(&self, t: u64) -> Inspection {
+        let t = t.min(self.info.frames - 1);
+        let row = self.rows[self.rows.partition_point(|r| r.at <= t) - 1];
+        let last = self.events[self.events.partition_point(|e| e.seq <= row.seq) - 1];
+        let mut sound = last.board;
+        sound.advance(row.at.saturating_sub(last.at));
+        for i in 0..DECKS {
+            sound.decks[i].pos = row.pos[i];
+            sound.decks[i].playing = row.play[i];
+            if !row.play[i] {
+                sound.decks[i].holding = false
+            }
+        }
+        sound.advance(t - row.at);
+        let displayed = self
+            .screens
+            .partition_point(|s| s.at <= t)
+            .checked_sub(1)
+            .map(|p| self.screens[p]);
+        Inspection {
+            sound,
+            displayed,
+            row,
+            last,
+        }
+    }
+    pub fn export(&self, path: &Path) -> Result<()> {
+        let mut f = BufWriter::new(File::create(path)?);
+        write!(f, "frame_48000,seconds,frames,change_id")?;
+        for name in NAMES {
+            write!(
+                f,
+                ",Deck{name}_SHA256,Deck{name}_position,Deck{name}_play,Deck{name}_low,Deck{name}_mid,Deck{name}_high,Deck{name}_fader,Deck{name}_trim,Deck{name}_assign,Deck{name}_color"
+            )?;
+        }
+        writeln!(
+            f,
+            ",color_fx,cross,master_gain,Deck1_peak_post,Deck2_peak_post,Deck3_peak_post,Deck4_peak_post,master_peak,visible_frame,Deck1_on_air,Deck2_on_air,Deck3_on_air,Deck4_on_air,beat_fx,beat_target,beat_enabled,beat_length,beat_depth,sampler_level,sampler_mask,sampler_peak_post,Deck1_parts,Deck2_parts,Deck3_parts,Deck4_parts,fx_parts,Deck1_part_eq,Deck2_part_eq,Deck3_part_eq,Deck4_part_eq,tempo_master,limiter_reduction_db,compressor_reduction_db,limiter_ceiling_dbfs,master_low_db,master_mid_db,master_high_db,compressor_enabled,threshold_db,ratio,attack_ms,release_ms,makeup_db,recovery_ms"
+        )?;
+        for r in &self.rows {
+            let view = self.inspect(r.at);
+            let b = view.sound;
+            write!(f, "{},{:.8},{},{}", r.at, r.at as f64 / HZ, r.n, r.seq)?;
+            for d in b.decks {
+                write!(
+                    f,
+                    ",{},{:.3},{},{},{},{},{},{},{},{}",
+                    d.id,
+                    d.pos,
+                    d.playing,
+                    d.low,
+                    d.mid,
+                    d.high,
+                    d.fader,
+                    d.trim,
+                    d.assign,
+                    d.color
+                )?;
+            }
+            write!(
+                f,
+                ",{},{},{},{},{},{},{},{},{}",
+                b.fx.name(),
+                b.cross,
+                b.master,
+                r.levels.a,
+                r.levels.b,
+                r.levels.c,
+                r.levels.d,
+                r.levels.master,
+                view.displayed
+                    .map_or_else(String::new, |s| s.at.to_string())
+            )?;
+            for peak in r.levels.channels() {
+                write!(f, ",{}", b.master > 0. && peak > 0.)?;
+            }
+            let fx = b.beat_fx;
+            write!(
+                f,
+                ",{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
+                fx.name(),
+                fx.destination(),
+                fx.on,
+                fx.beats(),
+                fx.depth,
+                b.sampler.level,
+                b.sampler.mask,
+                r.levels.sampler,
+                b.decks[0].parts,
+                b.decks[1].parts,
+                b.decks[2].parts,
+                b.decks[3].parts,
+                fx.parts,
+                b.decks[0].part_eq,
+                b.decks[1].part_eq,
+                b.decks[2].part_eq,
+                b.decks[3].part_eq
+            )?;
+            let m = b.output;
+            writeln!(
+                f,
+                ",{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
+                b.tempo_master.map_or("", |i| NAMES[i]),
+                r.levels.limiting,
+                r.levels.compression,
+                if m.legacy { 0. } else { m.ceiling },
+                m.eq.low,
+                m.eq.mid,
+                m.eq.high,
+                m.compressor,
+                m.threshold,
+                m.ratio,
+                m.attack_ms,
+                m.release_ms,
+                m.makeup,
+                m.recovery_ms
+            )?;
+        }
+        f.flush()?;
+        if let Some(notes) = &self.notes {
+            fs::write(
+                path.with_extension("room.json"),
+                serde_json::to_vec_pretty(notes)?,
+            )?;
+        }
+        let mut moves = BufWriter::new(File::create(path.with_extension("actions.csv"))?);
+        writeln!(
+            moves,
+            "frame_48000,seconds,change_id,who,side,control,value,SHA256,edit_revision,cue,drop,bpm,grid,quantized,color_fx,color,beat_fx,beat_target,beat_enabled,beat_length,beat_depth,sampler_level,sampler_mask,semitones,key_pad,fx_pad,touch,reverse,slip,parts,fx_parts,part_eq,paired_side,paired_SHA256,paired_revision,paired_parts,sample_SHA256,sample_in,sample_out,tempo_master,bar_offset,phrase_offset"
+        )?;
+        for e in &self.events {
+            let c = e.change;
+            let d = e.board.decks[c.side];
+            let fx = e.board.beat_fx;
+            write!(
+                moves,
+                "{},{:.8},{},{:?},{},{:?},{},{},{},{},{},{},{},{},{},{}",
+                e.at,
+                e.at as f64 / HZ,
+                e.seq,
+                e.who,
+                NAMES[c.side],
+                c.op,
+                c.value,
+                d.id,
+                d.rev,
+                d.marks.cue,
+                d.marks.drop,
+                d.marks.bpm,
+                d.marks.grid,
+                c.next_beat,
+                e.board.fx.name(),
+                d.color
+            )?;
+            writeln!(
+                moves,
+                ",{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
+                fx.name(),
+                fx.destination(),
+                fx.on,
+                fx.beats(),
+                fx.depth,
+                e.board.sampler.level,
+                e.board.sampler.mask,
+                d.semitones(),
+                d.key_pad,
+                d.pad_fx,
+                d.jog.touch,
+                d.jog.reverse,
+                d.jog.slip,
+                d.parts,
+                fx.parts,
+                d.part_eq,
+                c.partner.map_or("", |_| NAMES[c.partner_side()]),
+                c.partner
+                    .map_or_else(String::new, |_| e.board.decks[c.partner_side()]
+                        .id
+                        .to_string()),
+                c.partner
+                    .map_or_else(String::new, |_| e.board.decks[c.partner_side()]
+                        .rev
+                        .to_string()),
+                c.partner
+                    .map_or_else(String::new, |_| e.board.decks[c.partner_side()]
+                        .parts
+                        .to_string()),
+                c.cut.map_or_else(String::new, |cut| cut.source.to_string()),
+                c.cut.map_or_else(String::new, |cut| cut.start.to_string()),
+                c.cut.map_or_else(String::new, |cut| cut.end.to_string()),
+                e.board.tempo_master.map_or("", |i| NAMES[i]),
+                d.marks.bar_offset,
+                d.marks.phrase_offset
+            )?;
+        }
+        moves.flush()?;
+        let mut entries = BufWriter::new(File::create(path.with_extension("entries.csv"))?);
+        writeln!(
+            entries,
+            "deck,SHA256,first_frame,end_exclusive,seconds,recorder"
+        )?;
+        for p in &self.entries {
+            writeln!(
+                entries,
+                "{},{},{},{},{:.9},{:?}",
+                NAMES[p.side],
+                p.id,
+                p.start,
+                p.end,
+                (p.end - p.start) as f64 / HZ,
+                self.info.actor
+            )?;
+        }
+        entries.flush()?;
+        Ok(())
+    }
+}
+
+mod recorder;
+pub use recorder::Recorder;
+
+/// Local-only listen request from the cue editor. A preview belongs to
+/// one deck load and one click. It is never a transport event.
+#[derive(Debug, Clone, Copy, Deserialize)]
+pub struct CuePreview {
+    pub side: usize,
+    pub id: Id,
+    pub rev: u64,
+    pub at: u32,
+    pub bpm: f64,
+    pub token: u64,
+    pub separate: bool,
+}
+
+#[derive(Clone, Copy)]
+enum ListenSource {
+    Sample,
+    Cue(CuePreview),
+    File { ticket: u64, offset: u32 },
+    Excerpt { ticket: u64, offset: u32 },
+}
+
+pub struct Audition {
+    kind: ListenSource,
+    source: Arc<Clip>,
+    cut: SampleCut,
+    at: u32,
+    headphones: bool,
+    stopped: bool,
+}
+impl Audition {
+    pub fn new(source: Arc<Clip>, cut: SampleCut, headphones: bool) -> Result<Self> {
+        cut.check(&source)?;
+        Ok(Self {
+            kind: ListenSource::Sample,
+            source,
+            cut,
+            at: cut.start,
+            headphones,
+            stopped: false,
+        })
+    }
+    pub fn position(&self) -> Option<u32> {
+        if self.stopped || self.at >= self.cut.end {
+            return None;
+        }
+        Some(match self.kind {
+            ListenSource::File { offset, .. } | ListenSource::Excerpt { offset, .. } => {
+                self.at + offset
+            }
+            _ => self.at,
+        })
+    }
+    pub fn excerpt(audio: &FileExcerpt, ticket: u64, headphones: bool) -> Result<Self> {
+        let mut preview = Self::file(audio.clip.clone(), ticket, 0, headphones)?;
+        preview.kind = ListenSource::File {
+            ticket,
+            offset: audio.start(),
+        };
+        Ok(preview)
+    }
+    /// A bounded audition of a checked local edit, independent of any deck.
+    pub fn file(source: Arc<Clip>, ticket: u64, start: u32, headphones: bool) -> Result<Self> {
+        ensure!(ticket != 0, "Select the local recording again");
+        let length =
+            u32::try_from(source.data.len()).context("Recording is too long to preview")?;
+        ensure!(start < length, "Choose a point inside this recording");
+        let cut = SampleCut {
+            source: source.id,
+            start,
+            end: start.saturating_add(FileExcerpt::LIMIT).min(length),
+        };
+        let mut preview = Self::new(source, cut, headphones)?;
+        preview.kind = ListenSource::File { ticket, offset: 0 };
+        Ok(preview)
+    }
+    pub fn file_ticket(&self) -> Option<u64> {
+        if let ListenSource::File { ticket, .. } = self.kind {
+            Some(ticket)
+        } else {
+            None
+        }
+    }
+    pub fn is_sample(&self) -> bool {
+        matches!(self.kind, ListenSource::Sample)
+    }
+    fn cue(&self) -> Option<CuePreview> {
+        if let ListenSource::Cue(cue) = self.kind {
+            Some(cue)
+        } else {
+            None
+        }
+    }
+    pub fn cue_token(&self) -> Option<u64> {
+        self.position()?;
+        Some(self.cue()?.token)
+    }
+    fn listen(&mut self, out: &mut [Output], allow_stereo: bool, phones: f32, master: f32) {
+        if !self.headphones && !allow_stereo {
+            self.stopped = true;
+        }
+        if self.position().is_none() {
+            return;
+        }
+        let gain = if self.headphones { phones } else { master };
+        let frames = &self.source.data[self.at as usize..self.cut.end as usize];
+        for (dst, src) in out.iter_mut().zip(frames) {
+            let stereo = if self.headphones {
+                &mut dst.phones
+            } else {
+                &mut dst.master
+            };
+            // Fade editor previews, preserving the exact edge of a sample cut.
+            let edge = if !self.is_sample() {
+                (self.at - self.cut.start)
+                    .min(self.cut.end - 1 - self.at)
+                    .min(192) as f32
+                    / 192.
+            } else {
+                1.
+            };
+            for (x, y) in stereo.iter_mut().zip(src) {
+                *x = (*x + *y * gain * 0.65 * edge).clamp(-1., 1.);
+            }
+            self.at += 1;
+        }
+    }
+}
+
+/// Post-master PCM. The mixer never waits for software consuming the output.
+/// A stalled consumer drops its own 10 ms packet without delaying any sink.
+pub struct MasterSend {
+    tx: Sender<[Stereo; BLOCK]>,
+    missed: Arc<std::sync::atomic::AtomicU64>,
+    samples: [Stereo; BLOCK],
+    used: usize,
+}
+impl MasterSend {
+    pub fn new(tx: Sender<[Stereo; BLOCK]>, missed: Arc<std::sync::atomic::AtomicU64>) -> Self {
+        Self {
+            tx,
+            missed,
+            samples: [[0.; 2]; BLOCK],
+            used: 0,
+        }
+    }
+    fn write(&mut self, out: &[Output]) {
+        for frame in out {
+            self.samples[self.used] = frame.master;
+            self.used += 1;
+            if self.used == BLOCK {
+                if self.tx.try_send(self.samples).is_err() {
+                    self.missed
+                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
+                self.used = 0;
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct Live {
+    pub spectrum: crate::spectrum::Tap,
+    pub master_send: Option<MasterSend>,
+    /// Local editor preview sits after the recorder. A headphone preview
+    /// never follows the master when the device disappears.
+    pub audition: Option<Audition>,
+    /// Independent read-and-reset peak meter for a second display.
+    pub monitor_levels: Levels,
+    pub mix: Mixer,
+    pub clock: Option<RoomClock>,
+    pub recorder: Option<Recorder>,
+    /// One count per actual transport start, once exposed on a non-muted bus.
+    /// The consumer writes only to the local collection, off the audio thread.
+    pub on_air: Option<Sender<Id>>,
+    credited: [Option<(Id, u64, u32)>; DECKS],
+}
+impl Live {
+    pub fn idle_for_preview(&self) -> bool {
+        self.clock.is_none()
+            && self.recorder.is_none()
+            && self.mix.board.sampler.mask == 0
+            && !self
+                .mix
+                .board
+                .decks
+                .iter()
+                .any(|d| d.playing || d.sounding())
+    }
+    pub fn listen_to_cue(&mut self, p: CuePreview) -> Result<()> {
+        ensure!(
+            self.clock.is_none(),
+            "Preview auto cues in offline practice"
+        );
+        ensure!(
+            p.side < DECKS && p.token != 0 && (30.0..=360.).contains(&p.bpm),
+            "Choose a valid cue"
+        );
+        let d = &self.mix.board.decks[p.side];
+        ensure!(
+            d.ready() && d.rev == p.rev && d.id == p.id && (p.at as usize) < d.length,
+            "The deck changed. Choose the cue again"
+        );
+        ensure!(
+            p.separate || self.idle_for_preview(),
+            "Separate headphones are needed during a mix"
+        );
+        let clip = self.mix.clips[p.side]
+            .as_ref()
+            .filter(|c| c.id == p.id && c.data.len() == d.length)
+            .context("Wait for the local track to load")?
+            .clone();
+        // One bar before, three after. Include an audible bar even when
+        // bass enters eight beats after the selected phrase.
+        let bar = (beat(p.bpm) * 4.).round() as u32;
+        let cut = SampleCut {
+            source: p.id,
+            start: p.at.saturating_sub(bar),
+            end: p
+                .at
+                .saturating_add(bar * 3)
+                .min(u32::try_from(d.length).unwrap_or(u32::MAX)),
+        };
+        let mut a = Audition::new(clip, cut, p.separate)?;
+        a.kind = ListenSource::Cue(p);
+        self.audition = Some(a);
+        Ok(())
+    }
+    pub fn stop_cue_preview(&mut self, token: u64) {
+        if self
+            .audition
+            .as_ref()
+            .and_then(Audition::cue)
+            .is_some_and(|p| p.token == token)
+        {
+            self.audition = None;
+        }
+    }
+    /// Commit controls due at a render boundary, including a stop at the
+    /// exclusive end of a finite take. This never advances the sample clock.
+    pub fn at_boundary(&mut self) {
+        while let Some(mut e) = self.mix.due() {
+            if let Some(r) = &mut self.recorder {
+                e.at = self.mix.frame;
+                e.board = self.mix.board;
+                r.event(e);
+            }
+        }
+    }
+    pub fn render(&mut self, out: &mut [Output]) {
+        self.render_local(out, LineFeed::default())
+    }
+    pub fn render_local(&mut self, mut out: &mut [Output], mut input: LineFeed<'_>) {
+        if let Some(clock) = &mut self.clock
+            && !clock.can_render(self.mix.frame, out.len())
+        {
+            clock.note_wait(&self.mix, out.len(), self.recorder.is_some());
+            out.fill(Output::default());
+            self.spectrum.write(out);
+            if let Some(send) = &mut self.master_send {
+                send.write(out);
+            }
+            if let Some(r) = &mut self.recorder {
+                r.hold(out.len())
+            }
+            return;
+        }
+        while !out.is_empty() {
+            self.at_boundary();
+            let n = self.mix.slice_len(out.len());
+            if let Some(rec) = &mut self.recorder {
+                rec.mark(&self.mix);
+            }
+            let mut row = Row::start(&self.mix, n);
+            let held = std::array::from_fn::<_, DECKS, _>(|i| self.mix.board.decks[i].holding);
+            let idle = self.audition.is_some()
+                && self.idle_for_preview()
+                && !input.mic
+                && !input.channels.iter().any(|enabled| *enabled);
+            row.levels = self.mix.render_local(&mut out[..n], input);
+            self.monitor_levels.merge(row.levels);
+            self.spectrum.write(&out[..n]);
+            if let Some(tx) = &self.on_air
+                && self.mix.board.master > 0.
+            {
+                for (i, peak) in row.levels.channels().into_iter().enumerate() {
+                    if peak <= 0. || !row.play[i] || input.replacing(i) {
+                        continue;
+                    }
+                    let d = &self.mix.board.decks[i];
+                    let event = (d.id, d.rev, d.starts);
+                    if !held[i]
+                        && d.starts > 0
+                        && self.credited[i] != Some(event)
+                        && tx.try_send(d.id).is_ok()
+                    {
+                        self.credited[i] = Some(event);
+                    }
+                }
+            }
+            if let Some(r) = &mut self.recorder {
+                r.block(row, &out[..n])
+            }
+            if let Some(send) = &mut self.master_send {
+                send.write(&out[..n]);
+            }
+            if let Some(audition) = &mut self.audition {
+                if let Some(p) = audition.cue() {
+                    let d = &self.mix.board.decks[p.side];
+                    if d.id != p.id || d.rev != p.rev || !d.ready() || self.clock.is_some() {
+                        audition.stopped = true;
+                    }
+                }
+                audition.listen(
+                    &mut out[..n],
+                    idle && row.levels.master == 0.,
+                    self.mix.phones.level,
+                    self.mix.board.master,
+                );
+            }
+            out = &mut out[n..];
+            input = input.offset(n);
+        }
+    }
+}
+
+/// An independent, offline renderer. It has no handle to a room, MIDI sender or live mixer.
+pub struct Player {
+    pub excerpt: Option<Audition>,
+    pub spectrum: crate::spectrum::Tap,
+    master: Option<Box<[Stereo]>>,
+    pub history: Arc<History>,
+    pub playing: bool,
+    pub cursor: u64,
+    clips: HashMap<Id, Arc<Clip>>,
+    mix: Mixer,
+    next: usize,
+    mark: usize,
+}
+impl Player {
+    pub fn new(history: Arc<History>, clips: HashMap<Id, Arc<Clip>>) -> Self {
+        let mut p = Self {
+            excerpt: None,
+            spectrum: Default::default(),
+            master: None,
+            history,
+            playing: false,
+            cursor: 0,
+            clips,
+            mix: Default::default(),
+            next: 0,
+            mark: 0,
+        };
+        p.mix.replay_version(p.history.info.version);
+        for cut in p.history.sample_cuts() {
+            if !p.mix.sample_ready(&cut)
+                && let Some(clip) = p.clips.get(&cut.source)
+            {
+                let _ = p.mix.prepare_sample(cut, clip.clone());
+            }
+        }
+        p.seek(0);
+        p
+    }
+    /// Read the optional *local* master only when an edit cannot be reconstructed.
+    /// Load and validate on the desktop worker, never in the audio callback.
+    pub fn use_master(&mut self, path: &Path) -> Result<()> {
+        ensure!(self.history.info.wav, "Master recording was disabled");
+        let mut file = hound::WavReader::open(path)?;
+        let spec = file.spec();
+        ensure!(
+            spec.sample_rate == RATE
+                && spec.channels == 2
+                && spec.sample_format == hound::SampleFormat::Float
+                && spec.bits_per_sample == 32
+                && u64::from(file.duration()) == self.history.info.frames,
+            "Master does not match the take"
+        );
+        let mut audio = Vec::new();
+        audio.try_reserve_exact(file.duration() as usize)?;
+        let mut samples = file.samples::<f32>();
+        while let Some(x) = samples.next() {
+            let frame = [x?, samples.next().context("Missing right channel")??];
+            ensure!(frame.iter().all(|f| f.is_finite()), "Invalid master sample");
+            audio.push(frame);
+        }
+        self.master = Some(audio.into_boxed_slice());
+        Ok(())
+    }
+    pub fn from_master(&self) -> bool {
+        self.master.is_some()
+    }
+    pub fn complete(&self) -> bool {
+        self.from_master()
+            || self
+                .history
+                .sample_cuts()
+                .all(|c| self.mix.sample_ready(&c))
+                && self.history.events.iter().all(|e| {
+                    e.board.decks.iter().all(|d| {
+                        !d.ready()
+                            || self.clips.get(&d.id).is_some_and(|c| {
+                                c.data.len() == d.length && d.detail.is_none_or(|s| s.available(c))
+                            })
+                    })
+                })
+    }
+    pub fn source_clip(&self, id: Id) -> Option<Arc<Clip>> {
+        self.clips.get(&id).cloned()
+    }
+    fn install(&mut self, e: Event) {
+        let clips = e.board.decks.map(|d| {
+            self.clips
+                .get(&d.id)
+                .filter(|c| c.data.len() == d.length && d.detail.is_none_or(|s| s.available(c)))
+                .cloned()
+        });
+        self.mix.install(Prepared { event: e, clips });
+    }
+    pub fn seek(&mut self, t: u64) {
+        let t = t.min(self.history.info.frames - 1);
+        if self.from_master() {
+            self.cursor = t;
+            return;
+        }
+        let current = self.history.inspect(t).sound;
+        let warm = if current.beat_fx.on {
+            color::WARM_FRAMES + beat_fx::HISTORY_FRAMES
+        } else if current.decks.iter().any(|d| current.fx.active(d)) {
+            color::WARM_FRAMES
+        } else if current
+            .decks
+            .iter()
+            .any(|d| d.playing && (d.lock || d.key_pad != 0 || d.key_shift != 0))
+        {
+            14400
+        } else {
+            4800
+        };
+        self.cursor = self.history.inspect(t.saturating_sub(warm)).row.at;
+        self.mark = self
+            .history
+            .pointers
+            .partition_point(|p| p.at() < self.cursor);
+        let s = self.history.inspect(self.cursor);
+        self.next = self.history.events.partition_point(|e| e.seq <= s.last.seq);
+        self.mix.reset();
+        self.mix.frame = self.cursor;
+        if self.cursor == 0 && matches!(self.history.pointers.first(), Some(Pointer::Initial(_))) {
+            self.install(self.history.events[0]);
+            self.mix.resume_pointer(&self.history.pointers[0]);
+            self.next = 1;
+            self.mark = 1;
+        } else {
+            self.install(Event {
+                at: self.cursor,
+                board: s.sound,
+                ..s.last
+            });
+        }
+        let mut scratch = [Output::default(); BLOCK];
+        while self.cursor < t {
+            let n = BLOCK.min((t - self.cursor) as usize);
+            self.generate(&mut scratch[..n])
+        }
+    }
+    fn generate(&mut self, mut out: &mut [Output]) {
+        while !out.is_empty() {
+            let mut limit = self.history.info.frames;
+            if let Some(e) = self.history.events.get(self.next).copied() {
+                if e.at <= self.cursor {
+                    self.install(e);
+                    self.next += 1;
+                    continue;
+                }
+                limit = limit.min(e.at);
+            }
+            while let Some(p) = self.history.pointers.get(self.mark) {
+                if p.at() > self.cursor {
+                    limit = limit.min(p.at());
+                    break;
+                }
+                self.mix.resume_pointer(p);
+                self.mark += 1;
+            }
+            let n = out.len().min((limit - self.cursor) as usize);
+            if n == 0 {
+                self.playing = false;
+                out.fill(Output::default());
+                break;
+            }
+            self.mix.render(&mut out[..n]);
+            self.cursor += n as u64;
+            out = &mut out[n..];
+        }
+    }
+    pub fn render(&mut self, out: &mut [Output]) {
+        if let Some(a) = self.excerpt.as_mut().filter(|a| a.position().is_some()) {
+            out.fill(Output::default());
+            a.listen(out, true, 1., 1.);
+            return;
+        }
+        if self.playing
+            && let Some(audio) = &self.master
+        {
+            let start = self.cursor as usize;
+            let count = out.len().min(audio.len().saturating_sub(start));
+            out.fill(Output::default());
+            for (row, &s) in out.iter_mut().zip(&audio[start..start + count]) {
+                row.master = s;
+            }
+            self.cursor += count as u64;
+            if self.cursor == self.history.info.frames {
+                self.playing = false
+            }
+        } else if self.playing {
+            self.generate(out)
+        } else {
+            out.fill(Output::default())
+        }
+        self.spectrum.write(out);
+    }
+    pub fn retry(&self) -> Result<Live> {
+        let mut live = Live::default();
+        let snap = self.history.inspect(self.cursor);
+        for (i, d) in snap.sound.decks.iter().enumerate() {
+            if d.ready() {
+                let clip = self
+                    .clips
+                    .get(&d.id)
+                    .context("Re-import the exact local edit to retry")?;
+                ensure!(clip.data.len() == d.length, "Edit length mismatch");
+                live.mix
+                    .board
+                    .apply(Actor::Solo, Change::select(i, d.id, d.marks, 1))?;
+                let c = Change::new(i, Op::Ready, d.length as f64).on(&live.mix.board.decks[i]);
+                live.mix.board.apply(Actor::System, c)?;
+                live.mix.clips[i] = Some(clip.clone());
+            }
+        }
+        ensure!(
+            live.mix.clips.iter().any(Option::is_some),
+            "Jump to a passage first"
+        );
+        Ok(live)
+    }
+}

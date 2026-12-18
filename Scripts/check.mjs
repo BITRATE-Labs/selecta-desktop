@@ -1,0 +1,102 @@
+import { spawn } from "node:child_process";
+import { performance } from "node:perf_hooks";
+const start = performance.now();
+const run = (exe, ...args) =>
+  new Promise((res, rej) => {
+    const began = performance.now();
+    const p = spawn(exe, args, { stdio: "inherit", windowsHide: true });
+    p.on("error", rej);
+    p.on("exit", (code) => {
+      const test = exe === "cargo" ? "cargo " + args[0] : args[0].split("/")[1];
+      console.log(
+        test +
+          " finished in " +
+          ((performance.now() - began) / 1000).toFixed(2) +
+          "s",
+      );
+      if (code === 0) res();
+      else rej(Error(exe + " " + args.join(" ") + " failed: " + code));
+    });
+  });
+const js = (file, ...args) =>
+  run(process.execPath, "node_modules/" + file, ...args);
+await Promise.all([
+  ...[
+    "versions",
+    "channel",
+    "selecta",
+    "beatport",
+    "vrdex",
+    "motion",
+    "order",
+    "envelope",
+    "visible-audio",
+    "key-names",
+    "start-lines-check",
+  ].map((test) => run(process.execPath, "Tests/" + test + ".mjs")),
+  run(process.execPath, "Tests/selecta/vault-vector.mjs"),
+  run("python", "Tests/beatport-reader.py"),
+  run("cargo", "fmt", "--all", "--", "--check"),
+  js(
+    "prettier/bin/prettier.cjs",
+    "--check",
+    "--cache",
+    "--cache-location",
+    "work/prettier.cache",
+    "--cache-strategy",
+    "content",
+    "src",
+    "index.html",
+    "Scripts/*.mjs",
+    "Tests/*.mjs",
+    "Tests/selecta/*.mjs",
+  ),
+  js(
+    "typescript/bin/tsc",
+    "--noEmit",
+    "--incremental",
+    "--tsBuildInfoFile",
+    "work/check.tsbuildinfo",
+  ),
+  js(
+    "eslint/bin/eslint.js",
+    "src",
+    "--max-warnings=0",
+    "--cache",
+    "--cache-location",
+    "work/eslint.cache",
+    "--cache-strategy",
+    "content",
+  ),
+  (async () => {
+    await run(
+      "cargo",
+      "clippy",
+      "--locked",
+      "--offline",
+      "--no-deps",
+      "--workspace",
+      "--all-targets",
+      "--",
+      "-D",
+      "warnings",
+    );
+    await run(
+      "cargo",
+      "test",
+      "--locked",
+      "--offline",
+      "--workspace",
+      "--lib",
+      "--bins",
+      "--tests",
+      "--",
+      "--nocapture",
+    );
+  })(),
+]);
+console.log(
+  "Formatting, TypeScript, lint and audio checks passed in " +
+    ((performance.now() - start) / 1000).toFixed(2) +
+    "s",
+);

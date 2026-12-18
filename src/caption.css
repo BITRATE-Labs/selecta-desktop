@@ -1,0 +1,112 @@
+/* One Windows caption, with an uninterrupted drag area between the commands. */
+main header {
+  padding-inline: 0;
+  container: title / inline-size;
+}
+header .brand {
+  flex: none;
+  height: 100%;
+  gap: 0;
+  padding-right: 0;
+  border: none;
+  margin-right: 0;
+}
+header .brand strong {
+  display: flex;
+  align-items: center;
+  height: 100%;
+  padding-right: 14px;
+}
+header .brand button,
+header .windowTools button {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  width: 46px;
+  padding: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--ink);
+  border: 0;
+  border-radius: 0;
+  cursor: default;
+}
+header .brand button:hover,
+header .windowTools button:hover {
+  background: #ffffff17;
+}
+header .windowTools button:last-child:hover {
+  background: #c42b1c;
+  color: white;
+}
+header .brand button:active,
+header .windowTools button:active {
+  filter: brightness(0.82);
+  transform: none;
+}
+header .brand .logo {
+  scale: 0.85;
+}
+header .captionSpace {
+  align-self: stretch;
+  min-width: 36px;
+}
+header .windowTools {
+  display: flex;
+  flex: none;
+  height: 100%;
+  align-items: stretch;
+  position: relative;
+}
+.windowTools:before {
+  content: "";
+  position: absolute;
+  left: 0;
+  height: 48%;
+  top: 26%;
+  width: 1px;
+  background: #ffffff1f;
+  pointer-events: none;
+}
+.windowTools svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1;
+  width: 12px;
+  height: 12px;
+}
+@container title (max-width: 1375px) {
+  header nav span {
+    display: none;
+  }
+}
+@container title (max-width: 1210px) {
+  header .brand strong {
+    display: none;
+  }
+  header .windowTools button {
+    width: 39px;
+  }
+  header .menuBar > div > button {
+    padding-inline: 6px;
+  }
+}
+@container title (max-width: 1080px) {
+  header nav button.bare {
+    min-width: 28px;
+    padding-inline: 4px;
+  }
+  header .windowTools button {
+    width: 34px;
+  }
+  header .brand button {
+    width: 38px;
+  }
+  header .menuBar > div > button {
+    padding-inline: 4px;
+  }
+  header .roomLeader span,
+  header .badge {
+    display: none;
+  }
+}

@@ -1,0 +1,482 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; media-src 'self' file:; style-src 'unsafe-inline'; script-src 'unsafe-inline'"
+    />
+    <title>Phrase or bass? | Selecta</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --type: #f2f6fb;
+        --muted: #b5c4d6;
+        --line: #2a3848;
+        --accent: #76ebdb;
+        --bass: #ffbf73;
+        --ink: #0a1018;
+        font:
+          16px/1.48 "Segoe UI",
+          system-ui,
+          sans-serif;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--ink);
+        color: var(--type);
+      }
+      main {
+        padding: clamp(0.85rem, 3vw, 2.3rem);
+        max-width: 72rem;
+        margin: auto;
+      }
+      header,
+      .choice,
+      .info,
+      .action,
+      footer,
+      .legend {
+        display: flex;
+        align-items: center;
+        gap: 0.7rem;
+        flex-wrap: wrap;
+      }
+      header,
+      .info,
+      footer {
+        justify-content: space-between;
+      }
+      header {
+        border-bottom: 1px solid var(--line);
+        padding-bottom: 1rem;
+      }
+      .brand {
+        font-weight: 700;
+        display: flex;
+        gap: 0.75rem;
+        align-items: center;
+      }
+      .brand svg {
+        width: 2.4rem;
+        height: 1.5rem;
+      }
+      h1 {
+        font-size: clamp(1.5rem, 3vw, 2.25rem);
+        margin: 1.2rem 0 0.35rem;
+        line-height: 1.2;
+        letter-spacing: -0.025em;
+      }
+      p {
+        margin: 0.3rem 0;
+      }
+      select,
+      button {
+        font: inherit;
+        color: inherit;
+        border: 1px solid #405065;
+        background: #15202e;
+        border-radius: 0.45rem;
+        padding: 0.45rem 0.8rem;
+        cursor: pointer;
+      }
+      select:hover,
+      button:hover {
+        background: #22334a;
+      }
+      :focus-visible {
+        outline: 3px solid #77e9dc;
+        outline-offset: 3px;
+      }
+      label,
+      .muted,
+      footer,
+      .readout {
+        color: var(--muted);
+      }
+      .info {
+        margin: 1.4rem 0 0.4rem;
+      }
+      .legend {
+        gap: 1rem;
+        font-size: 0.925rem;
+        font-weight: 600;
+      }
+      .legend span {
+        display: flex;
+        align-items: center;
+        gap: 0.4rem;
+      }
+      .legend b {
+        height: 1rem;
+        display: inline-block;
+        width: 0.2rem;
+      }
+      #tempo {
+        font-variant-numeric: tabular-nums;
+      }
+      .study {
+        padding: 0.95rem 0;
+        border-top: 1px solid var(--line);
+        display: grid;
+        grid-template-columns: minmax(12rem, 15.6rem) 1fr;
+        gap: 1rem;
+        align-items: center;
+      }
+      .button {
+        width: 2.8rem;
+        height: 2.8rem;
+        padding: 0;
+        border-radius: 50%;
+        display: grid;
+        place-items: center;
+        flex-shrink: 0;
+      }
+      .button svg {
+        width: 1.25rem;
+        height: 1.25rem;
+        fill: currentColor;
+      }
+      .button.active {
+        background: var(--accent);
+        color: var(--ink);
+        border-color: var(--accent);
+      }
+      strong {
+        font-size: 1.09rem;
+      }
+      .readout {
+        font-size: 0.94rem;
+        margin-top: 0.5rem;
+      }
+      .bar {
+        position: relative;
+        background: #0d1621;
+        border: 1px solid #263747;
+        border-radius: 0.5rem;
+        overflow: hidden;
+        height: 6.7rem;
+      }
+      canvas {
+        width: 100%;
+        height: 100%;
+        display: block;
+      }
+      .needle {
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        background: white;
+        width: 2px;
+        pointer-events: none;
+        box-shadow: 0 0 4px #000;
+      }
+      footer {
+        border-top: 1px solid var(--line);
+        padding-top: 1rem;
+        font-size: 0.94rem;
+      }
+      footer p {
+        max-width: 64ch;
+      }
+      a {
+        color: var(--accent);
+        text-underline-offset: 0.18em;
+      }
+      #result {
+        color: var(--type);
+        margin: 1rem 0 0.4rem;
+      }
+      #status {
+        color: var(--bass);
+      }
+      #status:empty {
+        display: none;
+      }
+      @media (max-width: 49rem) {
+        .study {
+          grid-template-columns: 1fr;
+          gap: 0.6rem;
+        }
+        .desc {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 0.5rem;
+          align-items: center;
+          justify-content: space-between;
+        }
+        .readout {
+          margin: 0;
+        }
+        .bar {
+          height: 5.4rem;
+        }
+        .choice {
+          gap: 0.5rem;
+        }
+        .info {
+          margin-top: 0.8rem;
+        }
+        .button {
+          width: 2.5rem;
+          height: 2.5rem;
+        }
+        main {
+          padding-top: 0.8rem;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <div class="brand">
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 46 26"
+            fill="none"
+            stroke-width="5"
+          >
+            <path stroke="#78eddb" d="m3 22 6-17m3 19L19 2" />
+            <path stroke="#5ed7f4" d="m23 24 7-22m4 22 8-24" /></svg
+          >Selecta
+        </div>
+        <div class="choice">
+          <label for="song">Original study</label
+          ><select id="song"></select>
+        </div>
+      </header>
+      <h1>Hear the phrase before the bass</h1>
+      <p class="muted">
+        Each clip starts two bars before the change. Listen for the end of the
+        build. Only the bass entrance moves.
+      </p>
+      <div class="info">
+        <span id="tempo"></span>
+        <div class="legend">
+          <span><b style="background: var(--accent)"></b>Phrase</span
+          ><span><b style="background: var(--bass)"></b>Bass</span
+          ><span>◇&nbsp; Auto cue</span>
+        </div>
+      </div>
+      <section id="clips" aria-label="Compare bass entrances"></section>
+      <p id="status" role="status"></p>
+      <p id="result" aria-live="polite"></p>
+      <footer>
+        <p>
+          Lines follow the written music. Diamonds show the nearest suggestion
+          from the complete track. A match allows 30 ms. Each waveform shows
+          average energy at the same scale.
+        </p>
+        <a href="scores.json">Measurements</a>
+      </footer>
+      <template id="row">
+        <article class="study">
+          <div class="desc">
+            <div class="action">
+              <button type="button" class="button"></button><strong></strong>
+            </div>
+            <div class="readout"></div>
+          </div>
+          <div class="bar" aria-hidden="true">
+            <canvas></canvas>
+            <div class="needle" hidden></div>
+          </div>
+        </article>
+      </template>
+      <audio id="preview" preload="none"></audio>
+      <script id="results" type="application/json">
+        /*STUDY_RESULTS*/
+      </script>
+      <script>
+        "use strict";
+        const data = JSON.parse(document.getElementById("results").textContent);
+        const get = (id) => document.getElementById(id);
+        const songs = [...new Set(data.cases.map((x) => x.title))];
+        for (const s of songs) get("song").add(new Option(s, s));
+        const play =
+          '<svg aria-hidden="true" viewBox="0 0 20 20"><path d="M5 2 18 10 5 18Z"/></svg>';
+        const pause =
+          '<svg aria-hidden="true" viewBox="0 0 20 20"><path d="M4 3h4v14H4zM12 3h4v14h-4z"/></svg>';
+        const audio = get("preview");
+        audio.volume = 0.53;
+        let selected = -1,
+          rows = [],
+          playing = false,
+          loop = 0;
+        function moving() {
+          if (selected < 0) return;
+          const n = rows[selected].head;
+          n.style.left =
+            (audio.duration ? (100 * audio.currentTime) / audio.duration : 0) +
+            "%";
+          if (playing) loop = requestAnimationFrame(moving);
+        }
+        function display(next) {
+          playing = next;
+          cancelAnimationFrame(loop);
+          rows.forEach(({ button, head, title }, i) => {
+            const on = playing && selected === i;
+            button.classList.toggle("active", on);
+            button.innerHTML = on ? pause : play;
+            button.setAttribute(
+              "aria-label",
+              (on ? "Pause " : "Play ") + title,
+            );
+            head.hidden = selected !== i || audio.ended;
+          });
+          moving();
+        }
+        let session = 0;
+        async function hear(i) {
+          const id = ++session;
+          get("status").textContent = "";
+          if (selected === i && playing) {
+            audio.pause();
+            display(false);
+            return;
+          }
+          if (selected !== i) {
+            audio.pause();
+            selected = i;
+            audio.src = rows[i].track.excerpt;
+          }
+          if (audio.ended) audio.currentTime = 0;
+          display(true);
+          try {
+            await audio.play();
+          } catch {
+            if (session !== id) return;
+            display(false);
+            get("status").textContent =
+              "Couldn’t play this clip. Keep the study WAV files in this folder.";
+          }
+        }
+        audio.addEventListener("ended", () => display(false));
+        audio.addEventListener("pause", () => {
+          if (audio.paused) display(false);
+        });
+        function plot({ track, canvas }) {
+          const w = canvas.clientWidth,
+            h = canvas.clientHeight;
+          if (!w || !h) return;
+          const d = devicePixelRatio;
+          canvas.width = Math.round(w * d);
+          canvas.height = Math.round(h * d);
+          const c = canvas.getContext("2d");
+          c.scale(d, d);
+          const at = (beat) => (beat * w) / 24;
+          function line(x, top, bottom, color, width = 1) {
+            c.fillStyle = color;
+            c.fillRect(x - width * 0.5, top, width, bottom - top);
+          }
+          const env = track.envelope;
+          c.fillStyle = "#152130";
+          c.fillRect(at(8), 0, w, h);
+          for (let i = 1; i < 24; i++)
+            line(at(i), 0, h, i % 4 ? "#203043" : "#42516a");
+          for (let i = 0; i < env.length; i++) {
+            const level = Math.max(0.6, Math.min(0.37, env[i] / 24500) * h);
+            c.fillStyle = "#73afd8";
+            c.fillRect(
+              (i * w) / env.length,
+              h * 0.5 - level,
+              w / env.length + 0.28,
+              2 * level,
+            );
+          }
+          const b = 8 + track.waitBeats;
+          line(at(8), 0, h, "#76ebdb", 2.5);
+          line(at(b) + (b === 8 ? 2.5 : 0), 0, h, "#ffbf73", 2.5);
+          if (track.first.nearest) {
+            const beat =
+              8 +
+              ((track.first.nearest.at - track.first.phrase) * track.bpm) /
+                (60 * data.clock);
+            const x = at(beat);
+            if (x > 0 && x < w) {
+              c.strokeStyle = "#f7faff";
+              c.fillStyle = "#0a1018";
+              c.lineWidth = 1.6;
+              c.beginPath();
+              c.moveTo(x, 2);
+              c.lineTo(x + 6, 8);
+              c.lineTo(x, 14);
+              c.lineTo(x - 6, 8);
+              c.closePath();
+              c.fill();
+              c.stroke();
+            }
+          }
+        }
+        function prepare() {
+          ++session;
+          audio.pause();
+          selected = -1;
+          rows = [];
+          get("status").textContent = "";
+          const clips = get("clips");
+          clips.replaceChildren();
+          const set = data.cases.filter((x) => x.title === get("song").value);
+          const first = set[0];
+          get("tempo").textContent =
+            first.bpm + " BPM · " + first.rate / 1000 + " kHz · 4/4";
+          set.forEach((track, i) => {
+            const chunk = get("row").content.cloneNode(true);
+            const button = chunk.querySelector("button");
+            const title = ["On the phrase", "4 beats later", "8 beats later"][
+              i
+            ];
+            chunk.querySelector("strong").textContent = title;
+            const x = track.first;
+            let verdict = "No suggestion here";
+            if (x.phraseMatch)
+              verdict = x.bassMatch
+                ? "Phrase and bass matched"
+                : "Phrase matched. Check the bass.";
+            else if (x.nearest) {
+              const offset =
+                ((x.nearest.at - x.phrase) * track.bpm) / (60 * data.clock);
+              if (Math.abs(offset) < 8)
+                verdict =
+                  "Cue " +
+                  (Math.abs(Math.abs(offset) - 1) < 0.05
+                    ? "1 beat "
+                    : Math.abs(offset).toFixed(1) + " beats ") +
+                  (offset > 0 ? "late" : "early");
+            }
+            chunk.querySelector(".readout").textContent = verdict;
+            button.addEventListener("click", () => hear(i));
+            rows.push({
+              track,
+              button,
+              title,
+              canvas: chunk.querySelector("canvas"),
+              head: chunk.querySelector(".needle"),
+            });
+            clips.append(chunk);
+          });
+          display(false);
+          rows.forEach(plot);
+          const both = set.filter(
+            (x) => x.first.bassMatch && x.first.phraseMatch,
+          ).length;
+          get("result").textContent =
+            "The detector placed both points correctly on " +
+            both +
+            " of 3 versions. " +
+            (set.every((x) => x.analysis?.recommended)
+              ? "Check each marker by ear before saving it."
+              : "The grid editor says “Check the grid by ear” on this track.");
+        }
+        get("song").addEventListener("change", prepare);
+        new ResizeObserver(() => rows.forEach(plot)).observe(get("clips"));
+        prepare();
+      </script>
+    </main>
+  </body>
+</html>

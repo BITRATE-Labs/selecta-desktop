@@ -1,0 +1,437 @@
+.textSettings label {
+  gap: 10px;
+}
+.textSettings label span {
+  margin-left: auto;
+  color: var(--muted);
+}
+.textSettings label:not(.check) span {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+}
+.textSettings label output {
+  color: var(--accent);
+}
+.textSettings input[type="range"] {
+  min-height: 30px;
+}
+.textSteps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.textSteps button {
+  flex: 1 0 auto;
+  min-width: 4em;
+  padding-inline: 6px;
+  font-size: min(1.25rem, 18px);
+}
+.textSteps button[aria-pressed="true"] {
+  background: #164341;
+  border-color: #47cab6;
+  color: var(--accent);
+}
+.textExample {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  padding: 14px 18px;
+  margin: 22px 0;
+  background: #0f1820;
+  border-left: 3px solid var(--accent);
+  gap: 2px 10px;
+}
+.textExample b {
+  font-size: 1.6rem;
+  overflow-wrap: anywhere;
+}
+.textExample span {
+  color: #aabbca;
+}
+.textExample strong {
+  grid-column: 2;
+  grid-row: 1/3;
+  font-size: 2rem;
+}
+.textExample small {
+  font-size: 1rem;
+}
+.textSettings .line {
+  flex-wrap: wrap;
+}
+.textSettings .check {
+  flex-wrap: wrap;
+}
+/* Allow the rows to grow with the text, and keep their scroll math in
+   sync with CrateRows. Compact legends have a physical ceiling. */
+:root:not([data-text="normal"]) .sourceList .listHeading,
+:root:not([data-text="normal"]) .sourceList button.bare:not(.listDots) {
+  min-height: max(23px, 1.65em);
+  line-height: 1.15;
+}
+:root:not([data-text="normal"]) .sourceList .listHeading button.bare {
+  width: auto;
+  padding: 0 3px;
+  height: 1.25em;
+  min-height: 18px;
+}
+.sourceList button,
+.sourceList .listHeading {
+  overflow: hidden;
+}
+.browserTools {
+  min-height: 2.45rem;
+}
+.filters {
+  min-height: max(27px, 2.55rem);
+}
+.filters :is(.search, .bpmFilter, select, input, button:not(.shelfNo)) {
+  min-height: 1.6em;
+}
+.quick > select {
+  width: max(82px, 6.7em);
+}
+header {
+  min-height: 2.75rem;
+}
+footer {
+  min-height: 2.1rem;
+}
+.menuList {
+  max-height: calc(100vh - 60px);
+  overflow-y: auto;
+  max-width: 92vw;
+}
+.menuList button {
+  font-size: 1.3rem;
+}
+:root:not([data-text="normal"]) .menuList button {
+  min-height: 1.85em;
+}
+:root:is([data-text="large"], [data-text="largest"]) .menuBar > div > button {
+  padding-inline: 5px;
+}
+:root:is([data-text="large"], [data-text="largest"]) header nav span {
+  display: none;
+}
+:root:is([data-text="large"], [data-text="largest"]) .brand strong {
+  display: none;
+}
+:root:not([data-text="normal"]) .deckHead {
+  height: clamp(32px, min(31cqh, 4.1rem), 94px);
+}
+:root:not([data-text="normal"]) .trackInfo {
+  line-height: 1.14;
+}
+:root:not([data-text="normal"]) .trackInfo h2 {
+  font-size: min(1.7rem, 14cqh);
+}
+:root:not([data-text="normal"]) .trackInfo > div {
+  font-size: min(1.3rem, 10cqh);
+}
+:root:not([data-text="normal"]) .tempo strong {
+  font-size: min(2.1rem, 17cqh);
+}
+:root:not([data-text="normal"]) .deckNo {
+  font-size: min(2.1rem, 17cqh);
+}
+:root:not([data-text="normal"]) .tempoRail .rail output {
+  font-size: min(1rem, 12px);
+}
+:root[data-text="largest"] .timingLine {
+  font-size: min(1.2rem, 11cqh);
+  min-height: 18px;
+}
+:root[data-text="largest"] .timingLine time {
+  font-size: inherit;
+}
+:root[data-text="largest"] .timingLine .trackStatus {
+  font-size: min(0.9rem, 8.5cqh);
+}
+:root:is([data-text="large"], [data-text="largest"]) .rowCount,
+:root:is([data-text="large"], [data-text="largest"]) .timingLine .phase span {
+  display: none;
+}
+:root:is([data-text="large"], [data-text="largest"]) .timingLine {
+  gap: 5px;
+}
+:root:not([data-text="normal"]) .mixer .dialTitle span,
+:root:not([data-text="normal"]) .mixer .smallLabel {
+  font-size: min(1rem, 2.9cqw);
+}
+.mixer .chHeading b {
+  font-size: min(1.4rem, 17px);
+}
+.mixer .assign button {
+  font-size: min(1rem, 2.9cqw);
+}
+.mixer .pfl {
+  font-size: min(1.05rem, 3.1cqw);
+}
+.mixer .pairLegend span {
+  font-size: min(1rem, 3.2cqw, 14px);
+}
+.mixer .pairLegend span:first-child,
+.mixer .pairLegend span:last-child {
+  font-size: min(0.9rem, 2.6cqw, 12px);
+}
+.mixer .cross b,
+.mixer .cross .fxSelector {
+  font-size: min(1.1rem, 3.25cqw, 4.45cqh);
+}
+.mixer .cross select,
+.mixer .cross button {
+  font-size: min(1.1rem, 3.1cqw, 14px);
+}
+.deck .tempoRail select {
+  appearance: none;
+  text-align: center;
+  font-size: clamp(10px, 2.32cqw, min(1.05rem, 12px));
+}
+.deck .instruments .playRing {
+  font-size: clamp(8px, calc(var(--ring) * 0.257), 2rem);
+}
+.deck .bankKeys button {
+  font-size: clamp(10px, min(1.35rem, 7.35cqw, 11cqh), 18px);
+}
+.bank .bankModes button {
+  font-size: min(1.15rem, 4.95cqw, 8.7cqh, 15px);
+}
+@container deck (max-height:166px) {
+  :root:not([data-text="normal"]) .trackInfo > div {
+    font-size: min(1.1rem, 11.8px);
+  }
+  :root:not([data-text="normal"]) .trackInfo h2 {
+    font-size: min(1.4rem, 16px);
+  }
+  :root:not([data-text="normal"]) .timingLine {
+    font-size: min(1.1rem, 13px);
+  }
+  :root:not([data-text="normal"]) .timingLine time {
+    font-size: min(1.2rem, 13px);
+  }
+}
+@container deck (max-width:430px) {
+  :root:not([data-text="normal"]) .timingLine .remaining {
+    display: none;
+  }
+}
+@container mixer (min-height:540px) {
+  .mixerColumns:has(.rotary [data-signal$=".color"]) {
+    --knob: min(7.55cqh, 9.3cqw, 60px);
+  }
+  .mixerColumns {
+    --channel-heading: clamp(24px, 6cqh, 36px);
+    --channel-padding: 6px;
+  }
+}
+@container deck (min-height:235px) {
+  .deck .instruments.fills {
+    max-height: 245px;
+  }
+}
+@media (max-width: 1020px) {
+  header .brand strong {
+    display: none;
+  }
+  header nav {
+    padding-left: 0;
+  }
+  .brand {
+    padding-right: 5px;
+    gap: 0;
+  }
+}
+@media (max-height: 630px) {
+  main:not(.reviewMode) {
+    --ceiling: clamp(313px, calc(100vh - 200px), 430px);
+  }
+}
+@media (max-height: 530px) {
+  main:not(.reviewMode) {
+    --ceiling: clamp(307px, calc(100vh - 187px), 355px);
+  }
+}
+
+/* Reserve the library toolbar, filters, column headings and at least
+   one row before allocating height to the decks and moving lanes. */
+:root:not([data-text="normal"]) main:not(.reviewMode, .full) {
+  --ceiling: clamp(
+    314px,
+    calc(100vh - max(224px, 15.5rem + 20px)),
+    calc(890px * var(--space-scale))
+  );
+}
+:root:not([data-text="normal"]) .timingLine .distance,
+:root:not([data-text="normal"]) .timingLine .ownership {
+  font-size: min(1.15rem, 10cqh, 4.5cqw);
+}
+:root:not([data-text="normal"]) .timingLine .ownership :is(button, select) {
+  font-size: min(1.05rem, 9cqh, 3.5cqw);
+}
+:root:not([data-text="normal"]) .deck .tempo small {
+  font-size: min(0.95rem, 7.5cqh);
+}
+:root:not([data-text="normal"]) .deck .bankKeys button {
+  font-size: min(1.5rem, 7.35cqw, 9cqh, 25px);
+}
+:root:not([data-text="normal"]) .deck .bankModes button {
+  line-height: 1.13;
+}
+@container shelf (max-width: 775px) {
+  :root[data-text="largest"] .filters .quick {
+    display: none;
+  }
+}
+@container deck (max-height:166px) {
+  :root:not([data-text="normal"]) .deckHead {
+    height: clamp(32px, 26cqh, 38px);
+  }
+}
+@media (max-height: 543px) {
+  :root:not([data-text="normal"]) main:not(.reviewMode, .full) {
+    --ceiling: clamp(307px, calc(100vh - 204px), 351px);
+  }
+}
+
+/* Short windows keep a complete channel strip and at least one song. */
+@container mixer (max-height:255px) {
+  .mixerColumns {
+    --channel-heading: 18px;
+    --channel-padding: 1px;
+    --unit-gap: 1.25px;
+  }
+  .mixerColumns:has(.rotary [data-signal$=".color"]) {
+    --knob: clamp(17px, 7.55cqh, 19px);
+  }
+  .channel .pfl {
+    min-height: 17px;
+  }
+  .channel .pfl svg,
+  .monitor .pfl svg {
+    width: 12px;
+    height: 12px;
+  }
+  .channelGain {
+    min-height: 28px;
+  }
+  .monitor .dialTitle span {
+    font-size: min(0.95rem, 10px);
+  }
+  .monitor .master > output:not(.bad) {
+    display: none;
+  }
+  .channel .assign button {
+    line-height: 1;
+  }
+}
+@container deck (max-height:132px) {
+  .deckHead {
+    height: 29px;
+    padding-block: 2px;
+  }
+  .deck .overview {
+    height: 10cqh;
+  }
+
+  .deck .instruments .transport {
+    gap: 2px;
+  }
+
+  .deck .instruments .playRing {
+    --ring: min(99cqw, 47cqh);
+  }
+}
+@container deck (min-width:750px) {
+  .deck .instruments {
+    --tools: min(26cqw, 300px);
+    --transport: clamp(60px, 25cqh, 100px);
+  }
+
+  .deck .bank .bankKeys button {
+    font-size: min(1.5rem, 8.4cqh, 26px);
+  }
+  .deck .bank .bankModes button {
+    /* Wider decks have room for four full names. */
+    font-size: min(1.2rem, 4.5cqw, 7.1cqh, 22px);
+  }
+  .deck .instruments .bankModes:not(.extra) {
+    grid-template-columns:
+      minmax(0, 1.4fr) minmax(0, 1.2fr) minmax(0, 1fr)
+      minmax(0, 1.24fr) repeat(3, clamp(22px, 1.8rem, 42px));
+  }
+  .deckHead {
+    padding-inline: 12px;
+    gap: 14px;
+  }
+  .deckHead .gridEdit svg {
+    width: clamp(18px, 1.6rem, 28px);
+    height: auto;
+  }
+  .deck .timingLine {
+    gap: min(1.25rem, 23px);
+    padding-inline: 14px;
+  }
+}
+@container deckFrame (min-width:750px) {
+  .deck .tempoRail select {
+    appearance: auto;
+    height: max(22px, 1.4em);
+    font-size: min(1.1rem, 1.6cqw, 16px);
+  }
+}
+@media (min-width: 2000px) {
+  :root:is([data-text="large"], [data-text="largest"]) header nav span,
+  :root:is([data-text="large"], [data-text="largest"]) .brand strong {
+    display: inline;
+  }
+  :root:is([data-text="large"], [data-text="largest"]) .menuBar > div > button {
+    padding-inline: 12px;
+  }
+  .mixer .chHeading b {
+    font-size: min(1.4rem, 3.85cqw);
+  }
+  .mixer .pairLegend {
+    width: clamp(36px, 3.7rem, 68px);
+  }
+  .mixer .pairLegend span {
+    font-size: min(1rem, 3.15cqw, 20px);
+  }
+  .mixer .pairLegend span:first-child,
+  .mixer .pairLegend span:last-child {
+    font-size: min(0.9rem, 2.7cqw, 18px);
+  }
+  .mixer .cross select,
+  .mixer .cross button {
+    font-size: min(1.1rem, 3cqw, 17px);
+    height: 90%;
+  }
+  .mixer .cross .fxSelector select {
+    width: 7.3em;
+    height: 1.7em;
+  }
+  .mixer .channel .pfl {
+    min-height: 1.5em;
+  }
+  .mixer .monitor .pfl {
+    min-height: 1.5em;
+  }
+  .filters .shelfNo {
+    min-height: 1.6em;
+    min-width: 1.6em;
+  }
+  .filters .filtersButton svg,
+  header button svg,
+  .paneCounts svg,
+  footer button svg,
+  .monitor .pfl svg {
+    width: min(1.65rem, 28px);
+    height: auto;
+  }
+  .paneCounts button {
+    height: auto;
+    padding: 3px 6px;
+  }
+}

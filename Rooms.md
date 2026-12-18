@@ -1,0 +1,97 @@
+# Bring your own tracks
+
+**You can play a track that nobody else has.** Everyone hears the same deck moves on one mix timeline. Your headphone buttons, blend and level stay on your computer. You choose the moment to press Play.
+
+## Before inviting anyone
+
+Give each DJ a separate extracted copy of Selecta 0.6.2 or a [compatible build](Versions.md) on the same trusted private network. The person who creates the room leads the clock first. You can move it while the set plays. A wired connection helps. Keep **SelectaClock.exe** beside **Selecta.exe**. Pause the decks, finish any recording and close external audio inputs before switching modes.
+
+Use **Library → Music folders** to keep checking local folders. New tracks start private. **Library → Import folders & playlists** copies M3U or M3U8 lists once and preserves order and repeated tracks. Each entry must resolve to music in the selected folders. An unchanged list is skipped. A changed one becomes a separate editable copy. The original files stay untouched.
+
+## Start or join
+
+Choose the **Room buffer** when you create the room. It applies to everyone until you leave. Start with **Standard** and listen for pauses before the set.
+
+| Buffer | When to use it |
+| --- | --- |
+| **Standard · 20 ms** | Start here for a new group. |
+| **Short · 12 ms** | Try it on a stable wired connection with audio buffers of 5 ms or less. If the sound pauses, create a new room with Standard. |
+| **Extra · 40 ms** | Try it when streaming or running VR puts pressure on the computer. It can absorb longer delays, but controls take about 20 ms longer to reach the mix than on Standard. |
+
+The buffer gives the room time to confirm moves. It is only part of the delay between pressing Play and hearing the first beat. Your controller, network and audio device add time too.
+
+1. On the first computer, open **B2B → Create room**. Enter your name, choose the private address of the network you share, then select **Create invite**. An address starting with 127 works only on this PC.
+2. Use **Copy invite** and give the invitation to people you trust. It grants room access. Each person opens **B2B → Join**, pastes the full invitation, enters a name and clicks **Join room**. Use distinct names to simplify handoffs.
+3. Everyone starts at the same four empty decks. A person joining later catches up to whatever is playing. Wait for **In sync**. The roster lists the DJs who can play. More people can join than there are decks.
+4. Press **Record** to save this computer’s stereo mix and replay. Press **Stop** to finish. To keep just one format, choose **Session → Recording settings** before you start. Anyone can record independently.
+
+~~~mermaid
+flowchart TD
+  A[My music] --> B{Join a set}
+  B -->|Create room| C[Copy invite]
+  B -->|Join| D[Paste invite]
+  C --> E[Shared decks]
+  D --> E
+  E --> F[Load or take a deck]
+  F --> G{Beat ready for everyone}
+  G -->|Still loading| H[Check room audio or pick another beat]
+  H --> G
+  G -->|Ready| I[Press Play]
+  I --> J[Mix and stop recording]
+  J --> K[Recordings and offline review]
+  K -->|I have the edits| L[Try again in practice]
+~~~
+
+### Mix by hand
+
+- Load an edit onto a free deck. Use the overview to choose a beat even while the track is preparing, when a duration is available. The progress bar in **B2B** shows the common playable section. **Connection details → Recent transfers** shows which DJ is receiving which track and position.
+- Wait for **Ready** and press **Play**. A blocked press expires. Scrubbing a stopped deck prioritizes the new position and the audio on either side. If a jump during playback needs more audio, the current passage continues. Try the jump again once the destination is buffered.
+- To hear deck 2 privately, bring its channel fader down and light its headphone button. Check the separate output first. The first kick stays out of the master. When you're ready, raise the channel fader and swap the lows.
+- To give deck 2 to a friend while it plays, open **Pass deck** on deck 2 and choose their name. They can select **Accept deck** or **Decline**. You keep control until they accept. You can cancel a pending handoff.
+- Choose **Decks → Sampler** to [cut a sound](Library-and-pads.md#cut-a-sample). The room has its own pads. Your practice cuts stay local.
+
+### Keep a dubplate private
+
+Check **Keep these tracks private** before choosing a folder. This applies to the exact files found at import time, including copies already in the library. Check it again when you import new files. You can also lock an individual track or playlist from its menu. A playlist lock follows its membership and protects the same edits in every pane.
+
+Room previews can send short sections to everyone after you hover or select a track in a playlist. A deck load takes priority over a waiting preview. Changing the selection cancels preparation once no deck or preview needs the old edit. Turn off **Layout → Library → Preload tracks for B2B** to stop this. Private tracks skip previews. To play one, use its load action and choose **Share and load** for that one selection. Cancel with **Keep private**. The lock remains for future loads.
+
+A shared selection can send the full decoded audio. Participants can record the output. Locks cannot recall audio already sent. File paths and the original container stay local. Files received from other DJs never appear as new songs in your library.
+
+## Move the room to another computer
+
+In **B2B → People**, open the menu beside a DJ’s name. As leader, choose **Pass leadership → Send offer**. They choose **Accept**. Wait until their **Leader** badge appears before turning off the old computer. Copy a fresh invite for anyone joining later.
+
+The leader’s computer keeps time, orders moves and distributes audio. While everyone connects to the new leader, the old clock keeps running. If a connection fails during setup, the old clock stays in charge. Let new tracks and sample pads finish loading before trying again. Each existing recording keeps its own start time. Passing leadership leaves the deck controls where they were.
+
+The first clock runs in **SelectaClock.exe** on the creator’s PC. After a handoff the clock runs inside the new leader’s app. **Pass leadership before closing the app or shutting down that computer.** If quitting would disconnect other DJs, the app asks first. If a leader leaves the decks while their clock is still running, someone else can choose **Lead here → Move clock here**.
+
+### Who can manage the room?
+
+- The **owner** can make or remove moderators, remove a DJ and transfer ownership. A new owner gives up their moderator role. The previous owner becomes a participant. If the owner leaves, the room selects a successor, favoring a connected moderator.
+- A **moderator** can remove participants. The **leader** can be anyone, including the owner or a moderator. Leading changes where the clock runs and confers no extra voting rights.
+- With three or more DJs, any DJ can start a removal vote on another DJ except the owner. More than half of the DJs present when the vote starts, excluding the subject, must vote to remove within 45 seconds. The proposer counts as one yes. Removal replaces the invitation. Share the new one only with people you want in the room.
+
+### If someone leaves
+
+**Leave room** releases your decks to the others. If you’re recording, **Save and leave** finishes your local recording. Someone else can take a playing deck without stopping it.
+
+For a brief network interruption, leave the window open. The client retries the same invitation and catches up before accepting more commands. An interrupted recording ends at its last verified frame. Start another after reconnecting. During a longer absence a deck can change hands. If the supplier left before all the music arrived, **Partial** shows the remaining buffered passage. The deck pauses before missing audio. Choose another buffered position or reload from a local copy.
+
+If the clock computer goes offline there is no automatic move to a second computer. Start a new room on an available computer. For a two-person set using identical local files, **Matching files** keeps all audio local and requires the creator's app to remain open.
+
+## Review later
+
+Press **Record** to save both replay and a stereo WAV on this computer. **Replay** keeps the actions, levels, positions, waveforms, DJ names and room timing. **Master WAV** keeps what went to your master output, including a friend’s music. You can turn either format off under **Session → Recording settings**. With the exact local edits, replay can reconstruct the sound. For any music you don’t have locally, keep the WAV to listen alongside the timeline. Replay alone still lets you inspect the data. **Try again** requires the local edits for the practice cues. You can favorite and annotate passages without sending any live controls.
+
+To compare two recordings, line them up by their saved room start frames. Each WAV contains the mix assembled on that computer. A recording can sound continuous even when a device went quiet. Check the room’s audio gap indicator before using a WAV to assess live playback.
+
+## How alignment works
+
+The supplying computer reads and checks the whole file, decodes it once to stereo at 48 kHz and sends quarter-second blocks on demand. The room serves the playhead, seeks and loop entrances before spare transfers. When more than four people connect, the clock spaces out the background transfers for each listener. The pages around a new seek still go first. Audio uses a separate connection from controls. Exact 16-bit samples can travel as integers. Other samples travel as their original 32-bit float values. Each block is checked before use.
+
+The clock orders accepted moves at a particular sample. Every client uses the same Rust mixer. Its audio output waits for the clock to confirm which samples are safe to play. If a device runs at a different rate, a filter converts the complete mix and the headphone feed together. At 44.1 kHz this step adds about 1.5 ms before the driver's own buffers. Native 48 kHz solo playback skips the filter. Device-rate correction moves the entire output together. It never shifts one deck against another to catch up. A delay can still make a press feel later or briefly stop local sound. The room panel reports timing waits. The recording folder includes **output-holds.json** when an output wait occurs during recording.
+
+A brief wait for timing data can leave the mixer behind the room. If the ordered data arrives in time, the mixer can catch up by processing the delayed section into the recording. The speakers cannot play that missed section retroactively. **output-holds.json** keeps the local silences. **output-recovery.json** records the sections processed during catch-up. Both files use pairs of start frame and frame count at 48 kHz, measured from the start of that recording. They describe different moments. A lost connection still ends the recording.
+
+More listeners use more connections, memory and bandwidth. A stereo float stream consumes about 3.1 Mbit/s per deck per recipient at normal speed before overhead, with extra traffic while preparing and sending ahead. The roster has no fixed DJ count. Practical capacity depends on the network and the computers. There is no public service, Internet relay or hosted stream in this build.

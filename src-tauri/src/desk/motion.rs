@@ -1,0 +1,136 @@
+//! The fast display path is independent of React, collection scans, full desk
+//! snapshots and recording. No allocations, I/O or waiting under the mix lock.
+use super::*;
+#[derive(Serialize)]
+pub(crate) struct Motion {
+    at: u64,
+    decks: [Head; DECKS],
+    levels: Levels,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    review: Option<bool>,
+}
+#[derive(Serialize)]
+struct Head {
+    id: Id,
+    rev: u64,
+    pos: f64,
+    speed: f64,
+    remaining: u32,
+    loop_in: f64,
+    loop_out: f64,
+    starts: u32,
+}
+impl Desk {
+    // A whole file uses at most 64,000 groups of four bytes. Return one
+    // contiguous buffer instead of serializing 256,000 JSON numbers. Clone
+    // the immutable source under its lock and copy bytes after releasing it.
+    pub(crate) fn waveform(&self, id: Id) -> Result<Vec<u8>> {
+        let session = {
+            let mode = self.mode.lock();
+            match &*mode {
+                Mode::Review(_, player) => {
+                    let player = player.clone();
+                    drop(mode);
+                    let history = player.lock().history.clone();
+                    if let Some(bins) = history.previews.get(&id) {
+                        return Ok(bins.as_flattened().to_vec());
+                    }
+                    None
+                }
+                Mode::Active(s) => Some((s.status.clone(), s.live.clone())),
+            }
+        };
+        if let Some((status, live)) = session {
+            let bins = status
+                .lock()
+                .group
+                .as_ref()
+                .and_then(|g| g.previews.get(&id))
+                .cloned();
+            if let Some(bins) = bins {
+                return Ok(bins.as_flattened().to_vec());
+            }
+            let active = self.lib.cached(id).or_else(|| {
+                live.lock()
+                    .mix
+                    .clips
+                    .iter()
+                    .flatten()
+                    .find(|c| c.id == id)
+                    .cloned()
+            });
+            if let Some(clip) = active.filter(|c| !c.peaks.is_empty()) {
+                return Ok(clip.peaks.as_flattened().to_vec());
+            }
+        }
+        let clip = match self.lib.cached(id) {
+            Some(clip) => clip,
+            None => self.lib.load(id)?,
+        };
+        Ok(clip.peaks.as_flattened().to_vec())
+    }
+
+    pub(crate) fn part_window(&self, query: detail::WaveRegion) -> Result<Vec<u8>> {
+        let clip = {
+            let mode = self.mode.lock();
+            match &*mode {
+                Mode::Review(_, p) => p.lock().source_clip(query.id),
+                Mode::Active(s) => s
+                    .live
+                    .lock()
+                    .mix
+                    .clips
+                    .iter()
+                    .flatten()
+                    .find(|c| c.id == query.id)
+                    .cloned(),
+            }
+        }
+        .context("Track changed")?;
+        query.measure(&clip)
+    }
+    pub(crate) fn motion(&self) -> Option<Motion> {
+        let mode = self.mode.try_lock()?;
+        let (at, board, levels, review) = match &*mode {
+            Mode::Active(session) => {
+                let live = session.live.try_lock()?;
+                (live.mix.frame, live.mix.board, live.mix.levels, None)
+            }
+            Mode::Review(_, player) => {
+                let (history, cursor, playing) = {
+                    let p = player.try_lock()?;
+                    (p.history.clone(), p.cursor, p.playing)
+                };
+                // The controls stay at their historical screen sample. Only the
+                // moving needles and meters follow the recorder's sample clock.
+                let heard = history.inspect(cursor);
+                (cursor, heard.sound, heard.row.levels, Some(playing))
+            }
+        };
+        drop(mode);
+        let decks = std::array::from_fn(|i| {
+            let d = board.decks[i];
+            let regular = !d.jog.touch && !d.jog.scratch && !d.jog.reverse;
+            Head {
+                id: d.id,
+                rev: d.rev,
+                pos: d.pos,
+                speed: if review != Some(false) && d.ready() && d.sounding() {
+                    board.speed(i)
+                } else {
+                    0.
+                },
+                remaining: d.jog.frames,
+                loop_in: if regular { d.loop_in } else { 0. },
+                loop_out: if regular { d.loop_out } else { 0. },
+                starts: d.starts,
+            }
+        });
+        Some(Motion {
+            at,
+            decks,
+            levels,
+            review,
+        })
+    }
+}

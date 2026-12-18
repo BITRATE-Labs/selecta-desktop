@@ -1,0 +1,100 @@
+# Practice with your own library
+
+**Open a crate, pick a track and keep both hands on the mix.** Each pane has its own playlists on the left and tracks on the right. Choose one pane, side by side, top and bottom, or a grid of four. Drag the dividing lines to change the space. Right-click a column heading to choose fields. Click **DJ plays** to put the most played tracks first.
+
+Drag a track to a stopped deck, press its number for the selected row or use the row menu. A colored stripe marks a loaded track. Deck numbers match the keyboard’s number row. The existing letter shortcuts for playback still work. When a track contains a supported JPEG, PNG or WebP cover up to 2 MB, its deck shows it beside the track name if space permits. Images are read locally.
+
+## Save the track that's playing
+
+Drag the title, artwork or open space in the deck header. A card shows the track and artist. The deck keeps playing. You can also start from a library row in either pane.
+
+```mermaid
+flowchart TD
+    A[Drag a track] --> B[Drop on a playlist name]
+    A --> C[Drop at a line between tracks]
+    B --> D[Add at the end]
+    C --> E[Insert at the line]
+    D --> F{Is the playlist linked?}
+    E --> F
+    F -->|Yes| G[Keep the addition here with a plus sign]
+    F -->|No| H[Save the new order in your playlist]
+    G --> I[Refresh the original and keep local additions]
+```
+
+- **My playlists** let you move any row. Right-click and choose **Remove this row** to remove just one occurrence.
+- **Linked playlists** show a **+** for each track you add in Selecta. Drag those rows to reposition them or right-click and choose **Remove local addition**. Your original library stays unchanged. To rearrange the original rows too, choose **Copy to my playlists** from the Rekordbox playlist menu.
+- **#** shows the position in the playlist, including repeated tracks. Sorting and searching keep these numbers. Click **#** to return to playlist order. Placing a track between rows also returns that pane to playlist order and keeps its filters. Right-click the header and clear **# Position** to hide the numbers in that pane.
+
+## Find the next track
+
+Enter a tempo to see the range menu. A search for **174** starts at **±6%**. Turn it down for closer matches or use **Custom** to choose a fractional tolerance. Each pane remembers its own range when you clear the tempo. Use the filter icon if a narrow pane only has space for search.
+
+**Layout → Library → Preload local tracks** is on by default. In solo practice, the selected track, a track you hover over and nearby tracks in the visible order can be prepared in the background. Filtering or changing the sort changes what comes next. The app keeps up to three waiting tracks in memory and checks each file again before using it. This sends nothing to a room.
+
+## Where do the beats and cues go?
+
+The top row of Beat Jump page 1 jumps back or forward one beat and four beats. The second row does the same for 16 and 64. The unit is a **beat**. A jump of 16 moves four bars in 4/4. Page 2 starts at ±2, ±8, ±32 and ±128. The editor saves both sets separately. Eight modes and two pages share these pads. The [DDJ-FLX10 guide](DDJ-FLX10.md) covers the physical shortcuts and on-screen equivalents. Switching banks changes the labels without starting a track.
+
+The first press on an empty hot cue stores the current position. Pressing a saved pad jumps to that position. A paused deck stays paused. Use the cue list for named marks, imported loops, hidden marks and changes. The deck clock uses whole seconds for mixing. The review cursor and exports still show precise times.
+
+The stacked waves use blue for lows, orange for mids and white for highs. A small deck accent identifies the lane. Cue sits above Play. The meter beside each channel shows the signal after trim and EQ, before the fader and crossfader. You can check a quiet deck while lining up the mix. The master meter and recording timeline still follow the output. The main output and headphone cue stay visible. Choose musical key names in Layout to see **Dm** in place of **7A**.
+
+## Cut a sample
+
+1. Select a track and open **Decks → Sampler**. Or use **Open file**, search your library or choose a deck under **From deck** to begin near its playhead. The highlighted deck and track name show which source you picked. Use the original file on this computer. Check its tempo and first beat in **Grid & cues** if the lines miss the downbeat.
+2. Click **In** and **Out** in turn. Drag each edge or move the selected one with the arrow buttons. Scroll over the waveform to zoom or use **−** and **+** beside the beat count. Drag either end of the small viewing window for finer zoom. Drag its middle sideways to scan, up to zoom in and down to zoom out. These controls leave In and Out in place. **Snap** moves in steps of 64, 16, 4 or 1 beat as you zoom in. Shift-drag to pan. Use **Free** between beats or **Whole file** for a short sound. A sound can last up to 128 seconds.
+3. Press **Preview in cue** to listen through separate headphones. On a single output, preview only while practicing with the mix stopped and recording off.
+4. Pick **1–8** or **9–16**, then a pad. Name the cut and choose **Save to pad**. Select **Sampler** on any deck and tap the pad to play. Use **Edit cut** to change it or **Restore** to bring back the built-in sound. The sampler has a shared level, its own headphone cue and a **Stop all** button.
+
+The saved cut points to that exact edit. Keep the original available when you reopen the app or listen to a replay. Cuts leave your files untouched.
+
+A B2B room starts with the built-in kit. The leader or a DJ with a deck can choose **Share on pad** to send the selected sound to everyone. A private source asks for confirmation. Other DJs receive the selected audio and its pad name. Wait until it is ready, then press the pad. Keep a master WAV for later listening if the original belongs to someone else. The two-person **Matching files** mode uses the built-in kit.
+
+## Prepare parts
+
+For an immediate split, tap **Drums**, **Vocal** or **Inst** on a deck. In offline practice, open the arrow beside the parts and choose **Prepare track** for higher separation quality. You can do this with the deck paused. Seek to a section first if you need it sooner.
+
+The app starts near the playhead, in six-second sections. The strip below the deck overview and the times under **Separation** show which sections are ready. **Studio here** means the prepared split is in use. Elsewhere the deck uses **Instant**. Switching to Instant changes what you hear. **Pause** stops computation and **Resume** continues. Prepared sections stay in this copy’s Data folder for the exact edit.
+
+The stacked waveform keeps a faint outline of the full track when you remove a part. Use the deck overview to see the original throughout. Listen before relying on a soloed part. Both methods estimate sounds from a finished mix.
+
+Prepare tracks before a busy set. Studio accepts tracks up to 20 minutes and waits for memory when needed. Rooms use Instant so every computer can produce the same mix.
+
+## What does the fifth knob do?
+
+Each channel has a **Color** knob under Low. Select the effect beside the crossfader. All four channels share the selection. A centered knob passes the original signal through. Double-click the knob to center it or choose Off to bypass every strip. When a friend is using Color on a playing channel, center that channel before changing the shared selection.
+
+| Selection | Turn left | Turn right |
+| --- | --- | --- |
+| Filter | Keep lows | Keep highs |
+| Space | Dark reflections | Bright reflections |
+| Dub Echo | Dark, dotted repeats | Brighter, shorter repeats |
+| Crush | Fewer bits | Lower sample rate |
+| Pitch | Shift down, up to an octave | Shift up, up to an octave |
+| Noise | Dark noise sweep | Bright noise sweep |
+
+The FLX10 uses a built-in mapping. For other devices, select the button and knob targets in MIDI Learn. Pressing the active effect’s learned button bypasses the effect. The channel fader closes the effect along with the music. You can preview the result on headphone cue and the master stays clean.
+
+The names come from the manufacturer’s [DDJ-FLX10 hardware control table](https://downloads.support.alphatheta.com/software_info/dj-controllers/DDJ-FLX10/DDJ-FLX10_HardwareDiagram_rekordbox_E1.pdf#page=2). Selecta implements its own sound for each effect.
+
+## How does a library refresh work?
+
+Choose [Library → Music folders](Connections.md#find-music-on-this-computer) to follow folders and select the best local copy for Beatport entries. You can keep browsing while it checks your collection.
+
+Use local folders on their own or follow a [Rekordbox collection](Rekordbox.md). The installed copy looks for the database first. If you choose XML, update the export when you want your changes to reach Selecta.
+
+| What happens | What you see in Selecta |
+| --- | --- |
+| You add a cue here and another in Rekordbox | After the next refresh, both appear on the same edit. |
+| Both use the same pad | Your local pad wins. The imported cue remains available in the cue list. Removing the local pad reveals it. |
+| You hide an imported hot cue | That pad stays hidden for this edit until you restore it. The source is unchanged. |
+| A memory cue moves upstream | Its new position is a new mark. A rename at the same position preserves its hidden state. |
+| You change only the starting cue | That starting point stays local. The artist, key and unedited fields follow the next refresh. Tempo and the first beat stay together as a grid. |
+| You hide an imported cue used as a start | The cue leaves the pad. The starting position is a separate setting in **Grid & cues**. |
+| A source playlist changes | Your additions follow the original row you chose, or go to the end if it disappears. An independent copy keeps its own order. |
+| You replace a file with a different edit | The new audio gets its own identity. Old cues and recordings keep referring to the original bytes. |
+| A refresh fails | The last successful collection remains available. Missing or unsupported tracks are identified. |
+
+**DJ plays** combines the count in the latest collection with plays made locally since using Selecta. A local play counts on its first audible contribution to the master. Previewing privately, closing and reopening the channel or reviewing a recording adds no extra plays. The two systems count independently. A performance counted separately by both can appear twice in that total.
+
+The published [collection export](https://cdn.rekordbox.com/files/20260409151936/rekordbox7.214_manual_EN.pdf#page=246) and [XML fields](https://cdn.rekordbox.com/files/20200410160904/xml_format_list.pdf) describe XML. [Rekordbox setup](Rekordbox.md) covers automatic discovery and database limitations. The [key table](https://mixedinkey.com/camelot-wheel-/) defines the key conversion. The importer preserves tempo markers, using a straight grid for this version. The reader writes only to this app’s data folder and temporary working files.

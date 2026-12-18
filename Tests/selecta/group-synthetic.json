@@ -1,0 +1,160 @@
+{
+  "groups": {
+    "continueCursor": "_end_cursor",
+    "isDone": true,
+    "nextCursor": null,
+    "page": [
+      {
+        "closed": false,
+        "groupId": "00000000000000000000010015groups",
+        "name": "Pair"
+      }
+    ],
+    "pageStatus": null,
+    "splitCursor": null
+  },
+  "sets": {
+    "continueCursor": "_end_cursor",
+    "isDone": true,
+    "page": [
+      {
+        "groupId": "00000000000000000000010015groups",
+        "id": "00000000000000000000010021crates",
+        "itemCount": 1,
+        "name": "Pair set",
+        "ownerId": "0000000000000000000010000members",
+        "revision": 1
+      }
+    ],
+    "pageStatus": null,
+    "splitCursor": null
+  },
+  "view": {
+    "canEdit": true,
+    "canManage": false,
+    "groupId": "00000000000000000000010015groups",
+    "id": "00000000000000000000010021crates",
+    "itemCount": 1,
+    "items": [
+      {
+        "available": true,
+        "entryId": "7dc665da-c63c-44f2-b38c-5a681f0e1470",
+        "fileSha": "cfdba4b407b3b57fc26dfc9a51983633f5aa33b7282914b0aa9930f57f68018e",
+        "groupEntryId": "000000000010020groupVaultEntries",
+        "position": 0,
+        "ref": {
+          "fileId": "000000000000000000000010010files",
+          "kind": "file"
+        },
+        "sizeBytes": 1152044
+      }
+    ],
+    "name": "Pair set",
+    "ownerId": "0000000000000000000010000members",
+    "revision": 1,
+    "role": "editor",
+    "targets": [
+      {
+        "artist": null,
+        "audioSha": "aa65df40945d6b0550d1312541214e49a3ed73b14be151c4306066853d4e8027",
+        "ref": {
+          "fileId": "000000000000000000000010010files",
+          "kind": "file"
+        },
+        "title": "Chimes"
+      }
+    ]
+  },
+  "removed": {
+    "canEdit": true,
+    "canManage": false,
+    "groupId": "00000000000000000000010015groups",
+    "id": "00000000000000000000010021crates",
+    "itemCount": 1,
+    "items": [
+      {
+        "available": false,
+        "entryId": "7dc665da-c63c-44f2-b38c-5a681f0e1470",
+        "groupEntryId": "000000000010020groupVaultEntries",
+        "position": 0,
+        "ref": {
+          "fileId": "000000000000000000000010010files",
+          "kind": "file"
+        }
+      }
+    ],
+    "name": "Pair set",
+    "ownerId": "0000000000000000000010000members",
+    "revision": 1,
+    "role": "editor",
+    "targets": [
+      {
+        "artist": null,
+        "audioSha": "aa65df40945d6b0550d1312541214e49a3ed73b14be151c4306066853d4e8027",
+        "ref": {
+          "fileId": "000000000000000000000010010files",
+          "kind": "file"
+        },
+        "title": "Chimes"
+      }
+    ]
+  },
+  "borrowed": {
+    "canEdit": false,
+    "canManage": false,
+    "id": "00000000000000000000010013crates",
+    "itemCount": 3,
+    "items": [
+      {
+        "entryId": "82548047-b523-4ead-bc73-7c068e818c0b",
+        "position": 0,
+        "ref": {
+          "fileId": "000000000000000000000010010files",
+          "kind": "file"
+        }
+      },
+      {
+        "entryId": "eb829235-77fc-49ec-9783-e3a6639b9bc7",
+        "position": 1,
+        "ref": {
+          "kind": "platform",
+          "platformTrackId": "000000000000010009platformTracks"
+        }
+      },
+      {
+        "entryId": "f28889cf-74e2-4eec-bd7b-fc1e6f3e19b7",
+        "position": 2,
+        "ref": {
+          "fileId": "000000000000000000000010010files",
+          "kind": "file"
+        }
+      }
+    ],
+    "name": "Dawn",
+    "ownerId": "0000000000000000000010000members",
+    "revision": 1,
+    "role": "viewer",
+    "targets": [
+      {
+        "artist": null,
+        "audioSha": "aa65df40945d6b0550d1312541214e49a3ed73b14be151c4306066853d4e8027",
+        "ref": {
+          "fileId": "000000000000000000000010010files",
+          "kind": "file"
+        },
+        "title": "Chimes"
+      },
+      {
+        "platform": {
+          "externalRef": "/v4/catalog/tracks/12719234/",
+          "service": "beatport",
+          "title": "Streaming"
+        },
+        "ref": {
+          "kind": "platform",
+          "platformTrackId": "000000000000010009platformTracks"
+        }
+      }
+    ]
+  }
+}

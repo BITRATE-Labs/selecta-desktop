@@ -1,0 +1,184 @@
+.reviewLine {
+  flex-wrap: wrap;
+}
+.reviewLine > div:first-child {
+  min-width: 15rem;
+}
+dialog:has(.tracklist) {
+  width: min(670px, 92vw);
+  padding: 20px 24px;
+}
+.tracklist {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  font-size: 1.3rem;
+}
+.tracklist p {
+  line-height: 1.5;
+  margin: 0;
+  color: #c4d2e1;
+}
+.tracklist .tlRange,
+.tracklist .tlActions,
+.tracklist .tlSpans,
+.tlPreview li {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.tracklist label.check {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.tlRange b,
+.tlPreview li span {
+  font: 1.2rem var(--mono);
+  color: #bbcce0;
+}
+.tlTrim,
+.tlEdit,
+.tlHeader {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  align-items: center;
+  gap: 6px 16px;
+}
+.tlTrim small {
+  grid-column: 1/-1;
+}
+.tlTrim label:not(.check) {
+  margin: 0;
+}
+.tlItem,
+.tlHeader,
+.tlPreview li {
+  padding: 10px 14px;
+}
+.tlList {
+  background: #10151d;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  overflow: auto;
+  max-height: min(40vh, 410px);
+  margin: 0;
+  padding: 0;
+  scrollbar-gutter: stable;
+}
+.tlHeader {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: #222b37;
+  color: #b1c3d7;
+  font-weight: 600;
+  font-size: 1.17rem;
+}
+.tlEdit strong,
+.tlPreview b {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.tlItem + .tlItem,
+.tlPreview li + li {
+  border-top: 1px solid var(--line);
+}
+.tracklist .tlSpans {
+  margin-top: 7px;
+  gap: 6px;
+  justify-content: flex-start;
+}
+.tlSpans button {
+  background: #141c26;
+  color: #a2b2c2;
+  font: 1.12rem var(--mono);
+  padding: 3px 6px;
+  min-height: 24px;
+  border: 1px solid #314050;
+  gap: 4px;
+  box-shadow: none;
+}
+.tlSpans button:disabled {
+  opacity: 1;
+  border-color: transparent;
+  background: none;
+  padding-left: 0;
+  cursor: default;
+}
+.tlSpans button[aria-pressed="true"] {
+  border-color: #337c7d;
+  color: var(--accent);
+  background: #102e32;
+}
+.tlPlot {
+  position: relative;
+  background: #0a1017;
+  border-radius: 5px;
+  overflow: hidden;
+}
+.tlPlot span {
+  position: absolute;
+  height: 14px;
+  border-radius: 3px;
+  min-width: 1px;
+}
+.tlPlot span,
+.tlPreview i {
+  background: var(--accent);
+}
+.tracklist [data-swatch="1"] {
+  background: #ffa162;
+}
+.tracklist [data-swatch="2"] {
+  background: #bf9eff;
+}
+.tracklist [data-swatch="3"] {
+  background: #73c2ff;
+}
+.tlPreview i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+.tlPreview b {
+  flex: 1;
+  min-width: min(120px, 40%);
+}
+.tlJson summary {
+  cursor: pointer;
+  color: #a4b5c8;
+  font-size: 1.15rem;
+}
+.tlJson pre {
+  max-height: 22vh;
+  background: #0b121a;
+  color: var(--accent);
+  font: 1.1rem var(--mono);
+  overflow: auto;
+  padding: 10px;
+  user-select: text;
+}
+.tlActions {
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+.tlSaved {
+  display: grid;
+  gap: 16px;
+}
+.tlError {
+  color: #ffbf94;
+  text-wrap: pretty;
+}
+@media (max-width: 600px) {
+  .tlHeader {
+    display: none;
+  }
+  .tlEdit {
+    grid-template-columns: 1fr;
+  }
+}

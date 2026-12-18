@@ -1,0 +1,168 @@
+import {
+  useCallback,
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type Ref,
+} from "react";
+import type { Library } from "./api";
+import type { Playlist } from "./music";
+import { useTextScale } from "./display";
+
+import { playlistRows } from "./playlist-tree";
+type Entry =
+  | {
+      kind: "list" | "demo" | "bpSet";
+      key: string;
+      list: Playlist;
+      depth: number;
+    }
+  | { kind: "branch"; key: string; name: string; depth: number; open: boolean }
+  | {
+      kind:
+        | "beatport"
+        | "collection"
+        | "missing"
+        | "setup"
+        | "heading"
+        | "local"
+        | "folder";
+      key: string;
+      depth: 0;
+    };
+export type WalkSources = (from: string, by: number) => string | undefined;
+
+// The browser controller advances through the same logical rows as the
+// keyboard, independent of the small number of mounted buttons.
+export function useSources(
+  lib: Library,
+  practice: Playlist[],
+  source: string,
+  folders: string[],
+  walk: Ref<WalkSources>,
+) {
+  const viewport = useRef<HTMLElement>(null),
+    header = useRef<HTMLDivElement>(null);
+  const [offset, scroll] = useState(0),
+    [height, resize] = useState(320);
+  const [folds, fold] = useState<Map<string, boolean>>(() => new Map());
+  const row = Math.ceil(22 * (1 + (useTextScale() - 1) * 0.88));
+  const toggle = (key: string, open: boolean) =>
+    fold((last) => new Map(last).set(key, !open));
+  const connected = lib.catalog?.linked,
+    natives = lib.catalog?.playlists;
+
+  const found = !!(
+    lib.discovery?.installed ||
+    lib.discovery?.files.length ||
+    lib.discovery?.database
+  );
+  const showPractice =
+    source.startsWith("practice-") || (!natives?.length && !connected);
+  const entries = useMemo(() => {
+    const out: Entry[] = [];
+    for (const list of natives ?? [])
+      out.push({ kind: "list", key: list.key, list, depth: 0 });
+    if (practice.length) {
+      const key = "practice";
+      const open = folds.get(key) ?? showPractice;
+      out.push({ kind: "branch", key, name: "Practice sets", depth: 0, open });
+      if (open)
+        for (const list of practice)
+          out.push({ kind: "demo", key: list.key, list, depth: 1 });
+    }
+
+    if (
+      lib.beatport &&
+      (lib.beatport.tracks.length || lib.discovery?.personal)
+    ) {
+      out.push({ kind: "beatport", key: "beatport", depth: 0 });
+      for (const list of lib.beatport.lists)
+        out.push({ kind: "bpSet", key: list.key, list, depth: 1 });
+    }
+    if (connected) {
+      out.push({ kind: "collection", key: "xml", depth: 0 });
+      if (connected.missing)
+        out.push({ kind: "missing", key: "missing", depth: 0 });
+      for (const row of playlistRows(connected.lists, connected.outline, folds))
+        out.push(row);
+    } else if (found) out.push({ kind: "setup", key: "setup", depth: 0 });
+    out.push(
+      { kind: "heading", key: "paths", depth: 0 },
+      { kind: "local", key: "local", depth: 0 },
+    );
+    for (const path of folders)
+      out.push({ kind: "folder", key: path, depth: 0 });
+    return out;
+  }, [
+    natives,
+    connected,
+    practice,
+    showPractice,
+    folds,
+    found,
+    folders,
+    lib.beatport,
+    lib.discovery?.personal,
+  ]);
+  const demo = !!lib.demos.length;
+  const stops = useMemo(() => {
+    const out = [{ key: "all", index: -2 }];
+    if (demo) out.push({ key: "demo", index: -1 });
+    entries.forEach(({ kind, key }, index) => {
+      if (kind !== "branch" && kind !== "heading" && kind !== "setup")
+        out.push({ key, index });
+    });
+    return out;
+  }, [entries, demo]);
+  const onScroll = useCallback(() => {
+    const el = viewport.current;
+    if (!el) return;
+    resize(el.clientHeight);
+    scroll(
+      Math.floor((el.scrollTop - (header.current?.offsetHeight ?? 0)) / row),
+    );
+  }, [row]);
+  useLayoutEffect(() => {
+    const view = viewport.current!,
+      head = header.current!;
+    const observer = new ResizeObserver(onScroll);
+    observer.observe(view);
+    observer.observe(head);
+    onScroll();
+    return () => observer.disconnect();
+  }, [onScroll]);
+  useImperativeHandle(
+    walk,
+    () => (from, by) => {
+      const pos = stops.findIndex((s) => s.key === from);
+      const next = stops[Math.max(0, Math.min(stops.length - 1, pos + by))];
+      const el = viewport.current;
+      if (!el || !next) return;
+      const y =
+        next.index < 0
+          ? 0
+          : (header.current?.offsetHeight ?? 0) + next.index * row;
+      if (y < el.scrollTop) el.scrollTop = y;
+      if (y + row > el.scrollTop + el.clientHeight)
+        el.scrollTop = y + row - el.clientHeight;
+      onScroll();
+      return next.key;
+    },
+    [stops, row, onScroll],
+  );
+  const count = Math.ceil(height / row) + 16;
+  const start = Math.max(0, Math.min(entries.length - count, offset - 8));
+  return {
+    viewport,
+    header,
+    row,
+    start,
+    entries: entries.slice(start, start + count),
+    total: entries.length,
+    onScroll,
+    toggle,
+  };
+}

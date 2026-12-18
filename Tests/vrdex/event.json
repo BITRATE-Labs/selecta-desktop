@@ -1,0 +1,105 @@
+{
+  "id": "event-001",
+  "slug": "practice-lagoon",
+  "title": "Practice Lagoon",
+  "status": "scheduled",
+  "source": {
+    "sourceType": "manual",
+    "label": "Offline fixture"
+  },
+  "scheduleKind": "timed",
+  "startAt": 1938096000000,
+  "endAt": 1938098400000,
+  "communitySlug": "phantom-ridge",
+  "communityName": "Phantom Ridge",
+  "watchMode": "event_stream",
+  "watchSurfaceEnabled": true,
+  "worlds": [
+    {
+      "slug": "daylight-bay",
+      "displayName": "Daylight Bay",
+      "tags": [],
+      "association": {
+        "sourceType": "manual",
+        "confirmationState": "confirmed",
+        "confirmedAt": 1938094000000
+      }
+    }
+  ],
+  "lineup": [
+    {
+      "key": "slot-1",
+      "position": 0,
+      "startAt": 1938096000000,
+      "endAt": 1938097200000,
+      "displayLabel": "Oxide Cloud b2b Otter Deck",
+      "roleLabel": "DJ",
+      "performers": [
+        {
+          "label": "Oxide Cloud",
+          "personSlug": "oxide-cloud"
+        },
+        {
+          "label": "Otter Deck",
+          "personSlug": "otter-deck"
+        }
+      ]
+    },
+    {
+      "key": "slot-2",
+      "position": 1,
+      "startAt": 1938097200000,
+      "endAt": 1938098400000,
+      "roleLabel": "DJ",
+      "displayLabel": "Crystal Step"
+    }
+  ],
+  "slots": [
+    {
+      "playbackKey": "slot-1",
+      "position": 0,
+      "startAt": 1938096000000,
+      "endAt": 1938097200000,
+      "displayLabel": "Oxide Cloud b2b Otter Deck",
+      "roleLabel": "DJ",
+      "source": {
+        "sourceType": "manual",
+        "label": "Offline fixture"
+      },
+      "discord": {
+        "shortTime": "<t:1938096000:t>",
+        "longTime": "<t:1938096000:T>",
+        "shortDate": "<t:1938096000:d>",
+        "longDate": "<t:1938096000:D>",
+        "shortDateTime": "<t:1938096000:f>",
+        "longDateTime": "<t:1938096000:F>",
+        "relative": "<t:1938096000:R>"
+      },
+      "stream": {
+        "streamId": "example_individual_023",
+        "pcUrl": "rtspt://stream.vrcdn.live/live/example_individual_023",
+        "questUrl": "https://stream.vrcdn.live/live/example_individual_023.live.ts"
+      }
+    }
+  ],
+  "mediaLinks": [
+    {
+      "label": "Quest player",
+      "type": "vrcdn",
+      "presentation": "copy",
+      "url": "https://stream.vrcdn.live/live/example_final_mix_657.live.ts"
+    },
+    {
+      "label": "PC player",
+      "type": "vrcdn",
+      "presentation": "copy",
+      "url": "rtspt://stream.vrcdn.live/live/example_final_mix_657"
+    },
+    {
+      "label": "Event link",
+      "type": "watch",
+      "presentation": "open",
+      "url": "https://stream.vrcdn.live/live/example_final_mix_657.live.ts"
+    }
+  ]
+}

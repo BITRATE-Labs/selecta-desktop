@@ -1,0 +1,830 @@
+import { ClipEditor } from "./clip-editor";
+import { sourceEpoch } from "./rekordbox";
+import { bindingName } from "./midi-targets";
+import { useState, useEffect, useRef } from "react";
+import {
+  type Song,
+  type Side,
+  type Snapshot,
+  type Deck,
+  type Midi,
+  type MidiRow,
+  sides,
+  type Take,
+  blank,
+  external,
+  roleName,
+  timeLabel,
+  letter,
+  clock,
+  send,
+  issue,
+  complain,
+} from "./api";
+import { Pop } from "./widgets";
+import { Flx10 } from "./controller";
+import { AsioSetup } from "./audio-routing";
+import { JumpTest } from "./jump-check";
+import { Icon } from "./icons";
+type Close = { close: () => void };
+const quickProbe = "probesize=64 analyzeduration=10000";
+function ObsOutput({ s }: { s: Snapshot }) {
+  const [busy, setBusy] = useState(false);
+  const [copied, showCopied] = useState<"address" | "options">();
+  const [error, warn] = useState("");
+  const [address, select] = useState("");
+  const enabled = !!s.obs;
+  async function toggle() {
+    setBusy(true);
+    warn("");
+    showCopied(undefined);
+    select("");
+    try {
+      await send("obs", { enable: !enabled });
+    } catch (e) {
+      warn(String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function copy(what: "address" | "options") {
+    warn("");
+    showCopied(undefined);
+    try {
+      const value =
+        what === "address"
+          ? (await send<{ url?: string }>("obs")).url
+          : quickProbe;
+      if (!value) return;
+      try {
+        await navigator.clipboard.writeText(value);
+        showCopied(what);
+        select("");
+      } catch {
+        select(value);
+      }
+    } catch (e) {
+      warn(String(e));
+    }
+  }
+  return (
+    <section className="obsOutput" data-id="obs-output">
+      <div className="obsHead">
+        <div>
+          <h3>Send master to OBS</h3>
+          <span data-id="obs-status">
+            {!enabled
+              ? "Off"
+              : s.obs?.connected
+                ? "Connected"
+                : "Waiting for OBS"}
+          </span>
+        </div>
+        <button
+          data-id="obs-toggle"
+          disabled={busy || !!s.review || (!enabled && !s.audio.running)}
+          className={enabled ? "" : "primary"}
+          onClick={() => void toggle()}
+        >
+          {enabled ? "Stop output" : "Start output"}
+        </button>
+      </div>
+      <p>
+        {s.review
+          ? "Return to the decks to send live audio."
+          : !s.audio.running
+            ? "Open an audio output before starting."
+            : "Only the stereo master goes to OBS on this computer. Headphone cue and sample previews stay private."}
+      </p>
+      <ol>
+        <li>
+          Add a <strong>Media Source</strong> in OBS and uncheck{" "}
+          <strong>Local File</strong>.
+        </li>
+        <li>
+          Paste the address into <strong>Input</strong>. Set{" "}
+          <strong>Input Format</strong> to <code>wav</code>.
+        </li>
+        <li>
+          For a faster start, paste <code>{quickProbe}</code> into{" "}
+          <strong>FFmpeg Options</strong>.
+        </li>
+        <li>
+          Mute any desktop capture of the same mix to avoid hearing it twice.
+        </li>
+      </ol>
+      <div className="obsHead">
+        <button
+          data-id="obs-copy"
+          disabled={!enabled}
+          onClick={() => void copy("address")}
+        >
+          <Icon name="link" size={15} />
+          {copied === "address" ? "Address copied" : "Copy OBS address"}
+        </button>
+        <button data-id="obs-copy-options" onClick={() => void copy("options")}>
+          {copied === "options" ? "Options copied" : "Copy FFmpeg options"}
+        </button>
+        <span>Stereo · 48 kHz · Lossless</span>
+      </div>
+      {address && (enabled || address === quickProbe) && (
+        <input
+          aria-label={address === quickProbe ? "FFmpeg options" : "OBS address"}
+          value={address}
+          readOnly
+          onFocus={(e) => e.target.select()}
+        />
+      )}
+      <p className="obsHelp">
+        Start the output for each session. The address stays the same on this
+        computer. Switching rooms or opening a recording stops the feed.
+      </p>
+      {s.obs?.missed ? (
+        <p className="bad">
+          OBS fell behind by {s.obs.missed * 10} ms in total. Check the
+          recording for gaps.
+        </p>
+      ) : null}
+      {error && <p className="bad">{error}</p>}
+    </section>
+  );
+}
+export function AudioSetup({ s, close }: { s: Snapshot } & Close) {
+  const audio = s.audio;
+  const [tab, choose] = useState(
+    s.obs ? "obs" : audio.choice.asio ? "asio" : "wasapi",
+  );
+  const [main, set] = useState(audio.choice.main);
+  const [cue, phones] = useState(
+    audio.choice.phones
+      ? "device/" + audio.choice.phones
+      : "pair/" + String(audio.choice.pair),
+  );
+  const channels = audio.devices.find((d) => d.name === main)?.channels || 2;
+  const [error, warn] = useState("");
+  async function apply() {
+    const pair = cue.startsWith("pair/") ? +cue.slice(5) : 0;
+    try {
+      await send("audio", {
+        choice: {
+          main,
+          pair,
+          phones: cue.startsWith("device/") ? cue.slice(7) : "",
+        },
+      });
+      close();
+    } catch (e) {
+      warn(String(e));
+    }
+  }
+  return (
+    <Pop title="Audio outputs" close={close}>
+      <div className="audioTabs">
+        <button
+          aria-pressed={tab === "wasapi"}
+          data-id="wasapi-tab"
+          onClick={() => choose("wasapi")}
+        >
+          WASAPI
+        </button>
+        <button
+          aria-pressed={tab === "asio"}
+          data-id="asio-tab"
+          onClick={() => choose("asio")}
+        >
+          ASIO
+        </button>
+        <button
+          data-id="obs-tab"
+          aria-pressed={tab === "obs"}
+          onClick={() => choose("obs")}
+        >
+          OBS
+        </button>
+        <span>{audio.detail}</span>
+      </div>
+      {tab === "obs" ? (
+        <ObsOutput s={s} />
+      ) : tab === "asio" ? (
+        <AsioSetup s={s} close={close} />
+      ) : (
+        <>
+          <label>
+            Master · channels 1 + 2
+            <select
+              value={main}
+              onChange={(e) => {
+                set(e.target.value);
+                phones("pair/0");
+              }}
+            >
+              <option value="">Windows default at open</option>
+              {audio.devices.map((d, i) => (
+                <option key={i} value={d.name}>
+                  {d.name} · {d.channels} ch
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Headphones
+            <select value={cue} onChange={(e) => phones(e.target.value)}>
+              <option value="pair/0">Off · single stereo pair</option>
+              {Array.from({ length: Math.floor(channels / 2) - 1 }, (_, i) => (
+                <option key={i} value={"pair/" + (i + 1)}>
+                  Same device · channels {3 + i * 2} + {4 + i * 2}
+                </option>
+              ))}
+              {audio.devices
+                .filter((d) => d.name !== main)
+                .map((d, i) => (
+                  <option key={i} value={"device/" + d.name}>
+                    {d.name} · 1 + 2
+                  </option>
+                ))}
+            </select>
+          </label>
+          <p>
+            Only choose a pair wired to your headphones. After a disconnect, cue
+            stays muted until you reopen the outputs. Reopening interrupts
+            sound.
+          </p>
+          {(error || audio.error) && (
+            <p className="bad">{error || audio.error}</p>
+          )}
+          <button className="primary" onClick={apply}>
+            Open outputs
+          </button>
+        </>
+      )}
+    </Pop>
+  );
+}
+function reading(r: MidiRow) {
+  if (r.value == null)
+    return r.bytes[0] >= 176
+      ? "CC"
+      : r.bytes[2] === 0 || r.bytes[0] < 144
+        ? "Release"
+        : "Note";
+  if (r.fine) return Math.round(r.value * 16383) + " / 16383";
+  if (r.bytes[0] >= 176) return String(r.bytes[2]);
+  if (r.bank) {
+    const bank = [
+      "Hot Cue",
+      "Pad FX 1",
+      "Beat Jump",
+      "Sampler",
+      "Keyboard",
+      "Pad FX 2",
+      "Loop",
+      "Key",
+    ][r.bank[0]];
+    return bank + " · " + (r.bank[1] + 1) + (r.down ? " ↓" : " ↑");
+  }
+  return r.down ? "Press" : "Release";
+}
+function ControlCheck({
+  m,
+  action,
+  save,
+  saved,
+}: {
+  m: Midi;
+  action: (name: string, side?: Side) => void;
+  save: () => void;
+  saved: string;
+}) {
+  const [taps, testPads] = useState(false);
+  const c = m.check!;
+  const available =
+    m.profile.lights ||
+    (m.settings.feedback && m.profile.device?.includes("simulated"));
+  return (
+    <section className="controlCheck" data-id="checking">
+      <header>
+        <Icon name="midi" size={21} />
+        <strong>DDJ-FLX10</strong>
+        <span>Test mode</span>
+        <div role="group" aria-label="Control test" className="checkPattern">
+          <button
+            data-id="test-bytes"
+            aria-pressed={!taps}
+            onClick={() => testPads(false)}
+          >
+            Messages
+          </button>
+          <button
+            data-id="test-taps"
+            aria-pressed={taps}
+            onClick={() => testPads(true)}
+          >
+            Beat Jump
+          </button>
+        </div>
+      </header>
+      <p>
+        {m.profile.device
+          ? taps
+            ? "Select Beat Jump on the controller. Tap and release each pad once. The grid follows the last deck and page you touch. No deck moves."
+            : "Move one control at a time. MIDI input stays out of the mix. This shows the factory messages before your MIDI Learn changes."
+          : "Input disconnected. Reconnect the controller or finish the check."}
+      </p>
+      {taps ? (
+        <JumpTest card={c.jump} reset={() => action("reset_jumps")} />
+      ) : (
+        <>
+          <div className="lastControl">
+            <strong data-id="checked-target">
+              {c.last?.target
+                ? bindingName(c.last.target)
+                : "Waiting for input"}
+            </strong>
+            <span>{c.last ? reading(c.last) : ""}</span>
+          </div>
+          <div className="inputStream">
+            {c.tail.map((r, i) => (
+              <div key={c.count - i}>
+                <code>
+                  {r.bytes
+                    .map((v) => v.toString(16).toUpperCase().padStart(2, "0"))
+                    .join(" ")}
+                </code>
+                <span>{r.target ? bindingName(r.target) : "Raw message"}</span>
+                <span>{reading(r)}</span>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+      <small>
+        {c.count} messages · {c.unique} addresses
+        {c.dropped ? " · Log keeps the latest 4,096 messages" : ""}
+      </small>
+      <h3>Deck lights</h3>
+      {available ? (
+        <>
+          <div className="checkPattern">
+            {sides.map((i) => (
+              <button
+                key={i}
+                aria-pressed={c.lamp === i}
+                data-id={"lamp-" + i}
+                onClick={() => action("light", i)}
+              >
+                Deck {letter(i)}
+              </button>
+            ))}
+            <button data-id="lamp-clear" onClick={() => action("light")}>
+              Clear
+            </button>
+          </div>
+          <p>
+            Look for Play, headphone cue, pads and a steady meter on the chosen
+            deck. No audio plays.
+          </p>
+        </>
+      ) : (
+        <p>Lights need a connected MIDI output and feedback enabled.</p>
+      )}
+      {saved && (
+        <p className="logFile" data-id="check-file">
+          Saved to {saved}
+        </p>
+      )}
+      <div className="checkPattern">
+        <button data-id="check-save" disabled={!c.count} onClick={save}>
+          Save local log
+        </button>
+        <button
+          className="primary"
+          data-id="check-stop"
+          onClick={() => action("stop")}
+        >
+          Finish check
+        </button>
+      </div>
+    </section>
+  );
+}
+export function Learn({
+  close,
+  s,
+  choose,
+}: { s: Snapshot; choose: () => void } & Close) {
+  const [m, set] = useState<Midi>(),
+    [saved, savedTo] = useState(""),
+    [error, warn] = useState("");
+  const requested = useRef(0),
+    displayed = useRef(0);
+  const preferences = useRef(Promise.resolve());
+  function refresh() {
+    const request = ++requested.current;
+    send<Midi>("midi")
+      .then((value) => {
+        if (request < displayed.current) return;
+        displayed.current = request;
+        set(value);
+      })
+      .catch(complain);
+  }
+  const armed = s.learning?.[0];
+  const measuring = !!m?.profile.turn || !!m?.check;
+  useEffect(() => {
+    refresh();
+    const timer = window.setInterval(refresh, measuring ? 130 : 350);
+    return () => window.clearInterval(timer);
+  }, [armed, measuring]);
+  async function run(cmd: string, args: Record<string, unknown> = {}) {
+    try {
+      warn("");
+      await send(cmd, args);
+    } catch (e) {
+      warn(String(e));
+    } finally {
+      refresh();
+    }
+  }
+  async function saveLog() {
+    try {
+      warn("");
+      savedTo(await send<string>("midi_check", { action: "save" }));
+    } catch (e) {
+      warn(String(e));
+    }
+  }
+  function checkAction(action: string, side?: Side) {
+    if (action === "start") savedTo("");
+    void run("midi_check", { action, side });
+  }
+  function cancel() {
+    void send("midi_check", { action: "stop" }).catch(complain);
+    void send("calibrate", { action: "cancel" }).catch(complain);
+    close();
+  }
+  if (m?.check)
+    return (
+      <Pop title="Check controls" close={cancel}>
+        <ControlCheck m={m} action={checkAction} save={saveLog} saved={saved} />
+        {error && <p className="bad">{error}</p>}
+      </Pop>
+    );
+  return (
+    <Pop title="Controllers" close={cancel}>
+      <div className="controllerLearn">
+        <button
+          className="primary"
+          disabled={measuring}
+          onClick={choose}
+          data-id="learn-on-decks"
+        >
+          <Icon name="midi" size={17} /> MIDI Learn
+        </button>
+        <span>Pick a control on the decks, or search all bindings.</span>
+      </div>
+      {m && (
+        <Flx10
+          m={m}
+          save={(settings) => {
+            preferences.current = preferences.current.then(() =>
+              run("midi_options", { settings }),
+            );
+          }}
+          calibrate={(action) => run("calibrate", { action })}
+        />
+      )}
+      {m?.ports.length ? (
+        <div className="midiRecent" data-id="recent-midi">
+          <span>Last control</span>
+          <strong>
+            {m.profile.last
+              ? bindingName(m.profile.last)
+              : "Move a control to test the connection"}
+          </strong>
+        </div>
+      ) : null}
+      {m?.profile.device && (
+        <div className="checkPattern">
+          <button
+            data-id="check-start"
+            disabled={measuring || !!armed}
+            onClick={() => checkAction("start")}
+          >
+            Check controls
+          </button>
+          <small>Test input and lights with all decks paused.</small>
+        </div>
+      )}
+      <h3>Other controllers</h3>
+      <div className="row">
+        <button onClick={() => run("devices", { enable: true })}>
+          Connect / rescan MIDI
+        </button>
+        <button onClick={() => run("devices", { enable: false })}>
+          Disconnect
+        </button>
+      </div>
+      {error && <p className="bad">{error}</p>}
+      {m && Object.entries(m.mapping.controls).length > 0 && (
+        <h3>Your bindings</h3>
+      )}
+      {m &&
+        Object.entries(m.mapping.controls).map(([key, k]) => (
+          <div key={key} className="binding">
+            <b>{bindingName(key)}</b>
+            <span>
+              {m.ports.find((p) => p.id === k.port)?.label || "Disconnected"} ·
+              Ch {(k.status & 15) + 1} ·{" "}
+              {k.status >= 224
+                ? "Pitch bend"
+                : (k.status >= 176 ? "CC " : "Note ") + k.number}
+            </span>
+          </div>
+        ))}
+    </Pop>
+  );
+}
+export function Takes({
+  close,
+  open,
+  s,
+}: {
+  open: (k: string, confirmed?: Snapshot) => Promise<void>;
+  s: Snapshot;
+} & Close) {
+  const [rows, set] = useState<Take[]>();
+  const [clip, cut] = useState<{ name: string; at?: number }>();
+  const [pending, confirm] = useState<{ key: string; from: Snapshot }>();
+  const [error, warn] = useState("");
+  const [busy, working] = useState(false);
+  const shared = !!s.room && s.room.role !== "solo";
+  async function choose(key: string, from?: Snapshot) {
+    if (busy) return;
+    warn("");
+    if (
+      !from &&
+      (shared ||
+        s.obs ||
+        s.view.board.sampler?.mask ||
+        s.view.board.decks.some((d) => d.playing || d.jog?.frames))
+    ) {
+      confirm({ key, from: s });
+      return;
+    }
+    working(true);
+    try {
+      await open(key, from);
+    } catch (e) {
+      warn(String(e));
+      confirm(undefined);
+    } finally {
+      working(false);
+    }
+  }
+  useEffect(() => {
+    send<Take[]>("takes")
+      .then(set)
+      .catch((e) => warn(String(e)));
+  }, []);
+  if (clip) return <ClipEditor {...clip} s={s} close={() => cut(undefined)} />;
+  return (
+    <Pop title="Recordings" close={busy ? () => {} : close}>
+      {error && (
+        <p role="alert" className="bad">
+          {error}
+        </p>
+      )}
+      {busy ? (
+        <p role="status">Opening recording…</p>
+      ) : pending ? (
+        <section
+          className="confirmReplay"
+          role="alertdialog"
+          aria-labelledby="review-question"
+        >
+          <h3 id="review-question">
+            {shared
+              ? "Leave the room and review?"
+              : "Stop the decks and review?"}
+          </h3>
+          <p>{timeLabel(pending.key)}</p>
+          <p>
+            Review replaces this session.{" "}
+            {pending.from.obs ? "The OBS output will stop. " : ""}Your saved
+            recordings stay on this computer.
+          </p>
+          <div>
+            <button data-id="review-cancel" onClick={() => confirm(undefined)}>
+              Keep mixing
+            </button>
+            <button
+              className="primary"
+              data-id="review-confirm"
+              onClick={() => void choose(pending.key, pending.from)}
+            >
+              {shared ? "Leave and review" : "Stop and review"}
+            </button>
+          </div>
+        </section>
+      ) : !rows ? (
+        "Finding recordings…"
+      ) : rows.length === 0 ? (
+        "Press Record to save your first mix here."
+      ) : (
+        rows.map((r) => (
+          <div className="saved" key={r.name}>
+            <div>
+              <b>
+                {r.favorite != null ? "★ " : ""}
+                {timeLabel(r.name)}
+              </b>
+              <p>
+                {clock(r.info.frames, true)} · {roleName(r.info.actor)}{" "}
+                {r.info.wav ? " · Master WAV" : ""}
+              </p>
+              <small>{r.folder}</small>
+              {!!r.flags?.length &&
+                (r.info.wav ? (
+                  <div className="recordFlags">
+                    {r.flags.map((at) => (
+                      <button
+                        data-id={"flag-clip-" + at}
+                        key={at}
+                        aria-label={"Clip around flag at " + clock(at, true)}
+                        onClick={() => cut({ name: r.name, at })}
+                      >
+                        <Icon name="checkpoint" size={13} fill />
+                        {clock(at, true)}
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <p>
+                    {r.flags.length} {r.flags.length === 1 ? "flag" : "flags"}{" "}
+                    in review
+                  </p>
+                ))}
+            </div>
+            {r.info.wav && (
+              <button
+                data-id={"clip-" + r.name}
+                onClick={() => cut({ name: r.name })}
+              >
+                <Icon name="cut" size={15} />
+                Clip
+              </button>
+            )}
+            {r.info.replay ? (
+              <button
+                data-id={"open-" + r.name}
+                className="primary"
+                onClick={() => void choose(r.name)}
+              >
+                Review
+              </button>
+            ) : (
+              <span>Audio only</span>
+            )}
+          </div>
+        ))
+      )}
+    </Pop>
+  );
+}
+export function Help({ close }: { close: () => void }) {
+  return (
+    <Pop title="Keyboard shortcuts" close={close}>
+      <div className="keys">
+        <div>
+          <span>Deck</span>
+          {["1", "2", "3", "4"].map((t) => (
+            <kbd key={t}>{t}</kbd>
+          ))}
+        </div>
+        {[
+          ["Load selected track", "1", "2"],
+          ["Play / pause", "A", "L"],
+          ["Hold Cue", "S", "K"],
+          ["Headphone cue", "D", "J"],
+          ["Loop 4 bars", "Q", "O"],
+          ["Back 8 bars", "E", "U"],
+          ["Ahead 8 bars", "W", "I"],
+          ["Nudge back / forward", "C / V", "B / N"],
+          ["Cut / open fader", "Z", "M"],
+        ].map(([what, a, b]) => (
+          <div key={what}>
+            <span>{what}</span>
+            <kbd>{a}</kbd>
+            <kbd>{b}</kbd>
+            <kbd>{a === "1" ? "3" : "⇧ " + a}</kbd>
+            <kbd>{b === "2" ? "4" : "⇧ " + b}</kbd>
+          </div>
+        ))}
+      </div>
+      <div className="keyNotes">
+        <p>
+          <kbd>⇧</kbd> Shift · <kbd>X</kbd> Swap bass · <kbd>[</kbd>{" "}
+          <kbd>]</kbd> Crossfader
+        </p>
+        <p>
+          <kbd>F</kbd> Search · <kbd>Alt</kbd> + <kbd>1–4</kbd> Choose pane ·{" "}
+          <kbd>↑ ↓</kbd> Select track
+        </p>
+        <p>
+          <kbd>Ctrl +</kbd> Larger text · <kbd>Ctrl −</kbd> Smaller text ·{" "}
+          <kbd>Ctrl 0</kbd> Follow Windows
+        </p>
+      </div>
+      <details className="practiceHints">
+        <summary>Try a double with the demo pair</summary>
+        <p>
+          Close channel 2, turn its low EQ down and switch on headphone cue.
+          Play deck 1. Wait 16 bars, then start deck 2. Open channel 2 on the
+          drop and trade the bass.
+        </p>
+        <p>
+          Press Record to save a replay and your stereo mix. Press Stop when
+          you’re done.
+        </p>
+      </details>
+      <details className="practiceHints">
+        <summary>Waveforms, pads and mixer</summary>
+        <p>
+          Drag a waveform to scrub. Scroll to zoom. Hold Shift to seek freely.
+          Double-click a fader or knob to reset it.
+        </p>
+        <p>
+          Right-click the beat jump pads to change their distances. Press an
+          empty hot cue pad to save a point. Loop pads show lengths in beats.
+        </p>
+        <p>
+          Hold Cue plays through the channel. Close the fader to listen
+          privately. Center the channel effect before switching effects.
+        </p>
+      </details>
+    </Pop>
+  );
+}
+export function canLoad(d: Deck, s: Snapshot) {
+  return (
+    !d.playing &&
+    !d.holding &&
+    !d.jog?.touch &&
+    !d.jog?.frames &&
+    !d.jog?.reverse &&
+    (!d.owner || d.owner === s.room?.role) &&
+    s.room?.online
+  );
+}
+// All entry points use the same rule. The desk checks again when accepting
+// a request, including reservations for files still being read.
+export function firstFreeDeck(s: Snapshot) {
+  if (s.review) return undefined;
+  return sides.find((i) => {
+    const d = (s.plan || s.view.board).decks[i];
+    return (
+      d.id === blank &&
+      s.view.board.decks[i].id === blank &&
+      !s.checking?.[i] &&
+      !external(s.audio, i) &&
+      canLoad(d, s)
+    );
+  });
+}
+export function load(i: Side, song: Song, s: Snapshot, emptyOnly = false) {
+  if (song.unavailable) return Promise.reject(new Error(song.unavailable));
+  const d = (s.plan || s.view.board).decks[i];
+  if (!canLoad(d, s))
+    return Promise.reject(new Error("Pause or take this deck first"));
+  if (s.room?.group && (song.privateTrack || song.privateList)) {
+    window.dispatchEvent(
+      new CustomEvent("share-edit", {
+        detail: {
+          i,
+          song,
+          invite: s.room.invite,
+          before: d.rev,
+          emptyOnly,
+          epoch: song.id.startsWith("rb:") ? sourceEpoch() : undefined,
+        },
+      }),
+    );
+    return Promise.resolve();
+  }
+  if (song.id.startsWith("rb:"))
+    return send("pick_native", {
+      side: i,
+      key: song.id,
+      epoch: sourceEpoch(),
+      before: d.rev,
+      emptyOnly,
+    });
+  return issue("control", {
+    change: {
+      side: i,
+      op: "select",
+      id: song.id || blank,
+      empty_only: emptyOnly,
+    },
+  });
+}

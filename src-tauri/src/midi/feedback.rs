@@ -1,0 +1,336 @@
+//! E1 data bytes for the deck lights, colour buttons and jog screens.
+//! Send a pair together even when only the low seven bits changed.
+use super::Preferences;
+use selecta_engine::{Board, DECKS, HZ, Phones, beat};
+
+#[derive(Default, Clone, Copy)]
+pub struct Panel {
+    pub board: Board,
+    pub phones: Phones,
+    pub level: [f32; DECKS],
+    pub key: [u8; DECKS],
+    pub cue_bits: [u16; DECKS],
+    pub modes: [u8; DECKS],
+    pub jumps: [[i16; 8]; 2],
+    pub shift: [bool; DECKS],
+    pub pages: [u8; DECKS],
+    pub quant: [bool; DECKS],
+    pub lead: Option<usize>,
+    pub flash: [u32; DECKS],
+    pub camelot: bool,
+    pub linked: [bool; DECKS],
+    pub time: [Option<bool>; DECKS],
+    pub bend_only: [bool; DECKS],
+}
+pub fn key(raw: &str) -> u8 {
+    let s = raw
+        .split_whitespace()
+        .collect::<String>()
+        .replace('♯', "#")
+        .replace('♭', "b");
+    if let Some(w) = s.strip_suffix(['A', 'a', 'B', 'b'])
+        && let Ok(circle) = w.parse::<u8>()
+    {
+        let Some(i) = [8, 3, 10, 5, 12, 7, 2, 9, 4, 11, 6, 1]
+            .iter()
+            .position(|n| *n == circle)
+        else {
+            return 0;
+        };
+        return 1 + i as u8 * 2 + u8::from(s.ends_with(['A', 'a']));
+    }
+    let mut iter = s.chars();
+    let Some(first) = iter.next() else { return 0 };
+    let mut pitch = match first.to_ascii_uppercase() {
+        'C' => 0,
+        'D' => 2,
+        'E' => 4,
+        'F' => 5,
+        'G' => 7,
+        'A' => 9,
+        'B' => 11,
+        _ => return 0,
+    };
+    let mut rest = iter.as_str();
+    if let Some(r) = rest.strip_prefix('b') {
+        pitch += 11;
+        rest = r;
+    } else if let Some(r) = rest.strip_prefix('#') {
+        pitch += 1;
+        rest = r;
+    }
+    let minor = match rest.to_ascii_lowercase().as_str() {
+        "" | "maj" | "major" => false,
+        "m" | "min" | "minor" => rest != "M",
+        _ => return 0,
+    };
+    1 + 2 * ((pitch + if minor { 3 } else { 0 }) % 12) + u8::from(minor)
+}
+fn angle(pos: f64) -> u16 {
+    ((pos / HZ * 200.).round() as u64 % 360) as u16
+}
+fn light(on: bool) -> u8 {
+    if on { 127 } else { 0 }
+}
+fn meter(peak: f32) -> u8 {
+    ((20. * peak.max(0.00001).log10() + 48.) * (127. / 48.))
+        .round()
+        .clamp(0., 127.) as u8
+}
+pub struct Driver {
+    seen: Box<[[u16; 128]; 32]>,
+    flash: [u32; DECKS],
+    hold: [u8; DECKS],
+    levels: [u8; DECKS],
+    pad_page: [u8; DECKS],
+    pub packets: Vec<[u8; 3]>,
+}
+impl Default for Driver {
+    fn default() -> Self {
+        Self {
+            seen: Box::new([[u16::MAX; 128]; 32]),
+            flash: [0; 4],
+            hold: [0; 4],
+            levels: [0; 4],
+            pad_page: [255; 4],
+            packets: Vec::with_capacity(420),
+        }
+    }
+}
+impl Driver {
+    pub fn invalidate(&mut self) {
+        self.seen.fill([u16::MAX; 128]);
+        self.flash.fill(0);
+        self.hold.fill(0);
+        self.levels.fill(0);
+        self.pad_page.fill(255)
+    }
+    fn send(&mut self, status: u8, number: u8, value: u8) {
+        let row = usize::from((status & 15) + if status >= 0xb0 { 16 } else { 0 });
+        let prior = &mut self.seen[row][number as usize];
+        if *prior != value as u16 {
+            *prior = value as u16;
+            self.packets.push([status, number, value]);
+        }
+    }
+    fn wide(&mut self, number: u8, value: u16) {
+        let prior = &mut self.seen[31][number as usize];
+        if *prior != value {
+            *prior = value;
+            self.packets.push([0xbf, number, (value >> 7) as u8]);
+            self.packets.push([0xbf, number + 32, (value & 127) as u8]);
+        }
+    }
+    pub fn draw(&mut self, p: Panel, pref: Preferences) {
+        self.packets.clear();
+        let b = p.board;
+        self.send(0x9f, 0x5b, light(p.camelot));
+        // M9 reports Master Cue presses but does not list a light output.
+        self.send(0x96, 105, light(p.phones.sampler));
+        self.send(0x96, 110, light(p.phones.sampler));
+        for (n, fx) in [2, 3, 4, 5, 6, 1].into_iter().enumerate() {
+            // E1 has independent feedback addresses for shifted controls.
+            // Mirror the current selection without manufacturing a second input.
+            let active = light(b.fx.index() == fx);
+            self.send(0x96, n as u8, active);
+            self.send(0x96, 8 + n as u8, active);
+        }
+        self.send(0x94, 71, light(b.beat_fx.on));
+        self.send(0x94, 67, light(b.beat_fx.on));
+        for (n, bit) in [(27, 2), (28, 1), (29, 4)] {
+            self.send(0x96, n, light(b.beat_fx.parts & bit != 0));
+            self.send(0x96, n + 3, light(b.beat_fx.parts == bit));
+        }
+        for i in 0..DECKS {
+            let d = b.decks[i];
+            let idx = i as u8;
+            let note = 0x90 | idx;
+            let remaining = p.time[i].unwrap_or(pref.remaining);
+            for (n, bit) in [(0, 1), (1, 2), (2, 4)] {
+                self.send(note, 13 + n, light(d.ready() && d.parts & bit != 0));
+                let other = &b.decks[i ^ 2];
+                self.send(
+                    0x96,
+                    36 + n * 4 + idx,
+                    light(
+                        d.ready()
+                            && other.ready()
+                            && d.id == other.id
+                            && other.parts == bit
+                            && d.parts & bit == 0,
+                    ),
+                );
+            }
+            let master = p.lead == Some(i);
+            for (n, on) in [
+                (11, d.playing && !d.holding),
+                (71, d.playing && !d.holding),
+                (
+                    12,
+                    d.holding || d.ready() && !d.playing && (d.pos - d.marks.cue).abs() < 1.,
+                ),
+                (84, p.phones.cue[i]),
+                (57, d.part_eq),
+                (92, master),
+                (88, d.sync),
+                (120, d.sync),
+                (65, d.ready() && d.tempo_lock),
+                (96, d.ready() && d.tempo_lock),
+                (100, d.lock),
+                (101, d.key_shift != 0),
+                (26, d.key_shift != 0),
+                (16, d.jog.pin.is_some() || d.looping()),
+                (17, d.looping()),
+                (20, d.looping()),
+                (76, d.looping()),
+                (77, d.looping()),
+                (80, d.looping()),
+                (21, d.jog.reverse),
+                (56, d.jog.reverse),
+                (64, d.jog.slip),
+                (53, p.quant[i]),
+                (104, p.quant[i]),
+                (23, !p.bend_only[i]),
+                (74, p.linked[i]),
+                (67, p.linked[i]),
+                (72, d.holding),
+            ] {
+                self.send(note, n, light(on))
+            }
+            self.levels[i] = meter(p.level[i]).max(self.levels[i].saturating_sub(9));
+            self.send(0xb0 | idx, 2, self.levels[i]);
+            self.send(0x9f, 93 + idx, light(!d.ready()));
+            self.send(0xbf, 9 + idx, u8::from(d.playing));
+            if d.ready() {
+                self.wide(0x10 + idx, angle(d.pos));
+                self.wide(0x1c + idx, angle(d.marks.cue));
+                self.wide(0x14 + idx, (b.bpm(i) * 10.).round().clamp(0., 9999.) as u16);
+                // E1 specifies the end points as 0..9999 for -100..+100%.
+                self.wide(
+                    0x18 + idx,
+                    (b.base_speed(i) * 4999.5).round().clamp(0., 9999.) as u16,
+                );
+                let second = if remaining {
+                    ((d.length as f64 - d.pos) / HZ).ceil()
+                } else {
+                    (d.pos / HZ).floor()
+                } as u32;
+                self.send(0xbf, 0x42 + idx * 2, (second / 60).min(99) as u8);
+                self.send(0xbf, 0x43 + idx * 2, (second % 60) as u8);
+                self.send(0x9f, 0x14 + idx, light(remaining));
+                self.send(0xb0 | idx, 0x49, p.key[i]);
+                self.send(0xb0 | idx, 0x4a, (13 + d.semitones()) as u8);
+            } else {
+                self.wide(0x1c + idx, 16383);
+            }
+            self.send(0x9f, 0x20 + idx, light(d.lock));
+            self.send(0x9f, 0x18 + idx, light(master));
+            self.send(0x9f, 0x1c + idx, light(d.sync));
+            let mode = p.modes[i].min(7);
+            let page = p.pages[i].min(1);
+            for (m, n) in [27, 30, 32, 34, 105, 107, 109, 111].into_iter().enumerate() {
+                self.send(note, n, light(m == mode as usize));
+            }
+            self.send(note, 75, light(mode == 0));
+            let offset = mode * 16 + page * 8;
+            // P13 and P14 select a page only in the current hardware bank.
+            self.send(note, 36 + mode, light(page == 0));
+            self.send(note, 44 + mode, light(page == 1));
+            self.send(note, 1 + mode, light(!remaining));
+            self.send(
+                note,
+                [9, 122, 123, 124, 125, 126, 127, 0][mode as usize],
+                light(remaining),
+            );
+            if self.flash[i] != p.flash[i] {
+                self.flash[i] = p.flash[i];
+                self.hold[i] = 4;
+            }
+            if self.pad_page[i] != offset {
+                self.pad_page[i] = offset;
+                self.seen[7 + i * 2][offset as usize..offset as usize + 8].fill(u16::MAX);
+                self.seen[8 + i * 2][offset as usize..offset as usize + 8].fill(u16::MAX);
+            }
+            for slot in 0u8..8 {
+                let hit = page * 8 + slot;
+                let held = match mode {
+                    1 => d.pad_fx == hit + 1,
+                    3 => b.sampler.mask & (1 << hit) != 0,
+                    4 => d.key_pad == hit + 1,
+                    5 => d.pad_fx == hit + 17,
+                    7 => selecta_engine::KEYS[hit as usize] == d.key_shift,
+                    _ => false,
+                };
+                let lit = held || (self.hold[i] > 0 && (p.flash[i] % 16) == slot as u32 + 1);
+                let hot = p.cue_bits[i] & (1u16 << (page * 8 + slot)) != 0;
+                let scale = if page == 0 { 1. } else { 1. / 16. };
+                let looping = d.looping()
+                    && ((d.loop_out - d.loop_in)
+                        - beat(d.marks.bpm) * (1u32 << slot) as f64 * scale)
+                        .abs()
+                        < 0.5;
+                let tint = match mode {
+                    0 if hot => [5, 9, 13, 21, 37, 45, 49, 57][slot as usize],
+                    2 => {
+                        let jump = p.jumps[page as usize][slot as usize];
+                        let backward = jump < 0 || (jump == 0 && slot.is_multiple_of(2));
+                        if backward ^ p.shift[i] { 41 } else { 9 }
+                    }
+                    3 => {
+                        if page == 0 {
+                            21
+                        } else {
+                            45
+                        }
+                    }
+                    6 => {
+                        if looping {
+                            21
+                        } else {
+                            37
+                        }
+                    }
+                    1 | 5 => 49,
+                    4 | 7 => 13,
+                    _ => 0,
+                };
+                self.send(0x97 + idx * 2, offset + slot, if lit { 127 } else { tint });
+                self.send(
+                    0x98 + idx * 2,
+                    offset + slot,
+                    light(lit || mode == 0 && hot),
+                );
+            }
+            self.hold[i] = self.hold[i].saturating_sub(1);
+        }
+    }
+    pub fn dark(&mut self) {
+        self.packets.clear();
+        for row in 0..32 {
+            let status = if row < 16 {
+                0x90 | row as u8
+            } else {
+                0xb0 | (row - 16) as u8
+            };
+            for n in 0..128 {
+                if self.seen[row][n] == u16::MAX {
+                    continue;
+                }
+                if row < 16 {
+                    self.packets.push([
+                        status,
+                        n as u8,
+                        if row == 15 && (93..=96).contains(&n) {
+                            127
+                        } else {
+                            0
+                        },
+                    ]);
+                } else if row < 20 && n == 2 || row == 31 && (9..=12).contains(&n) {
+                    self.packets.push([status, n as u8, 0]);
+                }
+            }
+        }
+        self.invalidate()
+    }
+}

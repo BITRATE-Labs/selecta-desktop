@@ -1,0 +1,314 @@
+mod ready;
+use super::*;
+use crate::link::{Cipher, connect, connect_version};
+use ready::Event;
+use std::{
+    io::ErrorKind,
+    net::{TcpListener, TcpStream},
+};
+use tungstenite::{Error, Message, WebSocket};
+
+pub(super) type Bytes = Arc<[u8]>;
+#[derive(Serialize, Deserialize)]
+struct Hello {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    profile: Option<Profile>,
+    cookie: Cookie,
+    admission: Cookie,
+    pair: u64,
+    bulk: bool,
+    name: String,
+}
+
+pub(super) enum Input {
+    Open {
+        pair: u64,
+        cookie: Cookie,
+        admission: Cookie,
+        name: String,
+        port: Port,
+    },
+    End(u64),
+    Json(u64, Box<Msg>),
+    Page(u64, Bytes, Id),
+}
+pub(super) struct Port {
+    pub peer: Build,
+    pub profile: Option<Profile>,
+    pub bulk: bool,
+    pub local: Ipv4Addr,
+    pub remote: Ipv4Addr,
+    tx: Sender<Bytes>,
+    outbound: Arc<Event>,
+    close: Arc<AtomicBool>,
+}
+impl Drop for Port {
+    fn drop(&mut self) {
+        self.close.store(true, Ordering::Release);
+        self.outbound.wake();
+    }
+}
+impl Port {
+    pub fn send(&self, m: &Msg) -> Result<()> {
+        self.bytes(pack(m)?)
+    }
+    pub fn bytes(&self, data: Bytes) -> Result<()> {
+        if self.tx.try_send(data).is_err() {
+            self.close.store(true, Ordering::Release);
+            self.outbound.wake();
+            bail!("A link is too far behind. Reconnecting")
+        }
+        self.outbound.wake();
+        Ok(())
+    }
+}
+pub(super) fn pack(m: &Msg) -> Result<Bytes> {
+    Ok(Arc::from(serde_json::to_vec(m)?))
+}
+type Ws = WebSocket<TcpStream>;
+
+pub(super) fn accept(
+    listener: TcpListener,
+    route: Route,
+    tx: Sender<Input>,
+    stop: Arc<AtomicBool>,
+) -> Result<()> {
+    listener.set_nonblocking(true)?;
+    thread::Builder::new()
+        .name("room-listen".into())
+        .spawn(move || {
+            while !stop.load(Ordering::Acquire) {
+                let Ok((s, addr)) = listener.accept() else {
+                    thread::sleep(Duration::from_millis(5));
+                    continue;
+                };
+                if !matches!(addr.ip(),std::net::IpAddr::V4(ip) if private(ip)) {
+                    continue;
+                }
+                let incoming = tx.clone();
+                let _ = thread::Builder::new()
+                    .name("room-peer".into())
+                    .spawn(move || {
+                        let _ = server(s, route, incoming);
+                    });
+            }
+        })?;
+    Ok(())
+}
+fn lane(
+    bulk: bool,
+    stream: &TcpStream,
+    peer: Build,
+    profile: Option<Profile>,
+) -> Result<(Port, Receiver<Bytes>)> {
+    let (std::net::IpAddr::V4(local), std::net::IpAddr::V4(remote)) =
+        (stream.local_addr()?.ip(), stream.peer_addr()?.ip())
+    else {
+        bail!("Choose a private IPv4 address")
+    };
+    let (tx, rx) = bounded(if bulk { 16 } else { 512 });
+    Ok((
+        Port {
+            peer,
+            profile,
+            local,
+            remote,
+            outbound: Arc::new(Event::new()?),
+            bulk,
+            tx,
+            close: Default::default(),
+        },
+        rx,
+    ))
+}
+fn server(s: TcpStream, route: Route, tx: Sender<Input>) -> Result<()> {
+    // Negotiate the same minimum as the invite on *both* connections.
+    // A participant learns incompatibility before the room opens.
+    let offered = Build {
+        network: route.network,
+        ..Build::default()
+    };
+    let (mut ws, mut cipher, peer) = connect_version(s, true, route.addr, route.key, &offered)?;
+    let hello: Hello = serde_json::from_slice(&cipher.open(ws.read()?)?)?;
+    // Optional profile cards are part of the 2.0 baseline. connect() has
+    // already negotiated the protocol before either side sends a Hello.
+    let profile = hello.profile.filter(Profile::valid);
+    let (port, rx) = lane(hello.bulk, ws.get_ref(), peer, profile)?;
+    let outbound = port.outbound.clone();
+    let close = port.close.clone();
+    let pair = hello.pair;
+    tx.try_send(Input::Open {
+        pair,
+        cookie: hello.cookie,
+        admission: hello.admission,
+        name: hello.name,
+        port,
+    })
+    .map_err(|_| anyhow!("Room busy"))?;
+    Pump {
+        pair,
+        bulk: hello.bulk,
+        outbound,
+        close,
+        rx,
+        tx,
+        delay: Duration::ZERO,
+    }
+    .run(ws, cipher)
+}
+pub(super) fn dial(
+    route: Route,
+    cookie: Cookie,
+    name: &str,
+    profile: Option<&Profile>,
+    tx: Sender<Input>,
+    delay: Duration,
+) -> Result<(u64, Port, Port)> {
+    let pair = u64::from_le_bytes(random());
+    let open = |bulk| -> Result<Port> {
+        let s = TcpStream::connect_timeout(&route.addr.into(), Duration::from_millis(1500))?;
+        let (mut ws, mut cipher, peer) = connect(s, false, route.addr, route.key)?;
+        if route.network != peer.network {
+            return Err(Mismatch::Invalid.into());
+        }
+        let hello = Hello {
+            profile: profile.filter(|p| p.valid()).cloned(),
+            cookie,
+            admission: route.admission,
+            pair,
+            bulk,
+            name: name.to_string(),
+        };
+        ws.send(cipher.seal(&serde_json::to_vec(&hello)?)?)?;
+        let (port, rx) = lane(bulk, ws.get_ref(), peer, None)?;
+        let pump = Pump {
+            pair,
+            bulk,
+            close: port.close.clone(),
+            outbound: port.outbound.clone(),
+            rx,
+            tx: tx.clone(),
+            delay,
+        };
+        thread::Builder::new()
+            .name(
+                if bulk {
+                    "room-audio-pages"
+                } else {
+                    "room-controls"
+                }
+                .into(),
+            )
+            .spawn(move || {
+                let _ = pump.run(ws, cipher);
+            })?;
+        Ok(port)
+    };
+    let control = open(false)?;
+    let data = open(true)?;
+    ensure!(
+        control.peer == data.peer,
+        "The clock changed while joining. Try a new invite."
+    );
+    Ok((pair, control, data))
+}
+struct Pump {
+    outbound: Arc<Event>,
+    pair: u64,
+    bulk: bool,
+    close: Arc<AtomicBool>,
+    rx: Receiver<Bytes>,
+    tx: Sender<Input>,
+    delay: Duration,
+}
+impl Pump {
+    fn run(&self, mut ws: Ws, cipher: Cipher) -> Result<()> {
+        let network = Event::new();
+        let result = match &network {
+            Ok(event) => self.connected(&mut ws, cipher, event),
+            Err(_) => Err(anyhow!("Cannot create a room connection event")),
+        };
+        let _ = ws.close(None);
+        drop(ws); // Deregister the socket before closing its event.
+        let _ = self
+            .tx
+            .send_timeout(Input::End(self.pair), Duration::from_millis(250));
+        result
+    }
+    fn connected(&self, ws: &mut Ws, mut cipher: Cipher, network: &Event) -> Result<()> {
+        if !self.bulk {
+            scheduler::playback();
+        }
+        ws.get_mut().set_read_timeout(None)?;
+        ws.get_mut().set_write_timeout(None)?;
+        ws.get_mut().set_nonblocking(true)?;
+        network.subscribe(ws.get_ref())?;
+        let mut backpressure = false;
+        let mut buffer: VecDeque<(Instant, Bytes)> = VecDeque::new();
+        let mut sent = Instant::now();
+        let mut heard = sent;
+        while !self.close.load(Ordering::Acquire) {
+            while buffer.len() < if self.bulk { 16 } else { 512 } {
+                let Ok(m) = self.rx.try_recv() else { break };
+                buffer.push_back((Instant::now() + self.delay, m));
+            }
+            if sent.elapsed() > Duration::from_millis(500) && buffer.is_empty() {
+                buffer.push_back((Instant::now(), Arc::from([])))
+            }
+            if backpressure {
+                match ws.flush() {
+                    Ok(()) => backpressure = false,
+                    Err(Error::Io(e)) if e.kind() == ErrorKind::WouldBlock => {}
+                    Err(e) => return Err(e.into()),
+                }
+            }
+            while !backpressure && buffer.front().is_some_and(|(t, _)| *t <= Instant::now()) {
+                let (_, m) = buffer.pop_front().unwrap();
+                match ws.send(cipher.seal(&m)?) {
+                    Ok(()) => {}
+                    Err(Error::Io(e)) if e.kind() == ErrorKind::WouldBlock => backpressure = true,
+                    Err(e) => return Err(e.into()),
+                }
+                sent = Instant::now();
+            }
+            match ws.read() {
+                Ok(Message::Close(_)) => break,
+                Ok(packet) => {
+                    let bytes = cipher.open(packet)?;
+                    heard = Instant::now();
+                    if bytes.is_empty() {
+                        continue;
+                    }
+                    let msg = if self.bulk {
+                        let digest = media::digest(&bytes);
+                        Input::Page(self.pair, bytes.into(), digest)
+                    } else {
+                        Input::Json(self.pair, Box::new(serde_json::from_slice(&bytes)?))
+                    };
+                    self.tx
+                        .try_send(msg)
+                        .map_err(|_| anyhow!("Room inbox full"))?
+                }
+                Err(Error::Io(e))
+                    if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) =>
+                {
+                    ensure!(
+                        heard.elapsed() < Duration::from_secs(3),
+                        "Room connection lost"
+                    );
+                    if !backpressure && !buffer.is_empty() {
+                        // Only the fault injector schedules delayed sends.
+                        // Keep sub-millisecond precision in that test path.
+                        thread::sleep(Duration::from_micros(700));
+                    } else if !backpressure && !self.rx.is_empty() {
+                        continue;
+                    } else {
+                        network.wait(ws.get_ref(), &self.outbound)?;
+                    }
+                }
+                Err(e) => return Err(e.into()),
+            }
+        }
+        Ok(())
+    }
+}

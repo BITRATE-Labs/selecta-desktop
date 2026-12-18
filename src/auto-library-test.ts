@@ -1,0 +1,247 @@
+import { send } from "./api";
+import type { harness } from "./trial";
+function verify(ok: unknown, what: string): asserts ok {
+  if (!ok) throw Error(what);
+}
+const left = '[data-pane="0"] ',
+  right = '[data-pane="1"] ';
+export async function automaticLibrary(
+  name: string,
+  notes: Record<string, unknown>,
+  h: typeof harness,
+) {
+  const { wait, click, sleep, lib, snap, live, until, input, takes, loadRow } =
+    h;
+  const shot = async (phase: string) => {
+    await wait(
+      () => phase !== "empty" || !find("dialog[open]"),
+      "ready for image",
+    );
+    await sleep(620);
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
+    await send("qa_phase", { phase, set: true });
+    await wait(
+      () => send<boolean>("qa_phase", { phase: "seen-" + phase }),
+      phase + " captured",
+    );
+  };
+  const find = (q: string) => document.querySelector<HTMLElement>(q);
+  const close = async () => {
+    find('dialog[open] button[aria-label="Close"]')!.click();
+    await wait(() => !find("dialog[open]"), "close dialog");
+  };
+  const rows = (pane: string) =>
+    Array.from(
+      document.querySelectorAll<HTMLElement>(pane + ".song"),
+      (el) => el.dataset.track,
+    );
+  const initial = await lib();
+  verify(
+    !initial.demos.length &&
+      !initial.practice?.length &&
+      (await takes()).length === 0 &&
+      !find(".practiceLists") &&
+      !find('[data-source="demo"]'),
+    "example in personal profile",
+  );
+  if (name.startsWith("auto-drop-")) {
+    const { checkLinkedDrag } = await import("./track-drag-test");
+    await checkLinkedDrag(name.endsWith("review"), notes, h, shot);
+    return;
+  }
+  if (name === "auto-empty") {
+    verify(
+      !initial.songs.length &&
+        !initial.catalog?.linked &&
+        find(".emptyLibrary"),
+      "unclean first launch",
+    );
+    await shot("empty");
+    notes.empty = true;
+    return;
+  }
+  const review = name === "auto-review";
+  await wait(
+    () =>
+      find(right + '[data-source="xml"]') &&
+      rows(right).length === 4 &&
+      rows(left).length > 4,
+    "indexed playlists",
+    45000,
+  );
+  const raw = await lib();
+  verify(
+    raw.discovery?.database &&
+      raw.discovery.files.length &&
+      raw.catalog?.linked?.native &&
+      raw.native?.records === 18539 &&
+      raw.native.lists === 581 &&
+      raw.native.missing === 8572,
+    "native source did not take priority over XML",
+  );
+  verify(
+    raw.songs.length === (review ? 1 : 0),
+    "prepared music before first use",
+  );
+  const first = raw.songs[0]?.id ?? "rb:1";
+  verify(
+    JSON.stringify(rows(right)) ===
+      JSON.stringify([first, "rb:2", first, "rb:18539"]),
+    "playlist occurrences or unavailable entry dropped",
+  );
+  verify(find(right + ".song.missing"), "missing file was playable");
+  notes.index = raw.native;
+  notes.firstVisible = rows(left).length;
+  notes.domRows = document.querySelectorAll(".playlistItem").length;
+  verify(
+    Number(notes.domRows) < 130,
+    "playlist tree rendered offscreen buttons",
+  );
+  const tree = find(left + ".sourceList")!;
+  tree.scrollTop = tree.scrollHeight;
+  await wait(
+    () => find(left + 'button[data-source="local"]'),
+    "scroll past all playlists",
+  );
+  tree.scrollTop = 0;
+  await wait(
+    () => find(left + 'button[data-source="rk-list-1"]'),
+    "return to first list",
+  );
+  const repeated = Array.from(
+    document.querySelectorAll<HTMLElement>(right + ".song"),
+  );
+  repeated[2].click();
+  await wait(
+    () => repeated[2].classList.contains("selected"),
+    "select second occurrence",
+  );
+  verify(
+    !repeated[0].classList.contains("selected"),
+    "selected wrong repeated track",
+  );
+  notes.readyMs = performance.now();
+  if (!review) await shot("library");
+  await loadRow(0, first, left);
+  const state = await until(
+    "local track opens",
+    (s) => !!s.view.board.decks[0].length,
+  );
+  const d = state.view.board.decks[0];
+  verify(
+    !d.playing && d.marks.bpm === 174 && /^[0-9a-f]{64}$/i.test(d.id),
+    "wrong audio identity or unrequested start",
+  );
+  notes.first = d.id;
+  await wait(
+    () =>
+      rows(left).includes(d.id) &&
+      rows(right).filter((id) => id === d.id).length === 2,
+    "identity in both panes",
+  );
+  const resolved = await lib();
+  verify(
+    resolved.songs.length === 1 &&
+      resolved.songs[0].artist === (review ? "Night line" : "Line"),
+    "wrong metadata or too many files opened",
+  );
+  if (!review) {
+    await click("play0");
+    await until("playing", (s) => s.view.board.decks[0].playing);
+    await click("play0");
+    await until("stopped", (s) => !s.view.board.decks[0].playing);
+    await live(0, "seek", 6 * 48000);
+    await until("cue frame", (s) => s.view.board.decks[0].pos === 6 * 48000);
+    await click("points0");
+    input(
+      document.querySelector<HTMLInputElement>('input[aria-label="Cue name"]')!,
+      "My cue",
+    );
+    const sel = document.querySelector<HTMLSelectElement>(
+      'select[aria-label="Save as"]',
+    )!;
+    sel.value = "0";
+    sel.dispatchEvent(new Event("change", { bubbles: true }));
+    await click("store-cue");
+    await wait(() => find('[data-cue^="mine-"]'), "own cue");
+    await click("visibility-rb-skip");
+    await wait(() => find('[data-cue="rb-skip"].mutedCue'), "hidden cue");
+    await close();
+    await click("xml");
+    await wait(() => find('[data-id="xml-count"]'), "collection summary");
+    await shot("connected");
+    await click("follow-source");
+    await wait(
+      async () => (await lib()).catalog?.source_paused,
+      "pause source",
+    );
+    await click("follow-source");
+    await wait(
+      async () => !(await lib()).catalog?.source_paused,
+      "resume source",
+    );
+    await close();
+  } else {
+    await click("points0");
+    await wait(
+      () => find(".cueList")?.textContent?.includes("Next phrase"),
+      "automatic refresh",
+    );
+    verify(
+      find(".cueList")?.textContent?.includes("My cue") &&
+        find('[data-cue="rb-skip"].mutedCue'),
+      "cue layers lost",
+    );
+    await shot("current");
+    await close();
+    await click("mode-0-hot");
+    await click("pad-0-0");
+    await until(
+      "local pad priority",
+      (s) => s.view.board.decks[0].pos === 6 * 48000,
+    );
+    await click("xml");
+    await click("source-change");
+    await click("choose-xml");
+    await wait(
+      () => find(".sourceTitle")?.textContent?.includes("XML collection"),
+      "custom XML",
+    );
+    verify(!(await lib()).native, "old index still active");
+    await click("source-change");
+    await click("use-native");
+    await wait(
+      () =>
+        find(".sourceTitle")?.textContent?.includes("Local collection") &&
+        rows(right).length === 4,
+      "default library again",
+      30000,
+    );
+    await close();
+    verify(
+      rows(right)[0] === d.id && rows(right)[2] === d.id,
+      "lost exact edits after returning to library",
+    );
+    find(left + '[aria-label="Options for First light"]')!.click();
+    await click("duplicate-list");
+    await click("save-list");
+    const copy = await wait(
+      async () => (await lib()).catalog?.playlists[0],
+      "playlist copied",
+    );
+    verify(
+      copy.ids.length === 3 &&
+        copy.ids[0] === d.id &&
+        copy.ids[2] === d.id &&
+        copy.ids[1] !== d.id,
+      "incomplete copy of an unprepared list",
+    );
+    notes.copy = copy.ids;
+    const before = (await snap()).view.board.decks[0];
+    verify(
+      before.id === d.id && !before.playing,
+      "changed source affected deck",
+    );
+  }
+}

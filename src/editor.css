@@ -1,0 +1,568 @@
+dialog:has(.editorHeading) {
+  --edge: clamp(12px, 1.5vw, 22px);
+  --space: clamp(8px, 1.6vh, 15px);
+  --well: #0b1018;
+  --control: max(29px, 1.95em);
+  background: #161c25;
+  border-color: #435064;
+  padding: var(--edge);
+  width: min(1120px, max(870px, 74vw), 96vw);
+  max-width: 96vw;
+  max-height: 96vh;
+  font-size: 1.3rem;
+}
+dialog:has(.editorHeading) .popHead {
+  margin: 0 0 var(--space);
+}
+.editorHeading,
+.editorRail,
+.editorRail > div,
+.editorTarget,
+.editorActions,
+.editorRename {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.editorHeading {
+  gap: 12px;
+}
+.editorHeading > b {
+  background: var(--color);
+  color: #0c151b;
+  border-radius: 4px;
+  width: 1.6em;
+  height: 1.6em;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  font-size: 1.65rem;
+}
+.popHead .editorHeading h2 {
+  font-size: 1.8rem;
+  white-space: nowrap;
+}
+.editorHeading span {
+  color: #becbdc;
+  border-left: 1px solid #414c5b;
+  padding-left: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+dialog:has(.editorHeading) button {
+  padding: 4px 9px;
+  min-height: var(--control);
+}
+dialog:has(.editorHeading) .popHead button {
+  min-height: 28px;
+  padding: 4px 6px;
+  border-color: transparent;
+  box-shadow: none;
+  background: transparent;
+}
+dialog:has(.editorHeading) .popHead button:hover {
+  background: #424d60;
+}
+.editorGrid,
+.editorCues {
+  display: grid;
+  gap: var(--space);
+  grid-template-columns: minmax(0, 1fr);
+}
+dialog :is(.editorCues, .editorGrid) :is(input:not([type="checkbox"]), select) {
+  font-size: inherit;
+  height: var(--control);
+  background: var(--well);
+  padding-block: 2px;
+  border-color: #3e4857;
+}
+.editorGrid [hidden] {
+  display: none;
+}
+.editorGrid time,
+.editorCues time {
+  font-family: var(--mono);
+  font-size: 0.96em;
+}
+.editorWave {
+  background: var(--well);
+  border: 1px solid #394454;
+  border-radius: 6px;
+  overflow: hidden;
+}
+.editorStrip {
+  position: relative;
+  overflow: hidden;
+  cursor: crosshair;
+  touch-action: none;
+  isolation: isolate;
+}
+.editorStrip canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.editorOverview {
+  height: clamp(30px, 5.8vh, 64px);
+  border-bottom: 1px solid #344559;
+  background: #090e16;
+}
+.editorDetail {
+  height: clamp(74px, 17.4vh, 190px);
+  background: linear-gradient(180deg, #0a0f16, #101925 50%, #0a0f16);
+}
+.editorStrip span {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  pointer-events: none;
+}
+
+.editorStrip .editorPin {
+  color: var(--amber);
+  border-left: 1px solid currentColor;
+  pointer-events: auto;
+}
+.editorPin[data-loop] {
+  background: #ffc45a20;
+  border-right: 1px solid currentColor;
+  pointer-events: none;
+}
+.editorPin.memory {
+  color: var(--red);
+}
+.editorPin.first {
+  color: var(--accent);
+}
+.editorPin.drop {
+  color: #df9bff;
+}
+.editorNeedle {
+  color: white;
+  width: 2px;
+  margin-left: -1px;
+  background: currentColor;
+  box-shadow: 0 0 3px #000;
+}
+.editorDeckPosition {
+  width: 1px;
+  background: #a8ddec9c;
+}
+.editorPin::before,
+.editorNeedle::before,
+.editorNeedle::after {
+  content: "";
+  display: block;
+  position: absolute;
+  top: 0;
+  left: -1px;
+  width: 18px;
+  height: 11px;
+  margin-left: -9px;
+  background: currentColor;
+  clip-path: polygon(0 0, 100% 0, 50% 100%);
+}
+.editorPin.hot::before,
+.editorPin.start::before,
+.editorPin.drop::before,
+.editorNeedle::after {
+  top: auto;
+  bottom: 0;
+  transform: rotate(180deg);
+}
+.editorPin.first::before,
+.editorPin.drop::before {
+  clip-path: polygon(0 0, 100% 0, 100% 55%, 50% 100%, 0 55%);
+}
+.editorNeedle::before,
+.editorNeedle::after {
+  width: 12px;
+  height: 9px;
+  left: 1px;
+  margin-left: -6px;
+}
+.editorOverview .editorPin::before {
+  width: 14px;
+  height: 9px;
+  margin-left: -7px;
+}
+.editorStrip .editorStatus {
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: #070e17ce;
+  font-size: 1.15rem;
+  text-align: center;
+}
+.editorRail {
+  display: grid;
+  grid-template-columns: minmax(max-content, 1fr) auto minmax(max-content, 1fr);
+  padding: 6px 8px;
+  background: #131923;
+  border-top: 1px solid #303b4a;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.editorRail > div {
+  gap: 5px;
+}
+.editorRail > div > svg {
+  margin: 0 3px;
+  color: #9fb0c7;
+}
+.editorRail time {
+  color: #f9fcff;
+  padding: 0 6px;
+  font-weight: 650;
+}
+.editorRail > div:nth-child(2) button:nth-child(2) {
+  order: 1;
+}
+.editorRail > div:last-child {
+  justify-self: end;
+}
+.editorRail button[aria-pressed="true"],
+.editorOffset button[aria-pressed="true"] {
+  color: var(--accent);
+  border-color: #327c78;
+  background: #193432;
+}
+.editorControls {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+  gap: clamp(20px, 3.2vw, 42px);
+}
+.editorTargets,
+.editorTempo {
+  display: grid;
+  gap: 5px;
+}
+.editorTargets {
+  position: relative;
+}
+.editorTargets::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: clamp(-21px, -1.6vw, -10px);
+  width: 1px;
+  background: #37404d;
+}
+.editorTarget.grid svg {
+  color: var(--accent);
+}
+.editorTarget.cue svg {
+  color: var(--amber);
+}
+.editorTarget.drop svg {
+  color: #df9bff;
+}
+.editorTarget .editorFind {
+  flex: 1;
+  color: var(--ink);
+  justify-content: flex-start;
+  gap: 9px;
+}
+.editorFind time {
+  margin-left: auto;
+  color: #bacade;
+}
+.gridNudges {
+  display: flex;
+  gap: 3px;
+}
+dialog:has(.editorHeading) .gridNudges button {
+  padding-inline: 0.48em;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.gridShift {
+  font-size: 0.92em;
+  color: var(--accent);
+}
+.gridShift span {
+  color: var(--muted);
+}
+.editorTargets {
+  container: editorTargets / inline-size;
+}
+@container editorTargets (width < 27em) {
+  .editorTarget.grid {
+    flex-wrap: wrap;
+    row-gap: 3px;
+  }
+  .editorTarget.grid .gridNudges {
+    order: 1;
+    flex-basis: 100%;
+    justify-content: end;
+  }
+}
+.editorTempo > div {
+  display: grid;
+  grid-template-columns: minmax(max-content, 1fr) minmax(0, 1.5fr) 6.4em;
+  align-items: center;
+  gap: 8px;
+}
+dialog .editorTempo label:not(.check) {
+  display: block;
+  margin: 0;
+  color: inherit;
+  font-weight: 650;
+}
+.editorTempo input {
+  text-align: center;
+  font-weight: 650;
+}
+.editorTempo span {
+  color: #b4c5d6;
+  font-size: 0.9em;
+}
+.editorOffset [role="group"] {
+  display: flex;
+}
+dialog:has(.editorHeading) .editorOffset button {
+  flex: 1;
+  padding-inline: 1px;
+  border-radius: 0;
+  box-shadow: none;
+  margin-left: -1px;
+}
+.editorOffset button[aria-pressed="true"] {
+  z-index: 1;
+}
+dialog:has(.editorHeading) .editorOffset button:first-child {
+  border-radius: 4px 0 0 4px;
+  margin-left: 0;
+}
+dialog:has(.editorHeading) .editorOffset button:last-child {
+  border-radius: 0 4px 4px 0;
+}
+.editorOffset strong {
+  border-left: 2px solid #ffd794;
+  padding-left: 7px;
+}
+.editorOffset.phrase_offset strong {
+  border-color: #79f2df;
+}
+.editorPrecision > div {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 8px;
+}
+.editorPrecision > div:first-child {
+  grid-template-columns: 2fr 2fr 1fr;
+}
+dialog .editorPrecision label:not(.check) {
+  margin: 0;
+  gap: 3px;
+}
+.editorPrecision small {
+  font: 1.1rem var(--mono);
+  user-select: text;
+}
+.editorActions {
+  padding-top: var(--space);
+  border-top: 1px solid #38424f;
+  flex-wrap: wrap;
+}
+.editorAdd {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(12em, 0.5fr) auto;
+  gap: 8px;
+}
+.editorCues .editorEntries {
+  max-height: min(33vh, 360px);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.editorEmpty {
+  padding: var(--space) 0;
+  color: #abc1d5;
+  text-align: center;
+  border-top: 1px solid #343e4a;
+}
+.editorEntry[data-active="true"] {
+  background: #212d3c;
+}
+.editorEntry .editorName {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  flex: 1;
+  gap: 1px;
+  color: var(--ink);
+  text-align: left;
+}
+.editorEntry .editorName strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+.editorEntry .editorName small {
+  font-weight: 400;
+  white-space: normal;
+  font-size: 0.9em;
+  user-select: none;
+}
+.editorEntry[data-type="memory"] .editorShow svg {
+  color: var(--red);
+}
+.editorEntry[data-type="hot"] .editorShow svg {
+  color: var(--amber);
+}
+.editorEntry.mutedCue :is(.editorShow, .editorName) {
+  opacity: 0.65;
+}
+.editorRename {
+  flex: 1;
+}
+@media (max-height: 600px) {
+  dialog:has(.editorHeading) {
+    --edge: 10px;
+    --space: 7px;
+    --control: max(27px, 1.65em);
+  }
+  .editorDetail {
+    height: clamp(60px, 14vh, 82px);
+  }
+  .editorRail {
+    padding-block: 4px;
+  }
+  .editorPrecision > div {
+    margin-bottom: 4px;
+  }
+  .editorCues .editorEntries {
+    max-height: 30vh;
+  }
+}
+@media (max-width: 1020px) {
+  dialog:has(.editorHeading) button {
+    padding-inline: 7px;
+    gap: 4px;
+  }
+  .editorControls {
+    gap: 22px;
+  }
+  .editorTargets::after {
+    right: -11px;
+  }
+  .editorTarget .editorFind {
+    gap: 5px;
+  }
+  .editorTempo > div {
+    gap: 5px;
+    grid-template-columns: minmax(max-content, 1fr) minmax(0, 1.4fr) 6.3em;
+  }
+}
+@media (max-width: 760px) {
+  .editorRail {
+    display: flex;
+  }
+  .editorControls {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+  .editorTargets::after {
+    display: none;
+  }
+  .editorAdd {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .editorAdd input {
+    grid-column: 1 / -1;
+  }
+}
+
+.cueEntry button.cueColorButton {
+  padding: 0;
+  width: var(--control);
+  min-width: var(--control);
+  background: #121922;
+  border-color: currentColor;
+}
+.cueEntry button.cueColorButton:hover {
+  background: #2a3846;
+}
+.cueStyleCard {
+  position: fixed;
+  margin: 0;
+  inset: auto;
+  padding: 12px;
+  max-width: calc(100vw - 20px);
+  color: var(--ink);
+  background: #191f29;
+  border: 1px solid #435264;
+  border-radius: 6px;
+  box-shadow: 0 9px 24px #000b;
+}
+.cueStyleCard:empty {
+  visibility: hidden;
+}
+.cueStyleCaption,
+.cueStyleActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.cueStyleCaption {
+  margin-bottom: 10px;
+}
+.cueStyleCaption strong {
+  color: var(--ink);
+  max-width: 22rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.cueStyleCard [role="group"] {
+  display: grid;
+  grid-template-columns: repeat(8, max(28px, 2.6rem));
+  gap: 3px;
+  margin-top: 4px;
+}
+.cueStyleCard [role="group"] button {
+  background: transparent;
+  border: 1px solid transparent;
+  min-width: 0;
+  min-height: 0;
+  height: max(28px, 2.6rem);
+  padding: 0;
+  color: inherit;
+}
+.cueStyleCard [role="group"] button:hover {
+  background: #323e4e;
+}
+.cueStyleCard [role="group"] button[aria-pressed="true"] {
+  border-color: #d3dfed;
+  background: #283445;
+}
+.cueStyleCard [role="group"] button span {
+  display: grid;
+  place-items: center;
+  width: 74%;
+  aspect-ratio: 1;
+  color: #10141c;
+  border-radius: 2px;
+}
+.cueStyleActions {
+  margin-top: 10px;
+}
+.editorPin svg {
+  position: absolute;
+  top: 1px;
+  left: 9px;
+  background: #080d13ec;
+  pointer-events: none;
+}
+.editorPin.hot svg {
+  top: auto;
+  bottom: 1px;
+}
+.editorOverview .editorPin svg {
+  display: none;
+}

@@ -1,0 +1,78 @@
+.updatePanel {
+  display: grid;
+  gap: 1.35rem;
+  font-size: 1.4rem;
+  line-height: 1.5;
+}
+.updatePanel p,
+.updatePanel small {
+  margin: 0;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.updatePanel .amber {
+  color: var(--amber);
+}
+.updateBuilds {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 1.4rem;
+  gap: 1.2rem;
+}
+.updateBuilds div {
+  display: grid;
+  gap: 0.2rem;
+  overflow-wrap: anywhere;
+}
+.updateBuilds div + div {
+  padding-left: 1.8rem;
+  border-left: 1px solid var(--line);
+}
+.updateBuilds span {
+  color: var(--muted);
+  font-size: 1.32rem;
+}
+.updateBuilds strong {
+  font-size: 1.95rem;
+  font-variant-numeric: tabular-nums;
+}
+dialog .updatePanel label:not(.check) {
+  margin: 0;
+}
+.updateDetail {
+  display: grid;
+  gap: 0.75rem;
+  padding: 1.5rem;
+  background: #10171f;
+  border-radius: 7px;
+}
+.updateDetail > span {
+  font-size: 1.32rem;
+}
+.updateActions,
+.updateHeadline {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+}
+.updateHeadline {
+  color: var(--accent);
+}
+.updateHeadline svg {
+  flex: none;
+}
+.updateActions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.updateActions button {
+  height: auto;
+  min-height: 3.2rem;
+  white-space: normal;
+  padding: 0.7rem 1.2rem;
+}
+.updateActions span {
+  margin-right: auto;
+  color: var(--muted);
+}

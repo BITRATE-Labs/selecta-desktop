@@ -1,0 +1,572 @@
+/* The same deck DOM remains in view. A modal top layer owns all input. */
+main.mapping {
+  --learn-head: clamp(96px, 12vh, 148px);
+  --learn-body: clamp(
+    224px,
+    min(46vh, calc(100vh - var(--learn-head) - max(193px, 16.5rem))),
+    610px
+  );
+}
+.mapping > :is(header, footer, .crate, .divider),
+.mapping .performance > :is(.stacked, .divider) {
+  display: none;
+}
+main.mapping .performance {
+  margin-top: var(--learn-head);
+  height: var(--learn-body);
+  flex: none;
+}
+dialog.mapDesk {
+  position: fixed;
+  inset: 0;
+  border-radius: 0;
+  box-shadow: none;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  margin: 0;
+  max-width: none;
+  max-height: none;
+  width: 100vw;
+  height: 100vh;
+  overflow: hidden;
+  color: var(--ink);
+  font-size: clamp(12px, 1.3rem, 24px);
+}
+.mapDesk::backdrop {
+  background: #04081025;
+}
+.mapHead,
+.mapBottom {
+  position: absolute;
+  inset-inline: 0;
+  z-index: 2;
+  background: #141922;
+}
+.mapHead {
+  top: 0;
+  height: var(--learn-head);
+  display: grid;
+  grid-template-rows: 55% 45%;
+  border-bottom: 1px solid #455363;
+}
+.mapTitle,
+.mapTitle h2,
+.chooseDevice,
+.mapOptions,
+.mapZones,
+.mapKey,
+.bindTools,
+.findBinding,
+.mapActions,
+.mapFocus,
+.controllerLearn,
+.mapWelcome,
+.savedLabel,
+.mapWelcome span,
+.moveWarning {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+.mapTitle,
+.mapOptions {
+  padding-inline: clamp(12px, 1.6vw, 40px);
+}
+.mapTitle {
+  background: linear-gradient(#1d2530, #181e27);
+  border-bottom: 1px solid #070a10;
+}
+.mapTitle h2 {
+  font-size: 1.48em;
+  letter-spacing: -0.02em;
+  margin: 0;
+  padding-right: clamp(10px, 2vw, 44px);
+}
+.mapTitle h2 svg,
+.mapWelcome svg,
+.controllerLearn svg {
+  color: var(--accent);
+}
+.mapDesk button,
+.mapDesk select,
+.mapDesk input:not([type="checkbox"]) {
+  font-size: inherit;
+  min-width: 0;
+}
+.mapDesk .chooseDevice label {
+  margin: 0;
+  white-space: nowrap;
+  font-size: 0.95em;
+  color: #b1c0d1;
+}
+.chooseDevice select {
+  max-width: min(30vw, 25em);
+  width: auto;
+  min-width: 10em;
+  padding-inline: 10px;
+}
+.chooseDevice button.bare {
+  padding-inline: 6px;
+}
+.mapDesk .finishLearn {
+  min-width: 82px;
+}
+.mapOptions {
+  gap: 24px;
+}
+.mapOptions strong {
+  color: #c3d0df;
+  font-weight: 500;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  flex: 1;
+}
+.mapZones {
+  padding: 2px;
+  background: #0a0e14;
+  gap: 1px;
+  border-radius: 6px;
+}
+.mapZones button.bare {
+  min-height: 25px;
+  padding: 3px 13px;
+  font-size: 0.94em;
+  border-radius: 4px;
+}
+.mapZones button[aria-pressed="true"] {
+  background: #334355;
+  color: #f2f8ff;
+}
+.mapKey {
+  font-size: 0.94em;
+  color: #bdcada;
+}
+.mapKey i {
+  width: 15px;
+  height: 15px;
+  border: 1px dashed #a7b9cf;
+  border-radius: 3px;
+}
+.mapKey i.custom {
+  margin-left: 10px;
+  border-style: solid;
+  background: #56ebd320;
+  border-color: var(--accent);
+}
+.mapDesk button.mapPick {
+  position: fixed;
+  display: block;
+  z-index: 1;
+  background: #71bdff05;
+  box-shadow: none;
+  min-height: 0;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 1px dashed #a5c9f18a;
+  cursor: crosshair;
+  border-radius: 4px;
+  transition:
+    border-color 0.09s ease,
+    background-color 0.09s ease;
+}
+.mapDesk button.mapPick.round {
+  border-radius: 50%;
+}
+.mapDesk button.mapPick.custom {
+  border: 1px solid #79ede0;
+  background: #59dbca1c;
+}
+.mapDesk button.mapPick:is(:hover, :focus-visible) {
+  border: 1px solid white;
+  background: #aed2ff27;
+  outline: 1px solid #3a91bc;
+  outline-offset: 0;
+}
+.mapDesk button.mapPick[aria-pressed="true"] {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+  box-shadow:
+    0 0 0 3px #06151f,
+    0 0 12px #59dbca7a;
+  background: #3cefd334;
+  z-index: 2;
+}
+.mapBottom {
+  top: calc(var(--learn-head) + var(--learn-body));
+  bottom: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 47fr) minmax(0, 53fr);
+  border-top: 2px solid #3b4655;
+}
+.mapInspector,
+.bindList {
+  min-height: 0;
+  min-width: 0;
+}
+.mapInspector {
+  background: linear-gradient(120deg, #1b2430, #161d27);
+  border-right: 1px solid #394555;
+  overflow: auto;
+  padding: clamp(13px, 1.45vw, 38px);
+  display: flex;
+  flex-direction: column;
+  gap: clamp(9px, 1.4vh, 19px);
+}
+.mapInspector > * {
+  flex: none;
+}
+.mapInspector h3,
+.mapWelcome h3 {
+  font-size: 1.38em;
+  line-height: 1.3;
+  font-weight: 650;
+  margin: 0;
+  color: #f4f7fc;
+}
+.mapWelcome {
+  gap: 16px;
+  max-width: 41em;
+  align-items: flex-start;
+  margin-block: auto;
+}
+.mapWelcome p,
+.mapInspector p {
+  margin: 0;
+  font-size: 1em;
+  line-height: 1.42;
+  color: #c5d1e0;
+}
+.mapWelcome p {
+  margin: 0.5em 0 1em;
+  font-size: 1.08em;
+  max-width: 43ch;
+}
+.mapWelcome span {
+  color: var(--accent);
+  font-size: 0.96em;
+}
+.mapWelcome i,
+.waiting i {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.welcomeIcon {
+  padding: 11px;
+  background: #122729;
+  border: 1px solid #336361;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+}
+.mapFocus h3 {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mapFocus .bindDeck {
+  color: var(--color, var(--accent));
+  background: #0c121a;
+  padding: 4px 7px;
+  border-radius: 4px;
+  font-size: 1em;
+  font-weight: 650;
+}
+.mapFocus button {
+  padding: 1px 6px;
+  min-height: 26px;
+}
+.savedLabel {
+  color: var(--accent);
+  font-size: 0.92em;
+}
+.mapCompare {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 18px minmax(0, 1fr);
+  gap: 12px;
+  align-items: center;
+  padding: 11px 14px;
+  border: 1px solid #344258;
+  background: #101722;
+  border-radius: 6px;
+  min-height: 76px;
+}
+.mapCompare > svg {
+  color: #8699ae;
+}
+.inputBlock {
+  display: grid;
+  align-content: start;
+  gap: 3px;
+  min-width: 0;
+  align-self: start;
+}
+.inputBlock strong,
+.inputBlock span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.inputBlock strong {
+  color: #f4f8ff;
+  font-size: 1.04em;
+}
+.inputBlock small,
+.inputBlock span,
+.mapInspector .mapTip,
+.mapActions .opNote {
+  font-size: 0.94em;
+  color: #9fb0c5;
+}
+.inputBlock .unbound {
+  color: #a8b5c2;
+  font-weight: 500;
+}
+.inputBlock:nth-child(3) small {
+  color: var(--accent);
+}
+.inputBlock i {
+  margin-right: 6px;
+}
+.inputBlock button.bare {
+  justify-self: start;
+  padding: 2px 0;
+  color: var(--accent);
+}
+.mapLevel {
+  position: absolute;
+  bottom: 0;
+  left: 53%;
+  height: 2px;
+  right: 14px;
+}
+.mapLevel i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+.mapInspector .moveWarning {
+  color: #ffd398;
+}
+.moveWarning svg {
+  flex: none;
+}
+.mapInspector .bad {
+  color: #ff8992;
+}
+.mapDesk .mapActions label {
+  flex: none;
+  margin: 0;
+  flex-direction: row;
+  align-items: center;
+  gap: 7px;
+  font-size: 1em;
+  color: #d4ddeb;
+  cursor: pointer;
+}
+.mapActions button {
+  padding: 5px 10px;
+}
+.mapActions .removeBinding {
+  color: #ffb2af;
+}
+.mapActions .moveBinding {
+  color: #1f1410;
+  background: #ffc372;
+  border-color: #ffcb80;
+}
+.bindList {
+  display: flex;
+  flex-direction: column;
+  padding: 0 1.35vw 8px;
+}
+.bindTools {
+  flex: none;
+  min-height: 44px;
+  padding-block: clamp(7px, 1vh, 16px);
+  gap: 14px;
+  border-bottom: 1px solid #303b4a;
+}
+.bindTools strong {
+  font-size: 1.14em;
+  margin-right: auto;
+}
+.bindTools select {
+  width: auto;
+  max-width: 13em;
+}
+.findBinding {
+  color: #91a4ba;
+  background: #0d1219;
+  border: 1px solid #374252;
+  border-radius: 5px;
+  padding-left: 8px;
+  gap: 2px;
+  width: min(20vw, 21em);
+}
+.findBinding:focus-within {
+  border-color: var(--accent);
+}
+.findBinding input {
+  width: 100%;
+  border: 0;
+  outline: 0;
+  background: none;
+}
+.bindRows {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.bindRows button.bindRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.35fr) 5.8em 16px;
+  gap: 10px;
+  align-items: center;
+  text-align: left;
+  border: 0;
+  border-radius: 0;
+  border-bottom: 1px solid #27313f;
+  min-height: 34px;
+  width: 100%;
+  padding: 7px 4px;
+}
+.bindRow span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.bindRow span:first-child {
+  color: #e2eaf4;
+}
+.bindRow span:nth-child(2) {
+  font-size: 0.94em;
+  color: #a9bacf;
+  font-weight: 400;
+}
+.bindRow small {
+  font-size: 0.87em;
+  justify-self: end;
+}
+.bindRow small.custom {
+  color: var(--accent);
+}
+.bindRow[aria-pressed="true"] {
+  background: #253f45;
+}
+.noneFound {
+  padding-block: 12px;
+  color: #a7b7cc;
+}
+.noneFound button.bare {
+  color: var(--accent);
+}
+.mapBlocked {
+  background: #141a23;
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  gap: 15px;
+  text-align: center;
+}
+.controllerLearn {
+  margin: 0 0 14px;
+  padding: 12px;
+  background: #101721;
+  border-radius: 6px;
+}
+.controllerLearn span {
+  color: #bdcada;
+}
+.controllerLearn .primary svg {
+  color: inherit;
+}
+@media (max-height: 735px) {
+  main.mapping {
+    --learn-head: 86px;
+    --learn-body: clamp(220px, calc(100vh - 295px), 42vh);
+  }
+  .mapInspector {
+    padding: 10px 14px;
+    gap: 7px;
+  }
+  .mapCompare {
+    padding: 7px 10px;
+    min-height: 60px;
+  }
+  .mapActions button {
+    min-height: 27px;
+  }
+  .mapInspector .mapTip,
+  .mapActions .opNote {
+    display: none;
+  }
+  .mapOptions {
+    gap: 12px;
+  }
+}
+@media (max-width: 1170px), (max-height: 610px) {
+  .mapDesk {
+    font-size: clamp(11px, 1.2rem, 16px);
+  }
+  .mapDesk .chooseDevice label,
+  .mapKey,
+  .mapActions .opNote {
+    display: none;
+  }
+  .mapZones button.bare {
+    padding-inline: 7px;
+  }
+  .mapActions {
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .mapActions button {
+    padding-inline: 7px;
+  }
+  .mapInspector {
+    gap: 5px;
+    padding: 9px;
+  }
+  .mapCompare {
+    gap: 6px;
+    padding: 6px;
+  }
+  .mapWelcome {
+    gap: 9px;
+  }
+  .bindTools {
+    gap: 6px;
+  }
+  .mapDesk .mapTitle button span,
+  .bindRow small {
+    display: none;
+  }
+  .bindRows button.bindRow {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr) 14px;
+  }
+}
+@media (max-height: 595px) {
+  main.mapping {
+    --learn-head: 49px;
+    --learn-body: clamp(218px, calc(100vh - 239px), 44vh);
+  }
+  .mapHead {
+    grid-template-rows: 1fr;
+  }
+  .mapOptions,
+  .welcomeIcon {
+    display: none;
+  }
+}

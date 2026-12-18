@@ -1,0 +1,99 @@
+.ownership {
+  flex-shrink: 0;
+}
+.ownership > span,
+.ownership .passButton span {
+  max-width: 130px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.ownership .passButton,
+.ownership .acceptPair {
+  color: var(--color);
+  background: #101722;
+  gap: 3px;
+  white-space: nowrap;
+  flex-shrink: 1;
+  min-width: 0;
+}
+.ownership .passButton span {
+  max-width: 125px;
+}
+.ownership .passButton:hover,
+.ownership .acceptPair {
+  background: var(--color);
+  color: #101419;
+}
+.ownership .handoffMenu {
+  margin: 0;
+  padding: 12px;
+  max-height: min(286px, 75vh);
+  overflow: auto;
+  width: 256px;
+  background: #171e28;
+  border: 1px solid #424e60;
+  border-radius: 9px;
+  box-shadow: 0 14px 48px #03070dda;
+  white-space: normal;
+  color: var(--ink);
+  font-size: 1.3rem;
+}
+.handoffMenu strong {
+  font-size: 1.4rem;
+}
+.handoffMenu p {
+  font-size: 1.15rem;
+  margin: 4px 0 10px;
+}
+.ownership .handoffMenu button {
+  font-size: 1.25rem;
+  display: flex;
+  justify-content: flex-start;
+  gap: 8px;
+  min-height: 34px;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  padding: 6px;
+  width: 100%;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.ownership .handoffMenu button:hover {
+  background: #2a3946;
+  color: var(--accent);
+}
+.ownership .handoffMenu button:last-child {
+  color: var(--accent);
+  border-top: 1px solid var(--line);
+  margin-top: 4px;
+}
+@container deck (max-width:470px) {
+  .ownership .passButton span {
+    max-width: 91px;
+  }
+  .ownership:has(.acceptPair) > span {
+    display: none;
+  }
+  .ownership > span {
+    max-width: 86px;
+  }
+  .timingLine:has(.ownership) .distance {
+    display: none;
+  }
+  .ownership:has(button) .yourDeck {
+    display: none;
+  }
+}
+@container deck (max-width:364px) {
+  .shared .timingLine:has(.ownership) .markPads {
+    display: none;
+  }
+  .ownership > span {
+    max-width: 72px;
+  }
+  .ownership .passButton svg {
+    display: none;
+  }
+}

@@ -1,0 +1,776 @@
+/* Position shortcuts live above the overview or in the pad column. */
+.markPads {
+  display: flex;
+  align-items: stretch;
+  gap: 3px;
+  flex: none;
+}
+.markPads button {
+  --flag: var(--amber);
+  background: #1d242e;
+  color: #d2dce7;
+  box-shadow: none;
+  border: 1px solid #303a48;
+  padding: 0 5px;
+  gap: 3px;
+  font-size: clamp(10px, min(1.1rem, 8.4cqh), 18px);
+  line-height: 1;
+}
+.markPads > button:not(.edgeLoop) {
+  --flag: var(--red);
+}
+.markPads > button.memoryAdd {
+  background: color-mix(in srgb, var(--red) 9%, #1d242e);
+}
+.markPads > button.memoryAdd.saved {
+  --flag: var(--accent);
+  border-color: var(--flag);
+  background: color-mix(in srgb, var(--flag) 16%, #1d242e);
+}
+.markPads > button[popovertarget] {
+  --flag: var(--accent);
+}
+.markPads button svg {
+  color: var(--flag);
+  flex: none;
+  height: min(85%, 1.24em);
+  width: 1.24em;
+}
+.markPads button:enabled:is(:hover, :focus-visible) {
+  color: #fff;
+  border-color: var(--flag);
+}
+.timingLine .markPads {
+  height: clamp(15px, 10.25cqh, 25px);
+}
+.timingLine .markPads button {
+  min-height: 0;
+  border-radius: 4px;
+}
+.instruments .markPads {
+  grid-row: 1;
+  grid-column: 3;
+  gap: var(--pad-gap);
+  min-width: 0;
+  container: marks/size;
+}
+.instruments.byPads .markPads > button {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  font-size: clamp(9px, min(1.18rem, 8.5cqw, 69cqh), 20px);
+}
+.instruments .markPads > button[popovertarget] span {
+  display: none;
+}
+.instruments .markPads > button svg {
+  max-width: 95%;
+}
+.instruments:not(.withBank) .markPads {
+  grid-column: 2/4;
+  justify-self: center;
+  width: min(100%, 212px);
+}
+.noLabels .markPads span {
+  display: none;
+}
+@container marks (max-width:117px) {
+  .markPads button span {
+    display: none;
+  }
+  .noLabels .markPads button svg {
+    display: block;
+  }
+  .markPads button {
+    color: var(--flag);
+  }
+}
+@container deck (max-width:475px) {
+  .timingLine {
+    column-gap: 5px;
+  }
+  .timingLine .markPads button {
+    padding-inline: 3px;
+  }
+  .timingLine .phase span {
+    display: none;
+  }
+}
+@container deck (max-width:370px) or (max-width:42rem) {
+  .timingLine .markPads span {
+    display: none;
+  }
+  .timingLine .markPads button {
+    padding-inline: 5px;
+  }
+}
+@container deck (max-width:600px) or (max-width:54rem) {
+  .timingLine:has(.ownership, .external) .markPads span {
+    display: none;
+  }
+}
+.deck .instruments.byTime {
+  --tools: clamp(91px, 21cqw, 210px);
+}
+.helpers {
+  min-width: 0;
+  min-height: 0;
+  grid-column: 3;
+  grid-row: 1/4;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: var(--pad-gap);
+  container: assist/size;
+}
+.instruments:has(.markPads) .helpers {
+  grid-row: 2/4;
+}
+.masterRow,
+.tempoToggles,
+.follow {
+  display: flex;
+  align-items: stretch;
+  min-height: 0;
+  min-width: 0;
+}
+.masterRow,
+.tempoToggles {
+  gap: var(--pad-gap);
+  flex: 1;
+  max-height: 50px;
+}
+.masterRow {
+  justify-content: center;
+}
+.follow,
+.lockSwitch.lit,
+.helpers .lockSwitch {
+  flex: 1;
+  background: #151b23;
+  border: 1px solid #39424f;
+  box-shadow: none;
+  color: #d7dfeb;
+}
+.instruments .helpers button {
+  padding: 0;
+  height: auto;
+  gap: 0;
+  line-height: 1;
+  font-weight: 600;
+  font-size: clamp(9.5px, min(1.16rem, 11.8cqw, 20cqh), 19px);
+}
+.helpers button:enabled:is(:hover, :focus-visible) {
+  background-color: #35404c;
+  border-color: #5f6e7e;
+  color: #fff;
+}
+.helpers .follow button {
+  box-shadow: none;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  border-radius: inherit;
+}
+.helpers button svg {
+  max-height: 85%;
+  width: min(75%, 1.55em);
+  height: auto;
+}
+
+.helpers .beatSnap {
+  width: 24%;
+  max-width: 42px;
+}
+.tempoToggles {
+  flex-direction: column;
+  flex: 2;
+  max-height: 106px;
+}
+.follow,
+.helpers .lockSwitch {
+  border-radius: 4px;
+}
+.helpers .syncSwitch {
+  flex: 1;
+}
+.follow button.syncSwitch {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+.follow button.sourceButton {
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+.follow button.sourceButton {
+  width: clamp(20px, 25%, 41px);
+  border-left: 1px solid #ffffff26;
+  padding-right: 2px;
+}
+.helpers .sourceButton svg {
+  width: 1.05em;
+}
+.helpers .lockSwitch span,
+.syncSwitch span:first-child {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.toDeck {
+  margin-left: 0.37em;
+  padding: 0.03em 0.34em;
+  border-radius: 3px;
+  background: #889aaf38;
+  font-size: 0.9em;
+  line-height: 1.16;
+  font-weight: 700;
+  color: inherit;
+}
+.lockSwitch span::before,
+.syncSwitch > span::before {
+  content: "";
+  width: 0.44em;
+  height: 0.44em;
+  margin-right: 0.5em;
+  border-radius: 50%;
+  background: #5d6a7b;
+}
+.helpers .lit {
+  background: color-mix(in srgb, var(--accent) 14%, #121820);
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+}
+.lit.lockSwitch span::before,
+.lit .syncSwitch > span::before {
+  background: var(--accent);
+  box-shadow: 0 0 5px color-mix(in srgb, var(--accent) 44%, transparent);
+}
+.follow:has(.syncSwitch:disabled) {
+  border-color: #2a303b;
+}
+.byPads:has(.markPads) .tempoToggles {
+  flex-direction: row;
+  flex: 1;
+}
+@container assist (max-width:111px) {
+  .syncSwitch > span::before,
+  .lockSwitch span::before {
+    display: none;
+  }
+}
+@container assist (max-width:152px) {
+  .byPads:has(.markPads) .helpers .syncSwitch > span::before,
+  .byPads:has(.markPads) .helpers .lockSwitch span::before {
+    display: none;
+  }
+  .byPads:has(.markPads) .helpers .follow {
+    flex: 1.23;
+  }
+  .byPads:has(.markPads) .helpers .sourceButton {
+    width: clamp(14px, 16cqw, 20px);
+    padding-right: 0;
+  }
+  .byPads:has(.markPads) .helpers .toDeck {
+    margin-left: 0.23em;
+    padding-inline: 0.22em;
+  }
+  .byPads:has(.markPads) .helpers button {
+    font-size: clamp(8.5px, min(1.15rem, 8.2cqw, 22cqh), 14px);
+  }
+}
+@container assist (min-width:153px) {
+  .byPads:has(.markPads) .helpers .follow {
+    flex: 1.4;
+  }
+  .byPads:has(.markPads) .helpers button {
+    font-size: min(1.16rem, 6.9cqw, 23cqh, 20px);
+  }
+}
+.instruments:not(.withBank) .helpers {
+  grid-column: 2/4;
+  grid-row: 1/4;
+  width: min(100%, 280px);
+  justify-self: center;
+}
+.instruments:not(.withBank):has(.markPads) .helpers {
+  grid-row: 2/4;
+}
+.instruments:not(.withBank):has(.loopPads) .helpers {
+  grid-row: 3;
+  flex-direction: row;
+}
+.instruments:not(.withBank):has(.loopPads) .tempoToggles {
+  flex: 1.6;
+  flex-direction: row;
+}
+.instruments:not(.withBank):has(.loopPads) .helpers button {
+  font-size: clamp(9px, min(1.15rem, 4.5cqw, 63cqh), 15px);
+}
+.instruments:not(.withBank):has(.loopPads) .toDeck {
+  display: none;
+}
+
+.deckHint,
+.tempoMenu {
+  position: fixed;
+  z-index: 30;
+  border: 1px solid #475767;
+  border-radius: 10px;
+  background: #19222d;
+  color: #d3deec;
+  box-shadow:
+    0 6px 24px #0009,
+    inset 0 1px #ffffff0b;
+  font-size: min(1.25rem, 21px);
+  line-height: 1.42;
+}
+.deckHint {
+  pointer-events: none;
+  padding: 0.7em 0.9em 0.8em;
+  width: max-content;
+  max-width: min(21em, calc(100vw - 24px));
+  overflow-wrap: anywhere;
+}
+[data-key-hint] {
+  cursor: help;
+}
+[data-key-hint]:is(select, input) {
+  cursor: revert;
+}
+.deckHint strong,
+.tempoMenu strong {
+  display: block;
+  color: var(--color, var(--accent));
+  margin-bottom: 0.28em;
+  font-weight: 650;
+}
+.tempoMenu {
+  width: min(25em, calc(100vw - 24px));
+  padding: 0.5em;
+  max-height: calc(100vh - 26px);
+  overflow: auto;
+}
+.tempoMenu strong {
+  padding: 0.25em 0.5em;
+}
+.tempoMenu button {
+  display: grid;
+  grid-template-columns: 1.8em 1fr max-content 1.15em;
+  width: 100%;
+  text-align: left;
+  gap: 0.56em;
+  padding: 0.44em 0.48em;
+  background: transparent;
+  box-shadow: none;
+  border-color: transparent;
+}
+.tempoMenu button[aria-checked="true"] {
+  background: color-mix(in srgb, var(--color) 11%, #18202a);
+}
+.tempoMenu b {
+  display: grid;
+  place-items: center;
+  border-radius: 4px;
+  color: var(--color);
+  background: color-mix(in srgb, var(--color) 16%, transparent);
+  aspect-ratio: 1;
+}
+.tempoMenu button span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tempoMenu button span:last-of-type {
+  font-size: 0.9em;
+  color: #bcc8d5;
+  font-weight: 500;
+}
+.tempoMenu button svg {
+  color: var(--color);
+}
+.tempoMenu p {
+  margin: 0.42em 0.5em 0.15em;
+  border-top: 1px solid #354050;
+  padding-top: 0.54em;
+  font-size: 0.94em;
+  color: #b4c0d0;
+}
+
+.follow:not(:has(.sourceButton)) .syncSwitch {
+  border-radius: 4px;
+}
+.instruments .helpers .tempoMaster {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  border-radius: 4px;
+  border: 1px solid #39424f;
+  color: #d7dfeb;
+  background: #151b23;
+  box-shadow: none;
+}
+.tempoMaster span {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.tempoMaster span::before {
+  content: "";
+  width: 0.44em;
+  height: 0.44em;
+  margin-right: 0.5em;
+  background: #5d6a7b;
+  border-radius: 50%;
+}
+.instruments .helpers .tempoMaster[aria-pressed="true"] {
+  color: #ffdc92;
+  background: #322815;
+  border-color: #a98345;
+}
+.tempoMaster[aria-pressed="true"] span:before {
+  background: #ffc667;
+  box-shadow: 0 0 6px #ffc66788;
+}
+.instruments .helpers .tempoMaster:hover:not(:disabled) {
+  border-color: #ffc95e;
+  color: #ffd37b;
+  background: #322715;
+}
+@container assist (max-width:111px) {
+  .tempoMaster span::before {
+    display: none;
+  }
+}
+.railBase .pickup {
+  position: absolute;
+  left: 0;
+  width: 100%;
+  height: 2px;
+  background: var(--amber);
+  box-shadow: 0 0 3px #1008;
+}
+.prefBody .deckDefaults {
+  background: #111720;
+  border-radius: 6px;
+  padding: 8px;
+  margin: 6px 0;
+  grid-column: 1/-1;
+}
+.deckDefaults > strong {
+  display: block;
+  font-size: 1.26rem;
+  color: var(--accent);
+  margin: 0 6px 5px;
+}
+.prefBody .deckDefaults p {
+  font-size: 1.16rem;
+  margin: 4px 6px;
+}
+.prefBody .deckDefaults label {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.deckDefaults small {
+  flex: 1;
+  text-align: right;
+  margin-right: 6px;
+}
+.prefBody .deckDefaults input:indeterminate {
+  background: #405a5c;
+}
+.prefBody .deckDefaults input:indeterminate:after {
+  transform: translateX(50%);
+}
+.quickParts {
+  flex: none;
+  display: flex;
+  align-items: center;
+  background: #0d131c;
+  border: 1px solid #323d4e;
+  border-radius: 5px;
+}
+.quickParts button,
+.deck .quickParts .partKey.gridEdit.bare {
+  border: 0;
+  box-shadow: none;
+  border-radius: 3px;
+  color: #808c9d;
+  background: transparent;
+  padding: 4px 5px;
+  min-height: 23px;
+  line-height: 1;
+  gap: 0;
+  flex: none;
+}
+.quickParts [data-stem="1"] {
+  --part: #ffb174;
+}
+.quickParts [data-stem="2"] {
+  --part: #e0a1ff;
+}
+.quickParts [data-stem="4"] {
+  --part: #6ae6d8;
+}
+.quickParts [data-stem] span {
+  display: none;
+}
+.quickParts button[aria-pressed="true"]:enabled {
+  color: var(--part);
+  background: color-mix(in srgb, var(--part) 9%, transparent);
+}
+@container deck (min-width:770px) {
+  .quickParts [data-stem] span {
+    display: inline;
+    font-weight: 600;
+    font-size: 1.15rem;
+  }
+  .quickParts [data-stem] svg {
+    display: none;
+  }
+}
+.stemQuality {
+  padding: 9px 0 8px;
+  border-bottom: 1px solid #334251;
+}
+.stemQuality > div:not(.stemRanges),
+.partTools .stemReady {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.stemQuality label,
+.stemQuality div small {
+  margin-right: auto;
+}
+.stemQuality label,
+.stemReady strong {
+  font-weight: 600;
+  color: #e5edf8;
+}
+.stemQuality > div + div {
+  margin-top: 7px;
+}
+.stemQuality button {
+  font-size: 1.18rem;
+  min-height: 25px;
+  border-radius: 4px;
+  padding: 2px 9px;
+}
+.stemQuality button[aria-pressed="true"] {
+  color: #8bffee;
+  background: #1e4244;
+  border-color: #38857e;
+}
+.stemQuality button.prepareStems {
+  color: #78ebdb;
+}
+.partTools .stemQuality small {
+  margin-top: 0;
+}
+.overview .stemRanges {
+  position: absolute;
+  inset: auto 0 0;
+  height: 5px;
+  pointer-events: none;
+  z-index: 3;
+  background: #08121dc2;
+}
+.stemQuality .stemRanges {
+  height: 9px;
+  position: relative;
+  background: #091119;
+  margin: 10px 0 6px;
+}
+.stemRanges i,
+.stemRanges b,
+.stemRanges em {
+  position: absolute;
+  inset-block: 1px;
+}
+.stemRanges i {
+  background: #38c5ae;
+}
+.stemRanges b {
+  background: repeating-linear-gradient(-45deg, #fcbb68 0 2px, #905e30 2px 4px);
+}
+.stemRanges em {
+  background: white;
+  width: 2px;
+  inset-block: -3px;
+}
+.stemReady {
+  justify-content: space-between;
+}
+.quickParts button[aria-pressed="true"]:enabled:after {
+  content: "";
+  position: absolute;
+  bottom: 0;
+  left: 29%;
+  right: 29%;
+  height: 2px;
+  background: currentColor;
+  border-radius: 1px;
+}
+.quickParts button {
+  position: relative;
+}
+.quickParts button:hover:not(:disabled),
+.deck .quickParts .partKey.gridEdit.bare:hover {
+  background: #2c3745;
+  color: white;
+}
+.deck .quickParts .partKey.gridEdit.bare {
+  margin-left: 1px;
+  border-left: 1px solid #445064;
+  padding-inline: 3px;
+  color: #d4dce6;
+}
+.quickParts .partKey.lit {
+  color: var(--color);
+}
+.partRoute .partDestination {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  justify-content: space-between;
+}
+.partRoute .partDestination select {
+  padding: 2px 5px;
+}
+@container deck (max-width:548px) {
+  .quickParts button {
+    padding-inline: 3px;
+  }
+  .quickParts button svg {
+    width: 14px;
+  }
+}
+@container deck (max-width:418px) {
+  .deckHead {
+    gap: 3px;
+  }
+  .quickParts button {
+    padding: 2px;
+    min-height: 20px;
+  }
+  .quickParts button svg {
+    width: 13px;
+    height: 14px;
+  }
+  .deck .quickParts .partKey.gridEdit.bare {
+    padding-inline: 1px;
+  }
+}
+@container deck (max-width:330px) {
+  .quickParts button {
+    padding: 2px 1px;
+  }
+  .deckHead .gridEdit svg {
+    width: 14px;
+  }
+}
+
+.markPads > .edgeLoop {
+  min-width: 2.15em;
+  color: #ffd391;
+  --flag: #ffc771;
+  font-weight: 700;
+}
+.markPads > .edgeLoop[aria-pressed="true"] {
+  background: #523c1e;
+  border-color: #b88b45;
+  color: #ffde9e;
+}
+.markPads > .edgeLoop svg {
+  color: inherit;
+}
+.markPads > button:first-child,
+.markPads > button:nth-child(2) {
+  padding-inline: 3px;
+}
+.markPads > button[popovertarget] svg {
+  color: var(--accent);
+}
+.markPads .alignCard {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  background: #151d28;
+  color: #e6edf5;
+  border: 1px solid #455467;
+  border-radius: 7px;
+  padding: 14px;
+  width: min(344px, 95vw);
+  font-size: 1.32rem;
+  line-height: 1.4;
+  box-shadow: 0 8px 26px #02040988;
+}
+.alignCard h3 {
+  margin: 0 0 12px;
+}
+.alignCard label {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 6.6em 1fr;
+  margin-bottom: 6px;
+}
+.alignCard label strong {
+  font-size: 1.22rem;
+}
+.alignCard label select {
+  min-width: 0;
+  padding: 4px 6px;
+}
+.alignCard p {
+  margin: 10px 0 12px;
+  color: #b4c5d7;
+}
+.markPads .alignCard button.primary {
+  background: var(--accent);
+  color: #091821;
+  min-height: 28px;
+  font-size: 1.3rem;
+  padding: 6px 12px;
+}
+@container deck (max-width:530px) {
+  .markPads > button[popovertarget] span,
+  .timingLine:has(.markPads) .phase span {
+    display: none;
+  }
+  .timingLine .markPads {
+    gap: 2px;
+  }
+  .timingLine .markPads > button {
+    padding-inline: 2px;
+  }
+}
+@container deck (max-width:445px) {
+  .timingLine:has(.markPads) time + .remaining,
+  .timingLine:has(.markPads) .phase {
+    display: none;
+  }
+}
+@container deck (max-width: 350px) {
+  .timingLine:has(.markPads) {
+    gap: 3px;
+    padding-inline: 4px;
+  }
+  .timingLine:has(.markPads) .distance {
+    gap: 2px;
+  }
+  .timingLine .markPads > .edgeLoop {
+    min-width: 1.85em;
+    padding-inline: 1px;
+  }
+}
+@container deck (max-width: 310px) {
+  .timingLine .markPads > button {
+    padding-inline: 1px;
+  }
+  .timingLine .markPads > .edgeLoop {
+    min-width: 1.65em;
+  }
+  .timingLine .markPads {
+    gap: 1px;
+  }
+}

@@ -1,0 +1,30 @@
+{
+  "exact": {
+    "fileSha": "9a96407509e7f163272779c0097e1df060419f82fd720e2a96416e6293c0f891",
+    "audioSha": "cddf6beeca1938e3c1e00e2e42b50c034b08603f76fb949a9b5212e3a9d7d5db",
+    "frames": 6355862,
+    "durationMs": 132414,
+    "sizeBytes": 25423492
+  },
+  "otherContainerBytes": {
+    "fileSha": "0dd48d9e052e1675183b99191f9d9e4b0070ed3be6a1a8073dd65117dd78d707",
+    "audioSha": "cddf6beeca1938e3c1e00e2e42b50c034b08603f76fb949a9b5212e3a9d7d5db",
+    "frames": 6355862,
+    "durationMs": 132414,
+    "sizeBytes": 25423504
+  },
+  "silent64Bars": {
+    "fileSha": "c15727ae5b33cbe6ccbc4e8dbd44b54cad090127be74a30968164c997288655e",
+    "audioSha": "edc74fd652a41786a3663602c93d8351e1aeb5c92bec86f86f1a7e06c47b95b3",
+    "frames": 6355862,
+    "durationMs": 132414,
+    "sizeBytes": 25423492
+  },
+  "removed64Bars": {
+    "fileSha": "8dd3e2a4eaf3cad510f866353615cd5fc4965939f7694b1ad2c2ae7398b48a32",
+    "audioSha": "963f17458b9ab43ce6316e69b9f368562463b6939480913faeb6d37d7db5a482",
+    "frames": 2118620,
+    "durationMs": 44138,
+    "sizeBytes": 8474524
+  }
+}

@@ -1,0 +1,163 @@
+//! Locally placed tracks never change the source playlist or its import cache.
+use super::*;
+
+#[derive(Clone, Serialize, Deserialize)]
+pub(super) struct Layer {
+    key: String,
+    source: Option<PathBuf>,
+    revision: String,
+    rows: Vec<Addition>,
+}
+#[derive(Clone, Serialize, Deserialize)]
+struct Addition {
+    id: Id,
+    near: Option<Neighbor>,
+}
+#[derive(Clone, Serialize, Deserialize)]
+struct Neighbor {
+    row: String,
+    nth: usize,
+    after: bool,
+}
+
+#[derive(Deserialize)]
+struct Request {
+    key: String,
+    source: Option<PathBuf>,
+    stamp: Option<String>,
+    revision: Option<String>,
+    rows: Vec<Addition>,
+}
+
+impl Catalog {
+    pub(super) fn added_tracks(&self) -> impl Iterator<Item = (&str, Id)> {
+        self.additions
+            .iter()
+            .flat_map(|layer| layer.rows.iter().map(|row| (layer.key.as_str(), row.id)))
+    }
+
+    /// Only a deliberate independent copy needs to materialize all the rows.
+    /// Resolve positions against the original keys before skipping unavailable
+    /// tracks. A database row can share its exact file with another row.
+    pub(super) fn copy_including_additions(&self, key: &str, originals: &[List]) -> Option<List> {
+        let source = self.linked.as_ref()?;
+        let layer = self
+            .additions
+            .iter()
+            .find(|l| l.key == key && l.source.as_ref() == Some(&source.file))?;
+        let list = originals.iter().find(|l| l.key == key)?;
+        let mut occurrences = HashMap::<&str, Vec<usize>>::new();
+        for (i, raw) in list.ids.iter().enumerate() {
+            occurrences.entry(raw).or_default().push(i);
+        }
+        let mut gaps = HashMap::<usize, Vec<Id>>::new();
+        for row in &layer.rows {
+            let gap = row
+                .near
+                .as_ref()
+                .and_then(|n| {
+                    let pos = occurrences.get(n.row.as_str())?.get(n.nth)?;
+                    Some(pos + usize::from(n.after))
+                })
+                .unwrap_or(list.ids.len());
+            gaps.entry(gap).or_default().push(row.id);
+        }
+        let mut ids = Vec::with_capacity(list.ids.len() + layer.rows.len());
+        for i in 0..=list.ids.len() {
+            if let Some(rows) = gaps.remove(&i) {
+                ids.extend(rows.into_iter().map(|id| id.to_string()));
+            }
+            if let Some(raw) = list.ids.get(i) {
+                if !source.native {
+                    ids.push(raw.clone());
+                } else if let Some(binding) = self.native_ids.get(raw) {
+                    ids.push(binding.id.to_string());
+                }
+            }
+        }
+        Some(List {
+            key: key.to_string(),
+            ids,
+            ..List::default()
+        })
+    }
+
+    fn with_additions(&self, change: Request, practice: bool, lib: &Library) -> Result<Vec<Layer>> {
+        let Request {
+            key,
+            source,
+            stamp,
+            revision,
+            rows,
+        } = change;
+        let target = if let Some(file) = &source {
+            self.linked.as_ref().is_some_and(|link| {
+                link.file == *file
+                    && Some(&link.stamp) == stamp.as_ref()
+                    && link.lists.iter().any(|list| list.key == key)
+            })
+        } else {
+            (practice && key.starts_with("practice-"))
+                || self.beatport.sets.values().any(|list| list.key == key)
+        };
+        ensure!(target, "The playlist changed. Reopen it and try again.");
+        let mut next = self.additions.clone();
+        let index = next.iter().position(|l| l.key == key && l.source == source);
+        let old = index.map(|i| next.remove(i));
+        ensure!(
+            old.as_ref().map(|l| &l.revision) == revision.as_ref(),
+            "The playlist changed. Drop the track again."
+        );
+        // An offline addition must never prevent removal of another row.
+        let mut known = old
+            .iter()
+            .flat_map(|l| &l.rows)
+            .map(|row| row.id)
+            .collect::<std::collections::HashSet<_>>();
+        ensure!(rows.len() <= 100_000, "Playlist is full");
+        for row in &rows {
+            if known.insert(row.id) {
+                lib.lookup(row.id)?;
+            }
+            if let Some(near) = &row.near {
+                ensure!(
+                    !near.row.is_empty() && near.row.len() <= 1024,
+                    "Invalid playlist position"
+                );
+            }
+        }
+        if !rows.is_empty() {
+            next.push(Layer {
+                key,
+                source,
+                revision: format!("{:016x}", rand::random::<u64>()),
+                rows,
+            });
+        }
+        Ok(next)
+    }
+}
+
+impl Desk {
+    pub(super) fn edit_additions(&self, v: &Value) -> Result<Value> {
+        let request = serde_json::from_value(v.clone())?;
+        {
+            let _serialize = self.files.lock();
+            let mut data = self.data.lock();
+            let next =
+                data.catalog
+                    .with_additions(request, !self.practice_ids.is_empty(), &self.lib)?;
+            let before = std::mem::replace(&mut data.catalog.additions, next);
+            if let Err(err) = self
+                .collection_bytes(&mut data)
+                .and_then(|b| self.store_collection(b))
+            {
+                data.catalog.additions = before;
+                return Err(err);
+            }
+        }
+        self.generation.fetch_add(1, Ordering::Relaxed);
+        self.clear_previews();
+        Ok(Value::Null)
+    }
+}

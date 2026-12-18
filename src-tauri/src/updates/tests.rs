@@ -1,0 +1,285 @@
+use super::*;
+use ed25519_dalek::{Signer, SigningKey};
+use sha2::{Digest, Sha256};
+use zip::{ZipWriter, write::SimpleFileOptions};
+
+fn hash(data: &[u8]) -> String {
+    hex::encode(Sha256::digest(data))
+}
+fn sign(key: &SigningKey, r: &Release) -> Vec<u8> {
+    let payload = serde_json::to_string(r).unwrap();
+    let signature = hex::encode(key.sign(payload.as_bytes()).to_bytes());
+    serde_json::to_vec(&json!({ "payload":payload,"signature":signature })).unwrap()
+}
+struct Fixture {
+    dir: tempfile::TempDir,
+    key: SigningKey,
+    store: Store,
+}
+impl Fixture {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let key = SigningKey::from_bytes(&rand::random());
+        let store = Store::new(dir.path(), key.verifying_key().to_bytes());
+        fs::write(dir.path().join("Selecta.exe"), b"original").unwrap();
+        Self { dir, key, store }
+    }
+    fn report(&self, app: &str, extra: Option<&str>) -> (Release, Vec<u8>) {
+        let mut index = String::new();
+        let mut zip = ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let mut add = |name: &str, bytes: &[u8]| {
+            zip.start_file(format!("Selecta/{name}"), SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(bytes).unwrap();
+        };
+        for name in [
+            "Selecta.exe",
+            "SelectaTool.exe",
+            "SelectaClock.exe",
+            "Crate/crate.json",
+            "Example/take.json",
+            "OpenVR/openvr_api.dll",
+            "OpenVR/LICENSE",
+        ]
+        .into_iter()
+        .chain(extra)
+        {
+            let content = format!("test {app} {name}");
+            index.push_str(&format!(
+                "{}  {name}\r\n",
+                hash(content.as_bytes()).to_uppercase()
+            ));
+            add(name, content.as_bytes());
+        }
+        add("SHA256SUMS.txt", index.as_bytes());
+        let bytes = zip.finish().unwrap().into_inner();
+        (
+            Release {
+                product: "net.basicbit.selecta.desktop".into(),
+                target: "windows-x86_64".to_owned(),
+                release: Build {
+                    app: app.into(),
+                    ..Build::default()
+                },
+                index: hash(index.as_bytes()),
+                archive: hash(&bytes),
+                bytes: bytes.len(),
+                notes: "A new version".into(),
+            },
+            bytes,
+        )
+    }
+    fn prepare(&self, r: &Release, zip: &[u8]) -> Result<Release> {
+        self.store
+            .stage(&sign(&self.key, r), &Build::default(), |w| {
+                Ok(w.write_all(zip)?)
+            })
+    }
+    fn feed(&self, r: &Release, bytes: &[u8]) {
+        let fixtures = self.dir.path().join("Fixtures");
+        let dest = fixtures.join(&r.release.app);
+        fs::create_dir_all(&dest).unwrap();
+        fs::write(fixtures.join("public.hex"), hex::encode(self.store.key)).unwrap();
+        fs::write(fixtures.join("channel.json"), sign(&self.key, r)).unwrap();
+        fs::write(dest.join("Selecta-win-x64.zip"), bytes).unwrap();
+    }
+}
+#[test]
+fn release_probe_reports_only_the_compiled_build_and_channel() {
+    let dir = tempfile::tempdir().unwrap();
+    report_channel(dir.path()).unwrap();
+    let path = dir.path().join("update-channel.json");
+    let report: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let channel =
+        production().map(|(url, key)| json!({"feed": url.as_str(), "key": hex::encode(key)}));
+    assert_eq!(
+        report,
+        json!({"build": Build::default(), "channel": channel})
+    );
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    assert!(report_channel(dir.path()).is_err());
+}
+
+#[test]
+fn feed_requires_a_pinned_public_key_and_an_exact_https_channel() {
+    let f = Fixture::new();
+    let key = hex::encode(f.store.key);
+    let url = "https://example.invalid/portable/channel.json";
+    assert!(endpoint(url, &key).is_some());
+    assert!(endpoint(url, &"00".repeat(32)).is_none());
+    for bad in [
+        "http://example.invalid/channel.json",
+        "https://name@example.invalid/channel.json",
+        "https://example.invalid/manifest",
+        "https://example.invalid/channel.json?redirect=anything",
+        "https://example.invalid:234/channel.json",
+    ] {
+        assert!(endpoint(bad, &key).is_none())
+    }
+}
+#[test]
+fn no_staging_for_other_products_invalid_signatures_tampering_or_unlisted_files() {
+    let f = Fixture::new();
+    let (r, bytes) = f.report("40.0.0", None);
+    let mut receipt: Value = serde_json::from_slice(&sign(&f.key, &r)).unwrap();
+    receipt["payload"] = json!(
+        receipt["payload"]
+            .as_str()
+            .unwrap()
+            .replace("40.0.0", "88.0.0")
+    );
+    assert!(Release::read(&f.store.key, &serde_json::to_vec(&receipt).unwrap()).is_err());
+    assert!(Release::read(&Fixture::new().store.key, &sign(&f.key, &r)).is_err());
+    let mut corrupt = bytes.clone();
+    corrupt[90] ^= 1;
+    assert!(f.prepare(&r, &corrupt).is_err());
+    assert!(f.prepare(&r, &bytes[..bytes.len() - 1]).is_err());
+    assert!(
+        f.prepare(
+            &Release {
+                target: "different".into(),
+                ..r.clone()
+            },
+            &bytes
+        )
+        .is_err()
+    );
+    assert!(
+        f.prepare(
+            &Release {
+                product: "different".into(),
+                ..r.clone()
+            },
+            &bytes
+        )
+        .is_err()
+    );
+    assert!(
+        f.prepare(
+            &Release {
+                index: "0".repeat(64),
+                ..r.clone()
+            },
+            &bytes
+        )
+        .is_err()
+    );
+    assert!(
+        f.prepare(
+            &Release {
+                release: Build::default(),
+                ..r
+            },
+            &bytes
+        )
+        .is_err()
+    );
+    for name in [
+        "Data/collection.json",
+        "../file",
+        "Crate/../extra",
+        "Example/bad.exe",
+        "more.dll",
+        "OPENVR/license",
+        "Crate/Selecta Lab - A.wav:etc",
+    ] {
+        let (r, zip) = f.report("40.1.2", Some(name));
+        assert!(f.prepare(&r, &zip).is_err(), "{name}");
+    }
+    assert!(f.store.pending().is_none());
+    assert!(fs::read_dir(&f.store.top).unwrap().next().is_none());
+}
+#[test]
+fn failed_boot_recovers_and_active_release_is_verified_on_every_start() {
+    let f = Fixture::new();
+    let base = Version::parse(&Build::default().app).unwrap();
+    let (first, a) = f.report("39.0.1", None);
+    let (next, b) = f.report("40.1.3", None);
+    f.prepare(&first, &a).unwrap();
+    let one = f.store.next(&base).unwrap();
+    assert_eq!(selecta_room::version::portable_base(&one), f.dir.path());
+    assert!(f.store.installed(&one, &first.release).is_ok());
+    assert!(f.store.installed(&one, &next.release).is_err());
+    assert!(
+        f.store.next(&base).is_none(),
+        "failed first boot must fall back"
+    );
+    f.store.started(&one, &first.release).unwrap();
+    assert_eq!(f.store.next(&base), Some(one.clone()));
+    f.prepare(&next, &b).unwrap();
+    let two = f.store.next(&base).unwrap();
+    assert_ne!(one, two);
+    assert_eq!(f.store.next(&base), Some(one.clone()));
+    f.store.started(&two, &next.release).unwrap();
+    assert_eq!(f.store.next(&base), Some(two.clone()));
+    assert!(f.prepare(&first, &a).is_err());
+    fs::write(two.join("more.dll"), b"extra").unwrap();
+    assert_eq!(f.store.next(&base), Some(one.clone()));
+    fs::remove_file(two.join("more.dll")).unwrap();
+    fs::write(two.join("Selecta.exe"), b"damaged").unwrap();
+    assert_eq!(f.store.next(&base), Some(one.clone()));
+    fs::write(one.join("Crate/crate.json"), b"wrong").unwrap();
+    assert!(f.store.next(&base).is_none());
+    assert_eq!(
+        fs::read(f.dir.path().join("Selecta.exe")).unwrap(),
+        b"original"
+    );
+}
+#[test]
+fn updates_respect_offline_live_rooms_off_notify_and_compatibility() {
+    let f = Fixture::new();
+    let (mut r, bytes) = f.report("40.5.2", None);
+    f.feed(&r, &bytes);
+    let dir = f.dir.path();
+    let startup = json!({"action":"startup"});
+    let mut u = Updates::new(dir, "updates-one", dir);
+    let set = |policy: &str| json!({"action":"policy","policy":policy});
+    let live = || false;
+    let idle = || true;
+    assert_eq!(u.settings()["policy"], "off");
+    assert!(u.handle(&json!({"action":"check"}), live).is_err());
+    u.handle(&set("auto"), idle).unwrap();
+    assert_eq!(
+        u.handle(&startup, idle).unwrap()["checked"],
+        false,
+        "labs cannot auto-check"
+    );
+    u.isolated = false; // Enable the policy logic using only a local, signed fixture.
+    assert_eq!(u.handle(&startup, live).unwrap()["checked"], false);
+    u.handle(&set("off"), idle).unwrap();
+    assert_eq!(u.handle(&startup, idle).unwrap()["checked"], false);
+    u.handle(&set("notify"), idle).unwrap();
+    let state = u.handle(&startup, idle).unwrap();
+    assert_eq!(state["update"]["compatible"], true);
+    assert_eq!(state["pending"], false);
+    r.release.network.major += 1;
+    f.feed(&r, &bytes);
+    u.handle(&set("auto"), idle).unwrap();
+    let state = u.handle(&startup, idle).unwrap();
+    assert_eq!(state["update"]["compatible"], false);
+    assert_eq!(state["pending"], false);
+    assert!(
+        u.handle(&json!({"action":"prepare","digest":"unknown"}), idle)
+            .is_err()
+    );
+    assert_eq!(
+        u.handle(&json!({"action":"prepare","digest":r.selection()}), idle)
+            .unwrap()["pending"],
+        true
+    );
+    u.handle(&set("off"), idle).unwrap();
+    assert!(f.store.pending().is_none());
+    r.release.network.major -= 1;
+    f.feed(&r, &bytes);
+    u.handle(&set("auto"), idle).unwrap();
+    assert_eq!(u.handle(&startup, idle).unwrap()["pending"], true);
+    assert!(f.store.pending().is_some());
+    assert_eq!(
+        Updates::new(dir, "updates-one", dir).settings()["pending"],
+        true
+    );
+    assert_eq!(
+        Updates::new(dir, "tools-one", dir).settings()["configured"],
+        false
+    );
+}

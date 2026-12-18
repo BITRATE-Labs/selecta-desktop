@@ -1,0 +1,73 @@
+# Build Selecta on Windows
+
+Use Windows x64, NSIS 3 for setup, the MSVC Rust toolchain with rustfmt and Clippy, the Windows SDK and C++ build tools, PowerShell 7, Node 24 and an installed WebView2 Runtime. Generating the music for packaging requires FFmpeg with libvorbis. Development tests involving real windows also use Python 3 and FFmpeg with libmp3lame, FLAC, libvorbis, libopus, AAC and libx264. The build was exercised with rustc 1.100.1, Node 24.22.2, npm 11.19.1, Python 3.12.10 and FFmpeg 7.1.1.
+
+Run in PowerShell from the repository root. Dependency setup uses npm, Cargo and a local Python virtual environment. Use Python 3.12 x64 for the bundled library reader. The project keeps npm and Cargo caches in `work`. The build, checks and rehearsals work offline after setup. The OpenVR script downloads the Windows DLL from Valve and verifies its hash. Packaging runs that step automatically if needed.
+
+~~~powershell
+. ./init.ps1
+npm ci --ignore-scripts
+cargo fetch --locked --target x86_64-pc-windows-msvc
+./Scripts/build-reader.ps1 -Restore
+./Scripts/stem-runtime.ps1 -Fetch
+./Scripts/openvr-runtime.ps1
+npm run check
+./Scripts/package.ps1
+./Scripts/installer.ps1
+~~~
+
+While editing, run the test for the behavior that changed. Run **npm run check** once for the batch. Reserve the long rehearsals below for release milestones or an explicit request. They do not block ordinary development.
+
+**npm run check** is the fast check. It runs Prettier, TypeScript, ESLint, rustfmt, workspace Clippy and the Rust tests including a generated 174 BPM double. The negative test contaminates a copy of the master with headphone-only playback and requires the signal check to reject it. A second check simulates a change of tempo master. It rejects a one-sample error even if another playing deck lands on the beat. The first run compiles dependencies. The check caches formatter, linter and TypeScript results under work. The Rust tests run every time. The Windows CI definition invokes the same command, then runs two-process checks.
+
+The package command builds the React interface and Rust release, creates original WAV and Ogg tracks, verifies the included replay, writes dependency notices and zips an explicit file list. Run **./Scripts/verify-archive.ps1** to check the ZIP or **Verify.ps1** in the extracted folder to verify the supplied files without touching personal data. Build and run tests with disposable copies in **work**.
+
+For a change to file matching, reuse the fast check’s build cache and run the related cases alone.
+
+~~~powershell
+. ./init.ps1
+$env:CARGO_TARGET_DIR = Join-Path $PWD 'target/verify'
+node Tests/beatport.mjs
+cargo test --locked --offline -p selecta-desktop --bin selecta-desktop 'beatport::music::'
+~~~
+
+[Recording comparisons](Tests/recording-variants.py) use eight-second clips from three practice tracks and a single isolated desktop launch. Run this when the decoder or timing changes. Pass a fresh directory under **work** and the folder containing the development executable and its crate.
+
+## Optional release rehearsals
+
+From the project root after building, use a new name for each trial.
+
+**Upgrades.** Use `python -B Tests/profile-upgrade.py work/check-profiles <old-app-folder> <new-app-folder>` with two different packaged versions. The older executable creates disposable profiles. The newer one reopens them, checks preferences, controller routes and layout, and verifies original recordings by hash. For the signed updater, run `python -B Tests/updates.py work/check-updater <app-folder>` against an extracted package beside its ZIP. This uses a disposable signing key, runs offline and leaves the installed profile alone.
+
+**Release channel.** Ordinary local builds require manual updates. For a distribution build set `SELECTA_DESKTOP_UPDATE_FEED` to the HTTPS URL ending in `/channel.json` and `SELECTA_DESKTOP_UPDATE_KEY` to the lowercase hex Ed25519 public key before building. Keep both set when preparing a release. Supply `SELECTA_DESKTOP_SIGNING_KEY_PATH` only to the signing step. After archive verification, `node Scripts/release-feed.mjs --release <package-folder> <new-folder> "Release notes"` checks the packaged desktop's version, URL and public key and produces a local signed feed. A Git push does not publish it. The versioned ZIP must be available at the feed's origin before its notice changes. The first channel-enabled copy requires a manual install.
+
+**Room rehearsals**
+
+~~~powershell
+. ./init.ps1
+./Scripts/verify-room.ps1 -Run first-room
+./Scripts/verify-room.ps1 -Run session-checks -SessionsOnly -Doubles -Sets
+~~~
+
+The first run checks the desktop, controller learning, library, sampler, graphics under load, generated formats, a room with different output rates, clock transfers and up to 20 participants on virtual outputs. The second plays six short doubles and six 20-minute sets at normal speed. Allow about three hours and at least 20 GB of free space for the combined runs. [Rooms-Evidence.md](Rooms-Evidence.md) lists the individual checks and the distinction between sample alignment, input response and device timing.
+
+## Source layout
+
+| Directory | Responsibility |
+| --- | --- |
+| engine | Standalone Rust mixer, decoders, SHA-256 edit identity, synthesis, sample clock, transport, event history, WAV writer, part separation, paired transport, Color and Beat FX, source positions for continuing DSP state and isolated offline player |
+| room | Shared coordinator for offline and private sessions, WebSocket, a standalone private room clock, seek-prioritized transfer, exact edit checks, ownership, network and rehearsal executables, common playlist editor and the local SelectaTool command line |
+| src-tauri | Tauri 2 Windows desktop, WASAPI and selectable ASIO routing, DDJ-FLX10 input, feedback and diagnostics, device-specific MIDI Learn, local collection, optional XML import, recording and explicit isolated QA modes |
+| src | React and TypeScript decks, stacked waveform drawing, four-channel mixer, switchable pad banks, split library, saved layouts, replay and an isolated desktop test driver |
+| Tests | Independent Node signal, CSV and screen assertions plus Windows process launchers |
+| Scripts | Build, licenses, artwork, checks, set rehearsal and evidence extraction |
+| outputs | Portable program, source archive, report and selected local evidence, ignored by Git |
+| work | Local registries, screenshots, independent software captures, isolated profiles and run logs, ignored by Git |
+
+The 48 kHz mixer can split a block at an individual sample. The audio callback does no disk I/O. The writer receives reusable buffers from a fixed pool, retaining the original callback boundaries and level measurements. The desktop warns when the drive falls two seconds behind. Exhaustion stops the recording and leaves live audio running. An incomplete recording has no completion marker. Moves and levels use the render clock. The desktop acknowledges a displayed state after a paint opportunity. The delayed-display test checks this estimate against recorded pixels. The offline player has no room control handle.
+
+`SelectaClock` orders accepted moves and confirms which samples can be rendered. Each client checks the chosen edit, revision and available audio. The room uses separate WebSocket connections for controls and audio. Participants supply decoded audio blocks, while paths and headphone settings remain on their own machines. Any DJ can take over the clock by agreement. Each person chooses whether to record a WAV, a replay, both or neither. A clock transfer preserves the common timeline. There is no automatic recovery from losing the active clock.
+
+## Optional analytics
+
+Usage analytics is optional and off by default. To use your own PostHog Cloud project, open **Help → Usage analytics**, choose US or EU, enter its public project token, opt in and save. Sharing covers opening the app, opting in, creating or joining a room, receiving the clock, saving a recording and opening review. Events use a fresh random ID on each launch. They exclude music, paths, invitations, notes, controller data and DJ names. The receiver can see the network address. **Forget project** clears the local configuration when saved. Isolated tests never send analytics.

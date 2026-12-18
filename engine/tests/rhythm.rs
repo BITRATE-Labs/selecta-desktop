@@ -1,0 +1,239 @@
+//! Independent fixture times. No labels or metadata enter the detector.
+use selecta_engine::{
+    HZ, Marks,
+    rhythm::{Analysis, Kind, cues_for_grid, detect},
+};
+
+const STEP: usize = 180;
+
+// Half-beat hats, a short snare on beats two and four, and the most
+// pronounced kick on beat one. Bass can hold back after a section change.
+fn signal(bpm: f64, lead: f64, bars: usize, late: usize, offset: usize) -> Vec<[u8; 4]> {
+    let duration = lead + bars as f64 * 240. / bpm;
+    (0..(duration * HZ / STEP as f64).ceil() as usize)
+        .map(|i| {
+            let t = (i as f64 + 0.5) * STEP as f64 / HZ - lead;
+            if t < 0. {
+                return [0; 4];
+            }
+            let p = t * bpm / 60.;
+            let beat = p as usize;
+            let bar = beat / 4;
+            let dt = p.fract();
+            let bank = bar.saturating_sub(offset) / 16;
+            let has_sub = bank % 2 == 1 && (bank != 1 || beat >= 64 + offset * 4 + late);
+            let top = if dt < 0.035 {
+                128
+            } else if (0.5..0.572).contains(&dt) {
+                172
+            } else {
+                20
+            };
+            let low = if dt < 0.115 && beat.is_multiple_of(4) {
+                230
+            } else if dt < 0.102 && beat.is_multiple_of(2) {
+                154
+            } else if has_sub && (0.15..0.94).contains(&dt) {
+                185
+            } else {
+                23
+            };
+            let mid = if beat % 2 == 1 && dt < 0.072 {
+                199
+            } else if bank % 2 == 1 {
+                92
+            } else if bank % 4 == 2 {
+                129
+            } else {
+                33
+            };
+            [top.max(mid).max(low), low, mid, top]
+        })
+        .collect()
+}
+fn run(data: &[[u8; 4]]) -> Analysis {
+    detect(data, STEP, data.len() * STEP).expect("generated pulse missing")
+}
+fn near(frame: u64, expected: f64) -> bool {
+    (frame as f64 - expected).abs() < HZ * 0.015
+}
+
+#[test]
+fn tempo_and_downbeat_work_with_pickups_and_fractional_tempo() {
+    for (bpm, lead) in [(128., 0.256), (174., 0.), (175., 0.466), (172.5, 0.781)] {
+        let a = run(&signal(bpm, lead, 96, 0, 0));
+        assert!((a.bpm - bpm).abs() < 0.015, "{a:?}");
+        assert!(near(a.grid, lead * HZ) && a.recommended, "{a:?}");
+        let original = Marks {
+            cue: 21_000.,
+            drop: 81_000.,
+            ..Default::default()
+        };
+        let grid = a.grid_for(original);
+        assert_eq!((grid.cue, grid.drop), (original.cue, original.drop));
+        assert_eq!(a.cues.iter().map(|c| c.at).collect::<Vec<_>>(), {
+            let mut v: Vec<_> = a.cues.iter().map(|c| c.at).collect();
+            v.sort_unstable();
+            v.dedup();
+            v
+        });
+    }
+}
+
+#[test]
+fn phrase_marks_stay_at_the_boundary_when_bass_is_delayed() {
+    for lag in [0, 4, 8] {
+        let a = run(&signal(174., 0.117, 128, lag, 0));
+        let at = 0.117 * HZ + 64. * 60. * HZ / 174.;
+        let cue = a
+            .cues
+            .iter()
+            .find(|c| near(c.at, at) && c.kind == Kind::Drop)
+            .unwrap_or_else(|| panic!("lead {lag}, {a:?}"));
+        if lag == 0 {
+            assert!(cue.bass_at.is_none());
+        } else {
+            assert!(
+                cue.bass_at
+                    .is_some_and(|t| near(t, at + lag as f64 * 60. * HZ / 174.)),
+                "{a:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn phase_controls_move_with_the_edit() {
+    let a = run(&signal(174., 0.31, 128, 0, 7));
+    assert_eq!((a.bar_offset, a.phrase_offset), (3, 1), "{a:?}");
+}
+
+#[test]
+fn silence_short_constant_and_invalid_envelopes_get_no_grid() {
+    for bin in [[0u8; 4], [215, 80, 170, 201]] {
+        let x = vec![bin; 48000];
+        assert!(detect(&x, STEP, x.len() * STEP).is_none());
+        assert!(detect(&x, 0, 0).is_none());
+        assert!(detect(&x, STEP, x.len() * STEP + 1).is_none());
+    }
+    let x = signal(174., 0., 4, 0, 0);
+    assert!(detect(&x, STEP, x.len() * STEP).is_none());
+}
+
+#[test]
+fn unrelated_tempos_in_one_edit_are_never_recommended_as_steady() {
+    let data = [
+        signal(174., 0.3, 30, 0, 0),
+        signal(128., 0.202, 23, 0, 0),
+        signal(142., 0.3, 26, 0, 0),
+    ]
+    .concat();
+    let result = detect(&data, STEP, data.len() * STEP);
+    assert!(
+        !result.as_ref().is_some_and(|x| x.recommended),
+        "{result:?}"
+    );
+}
+
+#[test]
+fn a_change_in_an_extended_break_can_be_off_the_main_phrase_grid() {
+    let bpm = 160.;
+    // A 20-bar first section in front of the regular 16-bar phrases.
+    // There are exactly 100 envelope samples per beat in this fixture.
+    let mut s = signal(bpm, 0., 128, 0, 0);
+    let extra = signal(bpm, 0., 4, 0, 0);
+    s.splice(6400..6400, extra);
+    let a = run(&s);
+    assert!(
+        a.cues
+            .iter()
+            .any(|c| c.kind == Kind::Drop && near(c.at, 80. * 60. * HZ / bpm)),
+        "{a:?}"
+    );
+    assert!(
+        a.cues
+            .iter()
+            .any(|c| c.kind == Kind::Break && near(c.at, 144. * 60. * HZ / bpm)),
+        "{a:?}"
+    );
+}
+
+#[test]
+fn an_unmetered_intro_does_not_make_a_steady_grid() {
+    let mut seed = 459u32;
+    let s: Vec<[u8; 4]> = (0..32_000)
+        .map(|_| {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            seed.to_be_bytes()
+        })
+        .collect();
+    assert!(detect(&s, STEP, s.len() * STEP).is_none());
+}
+
+#[test]
+fn late_downbeat_and_explicit_offsets_keep_the_earlier_phrase_and_bass() {
+    let bpm = 174.;
+    let lead = 0.117;
+    let bins = signal(bpm, lead, 128, 8, 0);
+    let len = bins.len() * STEP;
+    let beat = 60. * HZ / bpm;
+    let anchor = lead * HZ + 64. * beat;
+    let old = run(&bins);
+    // Select bar 19. With an offset of fourteen bars the next phrase
+    // starts on bar 33. Rewinding must keep the phrase at bar 17.
+    let grid = Marks {
+        bpm,
+        grid: (lead * HZ + 72. * beat).round(),
+        bar_offset: 2,
+        phrase_offset: 3,
+        ..Default::default()
+    };
+    let anchored = cues_for_grid(&bins, STEP, len, grid, true).unwrap();
+    let cue = anchored
+        .iter()
+        .find(|x| x.kind == Kind::Drop && near(x.at, anchor))
+        .unwrap_or_else(|| panic!("{anchored:?}"));
+    assert!(cue.bass_at.is_some_and(|at| near(at, anchor + 8. * beat)));
+    // A second deck carrying the same file can use a different phrase grid.
+    let second = Marks {
+        bar_offset: 3,
+        ..grid
+    };
+    let shifted = cues_for_grid(&bins, STEP, len, second, true).unwrap();
+    let cue2 = shifted
+        .iter()
+        .find(|x| x.kind == Kind::Drop && near(x.at, anchor + 4. * beat))
+        .unwrap_or_else(|| panic!("{shifted:?}"));
+    assert_eq!(cue.bass_at, cue2.bass_at);
+    assert_eq!(old, run(&bins));
+    for wrong in [
+        Marks {
+            bpm: f64::NAN,
+            ..grid
+        },
+        Marks {
+            grid: len as f64,
+            ..grid
+        },
+        Marks {
+            bar_offset: 4,
+            ..grid
+        },
+        Marks {
+            phrase_offset: 4,
+            ..grid
+        },
+    ] {
+        assert!(cues_for_grid(&bins, STEP, len, wrong, true).is_none());
+    }
+}
+
+#[test]
+fn a_grid_alone_can_never_create_a_phrase_in_silence() {
+    let silence = vec![[0; 4]; 64000];
+    for pin in [false, true] {
+        let cues =
+            cues_for_grid(&silence, STEP, silence.len() * STEP, Marks::default(), pin).unwrap();
+        assert!(cues.is_empty());
+    }
+}

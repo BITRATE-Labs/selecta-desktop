@@ -1,0 +1,483 @@
+import { useState, useEffect } from "react";
+import { showVrdexPictures } from "./vrdex-data";
+import {
+  type Person,
+  type Role,
+  type Room,
+  type RoomGroup,
+  type Snapshot,
+  roleName,
+  letter,
+  cssSide,
+  send,
+  issue,
+} from "./api";
+import { Icon, type Glyph } from "./icons";
+
+type LiveRoom = { r: Room; g: RoomGroup };
+type Command = "grant" | "revoke" | "transfer" | "remove" | "propose" | "offer";
+type Choice = {
+  id: Command;
+  icon: Glyph;
+  label: string;
+  prompt: string;
+  info: string;
+  accept: string;
+  danger?: boolean;
+};
+
+function choices(r: Room, g: RoomGroup, person: Person): Choice[] {
+  const current = g.people.find((p) => p.role === r.role);
+  if (!r.online || !current?.live) return [];
+  const own = current.access === "owner",
+    self = person.role === r.role;
+  const mod = current.access === "moderator";
+  const name = roleName(person.role, g);
+  const entries: Choice[] = [];
+  const live = person.live && person.connected;
+  const { leader, proposal } = g.timing;
+  if (
+    live &&
+    !self &&
+    !proposal &&
+    !g.ballot &&
+    (leader === r.role || (!leader && own))
+  )
+    entries.push({
+      id: "offer",
+      icon: "clock",
+      label: "Pass leadership",
+      prompt: "Ask " + name + " to lead?",
+      info: "If they accept, their computer will keep the decks in time. You can keep playing.",
+      accept: "Send offer",
+    });
+  if (self) return entries;
+  if (own && live) {
+    entries.push(
+      person.access === "member"
+        ? {
+            id: "grant",
+            icon: "shield",
+            label: "Make moderator",
+            prompt: "Make " + name + " a moderator?",
+            info: "They’ll be able to remove participants from this room.",
+            accept: "Make moderator",
+          }
+        : {
+            id: "revoke",
+            icon: "shield",
+            label: "Remove moderator role",
+            prompt: "Remove moderator role?",
+            info: name + " can keep mixing as a participant.",
+            accept: "Remove role",
+          },
+    );
+    entries.push({
+      id: "transfer",
+      icon: "crown",
+      label: "Transfer ownership",
+      prompt: "Make " + name + " the owner?",
+      info: "You’ll become a participant. Only the new owner can give ownership back. The clock stays where it is.",
+      accept: "Transfer ownership",
+    });
+  }
+  if (person.access !== "owner") {
+    if (
+      !g.ballot &&
+      !proposal &&
+      live &&
+      g.people.filter((p) => p.live).length >= 3
+    )
+      entries.push({
+        id: "propose",
+        icon: "ballot",
+        label: "Start a removal vote",
+        prompt: "Vote to remove " + name + "?",
+        info: "Your vote counts as yes. More than half the other DJs must agree within 45 seconds. Removing someone replaces the invite.",
+        accept: "Start vote",
+        danger: true,
+      });
+    if (own || (mod && person.access === "member"))
+      entries.push({
+        id: "remove",
+        icon: "remove",
+        label: "Remove from room",
+        prompt: "Remove " + name + "?",
+        info: "They’ll disconnect immediately. Their decks will be available to take over. The old invite will stop working.",
+        accept: "Remove DJ",
+        danger: true,
+      });
+  }
+  return entries;
+}
+
+function Avatar({ person: p }: { person: Person }) {
+  const [pictures] = useState(showVrdexPictures);
+  const [portrait, load] = useState<{
+    src: string;
+    id: string;
+    slug: string;
+  }>();
+  const id = p.profile?.id,
+    slug = p.profile?.slug;
+  useEffect(() => {
+    if (!pictures || !id || !slug) return;
+    let mounted = true;
+    send<string>("vrdex_picture", { id, slug })
+      .then((src) => {
+        if (mounted && src) load({ src, id, slug });
+      })
+      .catch(() => {
+        /* Initials work offline. */
+      });
+    return () => {
+      mounted = false;
+    };
+  }, [pictures, id, slug]);
+  const image =
+    portrait && portrait.id === id && portrait.slug === slug
+      ? portrait.src
+      : null;
+  const name = p.name.trim();
+  const initials = name
+    ? name
+        .split(/\s+/u)
+        .slice(0, 2)
+        .map((s) => Array.from(s)[0])
+        .join("")
+        .toUpperCase()
+    : p.role.slice(3);
+  return (
+    <span
+      aria-hidden="true"
+      className="djAvatar"
+      data-hue={Number(p.role.slice(3)) % 6}
+    >
+      {image ? (
+        <img src={image} alt="" onError={() => load(undefined)} />
+      ) : (
+        initials
+      )}
+    </span>
+  );
+}
+function Tags({ p, g }: { p: Person; g: RoomGroup }) {
+  return (
+    <span className="djBadges">
+      {p.access === "owner" && (
+        <span className="badgeOwner" title="Manages room access and moderators">
+          <Icon name="crown" size={14} />
+          Owner
+        </span>
+      )}
+      {p.access === "moderator" && (
+        <span className="badgeMod" title="Can remove participants">
+          <Icon name="shield" size={14} />
+          Moderator
+        </span>
+      )}
+      {p.role === g.timing.leader && (
+        <span
+          className="badgeLead"
+          title="Keeps the decks in time for everyone"
+        >
+          <Icon name="clock" size={14} />
+          Leader
+        </span>
+      )}
+    </span>
+  );
+}
+function apply(r: Role, p: Person, cmd: Command) {
+  const target = p.role;
+  if (cmd === "offer")
+    return issue("lead", { change: { action: "offer", target } });
+  if (target === r) return;
+  return issue("manage", {
+    change: { action: cmd, target, expected: p.access },
+  });
+}
+
+export function Pending({ r, g }: LiveRoom) {
+  const { leader, proposal: p } = g.timing;
+  const b = g.ballot;
+  const me = g.people.find((x) => x.role === r.role);
+  const [hosting, confirm] = useState(false);
+  const name = (who: Role) => roleName(who, g);
+  const lead = (action: string) =>
+    issue("lead", { change: { action, id: p?.id } });
+  const vote = (yes: boolean) =>
+    issue("manage", { change: { action: "vote", poll: b?.id, yes } });
+  if (!r.online) return null;
+  if (b)
+    return (
+      <div data-id="vote-in-progress" className="roomRequest" role="status">
+        <Icon name="ballot" size={22} />
+        <div>
+          <b>Remove {name(b.target)}?</b>
+          <small>
+            {b.yes} of {b.needed} yes votes needed · {b.seconds}s left
+            {b.choice !== null
+              ? " · You voted " + (b.choice ? "yes" : "no")
+              : !b.eligible
+                ? " · You can’t vote in this poll"
+                : ""}
+          </small>
+        </div>
+        {b.eligible && b.choice === null && (
+          <>
+            <button data-id="vote-no" onClick={() => vote(false)}>
+              Keep
+            </button>
+            <button
+              className="dangerAction"
+              data-id="vote-yes"
+              onClick={() => vote(true)}
+            >
+              Remove
+            </button>
+          </>
+        )}
+      </div>
+    );
+  if (p) {
+    const target = p.target === r.role,
+      asked = p.step === "offered",
+      mine = p.from === r.role;
+    return (
+      <div className="roomRequest" role="status" data-id="handoff-request">
+        <Icon name="clock" size={21} />
+        <div>
+          <b>
+            {asked
+              ? target
+                ? name(p.from) + " wants you to lead"
+                : "Waiting for " + name(p.target)
+              : "Moving the clock to " + name(p.target)}
+          </b>
+          <small>
+            {asked && target
+              ? "Your computer will keep the room in time. Keep the app open or pass leadership before you quit."
+              : asked
+                ? "The current leader keeps time until the handoff."
+                : "Checking each DJ’s connection. The mix keeps playing."}
+          </small>
+        </div>
+        {target && asked ? (
+          <>
+            <button data-id="decline-lead" onClick={() => lead("decline")}>
+              Decline
+            </button>
+            <button
+              data-id="accept-lead"
+              className="primary"
+              onClick={() => lead("accept")}
+            >
+              Accept
+            </button>
+          </>
+        ) : (mine || target) && p.step !== "switching" ? (
+          <button data-id="cancel-lead" onClick={() => lead("cancel")}>
+            Cancel
+          </button>
+        ) : null}
+      </div>
+    );
+  }
+  if (!leader && me?.live)
+    return (
+      <div className="roomRequest" role="status">
+        <Icon name="clock" size={22} />
+        <div>
+          <b>Choose a new leader</b>
+          <small>
+            {hosting
+              ? "Keep the app open to keep everyone in time, or pass leadership before you quit."
+              : "The last leader’s computer is still keeping time."}
+          </small>
+        </div>
+        {hosting && <button onClick={() => confirm(false)}>Cancel</button>}
+        <button
+          className="primary"
+          data-id="lead-here"
+          onClick={() => (hosting ? lead("host_here") : confirm(true))}
+        >
+          {hosting ? "Move clock here" : "Lead here"}
+        </button>
+      </div>
+    );
+  return null;
+}
+
+export function RoomPeople({ s, g, r }: LiveRoom & { s: Snapshot }) {
+  const [focus, select] = useState<Role>();
+  const [confirm, pick] = useState<Command>();
+  const [help, explain] = useState(false);
+  const [filter, search] = useState("");
+  const current = g.people.find((p) => p.role === focus);
+  const actions = current ? choices(r, g, current) : [];
+  const action = actions.find((a) => a.id === confirm);
+  const name = (who: Role) => roleName(who, g);
+  const back = () => {
+    select(undefined);
+    pick(undefined);
+  };
+  if (current && actions.length)
+    return (
+      <section className="manageDJ" aria-label={"Manage " + name(current.role)}>
+        <button className="bare roomBack" data-id="all-djs" onClick={back}>
+          <Icon name="back" size={15} />
+          All DJs
+        </button>
+        <div className="focusDJ">
+          <Avatar person={current} />
+          <div>
+            <strong>{name(current.role)}</strong>
+            <Tags p={current} g={g} />
+          </div>
+        </div>
+        {action ? (
+          <div className="confirmDJ">
+            <h3>{action.prompt}</h3>
+            <p>{action.info}</p>
+            <div className="roomButtons">
+              <button onClick={() => pick(undefined)}>Cancel</button>
+              <button
+                className={action.danger ? "dangerAction" : "primary"}
+                data-id={"confirm-" + action.id}
+                onClick={() => {
+                  void apply(r.role, current, action.id);
+                  back();
+                }}
+              >
+                {action.accept}
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="djOptions">
+            {actions.map((a) => (
+              <button
+                key={a.id}
+                data-command={a.id}
+                className={"bare " + (a.danger ? "roomDanger" : "")}
+                onClick={() => pick(a.id)}
+              >
+                <Icon name={a.icon} size={17} />
+                {a.label}
+              </button>
+            ))}
+          </div>
+        )}
+      </section>
+    );
+  const filtered = g.people.filter(
+    (p) =>
+      g.people.length <= 7 ||
+      name(p.role)
+        .toLocaleLowerCase()
+        .includes(filter.trim().toLocaleLowerCase()),
+  );
+  return (
+    <section className="roomRoster">
+      <div className="roomSubhead">
+        <h3>People</h3>
+        <button
+          className="bare"
+          aria-label="What do room roles mean?"
+          aria-expanded={help}
+          title="Room roles"
+          onClick={() => explain(!help)}
+        >
+          <Icon name="info" size={15} />
+        </button>
+      </div>
+      {help && (
+        <div className="roleGuide">
+          <p>
+            <strong>Owner</strong> chooses moderators and can transfer
+            ownership.
+          </p>
+          <p>
+            <strong>Moderator</strong> can remove participants.
+          </p>
+          <p>
+            <strong>Leader</strong> keeps the decks in time. Any DJ can lead.
+          </p>
+        </div>
+      )}
+      {g.people.length > 7 && (
+        <input
+          type="search"
+          value={filter}
+          onChange={(e) => search(e.target.value)}
+          aria-label="Search DJs"
+          placeholder="Find a DJ"
+        />
+      )}
+      <div className="people">
+        {filtered.map((p) => {
+          const me = p.role === r.role,
+            allowed = choices(r, g, p).length > 0;
+          const decks = s.view.board.decks.flatMap((d, i) =>
+            d.owner === p.role ? [i] : [],
+          );
+          return (
+            <div
+              key={p.role}
+              className="person"
+              data-dj={p.role}
+              data-access={p.access}
+              data-leader={g.timing.leader === p.role || undefined}
+            >
+              <Avatar person={p} />
+              <div className="djDetails">
+                <div className="djName">
+                  <b title={name(p.role)}>{name(p.role)}</b>
+                  {me && <small>You</small>}
+                </div>
+                {!p.live ? (
+                  <small className="amber">
+                    {p.connected ? "Joining…" : "Reconnecting…"}
+                  </small>
+                ) : (
+                  <Tags p={p} g={g} />
+                )}
+              </div>
+              <div className="djDecks">
+                {decks.map((i) => (
+                  <span
+                    key={i}
+                    className={cssSide(i)}
+                    title={"Deck " + letter(i)}
+                  >
+                    {letter(i)}
+                  </span>
+                ))}
+              </div>
+              {allowed ? (
+                <button
+                  className="bare moreDJ"
+                  data-manage={p.role}
+                  aria-label={"Actions for " + name(p.role)}
+                  title={"Actions for " + name(p.role)}
+                  onClick={() => {
+                    select(p.role);
+                    pick(undefined);
+                  }}
+                >
+                  <Icon name="dots" size={19} />
+                </button>
+              ) : (
+                <span className="moreDJ" />
+              )}
+            </div>
+          );
+        })}
+        {!filtered.length && (
+          <p className="roomHint">No DJs match this name.</p>
+        )}
+      </div>
+    </section>
+  );
+}

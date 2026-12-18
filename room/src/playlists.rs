@@ -1,0 +1,346 @@
+//! Native playlists shared by desktop gestures and the local library tool.
+use crate::Library;
+use anyhow::{Context, Result, ensure};
+use selecta_engine::Id;
+use serde::{Deserialize, Serialize};
+use std::{
+    fs::{File, OpenOptions},
+    path::Path,
+};
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct List {
+    pub key: String,
+    pub name: String,
+    pub folder: Vec<String>,
+    pub ids: Vec<String>,
+}
+
+/// A visible row may be filtered or sorted, and the same edit can occur
+/// several times. Check the underlying occurrence again after import.
+#[derive(Debug, Deserialize, Serialize)]
+pub struct Anchor {
+    index: usize,
+    id: Id,
+    after: bool,
+}
+
+// Only one writer may own this portable collection. History readers do not
+// need the lock. Windows releases it automatically if a writer exits early.
+pub fn writer(root: &Path) -> Result<File> {
+    let file = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(root.join("collection.lock"))?;
+    file.try_lock().context(
+        "This library is in use. Close Selecta before changing playlists from the command line",
+    )?;
+    Ok(file)
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum Edit {
+    Create {
+        name: String,
+        #[serde(default)]
+        id: Option<Id>,
+        #[serde(default)]
+        ids: Vec<Id>,
+    },
+    Duplicate {
+        key: String,
+        name: String,
+    },
+    Rename {
+        key: String,
+        name: String,
+    },
+    Delete {
+        key: String,
+    },
+    Include {
+        key: String,
+        id: Id,
+    },
+    Place {
+        key: String,
+        id: Id,
+        from: Option<usize>,
+        anchor: Option<Anchor>,
+    },
+    Exclude {
+        key: String,
+        id: Id,
+    },
+    RemoveAt {
+        key: String,
+        id: Id,
+        index: usize,
+    },
+    Move {
+        key: String,
+        from: usize,
+        to: usize,
+    },
+    Replace {
+        key: String,
+        ids: Vec<Id>,
+    },
+}
+
+fn validate_name(raw: &str, current: Option<&str>, lists: &[List]) -> Result<String> {
+    let name = raw.trim();
+    ensure!(
+        !name.is_empty() && name.chars().count() <= 120 && !name.chars().any(char::is_control),
+        "Enter a playlist name of 1 to 120 characters"
+    );
+    ensure!(
+        !lists.iter().any(
+            |l| Some(l.key.as_str()) != current && l.name.to_lowercase() == name.to_lowercase()
+        ),
+        "Enter a unique playlist name"
+    );
+    Ok(name.to_owned())
+}
+
+fn validated(ids: impl IntoIterator<Item = Id>, lib: &Library) -> Result<Vec<String>> {
+    let entries = lib.entries.read();
+    ids.into_iter()
+        .map(|id| {
+            ensure!(
+                entries.contains_key(&id),
+                "Exact edit {id} is missing from this library"
+            );
+            Ok(id.to_string())
+        })
+        .collect()
+}
+
+fn locate(lists: &[List], key: &str) -> Result<usize> {
+    lists
+        .iter()
+        .position(|l| l.key == key)
+        .context("Select a native playlist. Copy a linked playlist first")
+}
+
+impl Edit {
+    /// Validate before changing a list. A failed edit is a no-op.
+    pub fn apply(
+        self,
+        native: &mut Vec<List>,
+        linked: &[List],
+        lib: &Library,
+        new_key: String,
+    ) -> Result<String> {
+        let append = |native: &mut Vec<List>, name: String, ids: Vec<String>| -> Result<String> {
+            ensure!(
+                !native.iter().any(|p| p.key == new_key),
+                "List key changed. Preview again"
+            );
+            let name = validate_name(&name, None, native)?;
+            native.push(List {
+                key: new_key.clone(),
+                name,
+                folder: vec![],
+                ids,
+            });
+            Ok(new_key)
+        };
+        match self {
+            Self::Create { name, id, ids } => {
+                ensure!(id.is_none() || ids.is_empty(), "Supply id or ids");
+                append(native, name, validated(id.into_iter().chain(ids), lib)?)
+            }
+            Self::Duplicate { key, name } => {
+                let list = linked
+                    .iter()
+                    .chain(native.iter())
+                    .find(|p| p.key == key)
+                    .context("Source list missing")?;
+                let ids = list.ids.iter().filter_map(|s| Id::try_from(s.clone()).ok());
+                let ids = validated(ids, lib)?;
+                append(native, name, ids)
+            }
+            Self::Rename { key, name } => {
+                let i = locate(native, &key)?;
+                native[i].name = validate_name(&name, Some(&key), native)?;
+                Ok(key)
+            }
+            Self::Delete { key } => {
+                let i = locate(native, &key)?;
+                native.remove(i);
+                Ok(key)
+            }
+            Self::Include { key, id } => {
+                let i = locate(native, &key)?;
+                lib.lookup(id)?;
+                let token = id.to_string();
+                if !native[i].ids.contains(&token) {
+                    native[i].ids.push(token);
+                }
+                Ok(key)
+            }
+            Self::Place {
+                key,
+                id,
+                from,
+                anchor,
+            } => {
+                let i = locate(native, &key)?;
+                lib.lookup(id)?;
+                let ids = &mut native[i].ids;
+                let token = id.to_string();
+                let mut at = ids.len();
+                if let Some(row) = anchor {
+                    ensure!(
+                        ids.get(row.index) == Some(&row.id.to_string()),
+                        "The playlist changed. Drop the track again"
+                    );
+                    at = row.index + usize::from(row.after);
+                }
+                if let Some(old) = from {
+                    ensure!(
+                        ids.get(old) == Some(&token),
+                        "The track moved. Drop it again"
+                    );
+                    ids.remove(old);
+                    at -= usize::from(old < at);
+                }
+                ids.insert(at, token);
+                Ok(key)
+            }
+            Self::Exclude { key, id } => {
+                let i = locate(native, &key)?;
+                let token = id.to_string();
+                native[i].ids.retain(|s| s != &token);
+                Ok(key)
+            }
+            Self::RemoveAt { key, id, index } => {
+                let i = locate(native, &key)?;
+                let ids = &mut native[i].ids;
+                ensure!(
+                    ids.get(index) == Some(&id.to_string()),
+                    "The playlist changed. Select the track again"
+                );
+                ids.remove(index);
+                Ok(key)
+            }
+            Self::Move { key, from, to } => {
+                let i = locate(native, &key)?;
+                let ids = &mut native[i].ids;
+                ensure!(
+                    (1..=ids.len()).contains(&from) && (1..=ids.len()).contains(&to),
+                    "Use positions from 1 to the track count"
+                );
+                let id = ids.remove(from - 1);
+                ids.insert(to - 1, id);
+                Ok(key)
+            }
+            Self::Replace { key, ids } => {
+                let i = locate(native, &key)?;
+                native[i].ids = validated(ids, lib)?;
+                Ok(key)
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use selecta_engine::Entry;
+    use serde_json::{Value, json};
+
+    #[test]
+    fn native_edits_are_ordered_and_never_change_linked_lists() {
+        let lib = Library::default();
+        let a = Id([1; 32]);
+        let b = Id([2; 32]);
+        for id in [a, b] {
+            lib.entries.write().insert(
+                id,
+                Entry {
+                    id,
+                    path: Default::default(),
+                    artist: String::new(),
+                    title: id.to_string(),
+                    key: String::new(),
+                    marks: Default::default(),
+                    tagged: false,
+                    has_grid: false,
+                    meta: Default::default(),
+                },
+            );
+        }
+        let imported = List {
+            key: "xml-1".into(),
+            name: "Linked".into(),
+            ids: vec![a.to_string(), "unavailable-1".into(), b.to_string()],
+            folder: vec![],
+        };
+        let mut native = vec![];
+        let run = |v: Value, lists: &mut Vec<List>| {
+            serde_json::from_value::<Edit>(v).unwrap().apply(
+                lists,
+                std::slice::from_ref(&imported),
+                &lib,
+                format!("mine-{}", lists.len()),
+            )
+        };
+        run(
+            json!({"action":"duplicate","key":"xml-1","name":"Try"}),
+            &mut native,
+        )
+        .unwrap();
+        assert_eq!(native[0].ids, [a.to_string(), b.to_string()]);
+        run(
+            json!({"action":"move","key":"mine-0","from":1,"to":2}),
+            &mut native,
+        )
+        .unwrap();
+        assert_eq!(native[0].ids, [b.to_string(), a.to_string()]);
+        let place = |id: Id, from: Option<usize>, anchor: Value| json!({"action":"place","key":"mine-0","id":id,"from":from,"anchor":anchor});
+        run(place(a, None, Value::Null), &mut native).unwrap();
+        run(
+            place(b, None, json!({"index":1,"id":a,"after":true})),
+            &mut native,
+        )
+        .unwrap();
+        let sequence = |ids: &[Id]| ids.iter().map(ToString::to_string).collect::<Vec<_>>();
+        assert_eq!(native[0].ids, sequence(&[b, a, b, a]));
+        run(
+            place(a, Some(3), json!({"index":0,"id":b,"after":false})),
+            &mut native,
+        )
+        .unwrap();
+        assert_eq!(native[0].ids, sequence(&[a, b, a, b]));
+        run(place(a, Some(0), Value::Null), &mut native).unwrap();
+        assert_eq!(native[0].ids, sequence(&[b, a, b, a]));
+        let before = native.clone();
+        for bad in [
+            place(a, Some(1), json!({"index":99,"id":b,"after":true})),
+            place(b, Some(0), json!({"index":1,"id":b,"after":false})),
+            place(a, Some(0), Value::Null),
+            place(Id([9; 32]), None, Value::Null),
+            json!({"action":"remove_at","key":"mine-0","index":1,"id":b}),
+            json!({"action":"place","key":"xml-1","id":a}),
+            json!({"action":"move","key":"mine-0","from":0,"to":1}),
+            json!({"action":"replace","key":"mine-0","ids":[a,Id([5;32])]}),
+            json!({"action":"delete","key":"xml-1"}),
+            json!({"action":"create","name":" TRY "}),
+        ] {
+            assert!(run(bad, &mut native).is_err());
+            assert_eq!(native, before);
+        }
+        run(
+            json!({"action":"remove_at","key":"mine-0","index":2,"id":b}),
+            &mut native,
+        )
+        .unwrap();
+        assert_eq!(native[0].ids, sequence(&[b, a, a]));
+        assert_eq!(imported.ids.len(), 3);
+    }
+}

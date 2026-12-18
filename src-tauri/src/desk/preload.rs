@@ -1,0 +1,208 @@
+//! Read-ahead for the active library pane in solo mode. Identifiers only,
+//! never paths from the WebView. Separate from publishing room previews.
+use super::*;
+use std::{
+    cell::Cell,
+    path::Path,
+    sync::Weak,
+    thread,
+    time::{Duration, Instant},
+};
+
+// Check available physical memory, including the cache Windows can release.
+// These hints only throttle background work. Never block a manual load.
+pub(super) fn headroom(mib: u64) -> bool {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+        let mut status = MEMORYSTATUSEX {
+            dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: Windows receives an initialized, correctly sized struct.
+        unsafe {
+            GlobalMemoryStatusEx(&mut status) == 0 || status.ullAvailPhys >= mib * 1024 * 1024
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = mib;
+        true
+    }
+}
+
+pub(in crate::desk) fn local_file(path: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        use std::{
+            os::windows::fs::MetadataExt,
+            path::{Component, Prefix},
+        };
+        use windows_sys::Win32::Storage::FileSystem::{
+            FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
+            FILE_ATTRIBUTE_RECALL_ON_OPEN, GetDriveTypeW,
+        };
+        let Some(Component::Prefix(prefix)) = path.components().next() else {
+            return false;
+        };
+        let (Prefix::Disk(letter) | Prefix::VerbatimDisk(letter)) = prefix.kind() else {
+            return false;
+        };
+        let root = [letter as u16, 58, 92, 0];
+        // SAFETY: NUL-terminated drive root. Only fixed, removable or RAM
+        // disks. Browsing must not wake a network mount or fetch a placeholder.
+        if !matches!(unsafe { GetDriveTypeW(root.as_ptr()) }, 2 | 3 | 6) {
+            return false;
+        }
+        path.metadata().is_ok_and(|m| {
+            m.is_file()
+                && m.file_attributes()
+                    & (FILE_ATTRIBUTE_OFFLINE
+                        | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS
+                        | FILE_ATTRIBUTE_RECALL_ON_OPEN)
+                    == 0
+        })
+    }
+    #[cfg(not(windows))]
+    {
+        path.is_file()
+    }
+}
+
+struct Plan {
+    serial: u64,
+    epoch: u64,
+    keys: Vec<String>,
+    session: Weak<Mutex<Live>>,
+}
+#[derive(Default)]
+struct State {
+    pending: Option<Plan>,
+    running: bool,
+}
+#[derive(Default)]
+pub(super) struct Queue {
+    state: Mutex<State>,
+    serial: AtomicU64,
+}
+impl Queue {
+    pub(super) fn busy(&self) -> bool {
+        self.state.lock().running
+    }
+    fn take(&self) -> Option<Plan> {
+        let mut state = self.state.lock();
+        let plan = state.pending.take();
+        state.running = plan.is_some();
+        plan
+    }
+}
+impl Desk {
+    pub(super) fn queue_local(self: &Arc<Self>, v: &Value) -> Result<()> {
+        let keys: Vec<String> = field(v, "keys")?;
+        ensure!(
+            keys.len() <= 3 && keys.iter().all(|key| key.len() <= 160),
+            "Invalid preview list"
+        );
+        let serial = field(v, "serial")?;
+        let epoch = field(v, "epoch")?;
+        let session = {
+            let mode = self.mode.lock();
+            mode.session()
+                .ok()
+                .filter(|s| s.status.lock().role == Actor::Solo)
+                .map(|s| Arc::downgrade(&s.live))
+        };
+        let mut state = self.preload.state.lock();
+        if serial <= self.preload.serial.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        self.preload.serial.store(serial, Ordering::Release);
+        state.pending = session.filter(|_| !keys.is_empty()).map(|session| Plan {
+            serial,
+            epoch,
+            keys,
+            session,
+        });
+        if state.running || state.pending.is_none() {
+            return Ok(());
+        }
+        state.running = true;
+        let weak = Arc::downgrade(self);
+        if let Err(e) = thread::Builder::new()
+            .name("local-read-ahead".into())
+            .spawn(move || worker(weak))
+        {
+            state.running = false;
+            state.pending = None;
+            return Err(e.into());
+        }
+        Ok(())
+    }
+
+    fn read_plan(&self, plan: Plan) {
+        let check = || {
+            let mode = self.mode.lock();
+            mode.session().is_ok_and(|s| {
+                plan.session.ptr_eq(&Arc::downgrade(&s.live)) && s.status.lock().role == Actor::Solo
+            })
+        };
+        let last = Cell::new(Instant::now());
+        let stopped = Cell::new(false);
+        let current = || {
+            if self.preload.serial.load(Ordering::Acquire) != plan.serial || stopped.get() {
+                return false;
+            }
+            if last.get().elapsed() >= Duration::from_millis(60) {
+                last.set(Instant::now());
+                stopped.set(!check() || !headroom(650));
+            }
+            !stopped.get()
+        };
+        let mut earlier = Vec::with_capacity(3);
+        for key in &plan.keys {
+            if !current() || !check() || !headroom(1200) {
+                break;
+            }
+            let row = if key.starts_with("rb:") {
+                self.preload_native(plan.epoch, key, &current)
+            } else {
+                Id::try_from(key.clone())
+                    .map_err(anyhow::Error::from)
+                    .and_then(|id| self.lib.lookup(id))
+            };
+            let Ok(row) = row else { continue };
+            if !earlier.contains(&row.id)
+                && local_file(&row.path)
+                && self.lib.preload_while(&row, &earlier, &current).is_ok()
+            {
+                earlier.push(row.id);
+            }
+        }
+    }
+}
+
+// Let controls and audio run first. Windows background mode can also
+// starve metadata reads or evict the decoded buffers under sustained load.
+// Limit CPU priority here and let each worker decide when to pause.
+pub(super) fn lower_worker_priority() {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::Threading::{
+            GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL,
+        };
+        // SAFETY: the pseudo handle refers only to the calling thread.
+        unsafe {
+            SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+        }
+    }
+}
+
+fn worker(weak: Weak<Desk>) {
+    lower_worker_priority();
+    while let Some(desk) = weak.upgrade() {
+        let Some(plan) = desk.preload.take() else {
+            break;
+        };
+        desk.read_plan(plan);
+    }
+}

@@ -1,0 +1,327 @@
+/* Cap secondary controls at their own band's width in a compact deck. */
+.paneBody.controllerTree button[data-source][aria-pressed="true"] {
+  outline: 2px solid #6fdeb9;
+  outline-offset: -2px;
+}
+.editPages {
+  display: flex;
+  gap: 4px;
+  margin: 5px 0 12px;
+}
+.editPages button[aria-pressed="true"] {
+  background: #24444a;
+  color: #abf8de;
+}
+.bankModes {
+  grid-template-columns:
+    minmax(0, 1.42fr) minmax(0, 1.06fr) minmax(0, 1fr)
+    20px 20px 20px;
+}
+.bankModes.extra {
+  grid-template-columns: minmax(0, 1fr) 24px 24px;
+}
+.bankModes .moreBanks {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  background: #151a21;
+  border-radius: 3px;
+  color: #bdc9d7;
+  overflow: hidden;
+  font-size: 1.1rem;
+}
+.bankModes.extra .moreBanks {
+  background: #223543;
+  color: #eef5fb;
+}
+.bankModes .moreBanks:focus-within {
+  outline: 1px solid #9af1d9;
+  outline-offset: -1px;
+}
+.bankModes .moreBanks select {
+  opacity: 0;
+  cursor: pointer;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: none;
+}
+.bankModes .moreBanks:hover,
+.bankModes button:enabled:hover {
+  background: #354454;
+  color: white;
+}
+.bankModes button.padPage {
+  color: #d7e9fc;
+  background: #253041;
+  font-weight: 700;
+}
+@container bank (max-width:224px) {
+  .bankModes:not(.extra) {
+    grid-template-columns: 1.1fr 1fr 1fr 18px 17px 18px;
+  }
+  .bankModes button span:first-child {
+    display: none;
+  }
+  .bankModes button span + span {
+    display: inline;
+  }
+}
+@container bank (max-width:145px) {
+  .bankModes:not(.extra) {
+    grid-template-columns: 1.1fr 1fr 1fr 16px 16px;
+  }
+  .bankModes:not(.extra) .bankOptions {
+    display: none;
+  }
+  .bankModes button {
+    font-size: 0.9rem;
+    min-width: 0;
+  }
+}
+.bankKeys button {
+  touch-action: none;
+}
+.bank.fx .assigned,
+.bank.fx2 .assigned,
+.bank.keyboard .assigned,
+.bank.key .assigned {
+  box-shadow: inset 0 -2px #66dcc2;
+  color: #d5fbee;
+}
+.flx {
+  background: #121922;
+  border: 1px solid #344251;
+  border-radius: 7px;
+  padding: 15px 16px;
+  margin: 0 0 18px;
+}
+.flx header,
+.flxOptions,
+.calibrate {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+.flxOptions {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0 8px;
+}
+.flxOptions .check {
+  font-size: 1.2rem;
+  white-space: nowrap;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.flx details {
+  font-size: 1.3rem;
+  margin-top: 12px;
+  color: #9fb4cb;
+}
+.flx summary {
+  color: #b4cadc;
+  cursor: pointer;
+}
+.flx summary:hover {
+  color: white;
+}
+.flx .calibrate label {
+  margin-bottom: 5px;
+}
+.calibrate button {
+  margin-top: 18px;
+}
+.flx p {
+  line-height: 1.45;
+}
+.hardwareStatus {
+  margin-left: auto;
+  font-size: 1.2rem;
+  color: #a3b4c5;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.hardwareStatus.present {
+  color: #81e7c7;
+}
+.hardwareStatus::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  background: currentColor;
+  border-radius: 50%;
+}
+.flx ~ h3 {
+  margin-bottom: 4px;
+  font-size: 1.5rem;
+}
+.flx ~ h3 + p {
+  font-size: 1.3rem;
+  margin: 5px 0;
+  color: #c6d3e3;
+  line-height: 1.45;
+}
+.cross .beatOpen {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  white-space: nowrap;
+  background: #202732;
+  color: #bdd0e6;
+  flex: none;
+  padding: 0 6px;
+  min-height: 0;
+  height: clamp(19px, 7cqh, 25px);
+  font-size: 1.1rem;
+}
+.cross .beatOpen.engaged,
+.beatTools .enable[aria-pressed="true"] {
+  background: #f4b56e;
+  color: #282016;
+  border-color: #fece91;
+}
+@container mixer (max-width:378px) {
+  .cross:has(.beatOpen) {
+    gap: 5px;
+    padding: 1px 6px;
+  }
+  .cross .beatOpen span {
+    display: none;
+  }
+}
+@container mixer (max-width:300px) {
+  .cross:has(.beatOpen) .fxSelector span {
+    display: none;
+  }
+}
+.beatTools {
+  margin: 0;
+  position: fixed;
+  border: 1px solid #4d5e6d;
+  box-shadow: 0 12px 62px #000b;
+  border-radius: 8px;
+  background: #151d26;
+  color: #eff5fb;
+  width: 308px;
+  padding: 14px 16px;
+}
+.beatTools fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.beatTools .beatHead,
+.beatTime,
+.fxChoice,
+.depth {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  justify-content: space-between;
+}
+.beatTools .beatHead {
+  margin-bottom: 10px;
+}
+.beatTools button {
+  height: 29px;
+}
+.beatTools label {
+  font-size: 1.2rem;
+  color: #c3d0dd;
+}
+.fxChoice label {
+  display: grid;
+  gap: 5px;
+}
+.fxChoice select {
+  width: 108px;
+  height: 29px;
+}
+.fxChoice label:first-child select {
+  width: 156px;
+}
+.beatTime {
+  margin: 12px 0;
+}
+.beatTime button {
+  min-width: 34px;
+}
+.beatTime span {
+  width: 77px;
+  text-align: center;
+  font-size: 1.3rem;
+  font-variant-numeric: tabular-nums;
+}
+.beatTime .enable {
+  width: 108px;
+  margin-left: 2px;
+}
+.beatTools .depth input {
+  flex: 1;
+  accent-color: #ffbf74;
+  min-width: 0;
+}
+.bank.fx .bankKeys button,
+.bank.fx2 .bankKeys button,
+.bank.sampler .bankKeys button {
+  font-size: calc(clamp(9px, 4.5cqw, 11px) * var(--text-scale));
+  padding: 0 2px;
+}
+.bank.fx .bankKeys button span,
+.bank.fx2 .bankKeys button span {
+  overflow: visible;
+}
+.deckNo.activeLayer {
+  box-shadow:
+    0 0 0 2px #111720,
+    0 0 0 3px #f3fbff;
+}
+.flxOptions {
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+  border: 0;
+}
+.flx .reading {
+  margin: 10px 0;
+  background: #1c2934;
+  padding: 12px 14px;
+  border-radius: 5px;
+}
+.flx .reading strong {
+  color: #95f0db;
+  font-variant-numeric: tabular-nums;
+}
+.flx .reading p {
+  margin: 0 0 10px;
+}
+
+.bank.shifted .bankKeys button {
+  border-color: #ffc271;
+  color: #ffcf91;
+}
+.bank.shifted .bankKeys button.hit {
+  color: #111720;
+}
+.midiRecent {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 8px 0 0;
+  min-height: 18px;
+  font-size: 1.2rem;
+  color: var(--faint, #a9b6c8);
+}
+.midiRecent strong {
+  color: #87e7d0;
+  font-weight: 500;
+}

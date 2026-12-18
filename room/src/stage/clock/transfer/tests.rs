@@ -1,0 +1,357 @@
+use super::*;
+const OWNER: Actor = Actor::Dj(1);
+const FRIEND: Actor = Actor::Dj(2);
+fn room() -> Clock {
+    let mut c = Clock::new();
+    for role in [OWNER, FRIEND] {
+        c.participants.insert(
+            role,
+            Peer {
+                person: Person {
+                    role,
+                    live: true,
+                    connected: true,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        );
+    }
+    c
+}
+fn select(c: &mut Clock, who: Actor, side: usize, stamp: u8) -> Result<Key> {
+    let id = Id([stamp; 32]);
+    let ticket = c.participants[&who].ticket + 1;
+    let rev = c.board.decks[side].rev + 1;
+    c.command(
+        who,
+        Msg::Action {
+            m: Box::new(Change::select(side, id, Marks::default(), rev)),
+            card: Some(Box::new(Card {
+                id,
+                frames: 48 * PAGE,
+                ..Card::default()
+            })),
+            ticket,
+        },
+    )?;
+    Ok(c.tracks[side].unwrap())
+}
+fn publish(c: &mut Clock, key: Key, ready: std::ops::Range<usize>) -> Result<()> {
+    let s = &c.cache[&key];
+    let who = s.source;
+    let id = s.card.id;
+    c.publish(
+        who,
+        Spec {
+            key,
+            id,
+            frames: 48 * PAGE,
+            peaks: vec![],
+        },
+    )?;
+    c.ack(who, key, usize::MAX, id)?;
+    c.ack(
+        if who == OWNER { FRIEND } else { OWNER },
+        key,
+        usize::MAX - 1,
+        id,
+    )?;
+    let Some(other) = c.participants.keys().copied().find(|a| *a != who) else {
+        bail!("Missing test peer")
+    };
+    for index in ready {
+        let b = media::pack(key, index, &vec![[0.125, -0.5]; PAGE]);
+        let digest = media::digest(&b);
+        c.participants
+            .get_mut(&who)
+            .unwrap()
+            .issued
+            .insert((key, index));
+        c.upload(who, b, digest)?;
+        c.participants
+            .get_mut(&other)
+            .unwrap()
+            .receiving
+            .insert((key, index));
+        c.ack(other, key, index, digest)?;
+    }
+    c.apply_ready();
+    Ok(())
+}
+fn act(c: &mut Clock, who: Actor, side: usize, op: Op, x: f64) -> Result<()> {
+    let ticket = c.participants[&who].ticket + 1;
+    c.command(
+        who,
+        Msg::Action {
+            ticket,
+            m: Box::new(Change::new(side, op, x).on(&c.board.decks[side])),
+            card: None,
+        },
+    )
+}
+#[test]
+fn two_suppliers_can_leave_at_different_transfer_states() -> Result<()> {
+    let mut c = room();
+    let partial = select(&mut c, OWNER, 0, 41)?;
+    publish(&mut c, partial, 0..12)?;
+    let complete = select(&mut c, FRIEND, 1, 42)?;
+    publish(&mut c, complete, 0..48)?;
+    let pending = select(&mut c, OWNER, 2, 43)?;
+    act(&mut c, OWNER, 0, Op::Play, 0.)?;
+    act(&mut c, FRIEND, 1, Op::Play, 0.)?;
+    c.depart(OWNER);
+    let view = c.loading(0).unwrap();
+    assert!(view.incomplete && !view.failed && !view.waiting);
+    assert_eq!(view.available, [0, 12 * PAGE]);
+    assert!(c.loading(2).unwrap().failed);
+    assert!(c.cache[&pending].failed);
+    assert!(c.board.decks[0].playing && c.board.decks[0].offered);
+    act(&mut c, FRIEND, 0, Op::Claim, 0.)?;
+    for n in 1..=11 {
+        c.advance((n * PAGE) as u64)?
+    }
+    assert!(!c.board.decks[0].playing);
+    assert!(c.board.decks[1].playing);
+    assert_eq!(c.board.decks[1].pos, (11 * PAGE) as f64);
+    assert!(act(&mut c, FRIEND, 0, Op::Seek, (30 * PAGE) as f64).is_err());
+    assert!(c.aims[0].seek.is_none());
+    act(&mut c, FRIEND, 0, Op::Seek, (4 * PAGE) as f64)?;
+    c.apply_ready();
+    act(&mut c, FRIEND, 0, Op::Play, 0.)?;
+    assert!(c.board.decks[0].playing);
+    c.depart(FRIEND);
+    assert!(!c.loading(1).unwrap().incomplete);
+    Ok(())
+}
+#[test]
+fn revised_edit_and_seek_preempt_stale_audio_without_arming_play() -> Result<()> {
+    let mut c = room();
+    let stale = select(&mut c, OWNER, 0, 50)?;
+    let current = select(&mut c, OWNER, 0, 51)?;
+    assert_ne!(stale, current);
+    assert!(!c.cache.contains_key(&stale));
+    c.publish(
+        OWNER,
+        Spec {
+            key: stale,
+            id: Id([50; 32]),
+            frames: 24 * PAGE,
+            peaks: vec![],
+        },
+    )?;
+    act(&mut c, OWNER, 0, Op::Seek, 24. * PAGE as f64)?;
+    assert!(act(&mut c, OWNER, 0, Op::Play, 0.).is_err());
+    publish(&mut c, current, 22..29)?;
+    let d = c.board.decks[0];
+    assert!(d.ready() && !d.playing);
+    assert_eq!(d.pos, 24. * PAGE as f64);
+    assert_eq!(d.id, Id([51; 32]));
+    assert_eq!(c.loading(0).unwrap().available, [22 * PAGE, 29 * PAGE]);
+    assert_eq!(c.priority()[0].page, 24);
+    act(&mut c, OWNER, 0, Op::Play, 0.)?;
+    let duplicate = c.participants[&OWNER].ticket;
+    c.command(
+        OWNER,
+        Msg::Action {
+            ticket: duplicate,
+            m: Box::new(Change::new(0, Op::Play, 0.).on(&d)),
+            card: None,
+        },
+    )?;
+    assert_eq!(c.board.decks[0].starts, 1);
+    Ok(())
+}
+
+#[test]
+fn friend_fader_key_is_scheduled_once_and_records_absolute_levels() -> Result<()> {
+    let mut c = room();
+    let key = select(&mut c, FRIEND, 1, 77)?;
+    publish(&mut c, key, 0..12)?;
+    act(&mut c, FRIEND, 1, Op::Play, 0.)?;
+    for value in [1., 0., 1.] {
+        c.advance(c.now + 960)?;
+        let at = c.now + c.board.next_beat_delay();
+        assert!(at > c.now);
+        let mut m = Change::new(1, Op::ToggleFader, 0.).on(&c.board.decks[1]);
+        m.next_beat = true;
+        let ticket = c.participants[&FRIEND].ticket + 1;
+        for _ in 0..2 {
+            c.command(
+                FRIEND,
+                Msg::Action {
+                    ticket,
+                    m: Box::new(m),
+                    card: None,
+                },
+            )?;
+        }
+        assert_eq!(c.future.len(), 1);
+        c.advance(at - 1)?;
+        assert_ne!(c.board.decks[1].fader, value);
+        let before = c.seq;
+        c.advance(at)?;
+        assert_eq!(c.seq, before + 1);
+        assert_eq!(c.board.decks[1].fader, value);
+        let logged = &c.journal.back().unwrap().event;
+        assert_eq!(logged.at, at);
+        assert_eq!(logged.change.op, Op::Fader);
+        assert_eq!(logged.change.value, value as f64);
+        assert!(logged.change.next_beat);
+    }
+    Ok(())
+}
+
+#[test]
+fn changing_a_stopped_position_cancels_a_pending_beat_start() -> Result<()> {
+    let mut c = room();
+    for (i, actor) in [OWNER, FRIEND].into_iter().enumerate() {
+        let k = select(&mut c, actor, i, 101 + i as u8)?;
+        publish(&mut c, k, 0..12)?;
+    }
+    act(&mut c, OWNER, 0, Op::Play, 0.)?;
+    c.advance(960)?;
+    let beat = c.now + c.board.next_beat_delay();
+    let mut m = Change::new(1, Op::Play, 0.).on(&c.board.decks[1]);
+    m.next_beat = true;
+    let play = |c: &mut Clock| {
+        let ticket = c.participants[&FRIEND].ticket + 1;
+        c.command(
+            FRIEND,
+            Msg::Action {
+                ticket,
+                m: Box::new(m),
+                card: None,
+            },
+        )
+    };
+    play(&mut c)?;
+    assert_eq!(c.future.len(), 1);
+    act(&mut c, FRIEND, 1, Op::Seek, PAGE as f64)?;
+    assert!(play(&mut c).is_err());
+    assert!(c.future.is_empty());
+    c.apply_ready();
+    c.advance(beat)?;
+    assert!(c.board.decks[0].playing);
+    assert_eq!(c.board.decks[1].pos, PAGE as f64);
+    assert_eq!(c.board.decks[1].starts, 0);
+    play(&mut c)?;
+    assert_eq!(c.board.decks[1].starts, 1);
+    Ok(())
+}
+
+#[test]
+fn a_seek_preempts_spare_traffic_during_the_large_room_cooldown() -> Result<()> {
+    assert_eq!(spare_period(2), 0);
+    assert_eq!(spare_period(DECKS), 0);
+    assert_eq!(spare_period(20), 1536);
+    assert_eq!(spare_period(usize::MAX), 1920);
+    let mut c = room();
+    let key = select(&mut c, OWNER, 0, 80)?;
+    publish(&mut c, key, 0..20)?;
+    let friend = c.participants.get_mut(&FRIEND).unwrap();
+    friend.next_spare = c.now + spare_period(20);
+    friend.has.get_mut(&key).unwrap()[12] = false;
+    // Page 12 is inside the wide prepare region but outside the ready range.
+    c.distribute()?;
+    assert!(!c.participants[&FRIEND].receiving.contains(&(key, 12)));
+    act(&mut c, OWNER, 0, Op::Seek, (PAGE * 12) as f64)?;
+    c.distribute()?;
+    assert!(c.participants[&FRIEND].receiving.contains(&(key, 12)));
+    assert!(!c.board.decks[0].playing);
+    assert!(!c.ready_at(key, 12 * PAGE));
+    Ok(())
+}
+
+#[test]
+fn distinct_background_pages_leave_credits_for_a_new_seek() -> Result<()> {
+    let mut clock = room();
+    let key = select(&mut clock, OWNER, 0, 75)?;
+    publish(&mut clock, key, 0..20)?;
+    clock.distribute()?;
+    clock.now += u64::from(RATE);
+    for _ in 0..media::DEPTH {
+        clock.fill_spare(0);
+        clock.now += FILL_INTERVAL;
+    }
+    let in_flight = &clock.participants[&OWNER].issued;
+    assert_eq!(in_flight.len(), SPARE_WINDOW);
+    assert!((20..20 + SPARE_WINDOW).all(|j| in_flight.contains(&(key, j))));
+    act(&mut clock, OWNER, 0, Op::Seek, (PAGE * 40) as f64)?;
+    clock.distribute()?;
+    let in_flight = &clock.participants[&OWNER].issued;
+    assert_eq!(in_flight.len(), media::DEPTH);
+    assert!(in_flight.contains(&(key, 40)));
+    assert!(!clock.board.decks[0].playing);
+    Ok(())
+}
+
+#[test]
+fn a_blocked_sample_needs_a_new_press_and_the_exact_cut() -> Result<()> {
+    let mut c = room();
+    c.turn.timing.leader = Some(OWNER);
+    let cut = SampleCut {
+        source: Id([45; 32]),
+        start: 100,
+        end: 100 + 48 * PAGE as u32,
+    };
+    let offer = |ticket| Msg::Assign {
+        ticket,
+        index: 15,
+        previous: None,
+        sample: Some((cut, "Short phrase".into())),
+    };
+    c.command(OWNER, offer(1))?;
+    let key = c.samples[0].key;
+    assert!(c.describe_audio().is_err());
+    let mut m = Change::new(0, Op::Sample, 16.);
+    m.cut = Some(cut);
+    let strike = |m, ticket| Msg::Action {
+        ticket,
+        m: Box::new(m),
+        card: None,
+    };
+    assert!(c.command(OWNER, strike(m, 2)).is_err());
+    assert_eq!(c.board.sampler.mask, 0);
+    publish(&mut c, key, 0..48)?;
+    assert!(c.room_pads()[0].ready);
+    assert_eq!(c.describe_audio()?.len(), 1);
+    assert!(c.command(OWNER, offer(3)).is_err());
+    c.command(OWNER, strike(m, 2))?;
+    assert_eq!(c.board.sampler.mask, 0);
+    assert!(
+        c.command(OWNER, strike(Change { cut: None, ..m }, 4))
+            .is_err()
+    );
+    assert!(
+        c.command(
+            OWNER,
+            strike(
+                Change {
+                    cut: Some(SampleCut { start: 0, ..cut }),
+                    ..m
+                },
+                5
+            )
+        )
+        .is_err()
+    );
+    c.command(OWNER, strike(m, 6))?;
+    assert_eq!(c.board.sampler.mask, 1 << 15);
+    let seq = c.seq;
+    c.command(OWNER, strike(m, 6))?;
+    assert_eq!(c.seq, seq);
+    let clear = |ticket| Msg::Assign {
+        ticket,
+        index: 15,
+        previous: Some(key),
+        sample: None,
+    };
+    assert!(c.command(OWNER, clear(7)).is_err());
+    act(&mut c, OWNER, 0, Op::Sample, -16.)?;
+    c.command(OWNER, clear(9))?;
+    assert!(!c.cache.contains_key(&key));
+    assert!(c.command(OWNER, strike(m, 10)).is_err());
+    assert_eq!(c.board.sampler.mask, 0);
+    Ok(())
+}

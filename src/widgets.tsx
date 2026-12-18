@@ -1,0 +1,445 @@
+import {
+  memo,
+  useCallback,
+  useLayoutEffect,
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
+import { db, letter, meterLevel, type Side, type Snapshot } from "./api";
+import { watchMeter, type Bus } from "./motion";
+import { Icon } from "./icons";
+
+export function Logo() {
+  return <span className="logo" aria-hidden="true" />;
+}
+export function Pop({
+  title,
+  heading,
+  close,
+  children,
+}: {
+  title: string;
+  heading?: ReactNode;
+  close: () => void;
+  children: ReactNode;
+}) {
+  const r = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const el = r.current!;
+    el.showModal();
+    return () => el.close();
+  }, []);
+  return (
+    <dialog ref={r} onCancel={close} aria-label={title}>
+      <div className="popHead">
+        {heading ?? <h2>{title}</h2>}
+        <button onClick={close} aria-label="Close">
+          <Icon name="close" size={19} />
+        </button>
+      </div>
+      {children}
+    </dialog>
+  );
+}
+
+export function ChannelMeter({
+  s,
+  i,
+  horizontal = false,
+}: {
+  s: Snapshot;
+  i: Side;
+  horizontal?: boolean;
+}) {
+  const { levels } = s.view;
+  const legacy = s.review && !levels.pre_fader;
+  return (
+    <Meter
+      bus={s.review ? undefined : i}
+      horizontal={horizontal}
+      v={meterLevel(levels, i)}
+      label={
+        "Channel " + letter(i) + (legacy ? " after fader" : " before fader")
+      }
+    />
+  );
+}
+
+export function Meter({
+  v,
+  label,
+  bus,
+  horizontal = false,
+}: {
+  v: number;
+  label: string;
+  bus?: Bus;
+  horizontal?: boolean;
+}) {
+  const ref = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (bus != null && el) return watchMeter(bus, el, horizontal);
+  }, [bus, horizontal]);
+  const pct = Math.min(
+    100,
+    Math.max(0, 100 + (2000 / 48) * Math.log10(Math.max(v, 0.00001))),
+  );
+  const value = db(v);
+  return (
+    <div
+      className={"vu " + (horizontal ? "horizontal" : "vertical")}
+      data-hint={label}
+      role="meter"
+      aria-label={label}
+      aria-valuenow={pct}
+      aria-valuetext={value}
+      aria-valuemin={0}
+      aria-valuemax={100}
+    >
+      <i />
+      <b
+        key={bus ?? "offline"}
+        ref={ref}
+        style={{
+          transform:
+            (horizontal ? "scaleX(" : "scaleY(") +
+            (bus != null ? 1 : 1 - pct / 100) +
+            ")",
+        }}
+      />
+    </div>
+  );
+}
+
+type Props = {
+  name: string;
+  signal: string;
+  v: number;
+  on: (n: number) => void;
+  max?: number;
+  min?: number;
+  zero?: number;
+  step?: number;
+  units?: "db" | "percent" | "pitch" | "cross" | "blend" | "color";
+  hint?: string;
+  muted?: boolean;
+};
+function useGesture({
+  v,
+  on,
+  min = 0,
+  max = 1,
+  zero = 1,
+  step = 0.01,
+  units = "percent",
+  name,
+  signal,
+  muted,
+  hint,
+}: Props) {
+  const [shadow, set] = useState<number>();
+  const timeout = useRef(0);
+  useEffect(() => () => clearTimeout(timeout.current), []);
+  // A tempo-range change can arrive while the last drag is still visible.
+  // Native range inputs clamp immediately. Keep the cap and the displayed
+  // value on that same scale, including the first paint after the change.
+  const shown = Math.min(max, Math.max(min, shadow ?? v));
+  useLayoutEffect(() => {
+    if (
+      shadow !== undefined &&
+      (shadow < min || shadow > max || shadow === v)
+    ) {
+      clearTimeout(timeout.current);
+      set(undefined);
+    }
+  }, [v, shadow, min, max]);
+  const fraction = (shown - min) / (max - min);
+  const value =
+    units === "color"
+      ? Math.abs(shown) < 0.005
+        ? "DRY"
+        : (shown < 0 ? "−" : "+") + Math.round(100 * Math.abs(shown))
+      : units === "db"
+        ? shown === 0
+          ? "KILL"
+          : db(shown).replace(" dB", "")
+        : units === "pitch"
+          ? (shown > 0 ? "+" : "") + shown.toFixed(2) + "%"
+          : units === "cross"
+            ? Math.abs(shown) < 0.005
+              ? "MID"
+              : (shown < 0 ? "L " : "R ") + Math.round(Math.abs(shown) * 100)
+            : units === "blend"
+              ? shown === 0
+                ? "CUE"
+                : shown === 1
+                  ? "MST"
+                  : Math.round(100 * shown) + "%"
+              : Math.round(100 * shown) + "%";
+  const explain =
+    name +
+    " · " +
+    value +
+    (units === "db" && shown !== 0 ? " dB" : "") +
+    (hint ? " · " + hint : "");
+  function change(raw: number) {
+    if (muted) return;
+    const n = Number(
+      Math.min(max, Math.max(min, Math.round(raw / step) * step)).toFixed(5),
+    );
+    set(n);
+    on(n);
+    clearTimeout(timeout.current);
+    timeout.current = window.setTimeout(() => set(undefined), 310);
+  }
+  const attr = {
+    "data-signal": signal,
+    "data-midi":
+      signal &&
+      (/^[0-3]\./.test(signal)
+        ? "abcd"[Number(signal[0])] + signal.slice(1)
+        : "mix." + (signal === "level" ? "phones" : signal)),
+    "data-shown": shown,
+    "data-hint":
+      signal === "master"
+        ? "Master level"
+        : signal === "level"
+          ? "Headphone level"
+          : name,
+    "aria-description":
+      (hint ? hint + " " : "") + "Drag to adjust. Double-click to reset.",
+  };
+  return {
+    min,
+    max,
+    zero,
+    step,
+    shown,
+    fraction,
+    value,
+    explain,
+    change,
+    attr,
+  };
+}
+
+// A single accessible control works with vertical drag, horizontal drag,
+// keyboard steps and a fine adjustment modifier.
+export function Dial(props: Props) {
+  const { name, muted } = props;
+  const {
+    min,
+    max,
+    zero,
+    step,
+    shown,
+    fraction,
+    value,
+    explain,
+    change,
+    attr,
+  } = useGesture(props);
+  const from = useRef({ x: 0, y: 0, v: 0 });
+  const end = 134 * (fraction * 2 - 1);
+  const angle = (x: number) => ((x - 90) * Math.PI) / 180;
+  const pt = (x: number) =>
+    [22 + 19 * Math.cos(angle(x)), 22 + 19 * Math.sin(angle(x))].join(" ");
+  const arc = (a: number, b: number) =>
+    "M" + pt(a) + " A19 19 0 " + (b - a > 180 ? 1 : 0) + " 1 " + pt(b);
+  const origin = (((zero - min) / (max - min)) * 2 - 1) * 134;
+  return (
+    <div className="dial" {...attr}>
+      <div
+        className="rotor"
+        tabIndex={muted ? -1 : 0}
+        role="slider"
+        aria-disabled={muted}
+        aria-label={name}
+        aria-valuemin={min}
+        aria-valuemax={max}
+        aria-valuenow={shown}
+        aria-valuetext={explain}
+        onPointerDown={(e) => {
+          if (muted || e.button !== 0) return;
+          e.currentTarget.setPointerCapture(e.pointerId);
+          from.current = { x: e.clientX, y: e.clientY, v: shown };
+        }}
+        onPointerMove={(e) => {
+          if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+            const a = from.current;
+            const next =
+              a.v +
+              ((a.y - e.clientY + e.clientX - a.x) * (max - min)) /
+                (e.shiftKey ? 640 : 148);
+            // The mouse gets a center detent, like the two central MIDI values.
+            change(
+              props.units === "color" && !e.shiftKey && Math.abs(next) < 0.025
+                ? 0
+                : next,
+            );
+          }
+        }}
+        onDoubleClick={() => change(zero)}
+        onKeyDown={(e) => {
+          if (muted) return;
+          const n = e.shiftKey ? step : step * 4;
+          const keys: Record<string, number> = {
+            ArrowDown: shown - n,
+            ArrowLeft: shown - n,
+            ArrowUp: shown + n,
+            ArrowRight: shown + n,
+            Home: min,
+            End: max,
+            Enter: zero,
+          };
+          if (e.key in keys) {
+            e.stopPropagation();
+            e.preventDefault();
+            change(keys[e.key]);
+          }
+        }}
+      >
+        <svg viewBox="0 0 44 44" aria-hidden="true" fill="none">
+          <path d={arc(-134, 134)} stroke="#080b0f" strokeWidth={4} />
+          <path d={arc(-134, 134)} stroke="#444c56" strokeWidth={2} />
+          {end !== origin && (
+            <path
+              d={arc(Math.min(origin, end), Math.max(origin, end))}
+              stroke="currentColor"
+              strokeWidth={2.7}
+              strokeLinecap="round"
+            />
+          )}
+          <path d="M22 0V4" stroke="#d7e1ea" strokeWidth="1.4" />
+        </svg>
+        <i />
+        <b style={{ transform: "rotate(" + end + "deg)" }} />
+      </div>
+      <div className="dialTitle">
+        <span>{name}</span>
+        <output>{value}</output>
+      </div>
+    </div>
+  );
+}
+
+type FaderProps = Props & {
+  onReset?: () => void;
+  pickup?: number;
+  vertical?: boolean;
+  pitch?: boolean;
+  small?: boolean;
+};
+// Keep the native range untouched when only the mixer clock or another
+// channel changed. The dispatch target can change on a new load even if
+// the displayed value stayed the same.
+export function Fader({ on, ...props }: FaderProps) {
+  const handler = useRef(on);
+  useLayoutEffect(() => {
+    handler.current = on;
+  }, [on]);
+  const move = useCallback((n: number) => handler.current(n), []);
+  return <Rail {...props} on={move} />;
+}
+const Rail = memo(function Rail(props: FaderProps) {
+  const { vertical, pitch, name, small, muted } = props;
+  const {
+    min,
+    max,
+    zero,
+    step,
+    shown,
+    fraction,
+    value,
+    change,
+    explain,
+    attr,
+  } = useGesture(props);
+  const fine = useRef<{ id: number; y: number; start: number } | null>(null);
+  const fill = 100 * (pitch ? 1 - fraction : fraction);
+  const style = { "--fill": fill + "%" } as CSSProperties;
+  return (
+    <label
+      className={
+        "rail " +
+        (vertical ? "vertical " : "horizontal ") +
+        (pitch ? "pitch " : "") +
+        (small ? "small " : "")
+      }
+      {...attr}
+      aria-description={
+        pitch
+          ? (props.pickup != null
+              ? "Move to the amber mark to pick up the tempo. "
+              : "") + "Shift + drag for fine tempo. Double-click to reset."
+          : attr["aria-description"]
+      }
+    >
+      <span>{name}</span>
+      <output>{value}</output>
+      <div className="railBase">
+        <i className="scale" />
+        <i className="track" />
+        {props.pickup != null && (
+          <i
+            className="pickup"
+            style={{
+              top:
+                Math.min(
+                  99,
+                  Math.max(1, ((props.pickup - min) / (max - min)) * 100),
+                ) + "%",
+            }}
+          />
+        )}
+        <b className="cap" style={style} />
+        <input
+          type="range"
+          disabled={muted}
+          step={step}
+          value={shown}
+          min={min}
+          max={max}
+          aria-label={name}
+          aria-valuetext={explain}
+          aria-orientation={vertical ? "vertical" : "horizontal"}
+          onPointerDown={(e) => {
+            if (!pitch || muted || e.button !== 0 || !e.shiftKey) return;
+            e.preventDefault();
+            e.currentTarget.focus({ preventScroll: true });
+            e.currentTarget.setPointerCapture(e.pointerId);
+            fine.current = { id: e.pointerId, y: e.clientY, start: shown };
+          }}
+          onPointerMove={(e) => {
+            const drag = fine.current;
+            if (
+              drag &&
+              drag.id === e.pointerId &&
+              e.currentTarget.hasPointerCapture(e.pointerId)
+            ) {
+              e.preventDefault();
+              change(drag.start + (e.clientY - drag.y) * step);
+            }
+          }}
+          onLostPointerCapture={() => {
+            fine.current = null;
+          }}
+          onChange={(e) => {
+            if (!fine.current) change(+e.target.value);
+          }}
+          onDoubleClick={() => (props.onReset ? props.onReset() : change(zero))}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              if (props.onReset) props.onReset();
+              else change(zero);
+            }
+          }}
+        />
+      </div>
+    </label>
+  );
+});

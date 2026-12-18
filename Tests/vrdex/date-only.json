@@ -1,0 +1,29 @@
+{
+  "id": "event-005",
+  "slug": "practice-untimed",
+  "title": "Practice Lagoon",
+  "status": "scheduled",
+  "source": {
+    "sourceType": "manual",
+    "label": "Offline fixture"
+  },
+  "scheduleKind": "date_only",
+  "communitySlug": "phantom-ridge",
+  "watchMode": "event_stream",
+  "watchSurfaceEnabled": false,
+  "lineup": [
+    {
+      "key": "opening",
+      "position": 0,
+      "displayLabel": "Open slots"
+    },
+    {
+      "key": "friends",
+      "position": 1,
+      "displayLabel": "Surprise act"
+    }
+  ],
+  "slots": [],
+  "mediaLinks": [],
+  "eventDate": "2031-06-01"
+}

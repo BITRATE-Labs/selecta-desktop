@@ -1,0 +1,452 @@
+.audioTabs,
+.driverPick,
+.patchHeading,
+.patchHeading div,
+.livePatchLevels,
+.partStrip,
+.partEqRow,
+.sendParts > div,
+.partTools .dualKey,
+.partTools .partEqRow button,
+.partKey.gridEdit,
+.micOpen {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.audioTabs {
+  gap: 4px;
+  margin: -2px 0 16px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid #333f50;
+}
+.audioTabs span {
+  margin-left: auto;
+  color: #a7bacc;
+  font-size: 1.2rem;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.audioTabs button[aria-pressed="true"],
+.patchHeading button[aria-pressed="true"],
+.partTools .dualKey[aria-pressed="true"],
+.partEqRow button[aria-pressed="true"] {
+  background: #203e42;
+  color: #9af3d7;
+  border-color: #44756b;
+}
+.asioPanel fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.asioPanel p,
+.asioPanel small {
+  font-size: 1.2rem;
+  line-height: 1.45;
+  margin: 10px 0;
+}
+.asioPanel p:not(.bad),
+.asioPanel small {
+  color: #afc2d5;
+}
+.asioPanel label,
+.asioPanel select {
+  min-width: 0;
+}
+.asioPanel .driverPick label,
+.asioPanel .patchGrid label,
+.livePatchLevels label {
+  margin: 0;
+  font-size: 1.2rem;
+}
+.driverPick {
+  align-items: end;
+  gap: 8px;
+}
+.driverPick button,
+.driverPick select {
+  height: 33px;
+}
+.patchBox,
+.livePatch {
+  background: #121b25;
+  border: 1px solid #324150;
+  padding: 12px 14px;
+  border-radius: 6px;
+  margin: 12px 0 0;
+}
+.patchHeading,
+.patchBox summary {
+  font-size: 1.4rem;
+  justify-content: space-between;
+  font-weight: 600;
+}
+.patchBox summary {
+  cursor: pointer;
+}
+.patchHeading span,
+.patchBox summary span {
+  float: right;
+  color: #a9bfd0;
+  font-size: 1.2rem;
+  font-weight: 400;
+}
+.patchGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: end;
+  gap: 10px 16px;
+  margin-top: 10px;
+}
+.patchGrid select {
+  height: 30px;
+  font-size: 1.3rem;
+}
+.asioPanel details small {
+  display: block;
+  margin-bottom: 0;
+}
+.livePatch {
+  border-color: #365957;
+  margin: 0 0 15px;
+}
+.livePatch .patchHeading strong {
+  color: #8de4cc;
+}
+.livePatchLevels {
+  margin-top: 12px;
+  gap: 12px;
+}
+.livePatchLevels input {
+  accent-color: #8de4cc;
+  margin: 0;
+  padding: 0;
+  height: 18px;
+}
+.patchHeading button {
+  min-height: 25px;
+  font-size: 1.2rem;
+}
+.micOpen {
+  color: #ffb08a;
+  border: 1px solid #8a523d;
+  background: #35241f;
+  min-height: 23px;
+  padding: 2px 7px;
+  font-size: 1.1rem;
+}
+.deck .partKey.lit,
+.cross .beatOpen.splitSend:not(.engaged) {
+  color: #8bf1d9;
+  background: #214343;
+}
+.partKey.gridEdit {
+  gap: 2px;
+  flex: none;
+}
+.deckNo.switchingLayer {
+  outline: 2px solid #fff;
+}
+.partTools.beatTools {
+  width: 332px;
+  font-size: 1.3rem;
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
+}
+.partTools small,
+.sendParts small,
+.partEqRow span {
+  color: #a6bbcd;
+  font-size: 1.1rem;
+  line-height: 15px;
+}
+.partTools small {
+  display: block;
+  margin-top: 6px;
+}
+.partStrip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.partStrip button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  width: 100%;
+  padding: 0 3px;
+  font-size: 1.2rem;
+  min-height: 26px;
+  color: #a9baca;
+  background: #1a2530;
+}
+.partStrip button[aria-pressed="true"] {
+  color: #a6f3dc;
+  border-color: #46796d;
+  background: #203e3c;
+  box-shadow: inset 0 -2px #70dbb5;
+}
+.partStrip button[aria-pressed="false"] {
+  text-decoration: line-through;
+}
+.partEqRow {
+  margin: 10px 0 12px;
+  gap: 12px;
+}
+.partEqRow button {
+  white-space: nowrap;
+  min-width: 95px;
+  justify-content: center;
+  padding: 0 6px;
+  font-size: 1.2rem;
+}
+.partRoute {
+  padding: 10px 0;
+  border-top: 1px solid #364352;
+  border-bottom: 1px solid #364352;
+}
+.partRoute > span {
+  display: block;
+  margin-bottom: 7px;
+  font-size: 1.2rem;
+  font-weight: 600;
+}
+.movePart button {
+  color: #daeaf4;
+  background: #212f3d;
+}
+.partTools .dualKey {
+  margin-top: 10px;
+  width: 100%;
+  font-size: 1.2rem;
+}
+.partTools .dualKey strong {
+  margin-left: auto;
+}
+.sendParts {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid #38434f;
+}
+.sendParts > div:first-child {
+  justify-content: space-between;
+  font-size: 1.2rem;
+  margin-bottom: 6px;
+}
+.sendParts > .partStrip {
+  display: grid;
+}
+.beatTools .sendParts button[aria-pressed="true"] {
+  background: #503527;
+  color: #ffcf94;
+  border-color: #835334;
+  box-shadow: inset 0 -2px #ffc07f;
+}
+.flx .check.faderOption {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #eef6ff;
+  font-weight: 600;
+  margin-bottom: 5px;
+}
+.channel.partEQ .chHeading b {
+  color: #98f1cf;
+  box-shadow: inset 0 -2px currentColor;
+}
+@container deck (max-width:360px) {
+  .deckHead:has(.partKey) {
+    gap: 4px;
+  }
+  .deckHead .partKey svg:first-child:not(:only-child) {
+    display: none;
+  }
+}
+
+.controlCheck header,
+.checkPattern,
+.lastControl {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.controlCheck header strong {
+  font-size: 1.6rem;
+}
+.controlCheck header span,
+.controlCheck small,
+.checkPattern small {
+  color: #a5b8cb;
+}
+.controlCheck header span {
+  margin-left: auto;
+  color: #eabc83;
+}
+.checkPattern {
+  margin: 12px 0;
+  flex-wrap: wrap;
+}
+.checkPattern button[aria-pressed="true"] {
+  color: #9af3d7;
+  border-color: #44756b;
+  background: #203e42;
+}
+.inputStream {
+  min-height: 156px;
+  margin: 6px 0;
+}
+.lastControl,
+.inputStream > div {
+  justify-content: space-between;
+  font-variant-numeric: tabular-nums;
+}
+.lastControl {
+  color: #9af3d7;
+  background: #1b3335;
+  border-radius: 4px;
+  padding: 11px 9px;
+}
+.inputStream > div {
+  display: grid;
+  grid-template-columns: 82px 1fr auto;
+  gap: 8px;
+  align-items: center;
+  min-height: 26px;
+  padding: 1px 7px;
+  font-size: 1.3rem;
+  color: #a5b8cb;
+}
+.inputStream > div:first-child {
+  color: #eff4ff;
+}
+.inputStream code {
+  color: #eabc83;
+}
+.logFile {
+  overflow-wrap: anywhere;
+}
+.controlCheck > .checkPattern:last-child {
+  justify-content: space-between;
+  padding-top: 10px;
+  border-top: 1px solid #333f50;
+}
+
+.controlCheck h3 {
+  margin-top: 16px;
+}
+.portPair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
+}
+.flx .portPair label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  font-size: 1.2rem;
+  color: #b3c3d6;
+  gap: 5px;
+  margin: 0;
+}
+.portPair select {
+  width: 100%;
+  text-overflow: ellipsis;
+}
+.flx .midiPorts {
+  margin-top: 8px;
+}
+.flx .midiPorts summary {
+  cursor: pointer;
+}
+
+.controlCheck header .checkPattern {
+  margin: 0 0 0 6px;
+  gap: 3px;
+}
+.controlCheck header .checkPattern button {
+  font-size: 1.2rem;
+  padding: 4px 9px;
+}
+.tapGrid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 8px;
+}
+.tapGrid > div {
+  min-height: 52px;
+  background: #131a25;
+  border: 1px solid #303c4d;
+  border-radius: 5px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 2px;
+  color: #a2b7cc;
+  font-size: 1.2rem;
+}
+.tapGrid b {
+  font-size: 1.6rem;
+  color: #eaf2ff;
+}
+.tapGrid .received {
+  color: #88ecd0;
+  border-color: #327560;
+  background: #143c36;
+}
+.tapGrid .inspectTap {
+  color: #ffcf89;
+  border-color: #a87d44;
+  background: #382c1b;
+}
+.tapCheck .checkPattern {
+  justify-content: space-between;
+  margin: 6px 0;
+}
+.controlCheck header {
+  flex-wrap: wrap;
+}
+.obsStatus {
+  color: var(--amber);
+  font-size: 0.85em;
+  margin-left: 6px;
+}
+.obsStatus.active {
+  color: var(--accent);
+}
+.obsHead {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+.obsHead h3 {
+  margin: 0 0 3px;
+}
+.obsHead span,
+.obsHelp {
+  font-size: 1.22rem;
+  color: var(--muted);
+}
+.obsOutput ol {
+  padding: 12px 16px 12px 32px;
+  background: #101721;
+  border-radius: 5px;
+  line-height: 1.6;
+}
+.obsOutput li + li {
+  margin-top: 7px;
+}
+.obsOutput code {
+  color: var(--accent);
+}
+.obsOutput input {
+  margin-top: 8px;
+  width: 100%;
+}

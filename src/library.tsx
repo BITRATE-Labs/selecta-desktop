@@ -1,0 +1,1175 @@
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+  type Ref,
+  type CSSProperties,
+} from "react";
+import {
+  type Song,
+  type Library,
+  type Side,
+  type Four,
+  filterTracks,
+  send,
+  complain,
+  sides,
+} from "./api";
+import { type Layout, columns, type Column } from "./layout";
+import { Icon } from "./icons";
+import { hint, placeCard } from "./deck-hints";
+import { useMusicPriority } from "./music-folders";
+import type { WalkSources } from "./source-window";
+import { exactId } from "./rekordbox";
+import { doubles } from "./demo-library";
+import { CrateRows, type Sort, type Point } from "./crate";
+import { useSongOrder } from "./use-song-order";
+import { readingOrder } from "./read-ahead";
+import {
+  Columns,
+  ListEdit,
+  SourceTree,
+  TrackOptions,
+  defaultFields,
+  type EditList,
+  libraryIndex,
+} from "./library-parts";
+import { displayKey, keyHint } from "./music";
+export const splits = ["one", "splitX", "splitY", "quad"] as const;
+type Split = (typeof splits)[number];
+export const splitNames = {
+  one: "One pane",
+  splitX: "Side by side",
+  splitY: "Top and bottom",
+  quad: "Four panes",
+};
+const paneCount = { one: 1, splitX: 2, splitY: 2, quad: 4 };
+const storage = "selecta-desktop.browser.2";
+
+type Shelf = {
+  source: string;
+  search: string;
+  key: string;
+  tempo: string;
+  pct: string;
+  selected: string;
+  occurrence?: number;
+  sort: Sort;
+  fields: Column[];
+  numbers: boolean;
+  sideWidth: number;
+};
+const empty = (): Shelf => ({
+  search: "",
+  source: "all",
+  key: "",
+  tempo: "",
+  pct: "6",
+  selected: "",
+  sort: { by: "title", desc: false },
+  fields: defaultFields,
+  numbers: true,
+  sideWidth: 0,
+});
+type State = {
+  mode: Split;
+  active: number;
+  panes: Shelf[];
+  col: number;
+  row: number;
+};
+function read(): State {
+  const fresh: State = {
+    mode: "splitX",
+    active: 0,
+    panes: sides.map((i) =>
+      i === 1
+        ? { ...empty(), source: doubles, sort: { by: "order", desc: false } }
+        : empty(),
+    ),
+    col: 0.5,
+    row: 0.5,
+  };
+  try {
+    const raw = JSON.parse(localStorage.getItem(storage) || "null");
+    if (
+      !raw ||
+      !splits.includes(raw.mode) ||
+      !Array.isArray(raw.panes) ||
+      raw.panes.length !== 4
+    )
+      return fresh;
+    const v = raw as State;
+    if (
+      !Number.isInteger(v.active) ||
+      v.active < 0 ||
+      v.active >= paneCount[v.mode] ||
+      !(v.col >= 0.2 && v.col <= 0.8 && v.row >= 0.2 && v.row <= 0.8)
+    )
+      return fresh;
+    const panes = v.panes.map((p) => {
+      if (
+        !Array.isArray(p.fields) ||
+        !p.fields.every((c) => columns.includes(c)) ||
+        ![...columns, "order", "title"].includes(p.sort.by)
+      )
+        return empty();
+      const d = { ...empty(), ...p };
+      return [d.search, d.tempo, d.pct, d.source, d.key, d.selected].every(
+        (x) => typeof x === "string",
+      ) && Number.isFinite(d.sideWidth)
+        ? d
+        : empty();
+    });
+    return { ...v, panes };
+  } catch {
+    return fresh;
+  }
+}
+const tolerances = ["0", "1", "2", "3", "4", "5", "6"];
+const hasTempo = (tempo: string) => Number(tempo) >= 30 && Number(tempo) <= 360;
+const percent = (value: string) =>
+  value !== "" && Number(value) >= 0 && Number(value) <= 100
+    ? String(Number(value))
+    : "6";
+function Tolerance({
+  tempo,
+  pct,
+  choose,
+  custom,
+}: {
+  tempo: string;
+  pct: string;
+  choose: (value: string) => void;
+  custom: () => void;
+}) {
+  const current = percent(pct);
+  const spread = (Number(tempo) * Number(current)) / 100;
+  const label = (n: string) => (n === "0" ? "Exact" : "±" + n + "%");
+  const title =
+    (Number(tempo) - spread).toFixed(1) +
+    " to " +
+    (Number(tempo) + spread).toFixed(1) +
+    " BPM";
+  return (
+    <div className="bpmReveal">
+      <select
+        aria-label="BPM tolerance"
+        value={current}
+        title={title}
+        onChange={(e) =>
+          e.target.value === "custom" ? custom() : choose(e.target.value)
+        }
+      >
+        {tolerances.map((t) => (
+          <option value={t} key={t}>
+            {label(t)}
+          </option>
+        ))}
+        {!tolerances.includes(current) && (
+          <option value={current}>{label(current)}</option>
+        )}
+        <option value="custom">Custom…</option>
+      </select>
+    </div>
+  );
+}
+const keysIn = (lib: Library, camelot: boolean) =>
+  Array.from(
+    new Set(
+      [...new Set(lib.songs.map((t) => t.key))]
+        .map((k) => displayKey(k, camelot))
+        .filter(Boolean),
+    ),
+  ).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+
+type PanelProps = {
+  checking: boolean;
+  locked: boolean;
+  splitter?: ReactNode;
+  practiceControls?: ReactNode;
+  preview: boolean;
+  local: boolean;
+  hovered?: Song;
+  lib: Library;
+  pane: Shelf;
+  number: number;
+  active: boolean;
+  change: (i: number, patch: Partial<Shelf>) => void;
+  activate: (n: number) => void;
+  loaded: Four<string>;
+  can: Four<boolean>;
+  put: (i: Side | undefined, t: Song) => void;
+  dense: boolean;
+  showFilters: boolean;
+  camelot: boolean;
+  catalog: ReturnType<typeof libraryIndex>;
+  keys: string[];
+  xml: () => void;
+  music: () => void;
+  bind: (n: number, a: PaneApi | null) => void;
+};
+type PaneApi = {
+  focus: () => void;
+  move: (by: number) => void;
+  track: () => Song | undefined;
+  folders: () => void;
+  encoder: (by: number) => void;
+  press: () => Song | undefined;
+};
+const WindowPane = memo(function WindowPane({
+  checking,
+  locked,
+  splitter,
+  practiceControls,
+  lib,
+  pane: p,
+  preview,
+  local,
+  hovered,
+  number,
+  active,
+  change,
+  activate,
+  loaded,
+  can,
+  put,
+  dense,
+  showFilters,
+  camelot,
+  catalog,
+  keys,
+  xml,
+  music,
+  bind,
+}: PanelProps) {
+  const search = useRef<HTMLInputElement>(null);
+  const update = useCallback(
+    (v: Partial<Shelf>) => change(number, v),
+    [number, change],
+  );
+  const select = useCallback(
+    (selected: string, occurrence: number) => update({ selected, occurrence }),
+    [update],
+  );
+  const sort = useCallback((sort: Sort) => update({ sort }), [update]);
+  const [columnsAt, pickColumns] = useState<Point>();
+  const [actions, more] = useState<{
+    id: string;
+    at: Point;
+    occurrence?: number;
+  }>();
+  const [job, edit] = useState<EditList>();
+  const closeJob = () => edit(undefined);
+  const reveal = useCallback(
+    (t: Song, at: Point, occurrence?: number) =>
+      more({ id: t.id, at, occurrence }),
+    [],
+  );
+  const pick = useCallback(
+    (source: string) =>
+      update({
+        source,
+        selected: "",
+        sort: {
+          by: catalog.byList.has(source) ? "order" : "title",
+          desc: false,
+        },
+      }),
+    [catalog, update],
+  );
+  const validSource =
+    catalog.byList.has(p.source) ||
+    ["all", "local"].includes(p.source) ||
+    (p.source === "beatport" && !!lib.beatport?.tracks.length) ||
+    (p.source === "demo" && lib.demos.length > 0) ||
+    catalog.folders.includes(p.source) ||
+    ((p.source === "xml" || p.source === "missing") && !!lib.catalog?.linked);
+  // The former starter playlist in the second pane becomes the first
+  // nonempty personal playlist. Saved choices stay as the DJ left them.
+  const source = validSource
+    ? p.source
+    : p.source === doubles && lib.discovery?.personal
+      ? (lib.catalog?.linked?.lists.find((l) => l.ids.length)?.key ?? "all")
+      : "all";
+  const sourceRows = useMemo(() => catalog.pick(source), [catalog, source]);
+  const { ordered, sorting } = useSongOrder(
+    sourceRows,
+    source,
+    p.sort,
+    camelot,
+    catalog.items,
+  );
+  const rows = useMemo(
+    () =>
+      filterTracks(
+        ordered,
+        p.search,
+        p.key,
+        hasTempo(p.tempo) ? p.tempo : "",
+        percent(p.pct),
+      ),
+    [ordered, p.key, p.pct, p.search, p.tempo],
+  );
+  const track = actions
+    ? lib.songs.find((t) => t.id === actions.id)
+    : undefined;
+  const selected = lib.catalog?.native_ids?.[p.selected]?.id ?? p.selected;
+  const index = useMemo(() => {
+    if (!selected) return 0;
+    if (p.occurrence != null && rows[p.occurrence]?.id === selected)
+      return p.occurrence;
+    return Math.max(
+      0,
+      rows.findIndex((r) => r.id === selected),
+    );
+  }, [selected, rows, p.occurrence]);
+  const next =
+    preview &&
+    active &&
+    catalog.byList.has(source) &&
+    selected &&
+    rows[index]?.id === selected
+      ? rows[index + 1]
+      : undefined;
+  usePreview("next", preview && active, next, 300);
+  useMusicPriority(rows, index, active);
+  const reading = useMemo(
+    () =>
+      !local || !active || sorting
+        ? []
+        : readingOrder(
+            rows,
+            rows[index]?.id === selected ? index : -1,
+            loaded,
+            hovered,
+          ),
+    [local, active, sorting, rows, index, selected, loaded, hovered],
+  );
+  useReadAhead(local && active, lib.native?.epoch ?? 0, reading);
+  const tree = useRef<HTMLDivElement>(null);
+  const walk = useRef<WalkSources>(null);
+  const [inTree, setTree] = useState(false);
+  const inTreeRef = useRef(false);
+  const folderMode = useCallback((on: boolean) => {
+    inTreeRef.current = on;
+    setTree(on);
+  }, []);
+  useLayoutEffect(() => {
+    let cursor = index,
+      pendingFolder = "";
+    function move(by: number) {
+      cursor = Math.max(0, Math.min(rows.length - 1, cursor + by));
+      const t = rows[cursor];
+      if (t) select(t.id, cursor);
+    }
+    bind(number, {
+      focus: () => {
+        search.current?.focus();
+        search.current?.select();
+      },
+      move,
+      track: () => rows[cursor],
+      folders: () => folderMode(!inTreeRef.current),
+      encoder: (by) => {
+        if (!inTreeRef.current) {
+          move(by);
+          return;
+        }
+        const next = walk.current?.(pendingFolder || source, by);
+        if (next) {
+          pendingFolder = next;
+          pick(next);
+        }
+      },
+      press: () => {
+        if (inTreeRef.current) {
+          folderMode(false);
+          return;
+        }
+        if (!pendingFolder) return rows[cursor];
+      },
+    });
+    return () => bind(number, null);
+  }, [index, rows, select, bind, number, pick, source, folderMode]);
+  const filterId = "filter-pane-" + number;
+  const filterButton = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const [showOptions, show] = useState(false);
+  const settings = () => panel.current?.showPopover();
+  useLayoutEffect(() => {
+    if (!showOptions) return;
+    const card = panel.current!,
+      anchor = filterButton.current!;
+    const place = () => placeCard(card, anchor);
+    place();
+    const observer = new ResizeObserver(place);
+    observer.observe(card);
+    window.addEventListener("resize", place);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", place);
+    };
+  }, [showOptions]);
+  const enabled = !!(p.key || p.tempo),
+    filtered = !!(enabled || p.search);
+  const [treePixels, setTreePixels] = useState(145);
+  useLayoutEffect(() => {
+    const left = tree.current?.querySelector(".sourceGrip");
+    if (!left || !tree.current) return;
+    const body = tree.current;
+    const measure = () =>
+      setTreePixels(
+        Math.round(
+          left.getBoundingClientRect().left - body.getBoundingClientRect().left,
+        ),
+      );
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(body);
+    if (left.previousElementSibling)
+      observer.observe(left.previousElementSibling);
+    return () => observer.disconnect();
+  }, [locked]);
+  const width = (w: number) =>
+    update({ sideWidth: Math.min(350, Math.max(85, Math.round(w))) });
+  const currentKey = displayKey(p.key, camelot);
+  return (
+    <article
+      className={"shelf " + (active ? "current" : "")}
+      aria-busy={sorting}
+      data-pane={number}
+      aria-label={"Library pane " + (number + 1)}
+      onPointerDownCapture={() => activate(number)}
+      onFocusCapture={() => activate(number)}
+      onClickCapture={() => activate(number)}
+      onKeyDownCapture={() => activate(number)}
+      onChangeCapture={() => activate(number)}
+    >
+      <div className="filters">
+        <button
+          className="shelfNo"
+          aria-label={"Search pane " + (number + 1)}
+          title={"Search pane " + (number + 1) + " · Alt + " + (number + 1)}
+          aria-pressed={active}
+          onClick={() => {
+            activate(number);
+            search.current?.focus();
+            search.current?.select();
+          }}
+        >
+          {number + 1}
+        </button>
+        <div className="search">
+          <Icon name="search" size={15} />
+          <input
+            ref={search}
+            placeholder="Title or artist"
+            aria-label="Search"
+            value={p.search}
+            onChange={(e) => update({ search: e.target.value })}
+          />
+          {filtered ? (
+            <button
+              className="bare"
+              title="Clear this pane's filters"
+              aria-label="Clear filters"
+              onClick={() =>
+                update({
+                  search: "",
+                  key: "",
+                  tempo: "",
+                })
+              }
+            >
+              <Icon name="close" size={13} />
+            </button>
+          ) : active ? (
+            <kbd>F</kbd>
+          ) : null}
+        </div>
+        {showFilters && (
+          <div className="quick">
+            <select
+              {...keyHint(currentKey, camelot)}
+              value={currentKey}
+              aria-label="Key"
+              onChange={(e) => update({ key: displayKey(e.target.value) })}
+            >
+              <option value="">All keys</option>
+              {keys.map((k) => (
+                <option key={k}>{k}</option>
+              ))}
+            </select>
+            <div className="bpmFilter">
+              <input
+                type="number"
+                aria-label="Target BPM"
+                placeholder="BPM"
+                step="any"
+                title="Tempo from 30 to 360 BPM"
+                min={30}
+                max={360}
+                value={p.tempo}
+                onChange={(e) => update({ tempo: e.target.value })}
+              />
+              {hasTempo(p.tempo) && (
+                <Tolerance
+                  tempo={p.tempo}
+                  pct={p.pct}
+                  choose={(pct) => update({ pct })}
+                  custom={settings}
+                />
+              )}
+            </div>
+          </div>
+        )}
+        <span
+          className="rowCount"
+          title={sorting ? "Sorting tracks…" : rows.length + " matches"}
+        >
+          {rows.length}
+        </span>
+        <button
+          className={"bare filtersButton " + (enabled ? "chosen" : "")}
+          aria-label="Filter this pane"
+          {...hint(
+            "Filter tracks",
+            "Choose a key, tempo and range in this pane.",
+          )}
+          ref={filterButton}
+          aria-haspopup="dialog"
+          aria-expanded={showOptions}
+          popoverTarget={filterId}
+          data-id={"filters-" + number}
+        >
+          <Icon name="filter" size={16} />
+        </button>
+        {splitter}
+      </div>
+      <div
+        id={filterId}
+        ref={panel}
+        popover="auto"
+        role="dialog"
+        aria-label={"Filter tracks in pane " + (number + 1)}
+        className="filterCard"
+        onToggle={(e) => show(e.currentTarget.matches(":popover-open"))}
+        onKeyDown={(e) => {
+          e.stopPropagation();
+          if (e.key === "Enter" && e.target instanceof HTMLInputElement)
+            panel.current?.hidePopover();
+        }}
+      >
+        {showOptions && (
+          <>
+            <div className="filterCaption">
+              <strong>
+                <Icon name="filter" size={14} /> Filters
+              </strong>
+              <span>
+                {rows.length} {rows.length === 1 ? "track" : "tracks"}
+              </span>
+            </div>
+            <div className="filterFields">
+              <label>
+                Key
+                <select
+                  {...keyHint(p.key, camelot)}
+                  aria-label="Pane key"
+                  value={displayKey(p.key, camelot)}
+                  onChange={(e) => update({ key: displayKey(e.target.value) })}
+                >
+                  <option value="">All keys</option>
+                  {keys.map((k) => (
+                    <option key={k}>{k}</option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                BPM
+                <input
+                  type="number"
+                  aria-label="Pane BPM"
+                  step="any"
+                  value={p.tempo}
+                  onChange={(e) => update({ tempo: e.target.value })}
+                  placeholder="Any"
+                  min={30}
+                  max={360}
+                />
+              </label>
+              {hasTempo(p.tempo) && (
+                <label className="paneTolerance">
+                  ± %
+                  <input
+                    type="number"
+                    aria-label="Pane tolerance"
+                    step="any"
+                    onBlur={(e) => update({ pct: percent(e.target.value) })}
+                    value={p.pct}
+                    onChange={(e) => update({ pct: e.target.value })}
+                    min={0}
+                    max={100}
+                  />
+                </label>
+              )}
+            </div>
+            <div className="filterButtons">
+              <button onClick={() => update({ tempo: "", key: "", pct: "6" })}>
+                Clear filters
+              </button>
+              <span className="grow" />
+              <button
+                data-id="applyFilters"
+                className="primary"
+                onClick={() => panel.current?.hidePopover()}
+              >
+                Done
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+      <div
+        className={"paneBody" + (inTree ? " controllerTree" : "")}
+        onPointerDownCapture={() => {
+          if (inTree) folderMode(false);
+        }}
+        ref={tree}
+        style={
+          {
+            "--side":
+              p.sideWidth === 0
+                ? "clamp(10.5rem,21cqw,14.5rem)"
+                : p.sideWidth + "px",
+          } as CSSProperties
+        }
+      >
+        <SourceTree
+          byList={catalog.byList}
+          walk={walk}
+          lib={lib}
+          controls={practiceControls}
+          practice={catalog.practice}
+          folders={catalog.folders}
+          source={source}
+          select={pick}
+          edit={edit}
+          xml={xml}
+        />
+        {locked ? (
+          <div className="fixedSource" aria-hidden />
+        ) : (
+          <div
+            className="sourceGrip"
+            role="separator"
+            aria-label="Playlist width"
+            aria-orientation="vertical"
+            aria-valuenow={treePixels}
+            aria-valuemin={85}
+            aria-valuemax={350}
+            tabIndex={0}
+            onPointerDown={(e) => {
+              if (e.button === 0)
+                e.currentTarget.setPointerCapture(e.pointerId);
+            }}
+            onPointerMove={(e) => {
+              if (
+                e.currentTarget.hasPointerCapture(e.pointerId) &&
+                tree.current
+              )
+                width(e.clientX - tree.current.getBoundingClientRect().left);
+            }}
+            onDoubleClick={() => update({ sideWidth: 0 })}
+            onKeyDown={(e) => {
+              if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+                e.stopPropagation();
+                e.preventDefault();
+                width(treePixels + (e.key === "ArrowLeft" ? -10 : 10));
+              }
+            }}
+          />
+        )}
+        <CrateRows
+          numbers={p.numbers}
+          playlist={sorting ? undefined : catalog.byList.get(source)}
+          emptyMessage={
+            sorting ? (
+              <div className="emptyLibrary" role="status">
+                <span className="libraryBusy" /> Sorting tracks…
+              </div>
+            ) : lib.songs.length === 0 && lib.discovery?.personal ? (
+              <div className="emptyLibrary" role="status">
+                {checking ? (
+                  <>
+                    <span className="libraryBusy" />
+                    Opening your collection…
+                  </>
+                ) : (
+                  <>
+                    <button className="bare" onClick={music}>
+                      <Icon name="folder" /> Add music folder
+                    </button>
+                    <button className="bare" onClick={xml}>
+                      Rekordbox…
+                    </button>
+                  </>
+                )}
+              </div>
+            ) : undefined
+          }
+          rows={rows}
+          index={index}
+          select={select}
+          open={(song) => put(undefined, song)}
+          loaded={loaded}
+          dense={dense}
+          sort={p.sort}
+          setSort={sort}
+          options={pickColumns}
+          show={p.fields}
+          camelot={camelot}
+          actions={reveal}
+        />
+      </div>
+      {columnsAt && (
+        <Columns
+          at={columnsAt}
+          fields={p.fields}
+          numbers={p.numbers}
+          choose={(fields, numbers) =>
+            update({
+              fields,
+              numbers,
+              ...(p.sort.by !== "order" &&
+              p.sort.by !== "title" &&
+              !fields.includes(p.sort.by)
+                ? { sort: { by: "title", desc: false } }
+                : {}),
+            })
+          }
+          ordered={catalog.byList.has(source)}
+          resetSort={() => sort({ by: "order", desc: false })}
+          close={() => pickColumns(undefined)}
+        />
+      )}
+      {track && actions && (
+        <TrackOptions
+          playlist={catalog.byList.get(source)}
+          at={actions.at}
+          occurrence={actions.occurrence}
+          song={track}
+          close={() => more(undefined)}
+          lib={lib}
+          source={source}
+          can={can}
+          put={put}
+          rename={(id) => {
+            more(undefined);
+            edit({ action: "create", id });
+          }}
+        />
+      )}
+      {job && <ListEdit job={job} close={closeJob} />}
+    </article>
+  );
+});
+
+export type BrowserApi = PaneApi & {
+  observeFocus: (field: Element | null) => void;
+  split: (n: Split) => void;
+  searchPane: (n: number) => void;
+  stepPane: (step: number) => void;
+};
+let requestNumber = Date.now() * 1000;
+function queueRead(epoch: number, keys: string[]) {
+  void send("prepare_local", { keys, epoch, serial: ++requestNumber }).catch(
+    () => {
+      // Background reads are optional. The real load reports file errors.
+    },
+  );
+}
+function useReadAhead(active: boolean, epoch: number, ids: string[]) {
+  const signature = JSON.stringify(ids);
+  useEffect(() => {
+    if (!active) return;
+    return () => queueRead(epoch, []);
+  }, [active, epoch]);
+  useEffect(() => {
+    if (!active) return;
+    const timer = window.setTimeout(
+      () => queueRead(epoch, JSON.parse(signature)),
+      135,
+    );
+    return () => window.clearTimeout(timer);
+  }, [active, epoch, signature]);
+}
+function usePreview(
+  reason: "next" | "hover",
+  active: boolean,
+  song: Song | undefined,
+  delay: number,
+) {
+  const id =
+    song && !song.privateList && !song.privateTrack && !song.unavailable
+      ? song.id
+      : null;
+  useEffect(() => {
+    if (!active || !id) return;
+    let shared = false;
+    const timer = setTimeout(() => {
+      shared = true;
+      void exactId(id)
+        .then((real) => {
+          if (shared) return send("preview", { id: real, reason });
+        })
+        .catch(complain);
+    }, delay);
+    return () => {
+      clearTimeout(timer);
+      const requested = shared;
+      shared = false;
+      if (requested)
+        void send("preview", { id: null, reason }).catch(() => {
+          /* left the room */
+        });
+    };
+  }, [active, id, reason, delay]);
+}
+type Props = {
+  checking: boolean;
+  preview: boolean;
+  bridge: Ref<BrowserApi>;
+  lib: Library;
+  layout: Layout;
+  ids: string;
+  allowed: string;
+  put: (i: Side | undefined, t: Song) => void;
+  xml: () => void;
+  music: () => void;
+  shared: boolean;
+  demo: () => void;
+  recall: (n: number) => void;
+  selectedPair: string;
+};
+export const Browser = memo(function Browser({
+  checking,
+  preview,
+  bridge,
+  lib,
+  layout,
+  ids,
+  allowed,
+  put,
+  xml,
+  music,
+  shared,
+  demo,
+  recall,
+  selectedPair,
+}: Props) {
+  const [state, set] = useState(read);
+  const grid = useRef<HTMLDivElement>(null),
+    apis = useRef<(PaneApi | null)[]>([]);
+  const active = useRef(state.active);
+  const [hover, point] = useState("");
+  const local = !shared && layout.readAhead;
+  const [held, hoverLocal] = useState("");
+  useEffect(() => {
+    if (!local) return;
+    const timer = window.setTimeout(() => hoverLocal(hover), hover ? 250 : 140);
+    return () => window.clearTimeout(timer);
+  }, [hover, local]);
+  useEffect(() => {
+    point("");
+    hoverLocal("");
+  }, [shared]);
+  useLayoutEffect(() => {
+    active.current = state.active;
+  }, [state.active]);
+  const bind = useCallback((n: number, api: PaneApi | null) => {
+    apis.current[n] = api;
+  }, []);
+  const loaded = useMemo(() => ids.split("|") as Four<string>, [ids]);
+  const can = useMemo(
+    () => [...allowed].map((c) => c === "1") as Four<boolean>,
+    [allowed],
+  );
+  const catalog = useMemo(() => libraryIndex(lib), [lib]);
+  const byId = catalog.items;
+  const keys = useMemo(
+    () => keysIn(lib, layout.camelot),
+    [lib, layout.camelot],
+  );
+  useEffect(() => {
+    const save = () => {
+      try {
+        localStorage.setItem(storage, JSON.stringify(state));
+      } catch {
+        /* Browsing remains available in memory. */
+      }
+    };
+    const id = setTimeout(save, 90);
+    window.addEventListener("pagehide", save);
+    return () => {
+      clearTimeout(id);
+      window.removeEventListener("pagehide", save);
+    };
+  }, [state]);
+  const resize = useCallback((mode: Split) => {
+    set((old) => ({
+      ...old,
+      mode,
+      active: Math.min(paneCount[mode] - 1, old.active),
+    }));
+  }, []);
+  // The event's pane wins immediately, including keyboard-initiated clicks in a
+  // background WebView where focusing a field need not produce focusin.
+  const activate = useCallback((i: number) => {
+    active.current = i;
+    set((old) => (old.active === i ? old : { ...old, active: i }));
+  }, []);
+  // A background WebView can change its active element without a focusin.
+  // Observe the transition from the existing snapshot poll, independently of
+  // renders. A memoized browser can be idle for the entire focus interval.
+  const lastFocus = useRef<Element | null>(null);
+  useImperativeHandle(
+    bridge,
+    () => ({
+      observeFocus: (field) => {
+        if (field === lastFocus.current) return;
+        lastFocus.current = field;
+        const n = field?.closest<HTMLElement>("[data-pane]")?.dataset.pane;
+        if (n != null && Number(n) !== active.current) activate(Number(n));
+      },
+      focus: () => apis.current[active.current]?.focus(),
+      move: (v) => apis.current[active.current]?.move(v),
+      track: () => apis.current[active.current]?.track(),
+      folders: () => apis.current[active.current]?.folders(),
+      encoder: (by) => apis.current[active.current]?.encoder(by),
+      press: () => apis.current[active.current]?.press(),
+      stepPane: (step) => {
+        const size = paneCount[state.mode];
+        const field = document.activeElement;
+        if (field instanceof HTMLElement && field.closest("[data-pane]"))
+          field.blur();
+        activate((active.current + size + step) % size);
+      },
+      searchPane: (n) => {
+        if (!apis.current[n]) return;
+        activate(n);
+        apis.current[n]?.focus();
+      },
+      split: (n) => resize(n),
+    }),
+    [resize, activate, state.mode],
+  );
+  const change = useCallback(
+    (i: number, patch: Partial<Shelf>) =>
+      set((old) => ({
+        ...old,
+        panes: old.panes.map((p, n) => (n === i ? { ...p, ...patch } : p)),
+      })),
+    [],
+  );
+  const { mode, col, row } = state;
+  const count = paneCount[mode],
+    tall = mode === "splitY" || mode === "quad",
+    wide = mode === "splitX" || mode === "quad";
+  function adjust(i: number, value: number) {
+    if (!grid.current) return;
+    const min = Math.min(
+      0.45,
+      Math.max(
+        0.2,
+        i < 0 ? 99 / grid.current.clientHeight : 320 / grid.current.clientWidth,
+      ),
+    );
+    set((v) => ({
+      ...v,
+      [i < 0 ? "row" : "col"]: Math.min(1 - min, Math.max(min, value)),
+    }));
+  }
+  const grip = (i: number) => {
+    if (layout.locked) return null;
+    const horiz = i < 0,
+      at = horiz ? row : col;
+    return (
+      <div
+        key={i}
+        className={"grip " + (horiz ? "rowGrip" : "columnGrip")}
+        style={horiz ? { top: 100 * at + "%" } : { left: 100 * at + "%" }}
+        role="separator"
+        aria-label={horiz ? "Library row height" : "Pane split " + (i + 1)}
+        aria-valuenow={Math.round(100 * at)}
+        aria-orientation={horiz ? "horizontal" : "vertical"}
+        tabIndex={0}
+        onPointerDown={(e) => {
+          if (e.button === 0) e.currentTarget.setPointerCapture(e.pointerId);
+        }}
+        onPointerMove={(e) => {
+          if (!e.currentTarget.hasPointerCapture(e.pointerId) || !grid.current)
+            return;
+          const r = grid.current.getBoundingClientRect();
+          adjust(
+            i,
+            horiz
+              ? (e.clientY - r.top) / r.height
+              : (e.clientX - r.left) / r.width,
+          );
+        }}
+        onKeyDown={(e) => {
+          if (e.key.startsWith("Arrow")) {
+            e.preventDefault();
+            e.stopPropagation();
+            adjust(
+              i,
+              at + (["ArrowUp", "ArrowLeft"].includes(e.key) ? -0.03 : 0.03),
+            );
+          }
+        }}
+        onDoubleClick={() => adjust(i, 0.5)}
+        title="Drag to resize · double-click to balance"
+      />
+    );
+  };
+  usePreview(
+    "hover",
+    preview,
+    byId.get(lib.catalog?.native_ids?.[hover]?.id ?? hover),
+    550,
+  );
+
+  const sections = (cut: number) => cut + "fr " + (1 - cut) + "fr";
+  const style: CSSProperties = {
+    gridTemplateColumns: wide ? sections(col) : "1fr",
+    gridTemplateRows: tall ? sections(row) : "1fr",
+  };
+  return (
+    <section className="crate" aria-label="Library">
+      <div
+        className="paneGrid"
+        ref={grid}
+        style={style}
+        onPointerOver={
+          preview || local
+            ? (event) =>
+                point(
+                  (event.target as HTMLElement).closest<HTMLElement>(
+                    "[data-track]",
+                  )?.dataset.track ?? "",
+                )
+            : undefined
+        }
+        onPointerLeave={() => point("")}
+        onScrollCapture={() => point("")}
+        onPointerDownCapture={() => point("")}
+      >
+        {sides.slice(0, count).map((n) => (
+          <WindowPane
+            checking={checking}
+            locked={layout.locked}
+            splitter={
+              n === (wide ? 1 : 0) ? (
+                <div className="browserTools">
+                  <div
+                    className="paneCounts"
+                    role="group"
+                    aria-label="Visible panes"
+                  >
+                    {splits.map((n) => (
+                      <button
+                        key={n}
+                        data-id={"panes-" + n}
+                        aria-pressed={mode === n}
+                        aria-label={splitNames[n]}
+                        title={splitNames[n]}
+                        onClick={() => resize(n)}
+                      >
+                        <Icon name={n} size={17} />
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : null
+            }
+            practiceControls={
+              !shared ? (
+                <>
+                  {lib.demos.length >= 2 && (
+                    <button
+                      className="bare pairDemo"
+                      title="Load Glass Orchard and Daybreak Wire into decks 1 and 2"
+                      data-id={n === 0 ? "demo" : undefined}
+                      aria-label="Load demo pair"
+                      disabled={!can[0] || !can[1]}
+                      onClick={demo}
+                    >
+                      <Icon name="loadPair" size={15} />
+                    </button>
+                  )}
+                  {lib.links.some((l) => l.ids.every((id) => byId.has(id))) && (
+                    <select
+                      value=""
+                      aria-label="Saved pairs"
+                      title={"Load pair into " + selectedPair}
+                      onChange={(e) => recall(+e.target.value)}
+                    >
+                      <option value="" disabled>
+                        Saved pairs
+                      </option>
+                      {lib.links.map(
+                        (l, n) =>
+                          l.ids.every((id) => byId.has(id)) && (
+                            <option key={n} value={n}>
+                              {l.ids
+                                .map((id) => byId.get(id)?.title || "Missing")
+                                .join(" × ")}
+                            </option>
+                          ),
+                      )}
+                    </select>
+                  )}
+                </>
+              ) : null
+            }
+            preview={preview}
+            local={local}
+            hovered={
+              local && n === state.active
+                ? byId.get(lib.catalog?.native_ids?.[held]?.id ?? held)
+                : undefined
+            }
+            key={n}
+            lib={lib}
+            pane={state.panes[n]}
+            number={n}
+            active={n === state.active}
+            activate={activate}
+            change={change}
+            loaded={loaded}
+            can={can}
+            put={put}
+            catalog={catalog}
+            keys={keys}
+            xml={xml}
+            music={music}
+            camelot={layout.camelot}
+            dense={layout.dense}
+            showFilters={layout.filters}
+            bind={bind}
+          />
+        ))}
+        {wide && grip(0)}
+        {tall && grip(-1)}
+      </div>
+    </section>
+  );
+});

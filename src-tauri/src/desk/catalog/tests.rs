@@ -1,0 +1,546 @@
+use super::*;
+use std::io::Write;
+mod midi_latency;
+
+#[test]
+fn memory_cue_snaps_on_the_source_grid_even_at_the_edges() {
+    let mut d = Deck {
+        length: 64_000,
+        ..Deck::default()
+    };
+    d.marks.bpm = 120.;
+    d.marks.grid = 19_000.;
+    for (pos, expected) in [
+        (0., 19_000),
+        (30_999., 19_000),
+        (31_001., 43_000),
+        (63_999., 43_000),
+        (64_000., 43_000),
+    ] {
+        d.pos = pos;
+        assert_eq!(nearest_memory_beat(&d), expected);
+    }
+    d.marks.bpm = 174.;
+    d.marks.grid = 1_010.5;
+    d.pos = 35_128.;
+    assert_eq!(nearest_memory_beat(&d), 34_114);
+}
+
+// A new, local signed 16-bit PCM file and two exports. Never inspect a real collection.
+pub(super) fn original(path: &Path) {
+    let mut out = fs::File::create_new(path).unwrap();
+    let samples = 48000u32 * 2;
+    for piece in [
+        &b"RIFF"[..],
+        &(36 + samples * 2).to_le_bytes(),
+        b"WAVEfmt ",
+        &16u32.to_le_bytes(),
+        &1u16.to_le_bytes(),
+        &1u16.to_le_bytes(),
+        &48000u32.to_le_bytes(),
+        &96000u32.to_le_bytes(),
+        &2u16.to_le_bytes(),
+        &16u16.to_le_bytes(),
+        b"data",
+        &(samples * 2).to_le_bytes(),
+    ] {
+        out.write_all(piece).unwrap();
+    }
+    let pcm = (0..samples)
+        .flat_map(|i| (((i % 200) as i16 - 100) * 110).to_le_bytes())
+        .collect::<Vec<_>>();
+    out.write_all(&pcm).unwrap();
+}
+
+#[test]
+fn refreshed_library_preserves_custom_cues_hidden_imports_and_local_lists() {
+    let base = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .join("work")
+        .join(format!("fixture-{:016x}", rand::random::<u64>()));
+    fs::create_dir_all(base.join("Imports")).unwrap();
+    let path = base.join("a #1 & Æ.wav");
+    let file = base.join("Imports/rekordbox.xml");
+    original(&path);
+    let url = url::Url::from_file_path(&path)
+        .unwrap()
+        .to_string()
+        .replace("file:///", "file://localhost/")
+        .replace('&', "&amp;");
+    let make = |extra: &str, plays: usize| {
+        format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<DJ_PLAYLISTS Version="1.0.0"><COLLECTION Entries="2">
+<TRACK TrackID="5" Location="{url}" Name="Glass &amp; Ice" Artist="A" PlayCount="{plays}" Album="Rose" Tonality="Gm" AverageBpm="172">
+<TEMPO Inizio="0.550" Bpm="120" Battito="2" Metro="4/4"/><TEMPO Inizio="0.825" Bpm="172" Battito="1"/>
+<POSITION_MARK Type="0" Num="0" Start="0.025" Name="In"/>
+<POSITION_MARK Type="4" Num="-1" Start="0.2" End="0.4" Name="Turn"/>
+<POSITION_MARK Type="0" Num="-1" Start="0.1" Name="Drop"/>{extra}
+</TRACK>
+<TRACK TrackID="6" Location="https://example.invalid/music.wav" Name="Offline"/>
+</COLLECTION><PLAYLISTS><NODE Name="ROOT" Type="0"><NODE Name="Current" Type="0">
+<NODE Name="Order" Type="1" KeyType="0"><TRACK Key="6"/><TRACK Key="5"/></NODE>
+<NODE Name="Local paths" Type="1" KeyType="1"><TRACK Key="{url}"/></NODE></NODE></NODE></PLAYLISTS></DJ_PLAYLISTS>"#
+        )
+    };
+    let xml = make("", 15);
+    fs::write(&file, &xml).unwrap();
+    let detect = exchange::discover(&base, &base, true);
+    assert_eq!(detect.files, vec![file.clone()]);
+    let staged = exchange::prepare(&file, |_, _| Ok(())).unwrap();
+    let id = staged.audio[0].id;
+    let lib = Library::default();
+    let mut c = Catalog::default();
+    c.merge(&lib, staged);
+    let list = c.linked.as_ref().unwrap();
+    assert_eq!(list.missing, 1);
+    assert_eq!(list.lists[0].folder, ["Current"]);
+    assert_eq!(list.lists[1].ids, [id.to_string()]);
+    assert_eq!(list.lists[0].ids[1], id.to_string());
+    let item = &list.items[&id.to_string()];
+    assert_eq!(item.markers.len(), 3);
+    assert_eq!(item.cues[1].end, Some(19200));
+    assert_eq!(item.tempos.len(), 2);
+    let e = lib.lookup(id).unwrap();
+    assert_eq!(e.title, "Glass & Ice");
+    assert_eq!(e.marks.bpm, 120.);
+    assert_eq!(e.marks.grid, 2400.);
+    assert!(e.has_grid);
+    assert_eq!(e.marks.cue, 4800.);
+    assert_eq!(e.marks.drop, 4800.);
+    let first = list.lists[0].key.clone();
+    c.list(
+        &json!({"action":"duplicate","key":first,"name":"Warm up"}),
+        &lib,
+        None,
+    )
+    .unwrap();
+    assert_eq!(c.playlists[0].ids, [id.to_string()]);
+    c.additions = serde_json::from_value(json!([{
+        "key":first, "source":file, "revision":"first", "rows":[
+            {"id":id,"near":{"row":id,"nth":0,"after":true}}
+        ]
+    }]))
+    .unwrap();
+    c.local_cue(id, 7020, Some(1), "Top".into()).unwrap();
+    c.local_cue(id, 8000, None, "Mine".into()).unwrap();
+    let style = CueStyle {
+        ink: Ink::Violet,
+        icon: Symbol::Drop,
+    };
+    let owned = c.point(id, 1).unwrap().key.clone();
+    c.style_cue(id, &owned, Some(style)).unwrap();
+    c.style_cue(id, "hot-0", Some(style)).unwrap();
+    assert!(c.style_cue(id, "missing", Some(style)).is_err());
+    c.change_cue(id, "hot-0", "hide", "").unwrap();
+    assert!(c.point(id, 0).is_none());
+    assert!(c.change_cue(id, "hot-0", "remove", "").is_err());
+    assert_eq!(fs::read_to_string(&file).unwrap(), xml);
+    lib.entries.write().get_mut(&id).unwrap().marks.cue = 7612.;
+    c.local.get_mut(&id).unwrap().manual = true;
+    let extra = r#"<POSITION_MARK Type="0" Num="1" Start="0.72"/><POSITION_MARK Type="0" Num="2" Start="0.6"/>"#;
+    let newer = make(extra, 19);
+    fs::write(&file, &newer).unwrap();
+    let staged = exchange::prepare(&file, |_, _| Ok(())).unwrap();
+    c.merge(&lib, staged);
+    let bytes = serde_json::to_vec(&c).unwrap();
+    let mut c: Catalog = serde_json::from_slice(&bytes).unwrap();
+    assert!(c.point(id, 0).is_none());
+    assert_eq!(c.point(id, 1).unwrap().at, 7020);
+    assert_eq!(c.point(id, 2).unwrap().at, 28800);
+    assert_eq!(c.playlists[0].ids, [id.to_string()]);
+    c.list(
+        &json!({"action":"duplicate","key":first,"name":"Keep local additions"}),
+        &lib,
+        None,
+    )
+    .unwrap();
+    assert_eq!(c.playlists[1].ids, [id.to_string(), id.to_string()]);
+    assert_eq!(
+        c.linked.as_ref().unwrap().items[&id.to_string()].fields["PlayCount"],
+        "19"
+    );
+    assert_eq!(c.local[&id].cues[1].name, "Mine");
+    let key = c.point(id, 1).unwrap().key.clone();
+    assert_eq!(c.local[&id].styles.get(&owned), Some(&style));
+    c.change_cue(id, &key, "remove", "").unwrap();
+    assert!(!c.local[&id].styles.contains_key(&owned));
+    assert_eq!(c.local[&id].styles.get("hot-0"), Some(&style));
+    assert_eq!(c.point(id, 1).unwrap().at, 34560);
+    c.change_cue(id, "hot-0", "restore", "").unwrap();
+    assert_eq!(c.point(id, 0).unwrap().at, 1200);
+    assert_eq!(lib.lookup(id).unwrap().marks.cue, 7612.);
+    assert_eq!(fs::read_to_string(&file).unwrap(), newer);
+    assert!(exchange::prepare(&file, |_, _| bail!("test cancel")).is_err());
+    fs::write(&file, "<DJ_PLAYLISTS><COLLECTION Entries=\"2\">").unwrap();
+    assert!(exchange::prepare(&file, |_, _| Ok(())).is_err());
+    assert_eq!(c.point(id, 0).unwrap().at, 1200);
+}
+
+// The library worker may finish while the previous row is still on screen.
+#[test]
+fn ordinary_load_reads_the_latest_grid_and_saved_pairs_keep_theirs() -> Result<()> {
+    use std::time::{Duration, Instant};
+    let root = tempfile::tempdir_in(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .join("work"),
+    )?;
+    original(&root.path().join("Sea.wav"));
+    let desk = Desk::new(
+        root.path().join("Data"),
+        root.path().to_owned(),
+        "grid-load".into(),
+    )?;
+    assert_eq!(desk.lib.import(root.path())?.0, 1);
+    let old_row = desk.lib.list().remove(0);
+    assert!(!old_row.tagged);
+    let measured = Marks {
+        bpm: 174.,
+        grid: 10224.,
+        ..Default::default()
+    };
+    {
+        let mut entries = desk.lib.entries.write();
+        let song = entries.get_mut(&old_row.id).unwrap();
+        song.tagged = true;
+        song.marks = measured;
+    }
+    // Regular loads send the edit ID alone. Recall sends the saved grid.
+    let mut row = Change::new(0, Op::Select, 0.);
+    row.id = old_row.id;
+    desk.control(row)?;
+    desk.control(Change::select(1, old_row.id, old_row.marks, 0))?;
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        let board = desk.mode.lock().session()?.planned();
+        if board.decks[..2].iter().all(|d| d.ready()) {
+            assert_eq!(board.decks[0].marks, measured);
+            assert_eq!(board.decks[1].marks, old_row.marks);
+            return Ok(());
+        }
+        assert!(Instant::now() < deadline, "Missing library grid on load");
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn a_tagged_tempo_and_an_explicit_zero_downbeat_are_distinct() {
+    let row = Entry {
+        id: Id([11; 32]),
+        path: "test.wav".into(),
+        title: "Eight".into(),
+        artist: String::new(),
+        key: String::new(),
+        tagged: true,
+        has_grid: false,
+        marks: Marks {
+            bpm: 174.,
+            ..Default::default()
+        },
+        meta: Default::default(),
+    };
+    let marks = row.marks;
+    assert_eq!(cue_basis(marks, &row, None, false), CueBasis::Detected);
+    assert_eq!(cue_basis(marks, &row, None, true), CueBasis::Grid);
+    let mut saved = row.clone();
+    saved.has_grid = true;
+    assert_eq!(cue_basis(marks, &saved, None, false), CueBasis::Grid);
+    let first = Marks {
+        grid: 10224.,
+        ..marks
+    };
+    assert_eq!(cue_basis(first, &row, None, false), CueBasis::Grid);
+    let shifted = Marks {
+        phrase_offset: 3,
+        ..marks
+    };
+    assert_eq!(cue_basis(shifted, &saved, None, false), CueBasis::Phrases);
+    let mut modified = saved.clone();
+    modified.marks = shifted;
+    let mut notes = Notes::default();
+    notes.remember(&modified, &saved);
+    // A phrase offset explicitly reset to zero is a valid choice.
+    assert_eq!(
+        cue_basis(marks, &saved, Some(&notes), false),
+        CueBasis::Phrases
+    );
+    assert_eq!(
+        cue_basis(first, &saved, Some(&notes), false),
+        CueBasis::Grid
+    );
+    let mut old = json!(saved);
+    old.as_object_mut().unwrap().remove("has_grid");
+    assert!(!serde_json::from_value::<Entry>(old).unwrap().has_grid);
+}
+
+#[test]
+fn changing_one_field_does_not_freeze_unrelated_export_updates() {
+    let before = Entry {
+        id: Id([7; 32]),
+        path: "desk.wav".into(),
+        title: "Old title".into(),
+        artist: "Solo".into(),
+        key: "F".into(),
+        tagged: true,
+        has_grid: true,
+        marks: Marks {
+            bpm: 172.,
+            grid: 7.,
+            cue: 180.,
+            drop: 490.,
+            ..Default::default()
+        },
+        meta: Default::default(),
+    };
+    let mut local = before.clone();
+    local.marks.cue = 360.;
+    let mut overlay = Notes::default();
+    overlay.remember(&before, &local);
+    let mut current = local.clone();
+    current.key = "8A".into();
+    current.marks.bpm = 174.;
+    overlay.remember(&local, &current);
+    let mut update = before.clone();
+    update.artist = "Ensemble".into();
+    update.title = "New title".into();
+    update.marks = Marks {
+        bpm: 128.,
+        grid: 71.,
+        cue: 190.,
+        drop: 821.,
+        ..Default::default()
+    };
+    update.key = "C".into();
+    update.path = "new-location.wav".into();
+    let kept: Notes = serde_json::from_slice(&serde_json::to_vec(&overlay).unwrap()).unwrap();
+    kept.apply(&current, &mut update);
+    assert_eq!(update.path, Path::new("new-location.wav"));
+    assert_eq!(update.artist, "Ensemble");
+    assert_eq!(update.title, "New title");
+    assert_eq!(update.key, "8A");
+    assert_eq!(update.marks.cue, 360.);
+    assert_eq!(update.marks.drop, 821.);
+    assert_eq!(update.marks.bpm, 174.);
+    assert_eq!(update.marks.grid, 7.);
+
+    // Profiles without per-field ownership must keep their existing edits.
+    let legacy: Notes = serde_json::from_str(r#"{"manual":true,"cues":[],"hidden":[]}"#).unwrap();
+    legacy.apply(&current, &mut update);
+    assert_eq!(update.artist, "Solo");
+    assert_eq!(update.title, "Old title");
+    assert_eq!(update.marks.drop, 490.);
+}
+
+// Exercise the E1 decoder, catalogue settings, session queue and render clock
+// as a single path. The four paused decks share one in-memory test edit.
+// No WebView, controller, audio device or user's collection is opened.
+fn flx_decks(length: usize) -> Result<Arc<Desk>> {
+    let base = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .join("work")
+        .join(format!("pad-{:016x}", rand::random::<u64>()));
+    let desk = Desk::new(base.join("Data"), base, "flx10".to_owned())?;
+    Midi::start(&desk);
+    let live = desk.mode.lock().session()?.live.clone();
+    wait_for_midi(&desk, 0);
+    let start = (length / 2) as f64;
+    let id = Id([42; 32]);
+    let clip = Arc::new(Clip::new(id, vec![[0.; 2]; length]));
+    {
+        let mut l = live.lock();
+        for side in 0..4 {
+            l.mix.clips[side] = Some(clip.clone());
+            let d = &mut l.mix.board.decks[side];
+            d.id = id;
+            d.rev = 1;
+            d.length = length;
+            d.pos = start;
+            d.marks.bpm = 174.;
+        }
+    }
+    Ok(desk)
+}
+
+fn wait_for_midi(desk: &Desk, need: u64) -> Board {
+    use std::time::{Duration, Instant};
+    let live = desk.mode.lock().session().unwrap().live.clone();
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        if desk.audio.status.lock().running {
+            let l = live.lock();
+            if l.mix.seq >= need {
+                assert_eq!(l.mix.seq, need, "Unexpected extra controller move");
+                return l.mix.board;
+            }
+        }
+        assert!(Instant::now() < deadline, "Waiting for move {need}");
+        thread::sleep(Duration::from_millis(1));
+    }
+}
+
+#[test]
+fn flx10_master_matches_the_deck_button_on_repeated_presses() -> Result<()> {
+    let desk = flx_decks(96_000)?;
+    let press = |seq: u64, side: u8, note: u8| -> Result<Board> {
+        let status = 0x90 + side;
+        desk.midi.test_message(
+            &desk,
+            "lab-flx",
+            vec![[status, note, 127], [status, note, 0]],
+        )?;
+        Ok(wait_for_midi(&desk, seq))
+    };
+    {
+        let mode = desk.mode.lock();
+        mode.session()?.live.lock().mix.board.tempo_master = Some(0);
+    }
+    // The first deck is already master. Selecting it must keep it selected.
+    assert_eq!(press(1, 0, 92)?.tempo_master, Some(0));
+    let first = press(2, 3, 88)?;
+    assert!(first.decks[3].sync && first.decks[3].leader == 0);
+    for (seq, side) in [1u8, 1, 2, 3, 3, 0].into_iter().enumerate() {
+        let b = press(3 + seq as u64, side, 92)?;
+        assert_eq!(b.tempo_master, Some(side as usize));
+        assert_eq!(b.decks[3].leader, side as usize);
+        assert!(b.decks[3].sync);
+        assert!(
+            b.decks
+                .iter()
+                .all(|d| !d.playing && d.starts == 0 && d.pos == 48_000.)
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn flx10_jumps_reach_the_right_playhead_once_per_hit() -> Result<()> {
+    let length = 4_800_000;
+    let desk = flx_decks(length)?;
+    let until = |need| wait_for_midi(&desk, need);
+    let start = (length / 2) as f64;
+    let step = 48000. * 60. / 174.;
+    let mut seq = 0;
+    let mut intended = [0i32; 4];
+    let verify = |b: Board, offsets: [i32; 4]| {
+        for (deck, offset) in b.decks.into_iter().zip(offsets) {
+            assert!(
+                (deck.pos - start - step * f64::from(offset)).abs() < 0.001,
+                "Wanted {offset} beats, got {} frames",
+                deck.pos - start
+            );
+            assert!(!deck.playing && deck.starts == 0);
+        }
+    };
+    let defaults = [
+        [-1, 1, -4, 4, -16, 16, -64, 64],
+        [-2, 2, -8, 8, -32, 32, -128, 128],
+    ];
+    for i in 0..4 {
+        for (page, assignments) in defaults.into_iter().enumerate() {
+            for shifted in [false, true] {
+                let channel = 0x97 + 2 * i as u8 + u8::from(shifted);
+                for (slot, jump) in assignments.into_iter().enumerate() {
+                    // Begin on an unrelated bank to catch use of a stale window state.
+                    desk.bank(i, Bank::Hot, 1 - page as u8)?;
+                    let note = 0x20 + (page * 8 + slot) as u8;
+                    desk.midi.test_message(
+                        &desk,
+                        "lab-flx",
+                        vec![
+                            [channel, note, 127],
+                            [channel, note, 127],
+                            [channel, note, 27],
+                            [channel - 16, note, 99],
+                        ],
+                    )?;
+                    seq += 1;
+                    intended[i] += if shifted { -jump } else { jump };
+                    verify(until(seq), intended);
+                    let panel = desk.feedback_panel().unwrap();
+                    assert_eq!((panel.modes[i], panel.pages[i]), (2, page as u8));
+                }
+            }
+        }
+    }
+    assert_eq!(intended, [0; 4]);
+    // 32 presses interleaved across layers, no polling between presses.
+    let mut burst = vec![];
+    for slot in [1, 3, 5, 0, 2, 7, 4, 1] {
+        for i in 0..4 {
+            let channel = 0x97 + 2 * i + (i % 2);
+            burst.extend([[channel, 0x20 + slot, 127], [channel, 0x20 + slot, 0]]);
+            seq += 1;
+        }
+    }
+    desk.midi.test_message(&desk, "lab-flx", burst)?;
+    verify(until(seq), [65, -65, 65, -65]);
+    println!(
+        "FLX10 Beat Jump: 128 individual hits and 32 interleaved hits on four decks, {seq} changes and no starts"
+    );
+    Ok(())
+}
+
+#[test]
+fn private_crates_block_the_same_edit_from_any_view_and_survive_restart() {
+    let x = Id([1; 32]);
+    let y = Id([2; 32]);
+    let mut c: Catalog = serde_json::from_str("{}").unwrap();
+    let library = Library::default();
+    for (key, tracks) in [
+        ("mine-one", vec![x.to_string()]),
+        ("mine-two", vec![y.to_string(), x.to_string()]),
+    ] {
+        c.playlists.push(List {
+            key: key.to_string(),
+            name: key.to_string(),
+            ids: tracks,
+            ..Default::default()
+        });
+    }
+    assert!(c.automatic(x));
+    c.privacy(&json!({"key":"mine-one","private":true}), &library)
+        .unwrap();
+    let mut c: Catalog = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
+    assert!(!c.automatic(x) && c.protected(x) && c.automatic(y));
+    c.playlists[0].ids.push(y.to_string());
+    assert!(!c.automatic(y));
+    c.private_tracks.insert(x.to_string());
+    c.privacy(&json!({"key":"mine-one","private":false}), &library)
+        .unwrap();
+    assert!(!c.automatic(x) && c.automatic(y));
+    c.previews_off = true;
+    assert!(!c.automatic(y) && !c.protected(y));
+}
+
+// A late Reverse release must not cancel our obligation to release the wheel.
+#[test]
+fn flx10_releases_the_wheel_even_if_reverse_was_released_first() -> Result<()> {
+    for layer_change in [false, true] {
+        let desk = flx_decks(480_000)?;
+        let send = |msg| desk.midi.test_message(&desk, "lab-flx", vec![msg]);
+        send([0x90, 0x0b, 127])?;
+        send([0x90, 0x0b, 0])?;
+        assert!(wait_for_midi(&desk, 1).decks[0].playing);
+        send([0x90, 0x15, 127])?;
+        assert!(wait_for_midi(&desk, 2).decks[0].jog.reverse);
+        send([0x90, 0x36, 127])?;
+        assert!(wait_for_midi(&desk, 3).decks[0].jog.touch);
+        send([0x90, 0x15, 0])?;
+        let held = wait_for_midi(&desk, 4).decks[0];
+        assert!(held.jog.touch && !held.jog.reverse && !held.sounding());
+        if layer_change {
+            send([0x90, 0x3c, 0])?;
+            send([0x92, 0x3c, 127])?;
+        } else {
+            desk.release_hardware();
+        }
+        let released = wait_for_midi(&desk, 5).decks[0];
+        assert!(!released.jog.moving() && released.sounding());
+        assert_eq!(released.starts, held.starts);
+    }
+    Ok(())
+}

@@ -1,0 +1,122 @@
+.diagPanel {
+  display: grid;
+  gap: 1.4rem;
+  font-size: 1.44rem;
+  line-height: 1.42;
+}
+.diagPanel p {
+  margin: 0;
+  color: var(--muted);
+}
+.diagPanel small {
+  font-size: 1.25rem;
+  color: var(--muted);
+}
+.diagSignals {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(20rem, 100%), 1fr));
+  gap: 1rem;
+}
+.diagSignals section {
+  background: #0f171f;
+  border-radius: 6px;
+  padding: 1.36rem;
+  display: grid;
+  gap: 0.35rem;
+  align-content: start;
+}
+.diagSignals section div {
+  display: flex;
+  align-items: center;
+  gap: 0.64rem;
+  color: var(--accent);
+}
+.diagSignals svg {
+  flex: none;
+}
+.diagProblems p,
+.diagPanel .diagError {
+  color: var(--amber);
+}
+.diagInput {
+  display: grid;
+  gap: 1rem;
+  padding: 1.35rem 0;
+  border-block: 1px solid var(--line);
+}
+.diagTitle,
+.diagButtons {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+.diagTitle > div,
+.diagSaved {
+  display: grid;
+  gap: 0.3rem;
+}
+.diagTitle strong {
+  font-size: 1.62rem;
+}
+.diagPanel button {
+  min-height: 3.5rem;
+  white-space: normal;
+  height: auto;
+  padding: 0.6rem 1.25rem;
+}
+.diagStop {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.diagEvents {
+  display: grid;
+  gap: 0.3rem;
+  border-radius: 5px;
+  padding: 0.85rem 1.1rem;
+  background: #0d1218;
+}
+.diagEvents > div {
+  display: grid;
+  grid-template-columns: 1fr 0.8fr 2fr 1.3fr;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--muted);
+  word-break: break-word;
+  font-size: 1.25rem;
+}
+.diagEvents strong {
+  color: var(--ink);
+}
+.diagEvents code {
+  font: 1.26rem var(--mono);
+  text-align: right;
+}
+.diagEvents div:first-child code {
+  color: var(--accent);
+}
+.diagSaved {
+  color: var(--accent);
+}
+.diagSaved span {
+  user-select: text;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+  font-size: 1.35rem;
+}
+.diagButtons .primary {
+  margin-left: auto;
+}
+.diagPanel textarea {
+  width: 100%;
+  height: clamp(14rem, 40vh, 40rem);
+  resize: vertical;
+  background: #0e1319;
+  color: var(--ink);
+  padding: 1.15rem;
+  font: 1.37rem/1.47 var(--mono);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  user-select: text;
+}

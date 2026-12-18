@@ -1,0 +1,70 @@
+"""Check the actual reader with synthetic rows. No database or accounts."""
+from pathlib import Path
+import json
+import runpy
+from types import SimpleNamespace
+
+reader = runpy.run_path(str(Path(__file__).resolve().parents[1] /
+                            "Scripts/Rekordbox/read_library.py"))
+rows = {
+    "artist": [{"ID": 2, "Name": "Selecta Lab"}],
+    "content": [
+        {"ID": 1, "FileType": 20, "FolderPath": "/v4/catalog/tracks/100012/",
+         "Title": "Night Drive", "ArtistID": 2, "AnalysisDataPath": "/grid/one.DAT"},
+        {"ID": 2, "FileType": 1, "FolderPath": r"C:\Generated\100012_Night Drive.wav"},
+        {"ID": 3, "FileType": 21, "FolderPath": "/v4/catalog/tracks/100012/"},
+        {"ID": 4, "FileType": 20, "FolderPath": "/v4/catalog/tracks/100012/?ticket=sample"},
+        {"ID": 5, "FileType": 20, "FolderPath": "/v4/catalog/tracks/00/"},
+        {"ID": 6, "FileType": "20", "FolderPath": "/v4/catalog/tracks/100013",
+         "AnalysisDataPath": "../other.DAT"},
+    ],
+    "cue": [{"ID": 3, "ContentID": 1, "InMsec": 1234, "Kind": 1}],
+    "playlist": [{"ID": 42, "Name": "Repeat", "Attribute": 0}],
+    "playlist_songs": [
+        {"PlaylistID": 42, "TrackNo": pos, "ID": pos, "ContentID": song}
+        for pos, song in [(3, 1), (1, 1), (2, 3)]
+    ],
+}
+
+
+def fetch(table, columns):
+    for row in rows.get(table, []):
+        yield SimpleNamespace(**{key: row.get(key) for key in columns.split()})
+
+
+snapshot = reader["build_index"](fetch)
+items = snapshot["items"]
+assert snapshot["lists"][0]["ids"] == ["rb:1", "rb:3", "rb:1"]
+assert items["rb:1"]["fields"]["Artist"] == "Selecta Lab"
+assert items["rb:1"]["cues"][0]["at"] == 1234 * 48
+assert items["rb:1"]["fields"]["BeatportID"] == "100012"
+assert items["rb:6"]["fields"]["BeatportID"] == "100013"
+assert snapshot["analysis"] == {"rb:1": "grid/one.DAT"}
+for number in (2, 3, 4, 5):
+    assert "BeatportID" not in items[f"rb:{number}"]["fields"]
+for key, row in items.items():
+    assert ("Location" in row["fields"]) == (key == "rb:2")
+    assert ("issue" in row) == (key != "rb:2")
+stored = json.dumps(snapshot)
+assert "/v4/" not in stored and "ticket" not in stored
+print("Beatport reader kept cues and order, distinguished other providers and dropped raw references.")
+
+# Sequence numbers restart within each folder. Top-level playlists and
+# same-name folders may interleave. Empty entries retain an independent key.
+rows["playlist"] = [
+    {"ID": ident, "Name": name, "ParentID": parent, "Seq": pos, "Attribute": kind}
+    for ident,name,parent,pos,kind in [
+        (10,"Before",0,1,0),(14,"Finish",0,5,0),(11,"Heavy",0,2,1),
+        (12,"Middle",0,3,0),(13,"Heavy",0,4,1),(15,"Empty",0,6,1),
+        (23,"Second",11,3,0),(21,"First",11,1,0),(22,"Liquid",11,2,1),
+        (42,"Repeat",22,1,0),(60,"After",13,1,0)
+    ]
+]
+ordered=reader["build_index"](fetch)
+assert [v["name"] for v in ordered["lists"]] == ["Before","First","Repeat","Second","Middle","After","Finish"]
+assert [(v["key"],v["depth"],v["at"]) for v in ordered["outline"]] == [
+    ("rk-folder-11",0,1),("rk-folder-22",1,2),("rk-folder-13",0,5),("rk-folder-15",0,7)
+]
+assert ordered["lists"][2]["folder"] == ["Heavy","Liquid"]
+assert ordered["lists"][2]["ids"] == ["rb:1","rb:3","rb:1"]
+print("Native playlist sequence, repeated edits and empty folders passed")

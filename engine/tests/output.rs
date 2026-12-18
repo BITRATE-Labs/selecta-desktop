@@ -1,0 +1,574 @@
+use selecta_engine::{
+    take::{History, Live, Player, Recorder, RoomClock},
+    *,
+};
+use std::{collections::HashMap, fs, sync::Arc};
+
+fn playing(n: usize, waveform: impl Fn(usize) -> Stereo) -> Mixer {
+    let clip = Arc::new(Clip::new(Id([91; 32]), (0..n).map(waveform).collect()));
+    let mut m = Mixer::default();
+    m.board
+        .apply(Actor::Solo, Change::select(0, clip.id, Marks::default(), 1))
+        .unwrap();
+    let change = Change::new(0, Op::Ready, n as f64).on(&m.board.decks[0]);
+    m.board.apply(Actor::System, change).unwrap();
+    let change = Change::new(0, Op::Play, 0.).on(&m.board.decks[0]);
+    m.board.apply(Actor::Solo, change).unwrap();
+    m.board.master = 1.;
+    m.clips[0] = Some(clip);
+    m
+}
+fn close(a: f32, b: f32) {
+    assert!((a - b).abs() < 0.00002, "{a} vs {b}");
+}
+
+#[test]
+fn upward_lifts_quiet_music_without_lifting_silence_or_a_loud_chorus() {
+    for (amp, expected_db) in [
+        (0., 0.),
+        (0.00002, 0.),
+        (0.006, 4.),
+        (0.02, 1.9897),
+        (0.25, 0.),
+    ] {
+        let mut m = playing(99000, |_| [amp, -amp]);
+        m.board.output.upward = true;
+        let mut block = [Output::default(); BLOCK];
+        for _ in 0..192 {
+            m.render(&mut block);
+        }
+        let level = m.render(&mut block);
+        assert!(
+            (level.boost - expected_db).abs() < 0.02,
+            "{} -> {}",
+            amp,
+            level.boost
+        );
+        close(
+            block[BLOCK - 1].master[0],
+            amp * 10f32.powf(expected_db / 20.),
+        );
+        close(block[BLOCK - 1].master[1], -block[BLOCK - 1].master[0]);
+    }
+}
+
+#[test]
+fn split_recombines_at_unity_and_bass_reduction_leaves_highs_alone() {
+    for split in [false, true] {
+        let mut m = playing(96000, |n| {
+            let t = n as f32 * std::f32::consts::TAU / 48000.;
+            [0.8 * (t * 45.).sin(), 0.06 * (t * 8000.).sin()]
+        });
+        m.board.output.multiband = split;
+        let mut raw = vec![Output::default(); 4800];
+        m.render(&mut raw);
+        for s in raw.iter().skip(1000) {
+            for k in 0..2 {
+                close(s.a[k], s.master[k]);
+            }
+        }
+        let opt = &mut m.board.output;
+        opt.compressor = true;
+        opt.threshold = -15.;
+        opt.attack_ms = 2.;
+        opt.ratio = 6.;
+        let mut out = vec![Output::default(); 75000];
+        let levels = m.render(&mut out);
+        let ratio = (out[60000..]
+            .iter()
+            .map(|s| s.master[1] * s.master[1])
+            .sum::<f32>()
+            / out[60000..].iter().map(|s| s.a[1] * s.a[1]).sum::<f32>())
+        .sqrt();
+        if split {
+            let b = levels.bands.unwrap();
+            assert!(
+                b[0][1] > 7. && b[2][1] < 0.1 && ratio > 0.92,
+                "{b:?} high ratio {ratio}"
+            );
+        } else {
+            assert!(ratio < 0.55, "{ratio}");
+        }
+    }
+}
+
+#[test]
+fn disabling_limiters_preserves_float_peaks_without_changing_monitor_protection() {
+    for split in [false, true] {
+        let mut m = playing(20_000, |_| [0.87, -0.87]);
+        m.board.output.multiband = split;
+        m.board.decks[0].trim = 2.;
+        m.phones.cue[0] = true;
+        m.phones.level = 1.;
+        let mut buf = vec![Output::default(); 4000];
+        let ceiling = 10f32.powf(m.board.output.ceiling / 20.);
+        for enabled in [true, false, true] {
+            m.board
+                .apply(
+                    Actor::Solo,
+                    Change::new(0, Op::Limiter, if enabled { 1. } else { 0. }),
+                )
+                .unwrap();
+            let levels = m.render(&mut buf);
+            assert!(buf.iter().all(|s| s.phones[0].abs() <= 0.891251));
+            if enabled {
+                assert!(levels.master <= ceiling + 2e-6);
+            } else {
+                close(buf[3900].master[0], 1.74);
+                close(levels.limiting, 0.);
+                assert!(
+                    levels
+                        .bands
+                        .is_none_or(|b| b.iter().all(|row| row[2] == 0.))
+                );
+            }
+        }
+    }
+    assert!(
+        serde_json::from_str::<MasterBus>(r#"{"eq":{"low":4}}"#)
+            .unwrap()
+            .limiter
+    );
+}
+
+#[test]
+fn eight_band_filter_reaches_selected_gain_and_switches_without_crossfeed() {
+    let mut m = playing(192000, |n| {
+        [0.1 * (n as f32 * std::f32::consts::TAU / 48.).sin(), 0.]
+    });
+    let mut p = Change::new(0, Op::Equalizer, 4.);
+    p.point = Some(EqPoint {
+        gain: 6.,
+        hz: 1000.,
+        q: 1.4,
+        shape: EqShape::Bell,
+    });
+    m.board.apply(Actor::Solo, p).unwrap();
+    p.point.as_mut().unwrap().hz = 0.;
+    assert!(m.board.apply(Actor::Solo, p).is_err());
+    p.point.as_mut().unwrap().hz = 1000.;
+    p.value = 8.;
+    assert!(m.board.apply(Actor::Solo, p).is_err());
+    for graphic in [false, true, false, true] {
+        m.board.output.eq.graphic = graphic;
+        let mut block = vec![Output::default(); 24000];
+        m.render(&mut block);
+        let peak = block[8000..]
+            .iter()
+            .map(|s| s.master[0])
+            .fold(0.0, f32::max);
+        close(
+            peak,
+            if graphic {
+                0.1 * 10f32.powf(6. / 20.)
+            } else {
+                0.1
+            },
+        );
+        assert!(
+            block
+                .iter()
+                .all(|s| s.master[1] == 0. && s.master[0].abs() < 0.25)
+        );
+    }
+}
+
+#[test]
+fn advanced_strip_restores_each_history_in_a_random_seek() {
+    let mut l = Live::default();
+    l.mix = playing(192000, |n| {
+        let v = if n % 9_999 < 400 { 0.7 } else { 0.005 };
+        [v, -0.9 * v]
+    });
+    let opt = &mut l.mix.board.output;
+    opt.upward = true;
+    opt.compressor = true;
+    opt.multiband = true;
+    opt.eq.graphic = true;
+    opt.eq.points[0].gain = -3.;
+    opt.eq.points[4].gain = 4.;
+    opt.eq.points[7].gain = -2.;
+    let clip = l.mix.clips[0].clone().unwrap();
+    l.render(&mut vec![Output::default(); 8572]);
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .join("work")
+        .join(format!(
+            "advanced-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+    fs::create_dir_all(root.parent().unwrap()).unwrap();
+    l.recorder = Some(Recorder::start(root.clone(), true, false, Actor::Solo, &l.mix).unwrap());
+    let mut expected = vec![Output::default(); 150000];
+    l.render(&mut expected);
+    l.recorder.take().unwrap().close().unwrap();
+    let mut player = Player::new(
+        Arc::new(History::open(&root).unwrap()),
+        HashMap::from([(clip.id, clip)]),
+    );
+    for place in [129523, 465, 98432] {
+        player.seek(place);
+        player.playing = true;
+        let mut got = vec![Output::default(); 2222];
+        player.render(&mut got);
+        for (a, b) in got.iter().zip(&expected[place as usize..]) {
+            close(a.master[0], b.master[0]);
+            close(a.master[1], b.master[1]);
+        }
+    }
+}
+
+#[test]
+fn late_room_confirmations_preserve_the_wav_and_the_actual_device_gap() {
+    // Repeat both observed clock gaps. Include the interval before the
+    // control thread checks the backlog, plus an exact cut inside recovery.
+    for (gap, elapsed) in [(7_920usize, 6_000usize), (10_800, 5_760)] {
+        let make = || {
+            let mut l = Live::default();
+            l.mix = playing(48_000, |i| {
+                let v = (i as f32 * 0.037).sin() * 0.45;
+                [v, v * -0.5]
+            });
+            l
+        };
+        let mut live = make();
+        let mut reference = make();
+        let room = live.clock.insert(RoomClock::waiting());
+        room.start(960, 960);
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .join("work")
+            .join(format!(
+                "room-gap-{}-{}-{gap}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            ));
+        fs::create_dir_all(dir.parent().unwrap()).unwrap();
+        live.recorder =
+            Some(Recorder::start(dir.clone(), true, true, Actor::Solo, &live.mix).unwrap());
+        let mut device = [Output::default(); 240];
+        for _ in 0..4 {
+            live.render(&mut device);
+        }
+        for _ in 0..gap / 240 {
+            live.render(&mut device);
+            assert!(device.iter().all(|s| s.master == [0.; 2]));
+        }
+        assert_eq!(live.mix.frame, 960);
+        assert_eq!(
+            live.recover_confirmed_chunk(),
+            0,
+            "never guess beyond confirmation"
+        );
+        let at = (960 + elapsed + 77) as u64;
+        for l in [&mut live, &mut reference] {
+            let change = Change::new(0, Op::Fader, 0.35).on(&l.mix.board.decks[0]);
+            let mut board = l.mix.board;
+            board.apply(Actor::Solo, change).unwrap();
+            l.mix
+                .queue(Prepared {
+                    event: Event {
+                        seq: l.mix.seq + 1,
+                        at,
+                        who: Actor::Solo,
+                        change,
+                        board,
+                    },
+                    clips: l.mix.clips.clone(),
+                })
+                .unwrap();
+        }
+        let n = 960 + gap + elapsed + 960;
+        let mut expected = vec![Output::default(); n];
+        reference.render(&mut expected);
+        live.clock
+            .as_mut()
+            .unwrap()
+            .confirm(n as u64, std::time::Duration::from_millis(gap as u64 / 48));
+        for _ in 0..elapsed / 240 {
+            live.render(&mut device);
+        }
+        for _ in 0..gap / 240 {
+            assert_eq!(live.recover_confirmed_chunk(), 240);
+        }
+        assert_eq!(live.recover_confirmed_chunk(), 0, "one recovery only");
+        assert_eq!(live.mix.frame as usize, n - 960);
+        let state = live.clock.as_ref().unwrap();
+        assert_eq!(
+            (state.gaps, state.held, state.recovered),
+            (1, gap as u64, gap as u64)
+        );
+        for _ in 0..4 {
+            let start = live.mix.frame as usize;
+            live.render(&mut device);
+            for (j, out) in device.iter().enumerate() {
+                assert_eq!(out.master, expected[start + j].master);
+            }
+        }
+        let recording = live.recorder.take().unwrap().close().unwrap();
+        assert_eq!(recording.frames as usize, n);
+        let samples: Vec<f32> = hound::WavReader::open(dir.join("master.wav"))
+            .unwrap()
+            .samples()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(
+            samples,
+            expected.iter().flat_map(|s| s.master).collect::<Vec<_>>()
+        );
+        for (file, first) in [
+            ("output-holds.json", 960),
+            ("output-recovery.json", 960 + elapsed),
+        ] {
+            let spans: Vec<(usize, usize)> =
+                serde_json::from_slice(&fs::read(dir.join(file)).unwrap()).unwrap();
+            assert_eq!(spans, vec![(first, gap)]);
+        }
+        let history = History::open(&dir).unwrap();
+        assert_eq!(history.info.frames as usize, n);
+    }
+}
+
+#[test]
+fn stereo_linked_transient_starts_on_frame_zero_and_recovers_smoothly() {
+    let mut m = playing(48000, |i| if i == 0 { [1., -0.25] } else { [0.1, -0.025] });
+    m.board.decks[0].trim = 2.;
+    let mut buf = vec![Output::default(); 48000];
+    let levels = m.render(&mut buf);
+    let target = 10f32.powf(-1.5 / 20.);
+    close(levels.a, 2.);
+    close(levels.master, target);
+    close(levels.limiting, 20. * (2. / target).log10());
+    close(buf[0].master[0], target);
+    close(buf[0].master[1], -target / 4.);
+    close(buf[240].master[0], target / 10.);
+    assert!(buf[47999].master[0] > 0.1999);
+    for pair in buf[1..].windows(2) {
+        let [l, r] = pair[0].master;
+        close(r, -l / 4.);
+        let rise = pair[1].master[0] - l;
+        assert!((0.0..0.00004).contains(&rise));
+    }
+}
+
+#[test]
+fn compressor_and_pre_eq_follow_the_static_curve_without_monitor_bleed() {
+    let mut m = playing(50000, |_| [0.32, 0.08]);
+    m.board.output = MasterBus {
+        compressor: true,
+        ratio: 4.,
+        threshold: -18.,
+        attack_ms: 1.,
+        makeup: 1.5,
+        eq: Tone {
+            low: 6.,
+            ..Tone::default()
+        },
+        ..MasterBus::default()
+    };
+    m.phones.cue[0] = true;
+    m.phones.level = 1.;
+    let mut buf = vec![Output::default(); 48000];
+    let levels = m.render(&mut buf);
+    let before = 20. * 0.32f32.log10() + 6.;
+    let after = -18. + (before + 18.) / 4. + 1.5;
+    let sample = buf.last().unwrap();
+    assert!((levels.compression - (before + 18.) * 0.75).abs() < 0.001);
+    close(levels.limiting, 0.);
+    close(sample.master[0], 10f32.powf(after / 20.));
+    close(sample.master[1], sample.master[0] / 4.);
+    close(sample.phones[0], 0.32);
+    close(sample.a[0], 0.32);
+    m.board.decks[0].fader = 0.;
+    m.render(&mut buf[..1200]);
+    assert!(buf[1199].master[0].abs() < 1e-8);
+    close(buf[1199].phones[0], 0.32);
+}
+
+#[test]
+fn private_headphone_eq_cannot_change_the_master() {
+    let make = || {
+        playing(96000, |i| {
+            [
+                (i as f32 * std::f32::consts::TAU * 54. / 48000.).sin() * 0.14,
+                0.,
+            ]
+        })
+    };
+    let mut a = make();
+    let mut b = make();
+    for m in [&mut a, &mut b] {
+        m.phones.cue[0] = true;
+        m.board.decks[0].fader = 0.;
+        m.phones.level = 1.;
+    }
+    b.phones.eq.set(0, 6.).unwrap();
+    let mut x = vec![Output::default(); 48000];
+    let mut y = vec![Output::default(); 48000];
+    for fader in [0., 1.] {
+        a.board.decks[0].fader = fader;
+        b.board.decks[0].fader = fader;
+        let u = a.render(&mut x);
+        let v = b.render(&mut y);
+        assert!(v.phones > u.phones * 1.8);
+        for (l, r) in x.iter().zip(&y) {
+            assert_eq!(l.master, r.master);
+            if fader == 0. {
+                assert_eq!(r.master, [0.; 2]);
+            }
+            assert_eq!(r.phones[1], 0.);
+        }
+    }
+}
+
+#[test]
+fn new_profiles_protect_samples_but_pre_effect_replays_keep_the_original_gain() {
+    let mut m = playing(600, |_| [0.98, -0.2]);
+    let mut file = serde_json::to_value(m.board).unwrap();
+    file.as_object_mut().unwrap().remove("output");
+    let legacy: Board = serde_json::from_value(file).unwrap();
+    assert!(legacy.output.legacy);
+    let mut out = [Output::default(); 1];
+    assert!(m.render(&mut out).limiting > 1.);
+    m.board = legacy;
+    close(m.render(&mut out).limiting, 0.);
+    close(out[0].master[0], 0.98);
+    assert!(m.board.output.set(Op::Ceiling, f64::NAN).is_err());
+    m.board.output.set(Op::Ceiling, 3.).unwrap();
+    assert!(m.board.output.valid() && !m.board.output.legacy);
+    close(m.board.output.ceiling, -0.5);
+}
+
+#[test]
+fn random_replay_seek_preserves_a_running_limiter_without_a_wav_or_private_filter_history() {
+    let mut live = Live::default();
+    live.mix = playing(256000, |i| {
+        let kick = if i % 10511 < 128 { 0.86 } else { 0. };
+        let x = (i as f32 * 0.007).sin() * 0.24;
+        [kick + x, x * 0.76]
+    });
+    live.mix.phones.cue[0] = true;
+    live.mix.phones.eq.low = 5.;
+    live.mix.board.decks[0].trim = 1.9;
+    live.mix.board.output = MasterBus {
+        compressor: true,
+        threshold: -10.,
+        makeup: 4.,
+        eq: Tone {
+            mid: -3.,
+            ..Tone::default()
+        },
+        ..MasterBus::default()
+    };
+    live.render(&mut vec![Output::default(); 43070]);
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .join("work")
+        .join(format!(
+            "pressure-replay-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+    fs::create_dir_all(dir.parent().unwrap()).unwrap();
+    let clip = live.mix.clips[0].clone().unwrap();
+    live.recorder =
+        Some(Recorder::start(dir.clone(), true, false, Actor::Solo, &live.mix).unwrap());
+    let mut expected = vec![Output::default(); 210000];
+    live.render(&mut expected);
+    live.recorder.take().unwrap().close().unwrap();
+    let log = fs::read_to_string(dir.join("readers.jsonl")).unwrap();
+    assert!(log.contains("limiter") && !log.contains("monitor") && !log.contains("phones"));
+    assert!(!dir.join("master.wav").exists());
+    let history = Arc::new(History::open(&dir).unwrap());
+    let csv = dir.join("timeline.csv");
+    history.export(&csv).unwrap();
+    for f in [csv.clone(), csv.with_extension("actions.csv")] {
+        let data = fs::read_to_string(f).unwrap();
+        let mut lines = data.lines();
+        let header = lines.next().unwrap();
+        assert!(header.contains("tempo_master"));
+        assert!(lines.all(|s| s.split(',').count() == header.split(',').count()));
+    }
+    let mut player = Player::new(history, HashMap::from([(clip.id, clip)]));
+    for t in [0, 169207, 114, 15236, 23809, 47827, 187217] {
+        let mut actual = vec![Output::default(); 5100];
+        player.seek(t as u64);
+        player.playing = true;
+        player.render(&mut actual);
+        for (i, x) in actual.iter().enumerate() {
+            assert_eq!(x.master, expected[t + i].master, "frame {}", t + i);
+        }
+    }
+}
+
+#[test]
+fn independent_reconstruction_of_sustained_full_scale_tones_has_headroom() {
+    // A separate 8x windowed-sinc interpolator estimates peaks between
+    // samples after the limiter has settled. This is a regression test,
+    // not a certification of arbitrary reconstructed audio.
+    const HALF: i32 = 32;
+    let kernel = |t: f64| {
+        if t.abs() < 1e-10 {
+            return 1.;
+        }
+        let x = std::f64::consts::PI * t;
+        x.sin() / x * (0.5 + 0.5 * (x / HALF as f64).cos())
+    };
+    let bank: Vec<_> = (0..8)
+        .map(|p| {
+            let mut a = (-HALF + 1..=HALF)
+                .map(|i| kernel(i as f64 - p as f64 / 8.))
+                .collect::<Vec<_>>();
+            let norm = a.iter().sum::<f64>();
+            for x in &mut a {
+                *x /= norm;
+            }
+            a
+        })
+        .collect();
+    let mut max_peak = 0f64;
+    for (f, shift) in [
+        (54., 0.),
+        (997., 0.3),
+        (3000., 0.375),
+        (9500., 0.1),
+        (12000., 0.125),
+        (16200., 0.),
+        (18800., 0.25),
+    ] {
+        let mut m = playing(24000, |i| {
+            let s = ((i as f64 / HZ * f + shift) * std::f64::consts::TAU).sin() as f32;
+            [s, -s * 0.4]
+        });
+        m.board.decks[0].trim = 2.;
+        m.board.master = 1.5;
+        let mut buf = vec![Output::default(); 24000];
+        let levels = m.render(&mut buf);
+        assert!(levels.master <= 10f32.powf(-1.5 / 20.) + 1e-6);
+        for window in buf[20000..].windows(2 * HALF as usize) {
+            for phase in &bank {
+                let x = window
+                    .iter()
+                    .zip(phase)
+                    .map(|(v, a)| v.master[0] as f64 * a)
+                    .sum::<f64>();
+                max_peak = max_peak.max(x.abs());
+            }
+        }
+        assert!(max_peak < 1., "estimated full-scale crossing at {f} Hz");
+    }
+    println!("Maximum of seven 8x reconstructed test tones = {max_peak:.6}");
+}

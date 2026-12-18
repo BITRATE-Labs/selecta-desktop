@@ -1,0 +1,31 @@
+{
+  "name": "selecta-desktop",
+  "version": "0.6.2",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "fmt": "prettier --write src index.html \"Scripts/*.mjs\" \"Tests/*.mjs\"",
+    "lint": "eslint src --max-warnings=0",
+    "check": "pwsh -NoProfile -File Scripts/check.ps1",
+    "tauri": "tauri"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "vite": "^7",
+    "typescript": "~5.9.3",
+    "eslint": "^9",
+    "typescript-eslint": "^8",
+    "@eslint/js": "^9",
+    "eslint-plugin-react-hooks": "^5.2.0",
+    "prettier": "^3"
+  }
+}

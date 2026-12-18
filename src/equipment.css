@@ -1,0 +1,877 @@
+/* Rotary scales and fader caps are drawn at the actual control position. */
+.mixer {
+  container: mixer / size;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: #12151b;
+  box-shadow: 0 1px #363d46 inset;
+}
+.mixerColumns {
+  position: relative;
+  --channel-heading: clamp(19px, 6.7cqh, 31px);
+  --channel-padding: 3px;
+  --knob-gap: max(5.25px, var(--unit-gap));
+  --channel-accent: 2px;
+  --knob: clamp(21px, 8.25cqh, 46px);
+  --unit-gap: clamp(1px, 1.05cqh, 7px);
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(74px, 1.16fr) repeat(
+      2,
+      minmax(0, 1fr)
+    );
+  gap: 1px;
+  background: #06080c;
+}
+.mixerColumns:has(.rotary [data-signal$=".color"]) {
+  --knob: clamp(19px, min(7.55cqh, 9.3cqw), 43px);
+}
+.channel [data-signal$=".trim"] .rotor > i {
+  background: linear-gradient(
+    154deg,
+    #a58a60,
+    #6b5742 38%,
+    #463829 80%,
+    #231d18
+  );
+  border-color: #cbac7e;
+}
+.channel [data-signal$=".trim"] .cap {
+  background: linear-gradient(90deg, #846e50, #3d3328, #90785a);
+  border-color: #c4a882;
+}
+.channel [data-signal$=".color"] .cap {
+  border-color: #afbecb;
+  background: linear-gradient(90deg, #8896a2, #444d58, #8896a2);
+}
+.channel [data-signal$=".color"] .rotor > i {
+  border-color: #aab5c3;
+  background: radial-gradient(
+    circle at 48% 34%,
+    #596470,
+    #3d4752 60%,
+    #252c35 86%
+  );
+}
+.channel [data-signal$=".color"] .dialTitle span {
+  color: #dbe3ed;
+  letter-spacing: 0;
+  font-size: 0.9rem;
+}
+.mixer[data-fx="off"] [data-signal$=".color"] {
+  opacity: 0.62;
+}
+.meterOnly .mixerColumns {
+  grid-template-columns: 1fr;
+}
+.channel,
+.monitor,
+.master,
+.headphones {
+  display: flex;
+  align-items: stretch;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  gap: var(--unit-gap);
+}
+.channel {
+  --edge: clamp(3px, 1.2cqw, 7px);
+  padding: var(--channel-padding) var(--edge);
+  position: relative;
+  background: linear-gradient(
+    to bottom,
+    color-mix(in srgb, var(--color) 8%, #1e232c),
+    #1a1f27 22%,
+    #15191f 100%
+  );
+  border-top: var(--channel-accent) solid var(--color);
+  box-shadow:
+    1px 0 #ffffff05 inset,
+    -1px 0 #ffffff04 inset;
+}
+.chHeading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 3px;
+  line-height: 1;
+  padding: 0;
+  height: var(--channel-heading);
+  flex: none;
+}
+.channel .chHeading b {
+  min-width: min(17px, 4.2cqw);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.channel .chHeading .pfl {
+  text-transform: uppercase;
+  height: 100%;
+  flex: 1;
+  flex-basis: 0;
+  min-width: 0;
+  max-width: 74px;
+  gap: clamp(2px, 0.75cqw, 6px);
+  letter-spacing: 0.2px;
+  margin-left: auto;
+}
+.channel .chHeading .pfl svg {
+  width: clamp(12px, 3.6cqw, 18px);
+  height: auto;
+}
+.mixer[data-labels="full"] .chHeading .pfl span {
+  display: none;
+}
+.mixer[data-labels="full"] .chHeading output {
+  font-size: min(1rem, 2.35cqw);
+}
+@container mixer (max-width:350px) {
+  .chHeading .pfl span {
+    display: none;
+  }
+  .mixer[data-labels="full"] .chHeading output {
+    display: none;
+  }
+}
+.mixer:not([data-labels="full"]) .chHeading output {
+  display: none;
+}
+.chHeading b {
+  color: var(--color);
+  font-weight: 800;
+  font-size: 1.4rem;
+}
+.chHeading output {
+  contain: size layout;
+  width: 5ch;
+  height: 1lh;
+  text-align: right;
+  font: 1.1rem var(--mono);
+  color: #c2ccda;
+}
+.eq {
+  position: relative;
+  margin-top: calc(var(--knob-gap) - var(--unit-gap));
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 1px;
+  flex: none;
+}
+.dial {
+  display: flex;
+  align-items: center;
+  gap: clamp(1px, 0.63cqw, 6px);
+  min-width: 0;
+  justify-content: center;
+}
+.rotor {
+  flex: none;
+  width: var(--knob);
+  height: var(--knob);
+  position: relative;
+  color: var(--color);
+  border-radius: 50%;
+  cursor: ns-resize;
+  touch-action: none;
+}
+.rotor svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.rotor > i {
+  position: absolute;
+  inset: 16%;
+  border-radius: 50%;
+  background: linear-gradient(
+    160deg,
+    #505864,
+    #343b46 29%,
+    #1e232d 76%,
+    #10131a
+  );
+  border: 1px solid #07090d;
+  box-shadow:
+    0 1px 2px 1px #04070a98,
+    inset 0 1px 1px #ffffff29,
+    inset 0 -2px 1px #05070ba6;
+}
+.rotor > b {
+  position: absolute;
+  inset: 13%;
+  border-radius: 50%;
+}
+.rotor > b::after {
+  content: "";
+  position: absolute;
+  top: 2%;
+  left: 50%;
+  width: 2px;
+  height: 38%;
+  transform: translateX(-50%);
+  background: #f6fcff;
+  border-radius: 2px;
+  box-shadow: 0 0 2px #0a0d11;
+}
+.rotor:hover > i,
+.rotor:focus-visible > i {
+  border-color: var(--color);
+}
+.rotor[aria-disabled="true"] {
+  cursor: default;
+}
+.dialTitle {
+  display: flex;
+  flex-direction: column;
+  min-width: 26px;
+  justify-content: center;
+  align-items: flex-start;
+  line-height: 1.06;
+}
+.dialTitle span,
+.smallLabel,
+.rail.small span {
+  font-size: 1rem;
+  color: #b2bdca;
+  font-weight: 650;
+  letter-spacing: 0.35px;
+  text-transform: uppercase;
+}
+.dialTitle output,
+.rail output {
+  color: #d4dee9;
+  font-size: 1.05rem;
+  white-space: nowrap;
+  text-align: center;
+}
+.dial[data-shown="0"] .dialTitle output {
+  color: var(--amber);
+}
+.channel .pfl,
+.monitor .pfl,
+.external .pfl {
+  gap: 4px;
+  font-size: 1.05rem;
+  letter-spacing: 0.3px;
+  font-weight: 700;
+  height: clamp(19px, 6.5cqh, 28px);
+  min-height: 0;
+  line-height: 1;
+  padding: 0 2px;
+  color: #b8c1cd;
+  background: linear-gradient(#2a3039, #21262f);
+  border: 1px solid #424a55;
+  box-shadow: 0 1px 2px #0008;
+  border-radius: 3px;
+}
+.mixer .pfl.lit,
+.external .pfl.lit {
+  color: #211304;
+  background: linear-gradient(#ffdc8e, #ffb53d);
+  border-color: #ffdc86;
+  box-shadow: 0 0 9px #ffb53124;
+}
+.channelGain {
+  display: flex;
+  justify-content: center;
+  align-items: stretch;
+  min-height: 33px;
+  flex: 1;
+  padding: 0 4%;
+  gap: 7%;
+}
+.channelGain .rail {
+  max-width: 42px;
+}
+.rail {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  min-width: 0;
+  flex: 1;
+}
+.rail.vertical {
+  flex-direction: column;
+}
+.rail > span {
+  display: none;
+}
+.railBase {
+  position: relative;
+  min-height: 0;
+  min-width: 0;
+  flex: 1;
+  align-self: stretch;
+}
+.railBase i,
+.railBase b {
+  display: block;
+  position: absolute;
+  pointer-events: none;
+}
+.railBase .track {
+  border-radius: 9px;
+  box-shadow:
+    0 1px 0 #ffffff16,
+    0 0 0 1px #040508;
+  background: #05070a;
+}
+.railBase .scale {
+  opacity: 0.86;
+}
+.rail.vertical .railBase {
+  margin: 7px 0;
+}
+.rail.vertical .track {
+  width: 4px;
+  height: 100%;
+  left: 50%;
+  top: 0;
+  transform: translateX(-50%);
+}
+.rail.horizontal .railBase {
+  margin: 0 7px;
+}
+.rail.horizontal .track {
+  height: 4px;
+  top: 50%;
+  left: 0;
+  width: 100%;
+  transform: translateY(-50%);
+}
+.rail.vertical .scale {
+  inset: 0 12%;
+  background: repeating-linear-gradient(
+    to bottom,
+    #58616b 0 1px,
+    transparent 1px 10%
+  );
+  border-block-end: 1px solid #697480;
+}
+.rail.horizontal .scale {
+  inset: 18% 0;
+  background: repeating-linear-gradient(
+    to right,
+    #58616b 0 1px,
+    transparent 1px 5%
+  );
+  border-inline-end: 1px solid #697480;
+}
+.railBase .cap {
+  border-radius: 2px;
+  border: 1px solid #03060c;
+  box-shadow:
+    0 1px 4px #030609d9,
+    inset 0 1px #ffffff39,
+    inset 0 -2px #080b0f6b;
+  background: linear-gradient(#555e6a, #222933 40%, #161c23 60%, #464e5a);
+}
+.rail.vertical .cap {
+  width: 96%;
+  max-width: 33px;
+  left: 50%;
+  top: calc(100% - var(--fill));
+  height: 15px;
+  transform: translate(-50%, -50%);
+}
+.rail.horizontal .cap {
+  width: 16px;
+  left: var(--fill);
+  top: 50%;
+  height: 95%;
+  transform: translate(-50%, -50%);
+  background: linear-gradient(
+    to right,
+    #555e6a,
+    #222933 40%,
+    #161c23 60%,
+    #464e5a
+  );
+}
+.railBase .cap:after {
+  content: "";
+  position: absolute;
+  background: #f3fbff;
+  box-shadow: 0 0 2px #090b11;
+}
+.rail.vertical .cap:after {
+  top: calc(50% - 1px);
+  height: 2px;
+  left: 1px;
+  right: 1px;
+}
+.rail.horizontal .cap:after {
+  left: calc(50% - 1px);
+  width: 2px;
+  top: 1px;
+  bottom: 1px;
+}
+.rail:hover .cap,
+.rail:focus-within .cap {
+  border-color: var(--color);
+}
+.rail input[type="range"] {
+  position: absolute;
+  inset: -7px 0;
+  width: 100%;
+  height: calc(100% + 14px);
+  opacity: 0;
+  writing-mode: vertical-lr;
+  direction: rtl;
+  cursor: ns-resize;
+  touch-action: none;
+}
+.rail.pitch input[type="range"] {
+  direction: ltr;
+}
+.rail.horizontal input[type="range"] {
+  inset: 0 -7px;
+  width: calc(100% + 14px);
+  height: 100%;
+  writing-mode: horizontal-tb;
+  direction: ltr;
+  cursor: ew-resize;
+}
+.channelGain output,
+.cross output {
+  position: absolute;
+  z-index: 2;
+  background: #050a10e6;
+  border-radius: 3px;
+  pointer-events: none;
+  font: 1.1rem var(--mono);
+  padding: 2px 5px;
+  color: var(--ink);
+  opacity: 0;
+  top: 0;
+}
+.channelGain .rail output {
+  top: 46%;
+  left: 50%;
+  transform: translateX(-50%);
+}
+.channelGain .railBase .scale {
+  inset-inline: 5%;
+}
+.channelGain .railBase .cap {
+  max-width: 36px;
+}
+.channelGain .vu.vertical {
+  margin-block: 6px;
+  width: clamp(5px, 2cqw, 10px);
+}
+.cross .rail output {
+  top: -12px;
+}
+.eq.linear {
+  gap: 2px;
+}
+.eq.linear .rail {
+  display: grid;
+  grid-template-columns: auto auto;
+  grid-template-rows: 12px 1fr;
+  height: var(--knob);
+  flex: none;
+  justify-content: stretch;
+  align-items: stretch;
+}
+.eq.linear .rail > span {
+  display: block;
+  text-transform: uppercase;
+  font-size: 1rem;
+  color: #bbc7d5;
+}
+.eq.linear .rail output {
+  text-align: right;
+}
+.eq.linear .railBase {
+  grid-column: 1/-1;
+}
+.eq.linear .railBase .cap {
+  width: 10px;
+  height: 13px;
+}
+.assign {
+  display: grid;
+  grid-template-columns: 1fr 1.5fr 1fr;
+  gap: 1px;
+  flex: none;
+  border-radius: 3px;
+  background: #0c0f14;
+  padding: 1px;
+}
+.assign button {
+  font-size: 1rem;
+  font-weight: 650;
+  min-height: 16px;
+  padding: 0 1px;
+  border-radius: 2px;
+  background: none;
+  box-shadow: none;
+  border: 0;
+  color: #939faf;
+}
+.assign button[aria-pressed="true"] {
+  color: var(--color);
+  background: color-mix(in srgb, var(--color) 15%, #171a21);
+}
+.vu {
+  position: relative;
+  background: #323a40;
+  min-width: 4px;
+  min-height: 4px;
+  flex: none;
+}
+.vu.vertical {
+  width: 8px;
+  mask-image: repeating-linear-gradient(0deg, black 0 3px, transparent 3px 4px);
+}
+.vu.horizontal {
+  height: 5px;
+  mask-image: repeating-linear-gradient(
+    90deg,
+    black 0 3px,
+    transparent 3px 4px
+  );
+}
+.vu i {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    to top,
+    #36b484,
+    #64f1a3 72%,
+    #ffd765 76%,
+    #ffb947 89%,
+    #ff6758 93%,
+    #ff405a
+  );
+}
+.vu b {
+  position: absolute;
+  inset: 0;
+  background: #323a40;
+  transform-origin: top;
+  will-change: transform;
+}
+.vu.horizontal b {
+  transform-origin: right;
+}
+.vu.horizontal i {
+  background: linear-gradient(
+    to right,
+    #36b484,
+    #64f1a3 72%,
+    #ffd765 76%,
+    #ffb947 89%,
+    #ff6758 93%,
+    #ff405a
+  );
+}
+.monitor {
+  background: linear-gradient(to right, #101319, #151921, #101319);
+  padding: 6px 5px 5px;
+}
+.monitor .smallLabel {
+  text-align: center;
+  color: #c5cfda;
+  letter-spacing: 1px;
+}
+.master {
+  flex: 1;
+  min-height: 50px;
+}
+.masterScale {
+  flex: 1;
+  min-height: 18px;
+  display: flex;
+  justify-content: center;
+  gap: 7px;
+}
+.masterScale .vu {
+  width: 17px;
+}
+.masterScale .decibels {
+  position: relative;
+  width: 2.05em;
+  font: min(1rem, 3.15cqw, 16px)/1 var(--mono);
+  color: var(--muted);
+}
+.masterScale .decibels i {
+  position: absolute;
+  right: 0;
+  transform: translateY(-50%);
+  font-style: normal;
+}
+.masterScale .decibels i:first-child {
+  transform: translateY(-10%);
+}
+.masterScale .decibels i:last-child {
+  transform: translateY(-90%);
+}
+.masterScale {
+  container: decibels / size;
+}
+@container decibels (max-height:112px) {
+  .masterScale .decibels i:nth-child(even) {
+    display: none;
+  }
+}
+@container decibels (max-height:63px) {
+  .masterScale .decibels i:nth-child(3) {
+    display: none;
+  }
+}
+@container decibels (max-height:42px) {
+  .masterScale .decibels i:not(:first-child, :last-child) {
+    display: none;
+  }
+}
+.master > output {
+  contain: size layout;
+  height: 1lh;
+  width: 100%;
+  text-align: center;
+  font: 1.1rem var(--mono);
+  color: #c8d4e0;
+}
+.headphones {
+  border-top: 1px solid #363d46;
+  flex: none;
+  padding-top: 5px;
+}
+.headphones .vu {
+  margin-inline: 4px;
+}
+.monitor .bass {
+  padding: 1px 4px;
+  min-height: 18px;
+  font-size: 1.1rem;
+}
+.cross {
+  border-top: 1px solid #090c11;
+  height: clamp(23px, 8cqh, 38px);
+  background: #171b22;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(5px, 2.4cqw, 12px);
+  padding: 1px 9px;
+  flex: none;
+}
+.fxSelector {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: #c3cfdd;
+  font-size: 1.05rem;
+  font-weight: 700;
+}
+.fxSelector select {
+  height: clamp(19px, 7cqh, 25px);
+  min-height: 0;
+  width: clamp(81px, 22cqw, 98px);
+  color: #eef5fa;
+  background: #10141a;
+  font-size: 1.1rem;
+  font-weight: 600;
+  padding: 0 3px;
+}
+.cross .rail {
+  height: 95%;
+  max-width: min(40%, 165px);
+}
+.cross b {
+  font-size: 1.1rem;
+  font-weight: 650;
+  color: var(--muted);
+}
+@container mixer (max-width:370px) {
+  .mixerColumns {
+    --knob: min(8cqh, 28px);
+  }
+  .channel {
+    --edge: 3px;
+  }
+  .channel .dial {
+    gap: 1px;
+  }
+  .dialTitle {
+    min-width: 25px;
+  }
+  .channel .dialTitle span {
+    font-size: 0.9rem;
+    letter-spacing: 0;
+  }
+  .mixer .pfl {
+    font-size: 1rem;
+    gap: 2px;
+  }
+  .assign button {
+    font-size: 0.9rem;
+  }
+}
+@container mixer (max-height:320px) {
+  .mixerColumns {
+    --unit-gap: 2px;
+  }
+  .masterScale .decibels i:nth-child(even) {
+    display: none;
+  }
+  .master .smallLabel,
+  .headphones .smallLabel {
+    font-size: 0.9rem;
+  }
+  .channel .pfl {
+    height: 19px;
+  }
+  .master > output {
+    font-size: 1rem;
+  }
+}
+@container mixer (max-height:290px) {
+  .mixerColumns {
+    --knob: min(8.25cqh, 23px);
+  }
+  .masterScale .decibels i:not(:first-child, :last-child) {
+    display: none;
+  }
+  .headphones {
+    padding-top: 2px;
+  }
+  .monitor {
+    padding-block: 3px;
+  }
+  .monitor .pfl {
+    height: 18px;
+  }
+  .channel .assign button {
+    min-height: 15px;
+  }
+}
+@container mixer (min-height:460px) {
+  .mixerColumns {
+    --knob: min(8.25cqh, 10cqw, 50px);
+  }
+  .meterOnly .mixerColumns {
+    --knob: 39px;
+  }
+  .dialTitle output {
+    font-size: 1.15rem;
+  }
+  .channelGain .cap {
+    height: 18px;
+  }
+}
+/* Live controls keep a steady footprint. Optional numeric labels stay in
+   place. Delayed help is handled by the shared, dismissible deck hint. */
+.cross button.bare {
+  padding: 0 5px;
+  min-height: 19px;
+  height: 92%;
+}
+main:not(.values) .dial output,
+main:not(.values) .rail output,
+main:not(.values) .channel .chHeading output,
+main:not(.values) .master > output:not(.bad, .reducing) {
+  visibility: hidden;
+}
+main:not(.values) .dial .dialTitle {
+  position: relative;
+}
+main:not(.values) .dial .dialTitle span {
+  position: relative;
+  top: 5px;
+}
+main.values .channelGain .rail output,
+main.values .cross .rail output {
+  opacity: 1;
+}
+
+/* Pair labels are shared across a divider. Keep each hit area in its own strip. */
+.pairLegend {
+  display: flex;
+  grid-row: 1 / 2;
+  grid-column: 1 / 3;
+  position: absolute;
+  z-index: 2;
+  top: calc(
+    var(--channel-heading) + var(--channel-padding) + var(--channel-accent) +
+      var(--knob-gap) + var(--rail-offset, 0px)
+  );
+  left: 50%;
+  transform: translateX(-50%);
+  pointer-events: none;
+  align-items: center;
+  flex-direction: column;
+  gap: 1px;
+  width: 36px;
+  color: #9eacbc;
+  font-size: 1rem;
+  letter-spacing: 0.35px;
+  font-weight: 620;
+  text-transform: uppercase;
+}
+/* Shade the divider under the labels. Fade into the tinted channel heads
+   and the cue row without fading the lettering or intercepting a drag. */
+.pairLegend::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: -3px 0 0;
+  background: linear-gradient(90deg, transparent, #191f27 46% 54%, transparent);
+  mask-image: linear-gradient(
+    transparent,
+    #000 calc(var(--knob) * 0.55),
+    #000 calc(100% - var(--knob) * 0.55),
+    transparent
+  );
+}
+.pairLegend.right {
+  grid-column: 4 / 6;
+}
+.pairLegend span {
+  display: grid;
+  place-items: center;
+  height: var(--knob);
+}
+.pairLegend span:first-child,
+.pairLegend span:last-child {
+  font-size: 0.9rem;
+  letter-spacing: 0.15px;
+}
+.mixer:not([data-labels="full"]) .rotary .dial {
+  position: relative;
+}
+main:not(.values) .mixer:not([data-labels="full"]) .rotary .dial .dialTitle {
+  display: none;
+}
+.mixer:not([data-labels="full"]) .eq.linear .rail > span {
+  visibility: hidden;
+}
+.mixer[data-labels="shared"]
+  .channel:is(:nth-child(1), :nth-child(4))
+  .linear
+  .railBase {
+  margin-right: 14px;
+}
+.mixer[data-labels="shared"]
+  .channel:is(:nth-child(2), :nth-child(5))
+  .linear
+  .railBase {
+  margin-left: 14px;
+}
+.mixerColumns:has(.eq.linear) .pairLegend {
+  --rail-offset: 6px;
+  gap: 2px;
+}
+.channel .rotor:is(:hover, :focus-visible) > i {
+  border-color: var(--color);
+}

@@ -1,0 +1,429 @@
+//! Stereo output processing shared by the live mixer and offline replay.
+//! No look-ahead buffer. One linked gain protects both sides, so a loud
+//! contribution on the left cannot move a centered sound to the right.
+use super::*;
+mod dynamics;
+mod graphic;
+pub use graphic::{Point, Shape};
+
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Tone {
+    /// dB, ordered bass to treble.
+    pub low: f32,
+    pub mid: f32,
+    pub high: f32,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub graphic: bool,
+    #[serde(skip_serializing_if = "graphic::standard")]
+    pub points: [Point; 8],
+}
+impl Default for Tone {
+    fn default() -> Self {
+        Self {
+            low: 0.,
+            mid: 0.,
+            high: 0.,
+            graphic: false,
+            points: graphic::defaults(),
+        }
+    }
+}
+impl Tone {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+    pub fn set_point(&mut self, index: usize, p: Point) -> Result<()> {
+        ensure!(index < 8 && p.valid(), "Invalid equalizer point");
+        self.points[index] = p;
+        Ok(())
+    }
+    pub fn valid(&self) -> bool {
+        [self.low, self.mid, self.high]
+            .iter()
+            .all(|x| (-12.0..=12.).contains(x))
+            && self.points.into_iter().all(Point::valid)
+    }
+    pub fn set(&mut self, band: usize, x: f32) -> Result<()> {
+        ensure!(x.is_finite() && band < 3, "Choose an EQ band");
+        *[&mut self.low, &mut self.mid, &mut self.high][band] = x.clamp(-12., 12.);
+        Ok(())
+    }
+    fn gains(self) -> [f32; 3] {
+        [self.low, self.mid, self.high].map(linear)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MasterBus {
+    pub eq: Tone,
+    pub compressor: bool,
+    pub limiter: bool,
+    pub upward: bool,
+    pub lift_threshold: f32,
+    pub lift_max: f32,
+    pub multiband: bool,
+    pub threshold: f32,
+    pub ratio: f32,
+    pub attack_ms: f32,
+    pub release_ms: f32,
+    pub makeup: f32,
+    pub ceiling: f32,
+    pub recovery_ms: f32,
+    // Used only when listening to a recording from before the output strip.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub legacy: bool,
+}
+impl Default for MasterBus {
+    fn default() -> Self {
+        Self {
+            eq: Tone::default(),
+            compressor: false,
+            limiter: true,
+            upward: false,
+            lift_threshold: -30.,
+            lift_max: 4.,
+            multiband: false,
+            threshold: -12.,
+            ratio: 2.,
+            attack_ms: 12.,
+            release_ms: 160.,
+            makeup: 0.,
+            ceiling: -1.5,
+            recovery_ms: 120.,
+            legacy: false,
+        }
+    }
+}
+impl MasterBus {
+    /// New practice profiles. Keep Default neutral for historical settings,
+    /// analytical renders and tests which explicitly request a bare mixer.
+    pub fn performance() -> Self {
+        Self {
+            compressor: true,
+            makeup: 2.5,
+            attack_ms: 8.,
+            ..Self::default()
+        }
+    }
+    pub(super) fn legacy() -> Self {
+        Self {
+            legacy: true,
+            ..Self::default()
+        }
+    }
+    pub fn valid(&self) -> bool {
+        self.eq.valid()
+            && (-54. ..=-12.).contains(&self.lift_threshold)
+            && (0. ..=12.).contains(&self.lift_max)
+            && (-42.0..=-3.).contains(&self.threshold)
+            && (1.0..=12.).contains(&self.ratio)
+            && (0.5..=100.).contains(&self.attack_ms)
+            && (25.0..=1500.).contains(&self.release_ms)
+            && (0.0..=12.).contains(&self.makeup)
+            && (-9.0..=-0.5).contains(&self.ceiling)
+            && (20.0..=800.).contains(&self.recovery_ms)
+    }
+    pub fn set(&mut self, op: Op, value: f64) -> Result<()> {
+        ensure!(value.is_finite(), "Invalid output setting");
+        let v = value as f32;
+        match op {
+            Op::MasterLow => self.eq.set(0, v)?,
+            Op::MasterMid => self.eq.set(1, v)?,
+            Op::MasterHigh => self.eq.set(2, v)?,
+            Op::Graphic => self.eq.graphic = v != 0.,
+            Op::Upward => self.upward = v != 0.,
+            Op::LiftThreshold => self.lift_threshold = v.clamp(-54., -12.),
+            Op::LiftMax => self.lift_max = v.clamp(0., 12.),
+            Op::Multiband => self.multiband = v != 0.,
+            Op::Limiter => self.limiter = v != 0.,
+            Op::Compressor => self.compressor = v != 0.,
+            Op::Threshold => self.threshold = v.clamp(-42., -3.),
+            Op::Ratio => self.ratio = v.clamp(1., 12.),
+            Op::Attack => self.attack_ms = v.clamp(0.5, 100.),
+            Op::CompRelease => self.release_ms = v.clamp(25., 1500.),
+            Op::Makeup => self.makeup = v.clamp(0., 12.),
+            Op::Ceiling => self.ceiling = v.clamp(-9., -0.5),
+            Op::Recovery => self.recovery_ms = v.clamp(20., 800.),
+            Op::ResetOutput => *self = Self::performance(),
+            _ => bail!("Unknown output control"),
+        }
+        self.legacy = false;
+        Ok(())
+    }
+}
+impl Op {
+    pub fn output_setting(self) -> bool {
+        matches!(
+            self,
+            Self::MasterLow
+                | Self::MasterMid
+                | Self::MasterHigh
+                | Self::Graphic
+                | Self::Equalizer
+                | Self::Upward
+                | Self::LiftThreshold
+                | Self::LiftMax
+                | Self::Multiband
+                | Self::Limiter
+                | Self::Compressor
+                | Self::Threshold
+                | Self::Ratio
+                | Self::Attack
+                | Self::CompRelease
+                | Self::Makeup
+                | Self::Ceiling
+                | Self::Recovery
+                | Self::ResetOutput
+        )
+    }
+}
+
+fn linear(db: f32) -> f32 {
+    10f32.powf(db * 0.05)
+}
+fn time(ms: f32) -> f32 {
+    1. - (-1000. / (RATE as f32 * ms)).exp()
+}
+fn peak(s: Stereo) -> f32 {
+    s[0].abs().max(s[1].abs())
+}
+
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
+struct ToneState {
+    low: Stereo,
+    body: Stereo,
+    gains: [f32; 3],
+}
+impl ToneState {
+    #[inline]
+    fn process(&mut self, mut v: Stereo, target: [f32; 3]) -> Stereo {
+        if self.gains != target {
+            if self.gains == [0.; 3] {
+                self.gains = target;
+            } else {
+                for (a, z) in self.gains.iter_mut().zip(target) {
+                    let d = z - *a;
+                    *a = if d.abs() < 0.00002 { z } else { *a + d * 0.008 };
+                }
+            }
+        }
+        let [l, m, h] = self.gains;
+        for (k, x) in v.iter_mut().enumerate() {
+            self.low[k] += BASS_ALPHA * (*x - self.low[k]);
+            self.body[k] += TREBLE_ALPHA * (*x - self.body[k]);
+            if self.low[k].abs() < 1e-20 {
+                self.low[k] = 0.;
+            }
+            if self.body[k].abs() < 1e-20 {
+                self.body[k] = 0.;
+            }
+            *x = *x * m + self.low[k] * (l - m) + (*x - self.body[k]) * (h - m);
+        }
+        v
+    }
+    fn valid(&self) -> bool {
+        self.low
+            .iter()
+            .chain(&self.body)
+            .all(|x| x.is_finite() && x.abs() <= 1e5)
+            && self.gains.iter().all(|x| (0.0..=4.).contains(x))
+    }
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+struct Limiter {
+    gain: f32,
+    hold: u32,
+    previous: Stereo,
+}
+impl Default for Limiter {
+    fn default() -> Self {
+        Self {
+            gain: 1.,
+            hold: 0,
+            previous: [0.; 2],
+        }
+    }
+}
+impl Limiter {
+    #[inline]
+    fn process(&mut self, x: Stereo, strip: &Block) -> Stereo {
+        if strip.params.limiter {
+            self.apply(x, strip.ceiling, strip.recovery)
+        } else {
+            // Preserve float headroom for the WAV. Only the physical sample
+            // converter clamps. Re-enabling starts without stale reduction.
+            self.gain = 1.;
+            self.hold = 0;
+            self.previous = x;
+            x
+        }
+    }
+    fn valid(&self) -> bool {
+        self.hold <= RATE / 200
+            && (0. ..=1.).contains(&self.gain)
+            && self.previous.iter().all(|p| p.is_finite() && p.abs() < 1e7)
+    }
+    #[inline]
+    fn apply(&mut self, s: Stereo, ceiling: f32, recovery: f32) -> Stereo {
+        // The difference term leaves extra room at high slew rates. The
+        // guaranteed ceiling applies to rendered samples, not DAC true peaks.
+        let slew = (s[0] - self.previous[0])
+            .abs()
+            .max((s[1] - self.previous[1]).abs());
+        self.previous = s;
+        let level = peak(s).max(slew * std::f32::consts::FRAC_1_SQRT_2);
+        if self.hold > 0 {
+            self.hold -= 1;
+        } else if self.gain < 1. {
+            self.gain += (1. - self.gain) * recovery;
+            if self.gain > 0.9999 {
+                self.gain = 1.;
+            }
+        }
+        if level * self.gain > ceiling {
+            self.gain = ceiling / level;
+            self.hold = RATE / 200;
+        }
+        s.map(|v| v * self.gain)
+    }
+}
+
+#[derive(Clone, Copy, Default, Debug, Serialize, Deserialize)]
+pub(crate) struct Processors {
+    master: ToneState,
+    #[serde(default, skip_serializing_if = "graphic::Bank::idle")]
+    curve: graphic::Bank,
+    #[serde(skip)]
+    headphones: graphic::Bank,
+    #[serde(default, skip_serializing_if = "dynamics::Upward::silent")]
+    up: dynamics::Upward,
+    #[serde(default, skip_serializing_if = "dynamics::Split::off")]
+    split: dynamics::Split,
+    #[serde(skip)]
+    monitor: ToneState,
+    compression: f32,
+    limiter: Limiter,
+    #[serde(skip)]
+    phones: Limiter,
+}
+impl Processors {
+    // Never retain the private cue filter or its preceding stereo samples in the timeline.
+    pub(super) fn checkpoint(self) -> Self {
+        Self {
+            master: self.master,
+            curve: self.curve,
+            up: self.up,
+            split: self.split,
+            compression: self.compression,
+            limiter: self.limiter,
+            ..Self::default()
+        }
+    }
+    pub(super) fn valid(&self) -> bool {
+        self.master.valid()
+            && self.monitor.valid()
+            && (0.0..=180.).contains(&self.compression)
+            && self.limiter.valid()
+            && self.phones.valid()
+            && self.curve.valid()
+            && self.headphones.valid()
+            && self.up.valid()
+            && self.split.valid()
+    }
+    pub(super) fn prepare(&mut self, b: &Board, h: &Phones) {
+        self.curve
+            .prepare(&b.output.eq, self.master.gains == [0.; 3]);
+        self.headphones
+            .prepare(&h.eq, self.monitor.gains == [0.; 3]);
+    }
+    #[inline]
+    pub(super) fn master(&mut self, src: Stereo, strip: &mut Block) -> Stereo {
+        let opt = &strip.params;
+        if opt.legacy {
+            return src.map(|x| (x * strip.level).clamp(-1., 1.));
+        }
+        let basic = self.master.process(src, strip.master);
+        let input = self.curve.blend(src, basic, opt.eq.graphic);
+        let x = if opt.multiband || !self.split.off() {
+            let previous = (strip.boost, strip.compression);
+            let full = dynamics::process(input, &mut self.compression, &mut self.up, strip);
+            (strip.boost, strip.compression) = previous;
+            self.split.render(input, full, strip)
+        } else {
+            dynamics::process(input, &mut self.compression, &mut self.up, strip)
+        };
+        let y = self.limiter.process(x, strip);
+        strip.reduction = strip.reduction.min(self.limiter.gain);
+        y
+    }
+    #[inline]
+    pub(super) fn phones(&mut self, v: Stereo, strip: &Block) -> Stereo {
+        if strip.params.legacy {
+            return v.map(|x| x.clamp(-1., 1.));
+        }
+        let x = self.monitor.process(v, strip.phones);
+        let x = self.headphones.blend(v, x, strip.phone_curve);
+        self.phones.apply(x, 0.8912509, strip.monitor_release)
+    }
+}
+
+// Coefficients are constant between control boundaries. No allocation,
+// locks or per-sample coefficient updates on the default path.
+pub(super) struct Block {
+    params: MasterBus,
+    phone_curve: bool,
+    raise: f32,
+    back_off: f32,
+    detector: f32,
+    boost: f32,
+    bands: [[f32; 3]; 3],
+    master: [f32; 3],
+    phones: [f32; 3],
+    level: f32,
+    attack: f32,
+    release: f32,
+    slope: f32,
+    ceiling: f32,
+    recovery: f32,
+    monitor_release: f32,
+    reduction: f32,
+    compression: f32,
+}
+impl Block {
+    pub(super) fn new(b: &Board, h: &Phones) -> Self {
+        let p = b.output;
+        Self {
+            params: p,
+            phone_curve: h.eq.graphic,
+            raise: time(150.),
+            back_off: time(4.),
+            detector: time(28.),
+            boost: 0.,
+            bands: [[0.; 3]; 3],
+            master: p.eq.gains(),
+            phones: h.eq.gains(),
+            level: b.master,
+            attack: time(p.attack_ms),
+            release: time(p.release_ms),
+            slope: 1. - p.ratio.recip(),
+            ceiling: linear(p.ceiling),
+            recovery: time(p.recovery_ms),
+            monitor_release: time(120.),
+            reduction: 1.,
+            compression: 0.,
+        }
+    }
+    pub(super) fn meter(self, levels: &mut Levels) {
+        levels.limiting = if self.reduction < 1. {
+            -20. * self.reduction.max(1e-9).log10()
+        } else {
+            0.
+        };
+        levels.compression = self.compression;
+        levels.boost = self.boost;
+        levels.bands = self.params.multiband.then_some(self.bands);
+    }
+}

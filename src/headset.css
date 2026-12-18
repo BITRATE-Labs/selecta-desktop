@@ -1,0 +1,195 @@
+dialog:has(.headsetPanel) {
+  width: min(1000px, 96vw);
+  max-height: 96vh;
+}
+.headsetPanel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(256px, 29%);
+  grid-template-areas: "picture settings" "note settings" "actions actions";
+  gap: 14px 24px;
+}
+.monitorFrame {
+  grid-area: picture;
+  min-width: 0;
+  position: relative;
+  border-radius: 6px;
+  overflow: hidden;
+  background: #060c12;
+  display: grid;
+  place-items: center;
+}
+.monitorFrame canvas {
+  display: block;
+  aspect-ratio: 16/9;
+  width: 100%;
+  height: auto;
+}
+.monitorExpand {
+  grid-area: note;
+  justify-self: end;
+  align-self: center;
+  transition: opacity 0.16s;
+}
+.monitorInfo {
+  padding-right: 125px;
+  grid-area: note;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  color: #b5c6d5;
+  line-height: 1.5;
+}
+.monitorMode {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink);
+  white-space: nowrap;
+}
+.monitorMode svg {
+  color: var(--accent);
+}
+.monitorMode span {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 0.94em;
+}
+.monitorMode span.lit {
+  color: var(--green);
+}
+.monitorMode span.lit:before {
+  content: "";
+  display: inline-block;
+  vertical-align: middle;
+  background: currentColor;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  margin-right: 6px;
+}
+.monitorAside {
+  grid-area: settings;
+  align-self: center;
+}
+.monitorAside .monitorMode {
+  margin-bottom: 14px;
+  font-size: 1.1em;
+}
+.monitorLabels {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.monitorAside label:not(.check) {
+  min-width: 112px;
+}
+.monitorAside label.check {
+  margin: 4px 0 12px;
+}
+.monitorAside input[type="range"] {
+  height: 20px;
+}
+.monitorAside label span {
+  display: flex;
+  justify-content: space-between;
+  gap: 5px;
+}
+.monitorAside label output {
+  color: var(--ink);
+}
+.monitorAside hr {
+  margin: 14px 0;
+}
+.monitorTools {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+.monitorAction {
+  grid-area: actions;
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  border-top: 1px solid var(--line);
+  margin-top: 4px;
+  padding-top: 16px;
+}
+.monitorAction :is(small, span) {
+  flex: 1;
+}
+.monitorAction button {
+  min-height: 36px;
+  padding: 8px 16px;
+}
+dialog:has(.headsetPanel.wide) {
+  width: 100vw;
+  max-width: 100vw;
+  max-height: 100vh;
+  height: 100vh;
+  border: 0;
+  background: #04080b;
+  padding: 0;
+  border-radius: 0;
+  overflow: hidden;
+}
+dialog:has(.headsetPanel.wide) .popHead,
+.headsetPanel.wide > :not(.monitorFrame, .monitorExpand) {
+  display: none;
+}
+.headsetPanel.wide {
+  display: block;
+  height: 100%;
+  width: 100%;
+}
+.headsetPanel.wide .monitorFrame {
+  height: 100%;
+  border-radius: 0;
+  background: none;
+}
+.headsetPanel.wide canvas {
+  width: min(100vw, 177.7777vh);
+}
+.headsetPanel.wide .monitorExpand {
+  position: absolute;
+  right: 12px;
+  bottom: 10px;
+  background: #122638f0;
+  opacity: 1;
+}
+.headsetPanel.wide.still {
+  cursor: none;
+}
+.headsetPanel.wide.still .monitorExpand:not(:focus-visible) {
+  opacity: 0;
+  pointer-events: none;
+}
+@media (max-width: 900px), (max-height: 670px) {
+  dialog:has(.headsetPanel:not(.wide)) {
+    padding: 14px 16px;
+  }
+  .headsetPanel {
+    gap: 10px 16px;
+  }
+  .monitorInfo {
+    display: block;
+  }
+  .monitorInfo .monitorMode {
+    margin-bottom: 4px;
+  }
+  .monitorAction {
+    margin-top: 0;
+    padding-top: 12px;
+  }
+}
+@media (max-width: 680px) {
+  .headsetPanel {
+    grid-template-columns: 1fr;
+    grid-template-areas: "picture" "note" "settings" "actions";
+  }
+  .monitorAction {
+    flex-wrap: wrap;
+  }
+  .monitorAction :is(small, span) {
+    flex: 1 0 100%;
+  }
+}

@@ -1,0 +1,472 @@
+//! All drawing is done on a private memory bitmap on one worker thread.
+//! No desktop window or headset controller is read by this renderer.
+use super::{Frame, HEIGHT, Options, WIDTH};
+use anyhow::{Result, ensure};
+use selecta_engine::{Deck, HZ, beat};
+use std::{collections::HashMap, mem::size_of, ptr::null_mut};
+use windows_sys::Win32::{Foundation::RECT, Graphics::Gdi::*};
+const BG: u32 = 0x080e16;
+const PANEL: u32 = 0x131f2b;
+const DIM: u32 = 0x9aafc0;
+const WHITE: u32 = 0xf1f6ff;
+const MINT: u32 = 0x6af4ce;
+const GOLD: u32 = 0xffbd58;
+const RED: u32 = 0xff6d79;
+const COLOR: [u32; 4] = [0x48ddf4, 0xffaf64, 0xc4a2ff, 0x55edaf];
+
+struct Text {
+    x: i32,
+    y: i32,
+    width: i32,
+    size: i32,
+    color: u32,
+    value: String,
+}
+pub(super) struct Canvas {
+    dc: HDC,
+    bitmap: HBITMAP,
+    original: HGDIOBJ,
+    memory: *mut u32,
+    fonts: HashMap<i32, HFONT>,
+    text: Vec<Text>,
+}
+impl Drop for Canvas {
+    fn drop(&mut self) {
+        unsafe {
+            SelectObject(self.dc, self.original);
+            DeleteObject(self.bitmap);
+            DeleteDC(self.dc);
+            for f in self.fonts.values() {
+                DeleteObject(*f);
+            }
+        }
+    }
+}
+fn swap(c: u32) -> u32 {
+    ((c & 0xff) << 16) | (c & 0xff00) | ((c >> 16) & 0xff)
+}
+impl Canvas {
+    pub fn new() -> Result<Self> {
+        let info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: WIDTH as i32,
+                biHeight: -(HEIGHT as i32),
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        // DIB storage and its HDC are confined to this thread. Negative
+        // height requests top-down rows, matching the RGBA preview and GPU.
+        unsafe {
+            let dc = CreateCompatibleDC(null_mut());
+            ensure!(!dc.is_null(), "No display context");
+            let mut bits = null_mut();
+            let bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
+            if bitmap.is_null() || bits.is_null() {
+                DeleteDC(dc);
+                anyhow::bail!("No monitor bitmap")
+            }
+            let original = SelectObject(dc, bitmap);
+            SetBkMode(dc, TRANSPARENT as i32);
+            Ok(Self {
+                dc,
+                bitmap,
+                original,
+                memory: bits.cast(),
+                fonts: HashMap::new(),
+                text: Vec::with_capacity(48),
+            })
+        }
+    }
+    fn pixels(&mut self) -> &mut [u32] {
+        // The native row stride is exactly WIDTH*4 at 32 bits per pixel.
+        // All GDI calls have completed before a new CPU pass starts.
+        unsafe { std::slice::from_raw_parts_mut(self.memory, WIDTH * HEIGHT) }
+    }
+    fn rect(&mut self, x: i32, y: i32, w: i32, h: i32, color: u32) {
+        let left = x.max(0) as usize;
+        let right = (x + w).clamp(0, WIDTH as i32) as usize;
+        if left >= right {
+            return;
+        }
+        let raw = self.pixels();
+        for j in y.max(0)..(y + h).min(HEIGHT as i32) {
+            let base = j as usize * WIDTH;
+            raw[base + left..base + right].fill(color);
+        }
+    }
+    fn label(
+        &mut self,
+        x: i32,
+        y: i32,
+        width: i32,
+        size: i32,
+        color: u32,
+        value: impl Into<String>,
+    ) {
+        self.text.push(Text {
+            x,
+            y,
+            width,
+            size,
+            color,
+            value: value.into(),
+        })
+    }
+    fn finish(&mut self, dest: &mut Vec<u8>) {
+        let font_name: Vec<u16> = "Segoe UI".encode_utf16().chain([0]).collect();
+        let mut utf16 = Vec::with_capacity(128);
+        for item in self.text.drain(..) {
+            let font = *self.fonts.entry(item.size).or_insert_with(|| unsafe {
+                CreateFontW(
+                    -item.size,
+                    0,
+                    0,
+                    0,
+                    FW_SEMIBOLD as i32,
+                    0,
+                    0,
+                    0,
+                    DEFAULT_CHARSET as u32,
+                    OUT_DEFAULT_PRECIS as u32,
+                    CLIP_DEFAULT_PRECIS as u32,
+                    ANTIALIASED_QUALITY as u32,
+                    DEFAULT_PITCH as u32,
+                    font_name.as_ptr(),
+                )
+            });
+            utf16.clear();
+            utf16.extend(item.value.encode_utf16().take(240));
+            let mut rect = RECT {
+                left: item.x,
+                top: item.y,
+                right: item.x + item.width,
+                bottom: item.y + item.size * 3 / 2,
+            };
+            unsafe {
+                let old = SelectObject(self.dc, font);
+                SetTextColor(self.dc, swap(item.color));
+                DrawTextW(
+                    self.dc,
+                    utf16.as_ptr(),
+                    utf16.len() as i32,
+                    &mut rect,
+                    DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS,
+                );
+                SelectObject(self.dc, old);
+            }
+        }
+        unsafe {
+            GdiFlush();
+        }
+        dest.resize(WIDTH * HEIGHT * 4, 0);
+        for (&pixel, bytes) in self.pixels().iter().zip(dest.as_chunks_mut::<4>().0) {
+            bytes.copy_from_slice(&(swap(pixel) | 0xff000000).to_le_bytes());
+        }
+    }
+    fn meter(&mut self, x: i32, y: i32, width: i32, peak: f32) {
+        let n = 22;
+        let level = 1. + peak.max(0.0001).log10() * 0.5;
+        for j in 0..n {
+            let color = if j as f32 >= level * n as f32 {
+                0x28394a
+            } else if j >= 21 {
+                RED
+            } else if j >= 18 {
+                GOLD
+            } else {
+                MINT
+            };
+            self.rect(x + j * width / n, y, width / n - 3, 26, color)
+        }
+    }
+    fn wave(&mut self, top: i32, h: i32, d: &Deck, peaks: &[[u8; 4]], cfg: Options) {
+        let left = 136;
+        let w = 1348;
+        let mid = top + h / 2;
+        self.rect(left, top, w, h, BG);
+        let period = beat(d.marks.bpm);
+        let span = cfg.beats as f64 * period;
+        let start = d.pos - span * 0.25;
+        let screen = |frame: f64| left + ((frame - start) * w as f64 / span).round() as i32;
+        if !peaks.is_empty() && d.length > 0 {
+            let bin = |x: i32| {
+                ((start + span * x as f64 / w as f64) / d.length as f64 * peaks.len() as f64)
+                    .floor()
+                    .max(0.) as usize
+            };
+            for x in 0..w {
+                if start + span * x as f64 / (w as f64) < 0. {
+                    continue;
+                }
+                let lo = bin(x);
+                let hi = bin(x + 1).max(lo + 1).min(peaks.len());
+                if lo >= hi {
+                    continue;
+                }
+                let mut levels = [0u8; 4];
+                for p in &peaks[lo..hi] {
+                    for (a, b) in levels.iter_mut().zip(p) {
+                        *a = (*a).max(*b)
+                    }
+                }
+                let [peak, bass, body, air] = levels.map(i32::from);
+                let amp = peak * (h - 6) / 510;
+                let sum = (bass + body + air).max(1);
+                for (height, color) in [
+                    (amp, 0x408add),
+                    (amp * (body + air) / sum, 0xf39848),
+                    (amp * air / sum, 0xe0edff),
+                ] {
+                    self.rect(left + x, mid - height, 1, 2 * height, color)
+                }
+            }
+        }
+        let first = ((start - d.marks.grid) / period).ceil() as i64;
+        for n in first..=first + cfg.beats as i64 {
+            let pt = d.marks.grid + n as f64 * period;
+            let x = screen(pt);
+            if (left..left + w).contains(&x) && pt >= 0. && pt <= d.length as f64 {
+                self.rect(
+                    x,
+                    top,
+                    if n % 4 == 0 { 4 } else { 2 },
+                    if n % 4 == 0 { h / 3 } else { h / 7 },
+                    DIM,
+                );
+            }
+        }
+        for (mark, color) in [(d.marks.cue, MINT), (d.marks.drop, GOLD)] {
+            let x = screen(mark);
+            if (left..left + w).contains(&x) {
+                self.rect(x, top, 3, h, color);
+                self.rect(x, top, 22, 8, color)
+            }
+        }
+        self.rect(left + w / 4 - 2, top, 4, h, WHITE);
+        for i in 0..12 {
+            self.rect(left + w / 4 - 12 + i, top + i, 24 - i * 2, 1, WHITE)
+        }
+    }
+    fn draw_row(&mut self, f: &Frame, i: usize, y: i32, h: i32, cfg: Options) {
+        let d = &f.board.decks[i];
+        let duos = h > 200;
+        let color = COLOR[i];
+        let channel = f.levels.channels()[i];
+        self.rect(26, y, 1484, h, PANEL);
+        self.rect(26, y, 6, h, color);
+        let center = y + if duos { 28 } else { 10 };
+        self.label(
+            60,
+            center,
+            68,
+            if duos { 72 } else { 56 },
+            color,
+            (i + 1).to_string(),
+        );
+        if !d.ready() {
+            self.label(
+                145,
+                y + h / 2 - 25,
+                1140,
+                44,
+                DIM,
+                if d.id == Default::default() {
+                    "Empty deck"
+                } else {
+                    "Loading…"
+                },
+            );
+            return;
+        }
+        let live = channel > 0.00001 && f.board.master > 0.;
+        let status = if live {
+            "LIVE"
+        } else if d.playing {
+            "PLAY"
+        } else {
+            "IDLE"
+        };
+        self.label(
+            47,
+            center + if duos { 100 } else { 69 },
+            88,
+            26,
+            if live { MINT } else { DIM },
+            status,
+        );
+        if f.separate && f.phones.cue[i] {
+            self.rect(46, y + h - 44, 76, 32, GOLD);
+            self.label(58, y + h - 44, 70, 24, BG, "CUE")
+        }
+        let title_size = match (duos, cfg.large) {
+            (true, true) => 67,
+            (true, false) => 58,
+            (false, true) => 49,
+            (false, false) => 42,
+        };
+        let speed = f.board.base_speed(i);
+        let remaining =
+            (speed > 0.).then(|| ((d.length as f64 - d.pos).max(0.) / (HZ * speed)).ceil() as u64);
+        let time = if let Some(remaining) = remaining {
+            format!("−{:02}:{:02}", remaining / 60, remaining % 60)
+        } else {
+            "Stopped".to_owned()
+        };
+        let position = ((d.pos - d.marks.grid) / beat(d.marks.bpm)).floor() as i64;
+        let bar = format!(
+            "{}.{}",
+            position.div_euclid(4) + 1,
+            position.rem_euclid(4) + 1
+        );
+        let bpm = f.board.bpm(i);
+        let tempo = if (bpm - bpm.round()).abs() < 0.05 {
+            format!("{bpm:.0}")
+        } else {
+            format!("{bpm:.1}")
+        };
+        let until = f.board.until_drop(i).map(|x| x / (4. * beat(bpm)));
+        let drop = if d.looping() {
+            "Loop".into()
+        } else if let Some(v) = until.filter(|v| *v > 0. && *v <= 128.) {
+            let n = v.ceil() as u32;
+            if n == 1 {
+                "1 bar".into()
+            } else {
+                format!("{n} bars")
+            }
+        } else {
+            String::new()
+        };
+        let number = if cfg.large { 42 } else { 36 };
+        let title = &f.songs[i].0;
+        self.label(
+            136,
+            y + 7,
+            if duos { 952 } else { 672 },
+            title_size,
+            WHITE,
+            title,
+        );
+        if duos {
+            self.label(138, y + 100, 545, number, DIM, &f.songs[i].1);
+            self.label(1120, y + 16, 168, 50, color, tempo);
+            self.label(1300, y + 16, 186, 50, WHITE, time);
+            self.label(704, y + 100, 158, number, WHITE, bar);
+            self.label(
+                874,
+                y + 100,
+                355,
+                number,
+                GOLD,
+                if drop.is_empty() || d.looping() {
+                    drop
+                } else {
+                    format!("Drop in {drop}")
+                },
+            );
+            self.meter(1250, y + 114, 232, channel);
+        } else {
+            self.label(826, y + 12, 140, number, color, tempo);
+            self.label(982, y + 12, 140, number, WHITE, bar);
+            self.label(1130, y + 12, 178, number, GOLD, drop);
+            self.label(
+                1317,
+                y + 12,
+                170,
+                number,
+                if remaining.is_some_and(|s| s < 30) {
+                    RED
+                } else {
+                    WHITE
+                },
+                time,
+            );
+        }
+        let offset = if duos { 165 } else { 74 };
+        self.wave(y + offset, h - offset - 14, d, f.peaks(i), cfg);
+        if !duos {
+            self.rect(1490, y + 11, 9, h - 22, 0x324356);
+            let level = (1. + channel.max(0.0001).log10() * 0.5).clamp(0., 1.);
+            let n = (level * (h - 22) as f32) as i32;
+            self.rect(
+                1490,
+                y + h - 11 - n,
+                9,
+                n,
+                if channel >= 1. { RED } else { MINT },
+            )
+        }
+    }
+    pub fn render(&mut self, f: &Frame, cfg: Options, dest: &mut Vec<u8>) {
+        self.pixels().fill(BG);
+        for i in 0..3 {
+            for line in 0..34 {
+                self.rect(35 + 13 * i + (34 - line) / 4, 28 + line, 7, 1, MINT)
+            }
+        }
+        self.label(95, 19, 275, 37, WHITE, "Selecta");
+        self.label(
+            388,
+            25,
+            408,
+            30,
+            if f.waiting { GOLD } else { MINT },
+            &f.state,
+        );
+        if let Some(seconds) = f.recording {
+            self.rect(837, 35, 16, 16, RED);
+            self.label(
+                865,
+                23,
+                159,
+                30,
+                WHITE,
+                format!("{:02}:{:02}", seconds / 60, seconds % 60),
+            );
+        }
+        self.label(1030, 25, 128, 28, DIM, "MASTER");
+        self.meter(1166, 32, 340, f.levels.master);
+        let rows = cfg.rows();
+        let h = if rows.len() == 4 { 174 } else { 348 };
+        for (j, &i) in rows.iter().enumerate() {
+            self.draw_row(f, i, 88 + h * j as i32, h - 10, cfg);
+        }
+        self.label(
+            32,
+            801,
+            510,
+            31,
+            if f.separate { GOLD } else { DIM },
+            if f.separate {
+                "Headphone cue"
+            } else {
+                "One stereo output"
+            },
+        );
+        if f.separate {
+            self.meter(310, 809, 300, f.levels.phones);
+        }
+        if f.board.sampler.mask != 0 && rows.len() == 2 {
+            self.label(660, 801, 274, 31, MINT, "Sampler active")
+        }
+        if rows.len() == 4 {
+            for (x, width, title) in [
+                (826, 132, "BPM"),
+                (982, 140, "Bar.beat"),
+                (1130, 162, "To drop"),
+                (1317, 175, "Time left"),
+            ] {
+                self.label(x, 805, width, 26, DIM, title);
+            }
+        } else {
+            self.label(1120, 805, 160, 26, DIM, "BPM");
+            self.label(1300, 805, 185, 26, DIM, "Time left");
+        }
+        self.finish(dest);
+    }
+}

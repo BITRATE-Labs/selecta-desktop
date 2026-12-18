@@ -1,0 +1,757 @@
+import type {
+  Catalog,
+  Fields,
+  Notes,
+  Imported,
+  PadBank,
+  Progress,
+} from "./music";
+import { displayKey } from "./music";
+import { invoke } from "@tauri-apps/api/core";
+export const HZ = 48000;
+export const blank = "0".repeat(64);
+export type Side = 0 | 1 | 2 | 3;
+export const sides: Side[] = [0, 1, 2, 3];
+export type Four<T> = [T, T, T, T];
+export const cssSide = (i: number) => "abcd"[i];
+export const hotkey = (i: Side, a: string, b: string) =>
+  (i >= 2 ? "⇧ " : "") + (i % 2 ? b : a);
+export type Role = "solo" | "host" | "friend" | "system" | `dj-${number}`;
+const names: Record<string, string> = {
+  solo: "Solo",
+  host: "Host",
+  friend: "Friend",
+  system: "System",
+};
+export type Access = "owner" | "moderator" | "member";
+export type NetworkVersion = {
+  major: number;
+  minor: number;
+  min_minor: number;
+};
+export type BuildInfo = { app: string; network: NetworkVersion };
+export type Person = {
+  build: BuildInfo;
+  profile?: { id: string; slug: string };
+  access: Access;
+  role: Role;
+  name: string;
+  live: boolean;
+  connected: boolean;
+  rtt_ms: number;
+};
+export type RoomCard = Pick<Song, "title" | "artist" | "key" | "id"> & {
+  frames: number;
+  cue: number;
+  drop: number;
+};
+export type Loading = RoomCard & {
+  focus: number;
+  waiting: boolean;
+  incomplete: boolean;
+  failed: boolean;
+  waiting_on: Role[];
+  prepared: number;
+  pages: number;
+  source: Role;
+  available: [number, number];
+};
+export type SampleCut = { source: string; start: number; end: number };
+export type SamplePad = {
+  index: number;
+  key?: number;
+  cut: SampleCut;
+  name: string;
+  ready: boolean;
+  failed: boolean;
+};
+export type RoomGroup = {
+  network: NetworkVersion;
+  samples: SamplePad[];
+  people: Person[];
+  timing: {
+    leader: Role | null;
+    generation: number;
+    switched_at: number | null;
+    proposal: null | {
+      id: number;
+      from: Role;
+      target: Role;
+      step: "offered" | "connecting" | "switching";
+    };
+  };
+  ballot: null | {
+    id: number;
+    target: Role;
+    seconds: number;
+    eligible: boolean;
+    choice: boolean | null;
+    yes: number;
+    needed: number;
+  };
+  ended:
+    | null
+    | "removed"
+    | "expired"
+    | "incompatible"
+    | "update_app"
+    | "update_room";
+  decks: Four<Loading | null>;
+  transfers: {
+    title: string;
+    source: Role;
+    to: Role;
+    from_frame: number;
+    speculative: boolean;
+  }[];
+  clock: string;
+  phase: string;
+  received: number;
+  sent: number;
+  gaps: number;
+  during_play: number;
+  waits: {
+    frame: number;
+    through: number;
+    frames: number;
+    deck_mask: number;
+    recording: boolean;
+  }[];
+  held: number;
+  recovered: number;
+  interruption?: {
+    kind: "link" | "clock_paused" | "output_behind" | "control_order";
+    frame: number;
+    recorded_frames: number | null;
+    confirmed_through: number;
+    since_pulse_ms: number;
+    held_frames: number;
+    writer_failed: boolean;
+  };
+  misses: number;
+  buffer_ms: number;
+  correction: number;
+  prefetch: boolean;
+};
+export function roleName(
+  id: Role,
+  group?: { people: Pick<Person, "name" | "role">[] } | null,
+) {
+  const label = group?.people.find((p) => p.role === id)?.name;
+  const dj = id === "dj-0" ? "Joining" : id.replace("dj-", "DJ ");
+  if (label && group?.people.some((p) => p.name === label && p.role !== id))
+    return label + " · " + dj;
+  return label || names[id] || dj;
+}
+export function roomTrack(card: RoomCard, d: Deck): Song {
+  return { ...card, marks: d.marks, tagged: true, path: "", remote: true };
+}
+// Only the waveform can use a provisional length. Transport always reads the
+// real deck and requires a new Play gesture after the room has caught up.
+export function waveDeck(d: Deck, progress?: Loading | null): Deck {
+  if (
+    !progress ||
+    d.id !== progress.id ||
+    !progress.frames ||
+    !progress.waiting
+  )
+    return d;
+  return { ...d, pos: progress.focus, length: progress.frames };
+}
+export const letter = (i: number) => String(i + 1);
+export type Marks = {
+  bar_offset?: number;
+  phrase_offset?: number;
+  bpm: number;
+  grid: number;
+  cue: number;
+  drop: number;
+};
+export type AutoCue = {
+  at: number;
+  kind: "intro" | "drop" | "break" | "change";
+  bass_at?: number;
+};
+export type Analysis = Pick<Marks, "bpm" | "grid"> & {
+  recommended: boolean;
+  bar_offset: number;
+  phrase_offset: number;
+  cues: AutoCue[];
+};
+export type Song = {
+  beatport?: import("./beatport").Recording;
+  analysis?: Analysis | null;
+  suggestions?: AutoCue[];
+  onGrid?: boolean;
+  has_grid?: boolean;
+  id: string;
+  title: string;
+  artist: string;
+  key: string;
+  marks: Marks;
+  tagged: boolean;
+  path: string;
+  meta?: Fields;
+  source?: Imported;
+  mine?: Notes;
+  unavailable?: string;
+  localPlays?: number;
+  sourcePlays?: number;
+  privateTrack?: boolean;
+  privateList?: boolean;
+  remote?: boolean;
+  nativeRow?: string;
+};
+export type Library = {
+  beatport?: import("./beatport").View;
+  songs: Song[];
+  demos: string[];
+  practice?: string[];
+  links: { ids: string[]; marks: Marks[] }[];
+  root: string;
+  qa: string;
+  catalog?: Catalog;
+  discovery?: {
+    installed: boolean;
+    files: string[];
+    database?: boolean;
+    personal?: boolean;
+  };
+  native?: {
+    epoch: number;
+    records: number;
+    folders: number;
+    lists: number;
+    missing: number;
+    smart: number;
+  } | null;
+  changed?: boolean;
+  generation?: number;
+  totals?: Record<string, number>;
+};
+export type Deck = {
+  id: string;
+  rev: number;
+  length: number;
+  marks: Marks;
+  pos: number;
+  playing: boolean;
+  holding: boolean;
+  loop_in: number;
+  loop_out: number;
+  sync: boolean;
+  leader: Side;
+  held_bpm?: number;
+  explicit_sync?: boolean;
+  assign: -1 | 0 | 1;
+  lock: boolean;
+  tempo_lock?: boolean;
+  pitch: number;
+  range: number;
+  trim: number;
+  low: number;
+  mid: number;
+  high: number;
+  color: number;
+  fader: number;
+  owner: Role | null;
+  offered: boolean;
+  recipient?: Role | null;
+  pass_id?: number;
+  starts: number;
+  jog?: {
+    touch: boolean;
+    reverse: boolean;
+    slip: boolean;
+    frames: number;
+    velocity: number;
+    pin: number | null;
+  };
+  key_shift?: number;
+  key_pad?: number;
+  pad_fx?: number;
+  parts?: number;
+  detail?: StemSpan;
+  part_eq?: boolean;
+};
+export type EqPoint = {
+  hz: number;
+  gain: number;
+  q: number;
+  shape: "low_shelf" | "bell" | "high_shelf";
+};
+export type Tone = {
+  low: number;
+  mid: number;
+  high: number;
+  graphic?: boolean;
+  points?: EqPoint[];
+};
+export type MasterBus = {
+  eq: Tone;
+  compressor: boolean;
+  upward: boolean;
+  multiband: boolean;
+  limiter: boolean;
+  lift_threshold: number;
+  lift_max: number;
+  threshold: number;
+  ratio: number;
+  attack_ms: number;
+  release_ms: number;
+  makeup: number;
+  ceiling: number;
+  recovery_ms: number;
+  legacy?: boolean;
+};
+export type Phones = {
+  eq?: Tone;
+  cue: Four<boolean>;
+  sampler?: boolean;
+  master: boolean;
+  blend: number;
+  level: number;
+};
+export const fxNames = {
+  off: "Off",
+  filter: "Filter",
+  space: "Space",
+  dub_echo: "Dub Echo",
+  crush: "Crush",
+  pitch: "Pitch",
+  noise: "Noise",
+} as const;
+export type ColorFx = keyof typeof fxNames;
+export const effects = Object.keys(fxNames) as ColorFx[];
+export type BeatEffect = {
+  parts?: number;
+  effect: number;
+  target: number;
+  step: number;
+  depth: number;
+  on: boolean;
+  elapsed: number;
+};
+export type Board = {
+  output?: MasterBus;
+  tempo_master?: Side;
+  beat_fx?: BeatEffect;
+  sampler?: { mask: number; level: number; cuts?: (SampleCut | null)[] };
+  decks: Four<Deck>;
+  cross: number;
+  master: number;
+  fx: ColorFx;
+};
+export type Levels = {
+  pre_fader?: Four<number>;
+  limiting?: number;
+  compression?: number;
+  boost?: number;
+  bands?: number[][];
+  sampler?: number;
+  a: number;
+  b: number;
+  c: number;
+  d: number;
+  master: number;
+  phones: number;
+};
+export type Frame = {
+  at: number;
+  sampled: number;
+  board: Board;
+  phones: Phones;
+  levels: Levels;
+};
+export type Event = {
+  partEq?: boolean;
+  at: number;
+  seq: number;
+  who: Role;
+  change: {
+    op: string;
+    side: Side;
+    value: number;
+    id: string;
+    cut?: SampleCut;
+    partner?: { id: string; rev: number };
+  };
+};
+export type Listen = {
+  key: string;
+  cursor: number;
+  playing: boolean;
+  inspect: {
+    sound: Board;
+    displayed: Frame | null;
+    row: { levels: Levels; phones: Phones };
+    last: Event;
+  };
+};
+export type AsioDevice = {
+  driver: string;
+  version: number;
+  rate: number;
+  preferred: number;
+  min: number;
+  max: number;
+  step: number;
+  inputs: string[];
+  outputs: string[];
+};
+export type AsioPatch = {
+  device: AsioDevice;
+  frames: number;
+  master: number;
+  phones: number | null;
+  booth: number | null;
+  channels: Four<number | null>;
+  mic: number | null;
+};
+export type LocalAudio = {
+  mic: number;
+  mic_low: number;
+  mic_high: number;
+  mic_level: number;
+  booth: number;
+  speakers: number;
+  input: Four<number>;
+  line: Four<boolean>;
+};
+export type Choice = {
+  main: string;
+  phones: string;
+  pair: number;
+  asio?: AsioPatch;
+};
+export function hasInputs(a: Audio) {
+  const p = a.choice.asio;
+  return !!p && (p.mic != null || p.channels.some((x) => x != null));
+}
+export function external(a: Audio, i: Side) {
+  return a.choice.asio?.channels[i] != null && a.local.input[i] === 1;
+}
+export type Audio = {
+  detail: string;
+  running: boolean;
+  error: string;
+  separate: boolean;
+  choice: Choice;
+  local: LocalAudio;
+  overloads: number;
+  devices: { name: string; channels: number; rate: number }[];
+};
+export type Room = {
+  group?: RoomGroup;
+  blocked: number;
+  role: Role;
+  online: boolean;
+  invite: string;
+  notice: number;
+  message: string;
+  reconnects: number;
+  rtt_ms: number;
+  control_scheduled: boolean;
+  socket_scheduled: boolean;
+  lead_ms: number;
+  stale: number;
+  missed: number;
+  loading_error: ([string, number, string] | null)[];
+};
+export type DeckSettings = {
+  sync: boolean;
+  lock: boolean;
+  remember: boolean;
+  live_eject: boolean;
+  last: Four<{
+    sync: boolean | null;
+    lock: boolean | null;
+    assign: number | null;
+    bank: PadBank;
+    page: number;
+  }>;
+};
+export type StemSpan = { from: number; until: number };
+export type StemProgress = {
+  id: string;
+  rev: number;
+  ready: StemSpan[];
+  enabled: boolean;
+  preparing: boolean;
+  waiting: boolean;
+  active: number | null;
+  error: string | null;
+};
+export type Snapshot = {
+  obs?: { connected: boolean; missed: number };
+  stems?: { available: boolean; decks: Four<StemProgress | null> };
+  deck_settings: DeckSettings;
+  headset?: boolean;
+  samples?: SamplePad[];
+  audition?: number | null;
+  cue_preview?: number | null;
+  token: number;
+  recent: [string, number][];
+  pads: {
+    banks: Four<PadBank>;
+    pages: Four<number>;
+    flash: Four<number>;
+    quant: Four<boolean>;
+    lead: Side | null;
+    layer: Four<boolean>;
+    dual: [boolean, boolean];
+    layer_key: [boolean, boolean];
+    shift: Four<boolean>;
+    bend_only: Four<boolean>;
+  };
+  navigation?: { op: string; side: Side; value: number }[];
+  generation: number;
+  checking?: Four<boolean>;
+  importing: Progress;
+  grids?: { done: number; total: number; found: number; paused: boolean };
+  late?: number;
+  view: Frame;
+  plan?: Board;
+  review?: Listen;
+  record?: [number, boolean, boolean, boolean, number];
+  wait?: number | null;
+  drop?: Four<number | null>;
+  audio: Audio;
+  room?: Room;
+  warning: string;
+  learning: [string, string] | null;
+};
+export type Info = {
+  frames: number;
+  actor: Role;
+  replay: boolean;
+  wav: boolean;
+};
+export type Take = {
+  name: string;
+  folder: string;
+  info: Info;
+  favorite: number | null;
+  flags?: number[];
+};
+export type Moment = {
+  at: number;
+  favorite: boolean;
+  note: string;
+  flagged?: boolean;
+};
+export type Review = {
+  notes?: {
+    people: Pick<Person, "role" | "name">[];
+    tracks: RoomCard[];
+    leaders?: [number, Role | null][];
+  } | null;
+  master?: boolean;
+  missing_parts?: boolean;
+  moments: Moment[];
+  name: string;
+  favorite: number | null;
+  info: Info;
+  events: Event[];
+  passages: { side: Side; id: string; start: number; end: number }[];
+  complete: boolean;
+};
+export type ControllerSettings = {
+  automatic: boolean;
+  feedback: boolean;
+  ticks: number;
+  remaining: boolean;
+  fader_start: boolean;
+};
+export type MidiRow = {
+  us: number;
+  bytes: [number, number, number];
+  target: string | null;
+  value: number | null;
+  fine: boolean;
+  down: boolean;
+  bank: [number, number] | null;
+};
+export type Tap = {
+  presses: number;
+  releases: number;
+  suppressed: number;
+  unmatched: number;
+  interrupted: number;
+  held: boolean;
+};
+export type JumpCheck = {
+  deck: number;
+  page: number;
+  shift: boolean;
+  beats: number[];
+  taps: Tap[];
+};
+export type Midi = {
+  pinned: boolean;
+  check: null | {
+    count: number;
+    actions: number;
+    unique: number;
+    jump: JumpCheck | null;
+    dropped: number;
+    last: MidiRow | null;
+    tail: MidiRow[];
+    lamp: Side | null;
+  };
+  settings: ControllerSettings;
+  profile: {
+    turn: { side: Side | null; ticks: number } | null;
+    device: string | null;
+    lights: boolean;
+    stopped: boolean;
+    notice: string;
+    last: string;
+  };
+  ports: { id: string; label: string }[];
+  mapping: {
+    controls: Record<string, { number: number; port: string; status: number }>;
+  };
+};
+export const send = <T = void>(
+  cmd: string,
+  params: Record<string, unknown> = {},
+) => invoke<T>("request", { req: { cmd, ...params } });
+// Send the first action immediately. A continuous drag may replace its own
+// last unsent position, but never a button press, an edit or another control.
+type Pending = {
+  cmd: string;
+  params: Record<string, unknown>;
+  slider?: string;
+  done: Promise<void>;
+};
+let tail: Pending | undefined;
+export function issue(
+  cmd: string,
+  params: Record<string, unknown> = {},
+  slider?: string,
+) {
+  if (slider && tail?.slider === slider) {
+    tail.params = params;
+    return tail.done;
+  }
+  const prev = tail;
+  const item: Pending = { cmd, params, slider, done: Promise.resolve() };
+  tail = item;
+  const dispatch = () => {
+    item.slider = undefined;
+    return send(item.cmd, item.params)
+      .then(() => {
+        if (
+          !slider &&
+          (cmd === "control" || cmd === "phones" || cmd === "mixer")
+        )
+          window.dispatchEvent(new Event("desk-changed"));
+      })
+      .catch(complain);
+  };
+  item.done = (prev ? prev.done.then(dispatch) : dispatch()).finally(() => {
+    if (tail === item) tail = undefined;
+  });
+  return item.done;
+}
+export function complain(e: unknown) {
+  window.dispatchEvent(new CustomEvent("notice", { detail: String(e) }));
+}
+export function slide(i: Side, d: Deck, op: string, value: number) {
+  return issue(
+    "control",
+    { change: { op, side: i, value, id: d.id, rev: d.rev, next_beat: false } },
+    [i, d.id, d.rev, op].join("."),
+  );
+}
+export function act(i: Side, d: Deck, op: string, value = 0, nextBeat = false) {
+  // Eligibility belongs to the instant of the gesture. Never queue a request
+  // made on an unprepared edit behind an earlier control.
+  if (!d.length && ["play", "cue_on", "seek", "jump"].includes(op)) {
+    complain(
+      d.id === blank
+        ? "Load a track on " + letter(i) + " first"
+        : "Wait for Ready on " + letter(i) + ", then press again",
+    );
+    return Promise.resolve();
+  }
+  return issue("control", {
+    change: {
+      op,
+      side: i,
+      value,
+      id: d.id,
+      rev: d.rev,
+      next_beat: nextBeat,
+      ...(["claim", "offer", "release", "decline"].includes(op)
+        ? { pass_id: d.pass_id }
+        : {}),
+    },
+  });
+}
+export function clock(frame: number, precise = false) {
+  const millis = (Math.max(frame, 0) * 1000) / HZ;
+  const total = precise ? Math.round(millis) : Math.floor(millis);
+  const m = Math.floor(total / 60000);
+  const ms = total % 60000;
+  return (
+    String(m).padStart(2, "0") +
+    ":" +
+    String(Math.floor(ms / 1000)).padStart(2, "0") +
+    (precise ? "." + String(ms % 1000).padStart(3, "0") : "")
+  );
+}
+export const bpm = (b: Board, i: Side) => {
+  const d = b.decks[b.decks[i].sync ? b.decks[i].leader : i];
+  return d.held_bpm ?? d.marks.bpm * (1 + d.pitch / 100);
+};
+export const db = (v: number) =>
+  v > 0 ? (20 * Math.log10(v)).toFixed(1) + " dB" : "−∞ dB";
+export const timeLabel = (name: string) =>
+  name === "example"
+    ? "Example · Orchard × Wire"
+    : new Date(Number(name.split("-")[1])).toLocaleString();
+// The decks and every library pane share one lookup for this edition.
+const maps = new WeakMap<Song[], Map<string, Song>>();
+export function songMap(songs: Song[]) {
+  let map = maps.get(songs);
+  if (!map) {
+    map = new Map<string, Song>();
+    for (const s of songs) map.set(s.id, s);
+    maps.set(songs, map);
+  }
+  return map;
+}
+
+// Build the search terms once per filter change. Already sorted lists
+// can be narrowed without re-sorting thousands of rows for every keypress.
+export function filterTracks(
+  rows: Song[],
+  search: string,
+  key: string,
+  tempo: string,
+  pct: string,
+) {
+  const words = search.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const chosen = key ? displayKey(key).toLowerCase() : "";
+  const bpm = Number(tempo),
+    limit = (bpm * Number(pct)) / 100;
+  if (!words.length && !chosen && !bpm) return rows;
+  const equivalent = new Map<string, boolean>();
+  return rows.filter((s) => {
+    if (bpm && (!s.tagged || Math.abs(s.marks.bpm - bpm) > limit)) return false;
+    if (chosen) {
+      if (!equivalent.has(s.key))
+        equivalent.set(s.key, displayKey(s.key).toLowerCase() === chosen);
+      if (!equivalent.get(s.key)) return false;
+    }
+    if (!words.length) return true;
+    const text = (s.artist + " " + s.title).toLowerCase();
+    return words.every((w) => text.includes(w));
+  });
+}
+
+export const channelLevel = (v: Levels, i: Side) => [v.a, v.b, v.c, v.d][i];
+export const meterLevel = (v: Levels, i: Side) =>
+  v.pre_fader?.[i] ?? channelLevel(v, i);

@@ -1,0 +1,186 @@
+use super::*;
+
+#[derive(Default)]
+pub(super) struct Transfer {
+    pub mirror: VecDeque<Move>,
+    id: Option<Epoch>,
+    host: Option<clock::Standby>,
+    next: Option<Next>,
+    pub barrier: bool,
+}
+pub(super) struct Next {
+    route: Route,
+    cookie: Cookie,
+    link: SessionLink,
+    net: Receiver<Input>,
+}
+pub(super) enum PreparedLink {
+    Host(clock::Standby),
+    Connected(Box<Next>),
+}
+impl Transfer {
+    fn reset(&mut self) {
+        self.id = None;
+        self.host = None;
+        self.next = None;
+        self.barrier = false;
+    }
+    pub(super) fn prune(&mut self, seq: u64) {
+        while self.mirror.front().is_some_and(|m| m.event.seq < seq) {
+            self.mirror.pop_front();
+        }
+    }
+}
+
+fn send(link: &SessionLink, m: Bridge) -> Result<()> {
+    link.control.send(&Msg::Bridge(Box::new(m)))
+}
+impl Client {
+    fn worker(
+        &mut self,
+        id: Epoch,
+        job: impl FnOnce() -> Result<PreparedLink> + Send + 'static,
+    ) -> Result<()> {
+        self.transfer.id = Some(id);
+        let done = self.done.clone();
+        thread::Builder::new()
+            .name("clock-handoff".into())
+            .spawn(move || {
+                let _ = done.send(Done::Handoff(id, job()));
+            })?;
+        Ok(())
+    }
+    pub(super) fn staged(
+        &mut self,
+        link: &SessionLink,
+        id: Epoch,
+        result: Result<PreparedLink>,
+    ) -> Result<()> {
+        if self.transfer.id != Some(id) {
+            return Ok(());
+        }
+        match result {
+            Ok(PreparedLink::Host(host)) => {
+                send(link, Bridge::Listening(id, host.invite.clone()))?;
+                self.transfer.host = Some(host);
+            }
+            Ok(PreparedLink::Connected(next)) => {
+                self.transfer.next = Some(*next);
+                send(link, Bridge::Ready(id))?
+            }
+            Err(_) => {
+                self.transfer.reset();
+                send(link, Bridge::Failed(id))?
+            }
+        }
+        Ok(())
+    }
+    pub(super) fn cross(
+        &mut self,
+        link: &mut SessionLink,
+        net: &mut Receiver<Input>,
+        event: Bridge,
+    ) -> Result<()> {
+        match event {
+            Bridge::Prepare(seed) => {
+                let ip = link.control.local;
+                if ip.is_loopback() && std::mem::take(&mut self.unreachable_first_clock) {
+                    let invite = Relay::bind(ip, 0)?.with_playout(seed.play).invite();
+                    // The rehearsal listener is already closed. The old clock
+                    // must continue even as real peer connection attempts fail.
+                    send(link, Bridge::Listening(seed.ticket, invite))?;
+                    return Ok(());
+                }
+                let clips = self.clips.clone();
+                let specs = self.specs.clone();
+                self.worker(seed.ticket, move || {
+                    clock::standby(ip, seed, clips, specs).map(PreparedLink::Host)
+                })?;
+            }
+            Bridge::Connect(id, code, cookie) => {
+                let route = Route::parse(&code)?;
+                let name = self.name.clone();
+                let profile = self.profile.clone();
+                let role = self.role;
+                let delay = self.delay;
+                self.worker(id,move||{
+                    let (tx,net)=bounded(1024);
+                    let (pair,control,bulk)=socket::dial(route,cookie,&name,profile.as_ref(),tx,delay)?;
+                    let link=SessionLink{pair,control,bulk};
+                    let Input::Json(n,m)=net.recv_timeout(Duration::from_secs(4))? else {bail!("Clock unavailable")};
+                    ensure!(n==pair && matches!(*m,Msg::Bridge(b) if matches!(*b,Bridge::Registered(t,r) if t==id && r==role)), "Unconfirmed DJ on the next clock");
+                    Ok(PreparedLink::Connected(Box::new(Next{route,cookie,link,net})))
+                })?
+            }
+            Bridge::Abort(id) if self.transfer.id == Some(id) => self.transfer.reset(),
+            Bridge::Barrier(id) => {
+                let ok = self.transfer.id == Some(id)
+                    && self
+                        .transfer
+                        .next
+                        .as_ref()
+                        .is_some_and(|p| p.net.is_empty());
+                if ok {
+                    self.transfer.barrier = true;
+                    send(link, Bridge::Drained(id))?
+                } else {
+                    send(link, Bridge::Failed(id))?
+                }
+            }
+            Bridge::Cut { id, at, seq, state } => {
+                let hand = &mut self.transfer;
+                ensure!(
+                    hand.id == Some(id) && hand.barrier && at >= self.buffer_at,
+                    "Out of order handoff"
+                );
+                let next = hand.next.take().context("The next clock is unavailable")?;
+                ensure!(
+                    hand.mirror.back().map_or(0, |m| m.event.seq) == seq,
+                    "Missing a deck move"
+                );
+                if let Some(state) = state {
+                    ensure!(
+                        state.at == at && state.seq == seq && state.leader == self.role,
+                        "Unexpected clock assignment"
+                    );
+                    hand.prune(state.first_seq);
+                    hand.host
+                        .take()
+                        .context("The replacement clock isn’t ready")?
+                        .commit
+                        .try_send((state, hand.mirror.clone()))
+                        .map_err(|_| anyhow!("Clock activation failed"))?;
+                }
+                // A planned switch keeps the same mixer, recorder, DSP,
+                // headphone controls, queue, and next sample. No reconnect.
+                self.live.lock().clock.as_mut().unwrap().through = at;
+                self.buffer_at = at;
+                self.last_pulse = Instant::now();
+                self.route = next.route;
+                self.cookie = next.cookie;
+                *link = next.link;
+                *net = next.net;
+                self.approved.clear();
+                self.sample_offers.clear();
+                let slots = hand.mirror.back().map_or([None; DECKS], |m| m.slots);
+                let pads = self.status.lock().group.as_ref().unwrap().samples.clone();
+                let keep = |k: &Key| slots.contains(&Some(*k)) || pads.iter().any(|s| s.key == *k);
+                self.specs.retain(|k, _| keep(k));
+                self.clips.retain(|k, _| keep(k));
+                self.sources.retain(|k, _| keep(k));
+                self.authorized.retain(|k, _| keep(k));
+                let mut status = self.status.lock();
+                status.invite = self.route.invite();
+                let g = status.group.as_mut().unwrap();
+                g.clock = self.route.addr.to_string();
+                g.network = self.route.network;
+                g.transfers.clear();
+                g.previews
+                    .retain(|id, _| self.specs.values().any(|s| s.id == *id));
+                hand.reset();
+            }
+            _ => (),
+        }
+        Ok(())
+    }
+}

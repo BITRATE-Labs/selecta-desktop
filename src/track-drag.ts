@@ -1,0 +1,127 @@
+import { complain, send, type Song } from "./api";
+import { exactId } from "./rekordbox";
+import type { Playlist } from "./music";
+import { changeAdditions, type Placement } from "./playlist-additions";
+
+export const musicType = "application/x-selecta-desktop-track";
+const positionType = "application/x-selecta-desktop-occurrence";
+const deckType = (i: number) => "application/x-selecta-desktop-deck-" + i;
+// Native drag types are ASCII and case-insensitive, while XML list keys are not.
+const listType = (key: string) =>
+  "application/x-selecta-desktop-list-" +
+  Array.from(new TextEncoder().encode(key), (b) =>
+    b.toString(16).padStart(2, "0"),
+  ).join("");
+type Origin = { list: Playlist; index: number } | { deck: number };
+
+export function acceptsTrack(data: DataTransfer, deck: number) {
+  return data.types.includes(musicType) && !data.types.includes(deckType(deck));
+}
+export function movingRow(data: DataTransfer, list: Playlist) {
+  return data.types.includes(listType(list.key));
+}
+
+function dragCard(t: Song) {
+  // Let the OS track the pointer, even if a long playlist is scrolling.
+  const canvas = document.createElement("canvas");
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  const scale = Math.max(
+    1,
+    Math.min(
+      1.6,
+      parseFloat(getComputedStyle(document.documentElement).fontSize) / 12,
+    ),
+  );
+  canvas.width = Math.round(268 * scale);
+  canvas.height = Math.round(62 * scale);
+  ctx.scale(scale, scale);
+  ctx.beginPath();
+  ctx.roundRect(1, 1, 266, 60, 7);
+  ctx.fillStyle = "#101821";
+  ctx.fill();
+  ctx.strokeStyle = "#73ded5";
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  ctx.fillStyle = "#78eade";
+  for (const [index, height] of [8, 20, 30, 15, 23, 9].entries()) {
+    ctx.fillRect(13 + index * 4, 31 - height / 2, 2.5, height);
+  }
+  const line = (text: string, y: number, font: string, color: string) => {
+    ctx.font = font + ' "Segoe UI", sans-serif';
+    ctx.fillStyle = color;
+    const chars = Array.from(text.replace(/\s+/g, " ").trim()).slice(0, 120);
+    let value = chars.join("");
+    while (ctx.measureText(value).width > 207 && chars.length) {
+      chars.pop();
+      value = chars.join("") + "…";
+    }
+    ctx.fillText(value, 47, y);
+  };
+  line(t.title || "Untitled", 26, "bold 15px", "#ffffff");
+  line(t.artist || "Unknown artist", 46, "13px", "#b7c8dc");
+  return canvas;
+}
+
+export function grabTrack(data: DataTransfer, song: Song, origin?: Origin) {
+  data.setData(musicType, song.id);
+  data.effectAllowed = "copy";
+  if (origin && "deck" in origin) {
+    data.setData(deckType(origin.deck), "1");
+  } else if (origin) {
+    data.effectAllowed = "copyMove";
+    data.setData(listType(origin.list.key), "1");
+    data.setData(positionType, String(origin.index));
+  }
+  const card = dragCard(song);
+  if (card) data.setDragImage(card, 8, 8);
+}
+
+export async function saveAddition(
+  list: Playlist,
+  id: string,
+  from?: number,
+  target?: Placement | "remove",
+) {
+  const rows = changeAdditions(list, id, from, target);
+  const { source, stamp, revision } = list.overlay!;
+  await send("playlist", {
+    action: "additions",
+    key: list.key,
+    source,
+    stamp,
+    revision,
+    rows,
+  });
+}
+
+export async function placeTrack(
+  data: DataTransfer,
+  list: Playlist,
+  anchor?: Placement,
+) {
+  // Read the native drag payload before awaiting any background import.
+  const track = data.getData(musicType);
+  if (!track || (!list.overlay && !list.key.startsWith("mine-"))) return;
+  const from = movingRow(data, list)
+    ? Number(data.getData(positionType))
+    : undefined;
+  if ((from !== undefined && list.ids[from] !== track) || anchor?.index === -1)
+    throw Error("The playlist changed. Drop the track again.");
+  const id = await exactId(track);
+  if (list.overlay) await saveAddition(list, id, from, anchor);
+  else
+    await send("playlist", {
+      action: "place",
+      key: list.key,
+      id,
+      anchor,
+      from,
+    });
+  complain(
+    (from === undefined ? "Added to " : "Moved in ") +
+      list.name +
+      (list.overlay ? " · Only in Selecta" : ""),
+  );
+  return id;
+}

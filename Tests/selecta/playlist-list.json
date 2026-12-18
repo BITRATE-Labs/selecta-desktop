@@ -1,0 +1,14 @@
+{
+  "page": [
+    {
+      "id": "playlist-a",
+      "ownerId": "demo-friend",
+      "name": "Practice pair",
+      "revision": 7,
+      "itemCount": 5,
+      "role": "editor"
+    }
+  ],
+  "isDone": true,
+  "continueCursor": ""
+}

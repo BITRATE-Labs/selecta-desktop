@@ -1,0 +1,785 @@
+import { useLayoutEffect, useRef, useState } from "react";
+import { current } from "./motion";
+import { now, reviewFrame } from "./transport-view";
+import {
+  type Snapshot,
+  type Side,
+  sides,
+  cssSide,
+  channelLevel,
+  type Review,
+  type Moment,
+  type Event,
+  type Song,
+  db,
+  timeLabel,
+  letter,
+  send,
+  clock,
+  issue,
+  complain,
+  roleName,
+  effects,
+  fxNames,
+} from "./api";
+import { Icon } from "./icons";
+import { Pop } from "./widgets";
+import { Tracklist } from "./tracklist";
+import { ClipEditor } from "./clip-editor";
+import { beatNames, lengths } from "./controller";
+import { partNames } from "./track-parts";
+import { hits, padEffects, keyboardNotes } from "./music";
+import { type Layout } from "./layout";
+const destination = (n: number) =>
+  n === 4
+    ? "Master"
+    : n === 5
+      ? "Sampler"
+      : n === 6
+        ? "Mic"
+        : "Deck " + letter(n);
+const partGain = (op: string) =>
+  op === "high"
+    ? "Vocal"
+    : op === "mid"
+      ? "Inst"
+      : op === "low"
+        ? "Drums"
+        : null;
+const partMove = (e: Event) =>
+  !!e.change.partner ||
+  ["parts", "part_eq", "fx_parts"].includes(e.change.op) ||
+  !!(e.partEq && partGain(e.change.op));
+const bassMove = (e: Event) => e.change.op === "low" && !e.partEq;
+const performanceOps = new Set([
+  "beat_on",
+  "beat_select",
+  "beat_target",
+  "beat_time",
+  "beat_depth",
+  "select_fx",
+  "color",
+  "sample",
+  "sample_level",
+  "pad_fx",
+  "keyboard",
+  "transpose",
+  "beat_jump",
+  "loop",
+  "cue_loop",
+  "resize_loop",
+]);
+function describeMove(e: Event, notes: Review["notes"], partEq = e.partEq) {
+  const { op: k, value, side } = e.change;
+  const prefix = roleName(e.who, notes) + " · ";
+  const paired = e.change.partner && !["split", "copy_deck"].includes(k);
+  const deck =
+    prefix +
+    (paired
+      ? letter(side & 1) + " + " + letter((side & 1) + 2)
+      : letter(side)) +
+    " ";
+  const signed = (n: number) => (n > 0 ? "+" : "") + n;
+  const slot = Math.abs(value) - 1;
+  const action = value > 0 ? "" : "release ";
+  const gain = partEq && partGain(k);
+  if (gain) return deck + gain + " level " + value.toFixed(2);
+  switch (k) {
+    case "parts":
+      return deck + "parts · " + partNames(value);
+    case "part_eq":
+      return deck + (value ? "Part EQ" : "Band EQ");
+    case "fx_parts":
+      return prefix + "Deck FX · " + partNames(value);
+    case "split":
+      return deck + "moved " + partNames(value) + " → " + letter(side ^ 2);
+    case "copy_deck":
+      return deck + "copied → " + letter(side ^ 1) + " · paused";
+    case "beat_on":
+      return prefix + "Beat FX " + (value ? "on" : "off");
+    case "beat_select":
+      return prefix + "Beat FX · " + beatNames[value];
+    case "beat_target":
+      return prefix + "Beat FX → " + destination(value);
+    case "beat_time":
+      return prefix + "Beat FX · " + lengths[value] + " beat";
+    case "beat_depth":
+      return prefix + "Beat FX depth " + value.toFixed(2);
+    case "sample_level":
+      return prefix + "Sampler level " + value.toFixed(2);
+    case "sample":
+      if (e.change.cut)
+        return (
+          prefix +
+          "Play pad " +
+          value +
+          " · " +
+          clock(e.change.cut.start, true) +
+          " to " +
+          clock(e.change.cut.end, true)
+        );
+      return (
+        prefix +
+        (slot < 0
+          ? "Stop samples"
+          : value > 0
+            ? "Play " + hits[slot]
+            : "Stop pad " + (slot + 1))
+      );
+    case "pad_fx":
+      return (
+        deck +
+        (slot < 0
+          ? "end pad FX"
+          : action +
+            padEffects[Math.floor(slot / 16) * 8 + (slot % 8)] +
+            (slot & 8 ? " ×4" : ""))
+      );
+    case "transpose":
+      return deck + "key " + signed(value);
+    case "keyboard":
+      return (
+        deck +
+        (slot < 0
+          ? "end keyboard"
+          : action + "key " + signed(keyboardNotes[slot]))
+      );
+    case "wheel":
+      return deck + "jog " + signed(Math.round(value / 48)) + " ms";
+    case "slip":
+    case "reverse":
+    case "touch":
+    case "lock":
+      return deck + k + " " + (value ? "on" : "off");
+  }
+  if (k === "select_fx")
+    return (
+      roleName(e.who, notes) +
+      " · Color FX · " +
+      fxNames[effects[e.change.value]]
+    );
+  return (
+    (["cross", "master", "resume"].includes(k) ? prefix : deck) +
+    (k === "beat_jump"
+      ? "jump " + (e.change.value > 0 ? "+" : "") + e.change.value + " beats"
+      : k === "cue_loop"
+        ? "saved loop"
+        : k.replaceAll("_", " ")) +
+    ([
+      "fader",
+      "color",
+      "low",
+      "mid",
+      "high",
+      "pitch",
+      "master",
+      "cross",
+      "trim",
+    ].includes(k)
+      ? " " + e.change.value.toFixed(2)
+      : "")
+  );
+}
+export function Timeline({
+  s,
+  meta,
+  songs,
+  layout,
+}: {
+  layout: Layout;
+  s: Snapshot;
+  meta: Review;
+  songs: Map<string, Song>;
+}) {
+  const r = s.review!,
+    { sound, displayed, row, last } = r.inspect;
+  const [filter, choose] = useState("all");
+  const [busy, set] = useState(false);
+  const [sharing, share] = useState(false);
+  const [clipAt, cut] = useState<number>();
+  const label = (e: Event, partEq = e.partEq) =>
+    describeMove(e, meta.notes, partEq);
+  const total = meta.info.frames;
+  const line = useRef<HTMLElement>(null),
+    slider = useRef<HTMLInputElement>(null);
+  const cursor = useRef(r.cursor);
+  useLayoutEffect(() => {
+    cursor.current = r.cursor;
+  });
+  const parked = r.playing ? 0 : r.cursor;
+  useLayoutEffect(() => {
+    let raf = 0;
+    const tick = () => {
+      const at = r.playing
+        ? reviewFrame(current(), now(), cursor.current, total)
+        : parked;
+      const el = line.current;
+      if (el)
+        el.style.transform = "translate3d(" + (100 * at) / total + "%,0,0)";
+      if (slider.current && !slider.current.matches(":active"))
+        slider.current.value = String(Math.round(at));
+      if (r.playing) raf = requestAnimationFrame(tick);
+    };
+    tick();
+    return () => cancelAnimationFrame(raf);
+  }, [r.playing, parked, total]);
+  const [edit, pick] = useState("");
+  const [points, mark] = useState(meta.moments);
+  const [draft, writing] = useState<{ at: number; note: string } | null>(null);
+  const [saving, savingNow] = useState(false);
+  const favorite = points.some((m) => m.at === r.cursor && m.favorite);
+  const editNote = (at: number) =>
+    writing({ at, note: points.find((m) => m.at === at)?.note ?? "" });
+  const title = (id: string) =>
+    (songs.get(id)?.title ??
+      meta.notes?.tracks.find((t) => t.id === id)?.title ??
+      "Missing edit") +
+    " · " +
+    id.slice(0, 8);
+  const [side, select] = useState<Side>(() =>
+    meta.passages.some((p) => p.side === 1) ? 1 : (meta.passages[0]?.side ?? 0),
+  );
+  const clicks = meta.passages.filter((p) => p.side === side);
+  const edits = [...new Set(clicks.map((p) => p.id))];
+  const focus = clicks.findLastIndex((p) => p.start <= r.cursor);
+  const previous = meta.events.findLast((e) => e.at < r.cursor && bassMove(e));
+  const next = meta.events.find((e) => e.at > r.cursor && bassMove(e));
+  const audible = clicks.reduce((a, p) => a + (p.end - p.start), 0);
+  const pct = (x: number) => (100 * x) / total + "%";
+  const goto = (at: number) => issue("seek", { at });
+  async function exportCSV() {
+    set(true);
+    try {
+      const path = await send<string>("export");
+      complain("Timeline, actions and entries saved in Exports · " + path);
+    } catch (e) {
+      complain(e);
+    } finally {
+      set(false);
+    }
+  }
+  const update = async (
+    at: number,
+    patch: { note: string } | { favorite: boolean } | { flagged: boolean },
+  ) => {
+    savingNow(true);
+    try {
+      const updated = await send<Moment[]>("moment", {
+        key: meta.name,
+        at,
+        ...patch,
+      });
+      mark(updated);
+      if ("flagged" in patch) {
+        complain(patch.flagged ? "Flag added" : "Flag removed");
+      } else if ("note" in patch) {
+        writing(null);
+        complain(patch.note.trim() ? "Note saved" : "Note removed");
+      } else
+        complain(
+          patch.favorite
+            ? "Favorite marked at " + clock(at, true)
+            : "Favorite removed",
+        );
+    } catch (e) {
+      complain(e);
+    } finally {
+      savingNow(false);
+    }
+  };
+  const favoriteHere = () => update(r.cursor, { favorite: !favorite });
+  const rows = meta.events.filter(
+    (e) =>
+      filter === "all" ||
+      (filter === "low" ? bassMove(e) : e.change.op === filter) ||
+      (filter === "layers" && partMove(e)) ||
+      (filter === "performance" &&
+        (performanceOps.has(e.change.op) || partMove(e))),
+  );
+  const subset = rows.filter((e) => e.at <= r.cursor).slice(-4);
+  const upcoming = rows.filter((e) => e.at > r.cursor).slice(0, 3);
+  return (
+    <section className="timeline">
+      <div className="reviewLine">
+        <div>
+          <h2>{timeLabel(meta.name)}</h2>
+          <small>
+            Offline review
+            {meta.info.actor !== "solo" && (
+              <> · Saved by {roleName(meta.info.actor, meta.notes)}</>
+            )}
+            {meta.notes?.leaders?.length ? (
+              <>
+                {" "}
+                · Leader ·{" "}
+                {roleName(
+                  meta.notes.leaders.findLast(([at]) => at <= r.cursor)?.[1] ??
+                    "system",
+                  meta.notes,
+                )}
+              </>
+            ) : null}{" "}
+            · Deck {letter(side)} on master {(audible / 48000).toFixed(2)}s
+          </small>
+        </div>
+        <button
+          disabled={!meta.complete}
+          onClick={() => issue("listen")}
+          data-id="listen"
+        >
+          <Icon name={r.playing ? "pause" : "play"} size={13} fill />
+          {r.playing ? "Pause" : "Listen"}
+        </button>
+        <div className="readouts">
+          <strong>
+            {clock(r.cursor, true)} / {clock(total, true)}
+          </strong>
+          <small title="The deck controls above show the last screen at or before this sound.">
+            {displayed
+              ? "Controls shown at " + clock(displayed.at, true)
+              : "Showing audio values"}
+          </small>
+        </div>
+        <button onClick={favoriteHere} data-id="favorite" disabled={saving}>
+          <Icon name="star" size={15} fill={favorite} />
+          {favorite ? "Unmark" : "Favorite here"}
+        </button>
+        <button
+          data-id="notes"
+          onClick={() => editNote(r.cursor)}
+          title="Write a note here or jump to a saved moment"
+        >
+          <Icon name="note" size={15} /> Notes
+        </button>
+        <button
+          data-id="tracklist"
+          disabled={!meta.passages.length}
+          onClick={() => share(true)}
+        >
+          <Icon name="playlist" size={16} /> Tracklist
+        </button>
+        <button
+          data-id="clip-review"
+          disabled={!meta.info.wav && !meta.complete}
+          onClick={() => cut(r.cursor)}
+        >
+          <Icon name="cut" size={16} />
+          Clip
+        </button>
+        <button disabled={busy} onClick={exportCSV}>
+          <Icon name="export" size={15} />
+          {busy ? "Writing…" : "Export CSV"}
+        </button>
+      </div>
+      {clipAt !== undefined && (
+        <ClipEditor
+          s={s}
+          name={meta.name}
+          at={clipAt}
+          close={() => cut(undefined)}
+        />
+      )}
+      {sharing && (
+        <Tracklist
+          key={meta.name}
+          meta={meta}
+          songs={songs}
+          close={() => share(false)}
+        />
+      )}
+      {draft && (
+        <Pop title="Notes and favorites" close={() => writing(null)}>
+          <form
+            className="takeNotes"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void update(draft.at, { note: draft.note });
+            }}
+          >
+            <label htmlFor="momentText">
+              Note at <strong>{clock(draft.at, true)}</strong>
+            </label>
+            <input
+              id="momentText"
+              type="text"
+              data-id="noteText"
+              autoFocus
+              placeholder="What worked in this mix?"
+              maxLength={400}
+              value={draft.note}
+              onChange={(e) => writing({ ...draft, note: e.target.value })}
+            />
+            <div className="noteActions">
+              <small>Saved with this recording</small>
+              {!!points.find((m) => m.at === draft.at)?.note && (
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => update(draft.at, { note: "" })}
+                >
+                  Remove note
+                </button>
+              )}
+              <button
+                type="submit"
+                className="on"
+                disabled={!draft.note.trim() || saving}
+                data-id="saveNote"
+              >
+                Save note
+              </button>
+            </div>
+          </form>
+          <div className="noteList">
+            {points.map((point, i) => (
+              <div key={point.at}>
+                <button
+                  type="button"
+                  className="noteJump"
+                  data-id={"moment" + i}
+                  onClick={() => {
+                    goto(point.at);
+                    writing(null);
+                  }}
+                >
+                  <Icon
+                    name={
+                      point.flagged
+                        ? "checkpoint"
+                        : point.favorite
+                          ? "star"
+                          : "note"
+                    }
+                    fill={point.flagged || point.favorite}
+                    size={15}
+                  />
+                  <b>{clock(point.at, true)}</b>
+                  <span>
+                    {point.note ||
+                      (point.flagged ? "Flagged during set" : "Favorite")}
+                  </span>
+                </button>
+                {point.flagged && (
+                  <button
+                    type="button"
+                    disabled={saving}
+                    data-id={"unflag-" + point.at}
+                    onClick={() => update(point.at, { flagged: false })}
+                  >
+                    Remove flag
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => editNote(point.at)}
+                  data-id={"noteEdit" + i}
+                >
+                  {point.note ? "Edit" : "Add note"}
+                </button>
+              </div>
+            ))}
+          </div>
+        </Pop>
+      )}
+      {meta.master && (
+        <small className="recordedMaster">
+          {meta.missing_parts
+            ? "Playing the recorded master. Some prepared parts are missing."
+            : "Listening to your recorded master. Re-import the original edits to retry the mix."}
+        </small>
+      )}
+      {!meta.complete && (
+        <p className="bad">
+          {meta.missing_parts
+            ? "Some Studio parts are missing. Prepare those tracks again to hear the mix."
+            : "Missing local edit. Re-import the original files to hear the mix."}{" "}
+          Measurements are available below.
+        </p>
+      )}
+      <div className="scrub">
+        <div className="laneLabels">
+          {sides.map((i) => (
+            <b className={cssSide(i)} key={i}>
+              {letter(i)}
+            </b>
+          ))}
+        </div>
+        <div
+          className="lanes"
+          onClick={(e) => {
+            const box = e.currentTarget.getBoundingClientRect();
+            goto(Math.floor(((e.clientX - box.x) * total) / box.width));
+          }}
+        >
+          {meta.passages.map((p, i) => (
+            <span
+              key={i}
+              title={
+                letter(p.side) +
+                " · " +
+                title(p.id) +
+                " · " +
+                clock(p.start, true) +
+                " to " +
+                clock(p.end, true)
+              }
+              className={cssSide(p.side)}
+              style={{ left: pct(p.start), width: pct(p.end - p.start) }}
+            />
+          ))}
+          {points.map((m) => (
+            <button
+              key={m.at}
+              className={
+                "savedPoint" +
+                (m.flagged ? " hasFlag" : m.favorite ? "" : " hasNote")
+              }
+              data-id={m.flagged ? "flag-" + m.at : undefined}
+              aria-label={
+                "Jump to " +
+                (m.flagged ? "flag" : m.favorite ? "favorite" : "note") +
+                " at " +
+                clock(m.at, true)
+              }
+              title={
+                clock(m.at, true) +
+                (m.note
+                  ? " · " + m.note
+                  : m.flagged
+                    ? " · Flag"
+                    : " · Favorite")
+              }
+              style={{ left: pct(m.at) }}
+              onClick={(e) => {
+                e.stopPropagation();
+                goto(m.at);
+              }}
+            >
+              <Icon
+                name={m.flagged ? "checkpoint" : m.favorite ? "star" : "note"}
+                size={13}
+                fill={m.favorite || m.flagged}
+              />
+            </button>
+          ))}
+          <div className="replayLineClip">
+            <i ref={line} data-id="replay-needle" />
+          </div>
+        </div>
+        <input
+          type="range"
+          aria-label="Replay time"
+          ref={slider}
+          defaultValue={r.cursor}
+          min={0}
+          max={total}
+          onChange={(e) => goto(+e.target.value)}
+        />
+      </div>
+      <div className="passages">
+        <div className="joined">
+          {sides.map((i) => (
+            <button
+              data-id={"entries" + i}
+              key={i}
+              className={cssSide(i)}
+              aria-pressed={side === i}
+              onClick={() => {
+                select(i);
+                pick("");
+              }}
+            >
+              {letter(i)}
+            </button>
+          ))}
+        </div>
+        <b>ENTRIES</b>
+        {edits.length > 1 && (
+          <select
+            aria-label={"Filter " + letter(side) + " entries by edit"}
+            value={edit}
+            onChange={(e) => pick(e.target.value)}
+          >
+            <option value="">Every edit</option>
+            {edits.map((id) => (
+              <option key={id} value={id}>
+                {title(id)}
+              </option>
+            ))}
+          </select>
+        )}
+        {clicks.length === 0
+          ? "Deck " + letter(side) + " was silent on the master"
+          : clicks.map(
+              (p, i) =>
+                (!edit || p.id === edit) && (
+                  <button
+                    data-id={"entry" + i}
+                    title={
+                      title(p.id) +
+                      " · " +
+                      ((p.end - p.start) / 48000).toFixed(3) +
+                      "s on master"
+                    }
+                    className={
+                      i === focus && r.cursor < p.end
+                        ? cssSide(side) + " on"
+                        : ""
+                    }
+                    key={i}
+                    onClick={() => goto(p.start)}
+                  >
+                    {i + 1} · {clock(p.start, true)}
+                  </button>
+                ),
+            )}
+      </div>
+      <div className="audit">
+        {layout.measurements && (
+          <div>
+            <div className="split">
+              <h3>Measured sound</h3>
+              <small>
+                Master {db(row.levels.master)} · ×{sound.master.toFixed(2)} ·
+                cross {sound.cross.toFixed(2)} · FX {fxNames[sound.fx]}
+                {sound.beat_fx?.on &&
+                  " · " +
+                    beatNames[sound.beat_fx.effect] +
+                    " → " +
+                    destination(sound.beat_fx.target)}
+                {(sound.beat_fx?.parts ?? 7) !== 7 &&
+                  " · Deck FX on " + partNames(sound.beat_fx!.parts!)}
+                {!!row.levels.sampler && " · Sampler " + db(row.levels.sampler)}
+              </small>
+            </div>
+            <table>
+              <colgroup>
+                <col style={{ width: "9%" }} />
+                <col style={{ width: "18%" }} />
+                <col span={6} />
+                <col style={{ width: "16%" }} />
+              </colgroup>
+              <thead>
+                <tr>
+                  {[
+                    "Deck",
+                    "Position",
+                    "Trim",
+                    "Bass",
+                    "Mid",
+                    "High",
+                    "Fader",
+                    "Color",
+                    "Post",
+                  ].map((k) => (
+                    <th key={k}>{k}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {sound.decks.map((d, i) => (
+                  <tr key={i}>
+                    <td>
+                      {letter(i)} {d.playing ? "▶" : "Ⅱ"}
+                    </td>
+                    <td>{clock(d.pos, true)}</td>
+                    {[d.trim, d.low, d.mid, d.high, d.fader, d.color].map(
+                      (x, k) => (
+                        <td
+                          key={k}
+                          title={
+                            d.part_eq
+                              ? [
+                                  "Trim",
+                                  "Drums",
+                                  "Instruments",
+                                  "Vocal",
+                                  "Fader",
+                                  "Color",
+                                ][k]
+                              : undefined
+                          }
+                          data-read={i + "-" + k}
+                        >
+                          {x.toFixed(2)}
+                        </td>
+                      ),
+                    )}
+                    <td>{db(channelLevel(row.levels, i as Side))}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {sound.decks.map(
+              (d, i) =>
+                ((d.parts ?? 7) !== 7 || d.part_eq) && (
+                  <small
+                    key={i}
+                    style={{ display: "block" }}
+                    data-id={"part-read-" + i}
+                  >
+                    Deck {letter(i)} · {partNames(d.parts ?? 7)}
+                    {d.part_eq && " · Part EQ · Drums / Inst / Vocal"}
+                  </small>
+                ),
+            )}
+            <p>
+              Last move · {label(last, sound.decks[last.change.side]?.part_eq)}.
+            </p>
+          </div>
+        )}
+        {layout.moves && (
+          <div>
+            <div className="split">
+              <h3>Moves</h3>
+              <div className="joined">
+                <button
+                  className="skip"
+                  disabled={!previous}
+                  onClick={() => previous && goto(previous.at)}
+                >
+                  ‹ Bass
+                </button>
+                <button
+                  className="skip"
+                  disabled={!next}
+                  onClick={() => next && goto(next.at)}
+                >
+                  Bass ›
+                </button>
+              </div>
+              <select
+                data-id="move-filter"
+                aria-label="Filter recorded moves"
+                value={filter}
+                onChange={(e) => choose(e.target.value)}
+              >
+                <option value="all">All controls</option>
+                <option value="low">Bass</option>
+                <option value="fader">Fader</option>
+                <option value="play">Play</option>
+                <option value="select">Loads</option>
+                <option value="performance">Pads & FX</option>
+                <option value="layers">Parts & layers</option>
+              </select>
+            </div>
+            <div className="moveList">
+              {[...subset, ...upcoming].map((e) => (
+                <button
+                  data-id={"recorded-" + e.change.op}
+                  title={label(e)}
+                  className={e.at === last.at ? "lit" : ""}
+                  key={e.seq}
+                  onClick={() => goto(e.at)}
+                >
+                  <time>{clock(e.at, true)}</time>
+                  {label(e)}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}

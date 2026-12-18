@@ -1,0 +1,334 @@
+//! Deterministic, on-demand separation for a local stereo edit. Analyze a
+//! small neighbourhood of the *source* position so a scratch, loop, or seek
+//! hears the same split in either direction. No latency, file writes, model,
+//! or allocation on the render path. These are estimates, with audible bleed.
+use super::*;
+use rustfft::{Fft, FftPlanner, num_complex::Complex32 as C};
+use std::{f32::consts::PI, sync::OnceLock};
+
+pub const DRUMS: u8 = 1;
+pub const VOCAL: u8 = 2;
+pub const INST: u8 = 4;
+pub const ALL: u8 = DRUMS | VOCAL | INST;
+pub fn all() -> u8 {
+    ALL
+}
+pub fn full(bits: &u8) -> bool {
+    *bits == ALL
+}
+
+const N: usize = 2048;
+const HOP: usize = N / 4;
+const HALF: usize = N / 2;
+const BINS: usize = HALF + 1;
+const NEAR: [i64; 7] = [-9, -5, -2, 0, 2, 5, 9];
+// Two overlapping time-stretch read heads can be several hops apart.
+const SPECTRA: usize = 41;
+const TILES: usize = 23;
+
+struct Plan {
+    forward: Arc<dyn Fft<f32>>,
+    inverse: Arc<dyn Fft<f32>>,
+    window: Vec<f32>,
+}
+impl Plan {
+    fn get() -> &'static Self {
+        static PLAN: OnceLock<Plan> = OnceLock::new();
+        PLAN.get_or_init(|| {
+            let mut planner = FftPlanner::new();
+            Plan {
+                forward: planner.plan_fft_forward(N),
+                inverse: planner.plan_fft_inverse(N),
+                window: (0..N)
+                    .map(|n| (PI * (n as f32 + 0.5) / N as f32).sin().powi(2))
+                    .collect(),
+            }
+        })
+    }
+}
+
+// One complex transform encodes both stereo channels. The symmetric gain in
+// each bin retains their relative phase. The instrument estimate is the exact
+// residual in the time domain, including the bass and wide stereo material.
+struct Spectrum {
+    number: i64,
+    bins: Vec<C>,
+    power: Vec<f32>,
+}
+impl Default for Spectrum {
+    fn default() -> Self {
+        Self {
+            number: i64::MIN,
+            bins: vec![C::default(); N],
+            power: vec![0.; BINS],
+        }
+    }
+}
+impl Spectrum {
+    fn fill(&mut self, plan: &Plan, number: i64, input: &Clip, scratch: &mut [C]) {
+        if self.number == number {
+            return;
+        }
+        self.number = number;
+        let start = number * HOP as i64;
+        for (j, z) in self.bins.iter_mut().enumerate() {
+            let [l, r] = input.frame((start + j as i64) as usize);
+            *z = C::new(l, r) * plan.window[j];
+        }
+        plan.forward.process_with_scratch(&mut self.bins, scratch);
+        for (k, p) in self.power.iter_mut().enumerate() {
+            *p = self.bins[k].norm_sqr() + self.bins[(N - k) % N].norm_sqr();
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct Estimate {
+    pub(super) drums: Stereo,
+    pub(super) vocal: Stereo,
+}
+impl Estimate {
+    pub(super) fn accumulate(&mut self, value: Self, scale: f32) {
+        for k in 0..2 {
+            self.drums[k] += value.drums[k] * scale;
+            self.vocal[k] += value.vocal[k] * scale;
+        }
+    }
+    fn add(&mut self, value: Self) {
+        for k in 0..2 {
+            self.drums[k] += value.drums[k];
+            self.vocal[k] += value.vocal[k];
+        }
+    }
+    pub fn blend(self, b: Self, w: f32) -> Self {
+        let lerp = |a: Stereo, b: Stereo| std::array::from_fn(|k| a[k] + (b[k] - a[k]) * w);
+        Self {
+            drums: lerp(self.drums, b.drums),
+            vocal: lerp(self.vocal, b.vocal),
+        }
+    }
+    pub fn select(self, dry: Stereo, bits: u8) -> Stereo {
+        match bits {
+            0 => [0.; 2],
+            DRUMS => self.drums,
+            VOCAL => self.vocal,
+            INST => std::array::from_fn(|k| dry[k] - self.drums[k] - self.vocal[k]),
+            3 => std::array::from_fn(|k| self.drums[k] + self.vocal[k]),
+            5 => std::array::from_fn(|k| dry[k] - self.vocal[k]),
+            6 => std::array::from_fn(|k| dry[k] - self.drums[k]),
+            _ => dry,
+        }
+    }
+}
+struct Tile {
+    number: i64,
+    data: Vec<Estimate>,
+}
+impl Default for Tile {
+    fn default() -> Self {
+        Self {
+            number: i64::MIN,
+            data: vec![Estimate::default(); N],
+        }
+    }
+}
+
+pub(super) struct Reader {
+    plan: &'static Plan,
+    pub(super) detail: Option<detail::Span>,
+    switching: Option<(Option<detail::Span>, usize)>,
+    id: Id,
+    bins: Vec<Spectrum>,
+    tiles: Vec<Tile>,
+    scratch: Vec<C>,
+    drums: Vec<C>,
+    vocal: Vec<C>,
+    index: i64,
+    chunk: Vec<Estimate>,
+    last_index: i64,
+    last_chunk: Vec<Estimate>,
+}
+impl Default for Reader {
+    fn default() -> Self {
+        let plan = Plan::get();
+        let temp = plan
+            .forward
+            .get_inplace_scratch_len()
+            .max(plan.inverse.get_inplace_scratch_len());
+        Self {
+            plan,
+            detail: None,
+            switching: None,
+            id: Id::default(),
+            bins: (0..SPECTRA).map(|_| Spectrum::default()).collect(),
+            tiles: (0..TILES).map(|_| Tile::default()).collect(),
+            scratch: vec![C::default(); temp],
+            drums: vec![C::default(); N],
+            vocal: vec![C::default(); N],
+            index: i64::MIN,
+            chunk: vec![Estimate::default(); HOP + 1],
+            last_index: i64::MIN,
+            last_chunk: vec![Estimate::default(); HOP + 1],
+        }
+    }
+}
+
+// Small fixed sorting networks avoid allocating or dispatching a comparator.
+fn median(mut v: [f32; 7]) -> f32 {
+    for i in 1..7 {
+        for j in (1..=i).rev() {
+            let a = v[j - 1];
+            let b = v[j];
+            v[j - 1] = a.min(b);
+            v[j] = a.max(b);
+        }
+    }
+    v[3]
+}
+
+impl Reader {
+    fn tile(&mut self, number: i64, input: &Clip) -> usize {
+        let slot = number.rem_euclid(TILES as i64) as usize;
+        let tile = &mut self.tiles[slot];
+        if tile.number == number {
+            return slot;
+        }
+        let ids = NEAR.map(|d| {
+            let n = number + d;
+            let i = n.rem_euclid(SPECTRA as i64) as usize;
+            self.bins[i].fill(self.plan, n, input, &mut self.scratch);
+            i
+        });
+        let mid = &self.bins[ids[3]];
+        for k in 0..BINS {
+            let mirror = (N - k) % N;
+            let a = mid.bins[k];
+            let b = mid.bins[mirror];
+            let power = mid.power[k];
+            // Time-stable narrow peaks are harmonic. Broadband vertical
+            // ridges with a sudden rise in energy belong to percussion.
+            let steady = median(ids.map(|i| self.bins[i].power[k]));
+            let wide = median(
+                [-3, -2, -1, 0, 1, 2, 3]
+                    .map(|j: i32| mid.power[(k as i32 + j).clamp(0, HALF as i32) as usize]),
+            );
+            let transient = ((power - steady * 1.18) / (power + 1e-12)).clamp(0., 1.);
+            let broadband = wide / (wide + steady * 1.6 + 1e-12);
+            let drum = (transient * (0.42 + 0.58 * broadband) + 0.28 * broadband).clamp(0., 1.);
+            // L+R and L-R from a complex stereo FFT. A centre-panned
+            // harmonic in the voice register gets the highest vocal weight.
+            let left = a + b.conj();
+            let right = C::new((a - b.conj()).im, -(a - b.conj()).re);
+            let common = (left + right).norm_sqr();
+            let side = (left - right).norm_sqr();
+            let centre = common / (common + 6. * side + 1e-12);
+            let hz = k as f32 * (RATE as f32 / N as f32);
+            let register = ((hz - 83.) / 105.).clamp(0., 1.) * ((9200. - hz) / 5000.).clamp(0., 1.);
+            let voice = (1. - drum) * centre * register * (1. - 0.58 * broadband);
+            self.drums[k] = a * drum;
+            self.drums[mirror] = b * drum;
+            self.vocal[k] = a * voice;
+            self.vocal[mirror] = b * voice;
+        }
+        self.plan
+            .inverse
+            .process_with_scratch(&mut self.drums, &mut self.scratch);
+        self.plan
+            .inverse
+            .process_with_scratch(&mut self.vocal, &mut self.scratch);
+        for (k, v) in tile.data.iter_mut().enumerate() {
+            // Four Hann analysis/synthesis overlaps sum to 1.5.
+            let w = self.plan.window[k] / (1.5 * N as f32);
+            let drum = self.drums[k] * w;
+            let voice = self.vocal[k] * w;
+            *v = Estimate {
+                drums: [drum.re, drum.im],
+                vocal: [voice.re, voice.im],
+            };
+        }
+        tile.number = number;
+        slot
+    }
+    fn chunk_at(&mut self, number: i64, clip: &Clip) {
+        if self.id != clip.id {
+            for t in &mut self.tiles {
+                t.number = i64::MIN
+            }
+            for s in &mut self.bins {
+                s.number = i64::MIN
+            }
+            self.id = clip.id;
+            self.index = i64::MIN;
+            self.last_index = i64::MIN;
+        }
+        std::mem::swap(&mut self.chunk, &mut self.last_chunk);
+        std::mem::swap(&mut self.index, &mut self.last_index);
+        if self.index == number {
+            return;
+        }
+        self.index = number;
+        self.chunk.fill(Estimate::default());
+        for offset in 0..4 {
+            let slot = self.tile(number - offset as i64, clip);
+            let a = &self.tiles[slot].data[offset * HOP..];
+            for (out, s) in self.chunk.iter_mut().zip(a) {
+                out.add(*s)
+            }
+        }
+        // The next hop starts with a nonzero half-sample window. Use the
+        // complete next frame for fractional interpolation across that edge.
+        let next = self.tile(number + 1, clip);
+        self.chunk[HOP].add(self.tiles[next].data[0]);
+    }
+    // Quality can change half-way through a sounding transient. Blend only
+    // for continuous raw reads. Locked audio already has overlapping windows.
+    pub(super) fn quality(&mut self, next: Option<detail::Span>, smooth: bool) {
+        if !smooth {
+            self.switching = None;
+        } else if next != self.detail {
+            self.switching = Some((self.detail, 0));
+        }
+        self.detail = next;
+    }
+    pub fn sample(&mut self, clip: &Clip, p: f64) -> Estimate {
+        let current = self.at_quality(clip, p);
+        let Some((old, frame)) = self.switching else {
+            return current;
+        };
+        let new = self.detail;
+        self.detail = old;
+        let former = self.at_quality(clip, p);
+        self.detail = new;
+        const FADE: usize = crate::RATE as usize / 100;
+        self.switching = (frame + 1 < FADE).then_some((old, frame + 1));
+        former.blend(current, frame as f32 / FADE as f32)
+    }
+    fn at_quality(&mut self, clip: &Clip, p: f64) -> Estimate {
+        if let Some(range) = self.detail
+            && let Some((ready, weight)) = clip.prepared_parts(range, p)
+        {
+            return if weight == 1. {
+                ready
+            } else {
+                self.quick(clip, p).blend(ready, weight)
+            };
+        }
+        self.quick(clip, p)
+    }
+    fn quick(&mut self, clip: &Clip, p: f64) -> Estimate {
+        if p < 0. || p >= clip.frames() as f64 {
+            return Estimate::default();
+        }
+        let frame = p as usize;
+        let index = (frame / HOP) as i64;
+        if self.index != index || self.id != clip.id {
+            self.chunk_at(index, clip)
+        }
+        let n = frame % HOP;
+        let a = self.chunk[n];
+        if frame + 1 == clip.frames() || p == frame as f64 {
+            return a;
+        }
+        a.blend(self.chunk[n + 1], (p - frame as f64) as f32)
+    }
+}

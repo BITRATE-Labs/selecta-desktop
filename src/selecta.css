@@ -1,0 +1,290 @@
+dialog:has(.selPanes) {
+  width: min(82rem, 94vw);
+}
+dialog:has(.selecta) {
+  padding: clamp(14px, 2.5vmin, 26px);
+  max-height: 94vh;
+}
+dialog:has(.selPanes)[open] {
+  display: flex;
+  flex-direction: column;
+}
+dialog:has(.selecta) .popHead {
+  flex: none;
+  margin-bottom: 0.68em;
+}
+dialog:has(.selecta) .popHead h2 {
+  font-size: min(2.1rem, 28px);
+}
+dialog:has(.selConnect) {
+  width: min(50rem, 760px, 94vw);
+}
+.selecta,
+.selLists,
+.selReview,
+.selConnect,
+.selEmpty {
+  display: flex;
+  flex-direction: column;
+  gap: 0.72em;
+  min-width: 0;
+}
+.selecta {
+  font-size: min(1.35rem, 19px);
+  overflow-wrap: anywhere;
+  min-height: 0;
+}
+.selecta > :not(.selPanes) {
+  flex: none;
+}
+.selLine,
+.selConfirm,
+.selError,
+.selSave {
+  display: flex;
+  gap: 0.65em;
+  align-items: center;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.selecta :is(p, h3) {
+  margin: 0;
+}
+.selecta :is(p, small) {
+  line-height: 1.38;
+  color: #afbfce;
+  font-size: 0.93em;
+}
+.selecta h3 {
+  font-size: 1.12em;
+}
+.selecta button {
+  padding: 0.4em 0.8em;
+}
+.selecta button[aria-pressed="true"],
+.selecta button.bare[aria-pressed="true"] {
+  background: #173935;
+  border-color: #3a6a6a;
+  color: var(--accent);
+}
+.selPanes {
+  display: grid;
+  grid-template-columns: minmax(0, 31%) minmax(0, 1fr);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: #11161f;
+  min-height: 9em;
+}
+.selLists:empty {
+  display: none;
+}
+.selPanes:has(.selLists:empty) {
+  grid-template-columns: 100%;
+}
+.selLists,
+.selReview {
+  min-height: 0;
+  overflow: auto;
+  padding: 0.85em;
+}
+.selLists {
+  border-right: 1px solid var(--line);
+}
+.selLast,
+.selPages button {
+  justify-content: flex-start;
+  text-align: left;
+  width: 100%;
+}
+.selLast span,
+.selPages button span,
+.selTitle h3 {
+  flex: 1;
+  min-width: 0;
+}
+.selLast b,
+.selLast small,
+.selPages button span,
+.selReview h3,
+.selTracks b,
+.selTracks small {
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.selLast svg,
+.selReview h3 {
+  color: var(--accent);
+}
+.selPages,
+.selTracks {
+  max-height: clamp(9em, 38vh, 25em);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 0;
+  margin: 0;
+}
+.selPages {
+  max-height: clamp(8em, 32vh, 20em);
+  min-height: 2.5em;
+}
+.selPages .selMore {
+  color: var(--accent);
+}
+.selFilters button {
+  border-color: #303f4b;
+  font-size: 0.93em;
+  background: #1c2531;
+  box-shadow: none;
+}
+.selTitle > button {
+  order: 1;
+}
+.selTitle {
+  flex: none;
+}
+.selTracks {
+  list-style: none;
+  border-top: 1px solid #313c4a;
+  min-height: 4em;
+  flex: 1 1 auto;
+}
+.selTracks li {
+  display: grid;
+  grid-template-columns: 2.2em minmax(0, 1fr) max-content;
+  gap: 0.75em;
+  align-items: center;
+  padding: 0.52em 0.12em;
+  border-bottom: 1px solid #283342;
+}
+.selTracks b {
+  font-weight: 600;
+}
+.selPosition {
+  color: #91a3b6;
+  text-align: right;
+}
+.selResult {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: #e9bf83;
+  font-size: 0.91em;
+}
+.selTracks [data-match="exact"] .selResult {
+  color: var(--accent);
+}
+.selReview .selEmpty {
+  align-items: center;
+  justify-content: center;
+  flex: 1;
+  padding: 1em;
+  text-align: center;
+  margin: auto;
+  max-width: 28em;
+}
+.selEmpty > svg {
+  color: var(--accent);
+}
+.selSave {
+  align-items: flex-end;
+}
+dialog .selecta label:not(.check) {
+  margin: 0;
+  flex: 1 0 12em;
+  font-size: 0.95em;
+}
+dialog .selConnect label:not(.check) {
+  flex: none;
+}
+dialog .selecta :is(input:not([type="checkbox"]), button) {
+  font-size: 1em;
+  min-height: 2.3em;
+}
+.selConnect {
+  gap: 1.05em;
+}
+.selConnect input {
+  width: 100%;
+}
+.selError,
+.selConfirm {
+  color: #f3c589;
+  padding: 0.65em 0.8em;
+  border-radius: 5px;
+  background: #352921;
+}
+.selError {
+  flex-wrap: nowrap;
+}
+.selConfirm > div {
+  flex: 1;
+}
+.selConfirm p {
+  margin-top: 0.2em;
+  color: #d8cec0;
+}
+@media (max-height: 650px) {
+  .selConnect {
+    gap: 0.65em;
+  }
+  .selConfirm,
+  .selError {
+    padding: 0.42em 0.64em;
+  }
+  dialog .selecta .selSave label:not(.check) {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    align-items: center;
+    gap: 0.65em;
+  }
+  .selPages,
+  .selTracks {
+    max-height: max(8em, 33vh);
+  }
+  .selLists,
+  .selReview {
+    padding: 0.6em;
+  }
+  .selecta,
+  .selLists,
+  .selReview {
+    gap: 0.45em;
+  }
+  .selTracks li {
+    padding-block: 0.32em;
+  }
+  .selecta button {
+    padding: 0.28em 0.58em;
+  }
+}
+@media (max-width: 680px) {
+  .selPanes {
+    grid-template-columns: 100%;
+  }
+  .selLists {
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .selPages {
+    max-height: 8em;
+  }
+}
+
+.selTracks [data-match="available"] .selResult {
+  color: var(--accent);
+}
+.selDownload {
+  flex-wrap: wrap;
+  background: #131c25;
+  padding: 7px 10px;
+  border-radius: 5px;
+}
+.selDownload small {
+  flex: 1 1 160px;
+  line-height: 1.35;
+}
+.selDownload button {
+  color: var(--accent);
+}

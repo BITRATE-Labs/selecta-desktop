@@ -1,0 +1,122 @@
+{
+  "file": {
+    "_id": "file-1",
+    "_creationTime": 1700000000000,
+    "audioDomain": "pcm",
+    "audioSha": "cddf6beeca1938e3c1e00e2e42b50c034b08603f76fb949a9b5212e3a9d7d5db",
+    "durationMs": 132414,
+    "channels": 2,
+    "sampleRate": 48000,
+    "bitDepth": 16,
+    "firstSeenBy": "demo-member",
+    "firstSeenAt": 1700000000000
+  },
+  "entry": {
+    "_id": "copy-1",
+    "_creationTime": 1700000000000,
+    "memberId": "demo-member",
+    "fileId": "file-1",
+    "format": "wav",
+    "source": "scan",
+    "sizeBytes": 25423492,
+    "fileSha": "9a96407509e7f163272779c0097e1df060419f82fd720e2a96416e6293c0f891",
+    "importedAt": 1700000000000
+  },
+  "presented": {
+    "title": "Glass Orchard",
+    "artist": "Selecta Lab",
+    "album": null,
+    "genre": null,
+    "musicalKey": "Dm",
+    "label": null,
+    "catalogueNumber": null,
+    "store": null,
+    "isrc": null,
+    "comment": null
+  },
+  "metadata": [
+    {
+      "_creationTime": 1700000000000,
+      "fileId": "file-1",
+      "contributorId": "demo-member",
+      "source": "hand",
+      "_id": "meta-1",
+      "title": "Glass Orchard",
+      "artist": "Selecta Lab",
+      "musicalKey": "Dm"
+    }
+  ],
+  "credit": {},
+  "mine": {
+    "_creationTime": 1700000000000,
+    "fileId": "file-1",
+    "contributorId": "demo-member",
+    "source": "hand",
+    "_id": "meta-1",
+    "title": "Glass Orchard",
+    "artist": "Selecta Lab",
+    "musicalKey": "Dm"
+  },
+  "canCorrect": true,
+  "truncated": false,
+  "sharedBy": null,
+  "vaultEntryId": null,
+  "vaultEntrySizeBytes": null,
+  "vaultEntryShared": false,
+  "analysisWithheld": false,
+  "grids": [
+    {
+      "_creationTime": 1700000000000,
+      "fileId": "file-1",
+      "contributorId": "demo-member",
+      "source": "hand",
+      "_id": "grid-1",
+      "contributor": "Demo",
+      "isPresented": true,
+      "declaredMultiplier": 1,
+      "markers": [
+        {
+          "positionMs": 0,
+          "bpm": 174,
+          "beatsPerBar": 4,
+          "isDownbeat": true
+        }
+      ]
+    }
+  ],
+  "cueSets": [
+    {
+      "_creationTime": 1700000000000,
+      "fileId": "file-1",
+      "contributorId": "demo-member",
+      "source": "hand",
+      "_id": "cues-1",
+      "name": "Practice",
+      "contributor": "Demo",
+      "items": [
+        {
+          "kind": "hotcue",
+          "positionMs": 0,
+          "slot": 0,
+          "label": "Start"
+        },
+        {
+          "kind": "memory",
+          "positionMs": 44138,
+          "label": "Drop"
+        },
+        {
+          "kind": "loop",
+          "positionMs": 66207,
+          "endMs": 71724,
+          "label": "Echo"
+        },
+        {
+          "kind": "label",
+          "positionMs": 88000,
+          "label": "Try again"
+        }
+      ]
+    }
+  ]
+}

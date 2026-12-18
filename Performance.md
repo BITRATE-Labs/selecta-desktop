@@ -1,0 +1,50 @@
+# Keeping the mix in time
+
+You and a friend can use different sample rates. A song recorded at 44.1 kHz has 44,100 samples per second in each channel. A 48 kHz device needs 48,000. Selecta converts the samples to keep a second of music one second long. You can leave the controller at its usual supported rate. The controller’s MIDI buttons and faders send separate messages.
+
+## What changes when we play together?
+
+- The supplying computer decodes the edit once. Everyone mixes the same stereo audio on a 48 kHz clock. Room transfers preserve the decoded samples. They do not send the music through another lossy encoder. [Room audio](Rooms.md) explains the bandwidth and timing limits.
+- A deck move has one position in that shared mix. If a sound card needs a different rate, the app converts the combined output and cue for that device. The two tracks still land together. Two different computers can have different speaker and headphone delays.
+- **Record** saves a stereo WAV by default. It captures the local mix before the device conversion. It cannot tell you what made it out of someone else’s speakers. Headphone-only playback stays out of that file.
+- If a computer runs out of confirmed audio, its output may briefly wait. Start with the 20 ms [room buffer](Rooms.md). For a busy streaming setup, rehearse with Extra. It gives the room a further 20 ms to confirm audio. Everyone pays that delay on controls, even if only one computer is busy.
+
+## Why might the screen pause while the music continues?
+
+The Windows audio callback runs the Rust mixer. Library reads, network transfers and saving the replay have separate work queues. The moving waveforms use a small stream of positions and a separate drawing worker when the display supports it. New tracks send four bytes per waveform point, one each for the peak, lows, mids and highs. The deck labels update on changes such as a beat or a second rolling over.
+
+Opening a large collection unpacks it in the background. When you sort a large list, you can keep browsing the current order while the app prepares the new one. A library search need not redraw a strip of music.
+
+A late frame cannot move an audio cue. The display estimates the playhead only briefly between updates. It stops guessing when updates go stale and resets on a seek or loop. A long stall can still freeze controls or the picture. Losing the audio device, exhausting memory or missing an audio deadline can interrupt sound.
+
+## Send the master to OBS on this PC
+
+1. In **Audio → OBS**, choose **Start output** and **Copy OBS address**.
+2. Add a **Media Source** in OBS. Clear **Local File**. Paste the address in **Input** and type `wav` in **Input Format**.
+3. For faster startup, choose **Copy FFmpeg options** in Selecta. Paste into **FFmpeg Options** in OBS. The value is `probesize=64 analyzeduration=10000`.
+4. Check the OBS meter before the first track. Mute duplicate desktop capture. With the channel closed, headphone cue alone should leave this meter still.
+
+The link carries the final 48 kHz stereo mix as floating-point WAV to a single local reader. Session changes and opening a recording stop it. Use Start output again next time. A slow reader can lose packets without holding up the mixer. The panel reports the total missed time. Keep the address private.
+
+## What the meters measure
+
+Use **Speakers** in the footer to turn down or mute this computer without changing the mix. It follows sample rate conversion on the Windows playback pair. Changes ramp over 5 ms. This setting does not affect booth, headphones, the master meter, saved audio, the OBS feed or a friend’s output. The slider remembers its last setting on this computer.
+
+Each deck meter shows its signal after trim and EQ, before the channel fader and crossfader. A moving deck meter with the fader down is normal. The recording timeline measures the channel after both faders. The final meter shows the processed stereo master. The amber reduction indicator shows when processing turns the signal down.
+
+The spectrum combines energy from both channels into bands spaced by a third of an octave. Compare the bass, middle and treble against the same source at the same level. Use the separate RMS and peak readings for overall signal level. These are digital levels, not a measurement of the sound pressure in the room.
+
+Upward compression raises quieter material by a bounded amount. Leave it at zero to preserve the original contrast. With three-band dynamics a bass hit can trigger compression in the lows independently of the highs. The final stereo limiter still catches the combined peaks when enabled. Bypassing it requires confirmation. Peaks above full scale can survive in the floating-point master WAV and clip at the audio device. Turn the limiter back on before raising the output.
+
+New profiles start with a 2:1 compressor at −12 dBFS, 8 ms attack, 160 ms release and 2.5 dB of makeup gain. A −1.5 dBFS ceiling leaves room above the mix. The aim is to control overlapping tracks while leaving quieter sections quieter.
+
+The limiter follows both stereo channels together. A large sample in either channel reduces both. This preserves the stereo image. The ceiling applies at the 48 kHz mix point. Later conversion, encoding or playback can produce higher peaks. The software makes no guarantee about an analog output or a platform’s loudness target.
+
+The headphones have a separate EQ and limiter. Headphone settings and cue audio stay on that machine. The private monitor filter state is also omitted from replay checkpoints.
+
+## Before a performance
+
+1. Choose the actual main and headphone pairs in **Audio**. With one stereo pair, separate cue is unavailable.
+2. Load the longest tracks you expect to use. Rehearse a jump, loop, channel change and cue while your usual VR and streaming tools are running.
+3. Listen for the first kick and check that a closed channel stays out of a short master recording. Repeat after changing the sample rate, driver or output device.
+4. If something breaks, save the local diagnostic report and note what you pressed. Software timing checks do not measure sound reaching the headphones.

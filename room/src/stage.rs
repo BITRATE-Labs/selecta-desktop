@@ -1,0 +1,449 @@
+//! Private rooms. Controls and clock fences share a reliable ordered lane.
+//! Seekable, verified audio pages travel on a different socket with credits.
+mod bridge;
+use bridge::{Bridge, Epoch};
+pub use bridge::{Lead, Leadership, Proposal, Step};
+mod client;
+mod clock;
+mod lan;
+mod media;
+pub use lan::addresses;
+mod rejoin;
+mod roles;
+pub use roles::{Access, Ballot, Exit, Manage};
+mod socket;
+use super::*;
+use crate::link::{private, random};
+use crate::version::{Build, Mismatch, Network, ROOM};
+pub use clock::{Relay, keeping_time_for_others};
+use serde::Deserialize;
+use std::{
+    collections::{BTreeMap, HashMap, HashSet, VecDeque},
+    net::SocketAddrV4,
+};
+
+type Key = u64;
+type Cookie = [u8; 16];
+pub use selecta_engine::take::Playout;
+pub const BUFFER: u64 = Playout::Standard.frames();
+const MAX_LABEL: usize = 120;
+fn label(s: &str, n: usize) -> String {
+    s.trim()
+        .chars()
+        .filter(|c| !c.is_control() && !matches!(c, '/' | '\\'))
+        .take(n)
+        .collect()
+}
+// A public link chosen by a DJ conveys no privileges or proof of identity.
+// Send a small reference only, never avatar bytes or an arbitrary URL.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Profile {
+    pub slug: String,
+    pub id: String,
+}
+impl Profile {
+    pub fn valid(&self) -> bool {
+        (3..=64).contains(&self.slug.len())
+            && self.slug.split('-').all(|s| {
+                !s.is_empty()
+                    && s.bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+            })
+            && (1..=128).contains(&self.id.len())
+            && self
+                .id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+    }
+}
+#[derive(Default, Clone, Debug, Serialize, Deserialize)]
+pub struct Person {
+    pub build: Build,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<Profile>,
+    pub role: Actor,
+    pub access: Access,
+    pub name: String,
+    pub live: bool,
+    pub connected: bool,
+    pub rtt_ms: u32,
+}
+#[derive(Default, Clone, Debug, Serialize, Deserialize)]
+pub struct Card {
+    pub id: Id,
+    pub title: String,
+    pub artist: String,
+    pub key: String,
+    pub frames: usize,
+    pub cue: usize,
+    pub drop: usize,
+}
+impl Card {
+    fn from_entry(e: Entry) -> Self {
+        Self {
+            id: e.id,
+            title: label(&e.title, MAX_LABEL),
+            artist: label(&e.artist, MAX_LABEL),
+            key: label(&e.key, 12),
+            frames: e
+                .meta
+                .get("TotalTime")
+                .and_then(|v| v.parse::<f64>().ok())
+                .map_or(0, |v| (v * HZ).round() as usize)
+                .min(MAX_FRAMES),
+            cue: e.marks.cue as usize,
+            drop: e.marks.drop as usize,
+        }
+    }
+    fn clean(&mut self) {
+        self.title = label(&self.title, MAX_LABEL);
+        self.artist = label(&self.artist, MAX_LABEL);
+        self.key = label(&self.key, 12);
+        self.frames = self.frames.min(MAX_FRAMES);
+        self.cue = self.cue.min(MAX_FRAMES);
+        self.drop = self.drop.min(MAX_FRAMES);
+    }
+}
+#[derive(Default, Clone, Debug, Serialize, Deserialize)]
+pub struct Loading {
+    #[serde(flatten)]
+    pub card: Card,
+    pub focus: usize,
+    pub waiting: bool,
+    pub incomplete: bool,
+    pub failed: bool,
+    pub waiting_on: Vec<Actor>,
+    pub prepared: usize,
+    pub pages: usize,
+    pub source: Actor,
+    pub available: [usize; 2],
+}
+#[derive(Default, Clone, Debug, Serialize, Deserialize)]
+pub struct Transfer {
+    pub title: String,
+    pub source: Actor,
+    pub to: Actor,
+    pub from_frame: usize,
+    pub speculative: bool,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RoomPad {
+    pub index: usize,
+    pub key: Key,
+    pub cut: SampleCut,
+    pub name: String,
+    pub ready: bool,
+    pub failed: bool,
+}
+
+/// The local reason a running clock stopped. Keep the last incident through
+/// rejoin even after the reconnect banner has been replaced. Never include a
+/// network address, invite, track, person, or text from the remote computer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InterruptionKind {
+    Link,
+    ClockPaused,
+    OutputBehind,
+    ControlOrder,
+}
+impl std::fmt::Display for InterruptionKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Link => "Connection lost",
+            Self::ClockPaused => "Room clock paused",
+            Self::OutputBehind => "Output clock fell behind",
+            Self::ControlOrder => "Room control arrived outside the clock window",
+        })
+    }
+}
+impl std::error::Error for InterruptionKind {}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct Interruption {
+    pub kind: InterruptionKind,
+    pub frame: u64,
+    pub recorded_frames: Option<u64>,
+    pub confirmed_through: u64,
+    pub since_pulse_ms: u64,
+    pub held_frames: u64,
+    pub writer_failed: bool,
+}
+
+#[derive(Default, Clone, Debug, Serialize, Deserialize)]
+pub struct View {
+    pub network: Network,
+    pub samples: Vec<RoomPad>,
+    pub people: Vec<Person>,
+    pub ballot: Option<Ballot>,
+    pub ended: Option<Exit>,
+    pub timing: Leadership,
+    pub decks: [Option<Loading>; DECKS],
+    pub transfers: Vec<Transfer>,
+    pub clock: String,
+    pub phase: String,
+    pub received: u64,
+    pub sent: u64,
+    pub gaps: u64,
+    pub during_play: u64,
+    pub waits: Vec<selecta_engine::take::ClockWait>,
+    pub held: u64,
+    #[serde(default)]
+    pub recovered: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interruption: Option<Interruption>,
+    pub misses: u64,
+    pub buffer_ms: f64,
+    pub correction: f64,
+    pub prefetch: bool,
+    #[serde(skip)]
+    pub previews: HashMap<Id, Arc<Vec<[u8; 4]>>>,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Reason {
+    #[default]
+    Load,
+    Next,
+    Hover,
+}
+pub(super) enum Local {
+    // Local rehearsal only. Never serialized onto either socket.
+    DelayReceiver(std::time::Duration),
+    Change(Box<Change>, bool),
+    Prime(Option<Id>, Reason),
+    Assign(usize, Option<Key>, Option<(SampleCut, Arc<Clip>, String)>),
+    Manage(Manage),
+    Lead(Lead),
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct Spec {
+    key: Key,
+    id: Id,
+    frames: usize,
+    peaks: Vec<[u8; 4]>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct Move {
+    event: Event,
+    slots: [Option<Key>; DECKS],
+}
+#[derive(Debug, Serialize, Deserialize)]
+enum Msg {
+    Welcome(Actor, Vec<Key>, Playout),
+    Roster {
+        people: Vec<Person>,
+        voting: bool,
+        timing: Leadership,
+        first_seq: u64,
+    },
+    Manage(Manage),
+    Lead(Lead),
+    Bridge(Box<Bridge>),
+    Ballot(Ballot),
+    Admission(Cookie),
+    Ended(Exit),
+    Update(String),
+    Progress {
+        decks: Box<[Option<Loading>; DECKS]>,
+        samples: Vec<RoomPad>,
+        transfers: Vec<Transfer>,
+    },
+    Ping(u64),
+    Pong(u64),
+    Pulse(u64),
+    Notice(String),
+    Action {
+        ticket: u64,
+        m: Box<Change>,
+        card: Option<Box<Card>>,
+    },
+    Assign {
+        ticket: u64,
+        index: usize,
+        previous: Option<Key>,
+        sample: Option<(SampleCut, String)>,
+    },
+    Received(u64),
+    Prime {
+        ticket: u64,
+        card: Option<Card>,
+        reason: Reason,
+    },
+    Produce {
+        ticket: u64,
+        key: Key,
+        id: Id,
+    },
+    Publish(Spec),
+    Reject(Vec<(usize, Id, u64)>),
+    Prepare(Spec),
+    Forget(Key),
+    Pull(Key, usize),
+    Have(Key, usize, Id),
+    Failed(Key, String),
+    Commit(Box<Move>),
+    // A late joiner warms the same DSP from the active edits' event history.
+    First(u64),
+    History(Vec<Move>),
+    CatchUp(u64),
+    Live(u64),
+    Leave,
+}
+#[derive(Clone, Copy)]
+struct Route {
+    network: Network,
+    addr: SocketAddrV4,
+    key: [u8; 32],
+    admission: Cookie,
+}
+impl Route {
+    fn parse(invite: &str) -> Result<Self> {
+        let (addr, secret) = invite
+            .trim()
+            .strip_prefix("selecta2/")
+            .context("Paste the full room invitation")?
+            .split_once('/')
+            .context("Incomplete room invitation")?;
+        let addr: SocketAddrV4 = addr.parse()?;
+        ensure!(
+            private(*addr.ip()) && addr.port() != 0,
+            "Choose a private IPv4 address"
+        );
+        let (secret, ticket) = secret
+            .split_once('/')
+            .context("Ask for a fresh room invitation")?;
+        let (ticket, network) = Network::invitation(ticket)?;
+        let mut key = [0; 32];
+        let mut admission = [0; 16];
+        hex::decode_to_slice(secret, &mut key).context("Paste the full room invitation")?;
+        hex::decode_to_slice(ticket, &mut admission).context("Paste the full room invitation")?;
+        Ok(Self {
+            network,
+            addr,
+            key,
+            admission,
+        })
+    }
+    fn invite(self) -> String {
+        format!(
+            "selecta2/{}/{}/{}/{}",
+            self.addr,
+            hex::encode(self.key),
+            hex::encode(self.admission),
+            self.network.stamp()
+        )
+    }
+}
+impl Session {
+    pub fn room(lib: Library, invite: &str, name: &str, faults: Faults) -> Result<Self> {
+        Self::room_with_profile(lib, invite, name, None, faults)
+    }
+    pub fn room_with_profile(
+        lib: Library,
+        invite: &str,
+        name: &str,
+        profile: Option<Profile>,
+        faults: Faults,
+    ) -> Result<Self> {
+        ensure!(
+            profile.as_ref().is_none_or(Profile::valid),
+            "Choose a public profile again"
+        );
+        client::open(lib, Route::parse(invite)?, label(name, 28), profile, faults)
+    }
+    /// Only an explicitly chosen, pre-cut buffer can cross this boundary.
+    pub fn assign_sample(
+        &self,
+        index: usize,
+        previous: Option<u64>,
+        sample: Option<(SampleCut, Arc<Clip>, String)>,
+    ) -> Result<()> {
+        ensure!(index < 16, "Choose a sampler pad");
+        if let Some((cut, clip, _)) = &sample {
+            ensure!(
+                cut.valid() && clip.id == cut.id() && clip.data.len() == cut.frames() as usize,
+                "Choose the exact sample first"
+            );
+        }
+        self.stage_action(Local::Assign(index, previous, sample))
+    }
+    pub fn prefetch(&self, id: Option<Id>, reason: Reason) -> Result<()> {
+        ensure!(reason != Reason::Load, "Choose hover or next track");
+        self.stage_action(Local::Prime(id, reason))
+    }
+    pub fn lead(&self, action: Lead) -> Result<()> {
+        self.stage_action(Local::Lead(action))
+    }
+    pub fn manage(&self, action: Manage) -> Result<()> {
+        self.stage_action(Local::Manage(action))
+    }
+    pub fn offer_to(&self, side: usize, id: Id, rev: u64, target: Option<Actor>) -> Result<()> {
+        ensure!(side < DECKS, "Unknown deck");
+        let mut m = self.change(side, Op::Offer, 1.);
+        ensure!(m.id == id && m.rev == rev, "Track changed. Check the deck.");
+        m.recipient = target;
+        self.request(m)
+    }
+    fn stage_action(&self, m: Local) -> Result<()> {
+        ensure!(self.status.lock().online, "Room is catching up");
+        self.group
+            .as_ref()
+            .context("Join a room first")?
+            .try_send(m)
+            .map_err(|_| anyhow!("Room input queue full"))
+    }
+}
+
+impl View {
+    // Only selected edits enter replay. A hover, address or invitation should
+    // never appear in a saved take, even while the mixer is recording.
+    pub fn remember(&self, rec: &mut selecta_engine::take::Recorder, at: u64) {
+        use selecta_engine::take::{Credit, TrackLabel};
+        if !rec.replay {
+            return;
+        }
+        if rec
+            .notes
+            .leaders
+            .last()
+            .is_none_or(|e| e.1 != self.timing.leader)
+        {
+            let change = if rec.notes.leaders.is_empty() || self.timing.leader.is_none() {
+                at
+            } else {
+                self.timing.switched_at.unwrap_or(at)
+            };
+            rec.notes
+                .leaders
+                .push((change.saturating_sub(rec.origin), self.timing.leader));
+        }
+        for p in &self.people {
+            if !rec.notes.people.iter().any(|e| e.role == p.role) {
+                rec.notes.people.push(Credit {
+                    role: p.role,
+                    name: p.name.clone(),
+                })
+            }
+        }
+        for d in self.decks.iter().flatten() {
+            let c = &d.card;
+            if d.pages > 0 && !rec.notes.tracks.iter().any(|e| e.id == c.id) {
+                rec.notes.tracks.push(TrackLabel {
+                    id: c.id,
+                    title: c.title.clone(),
+                    artist: c.artist.clone(),
+                    key: c.key.clone(),
+                    frames: c.frames,
+                    cue: c.cue,
+                    drop: c.drop,
+                });
+            }
+            if let Some(peaks) = self.previews.get(&c.id) {
+                rec.previews
+                    .entry(c.id)
+                    .or_insert_with(|| peaks.as_ref().clone());
+            }
+        }
+    }
+}

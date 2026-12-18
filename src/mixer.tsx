@@ -1,0 +1,439 @@
+import {
+  type Snapshot,
+  external,
+  type Side,
+  act,
+  slide,
+  db,
+  letter,
+  meterLevel,
+  cssSide,
+  hotkey,
+  fxNames,
+  effects,
+  type ColorFx,
+} from "./api";
+import { useState } from "react";
+import { OutputPanel, Reduction, outputId, type Bus } from "./output";
+import { BeatFx } from "./controller";
+import { type Layout } from "./layout";
+import { Icon } from "./icons";
+import { ChannelMeter, Dial, Fader, Meter } from "./widgets";
+
+const describe: Record<ColorFx, string> = {
+  off: "All Color knobs bypassed",
+  filter: "Left keeps lows · right keeps highs",
+  space: "Left dark room · right bright room",
+  dub_echo: "Left dark dotted echo · right bright half-beat echo",
+  crush: "Left reduces bits · right reduces sample rate",
+  pitch: "Left shifts down · right shifts up",
+  noise: "Left dark noise · right bright noise",
+};
+export function CueButton({
+  s,
+  i,
+  cue,
+}: {
+  s: Snapshot;
+  i: Side;
+  cue: (i: Side) => void;
+}) {
+  const on = s.view.phones.cue[i];
+  return (
+    <button
+      className={"pfl " + (on ? "lit" : "")}
+      data-hint={
+        "Monitor " + letter(i) + " before its fader · " + hotkey(i, "D", "J")
+      }
+      aria-label={"Headphone cue " + letter(i)}
+      aria-pressed={on}
+      disabled={!!s.review}
+      onClick={() => cue(i)}
+      data-midi={"abcd"[i] + ".cue"}
+      data-id={"cue" + i}
+    >
+      <Icon name="phones" size={15} />
+      <span>Cue</span>
+    </button>
+  );
+}
+
+function Channel({
+  s,
+  i,
+  layout,
+  cue,
+}: {
+  s: Snapshot;
+  i: Side;
+  layout: Layout;
+  cue: (i: Side) => void;
+}) {
+  const d = s.view.board.decks[i],
+    label = letter(i),
+    v = meterLevel(s.view.levels, i);
+  const muted = !!s.review || !!(d.owner && d.owner !== s.room?.role);
+  const EQ = layout.knobs ? Dial : Fader;
+  const fx = s.view.board.fx;
+  const partEQ = d.part_eq && !external(s.audio, i);
+  return (
+    <section
+      className={"channel " + cssSide(i) + (partEQ ? " partEQ" : "")}
+      aria-label={"Mixer channel " + label}
+    >
+      <div className="chHeading" aria-label={"Channel " + label}>
+        <b>{label}</b>
+        <output>{db(v).replace(" dB", "")}</output>
+        <CueButton s={s} i={i} cue={cue} />
+      </div>
+      {(layout.gain || layout.eq || layout.color) && (
+        <div className={"eq " + (layout.knobs ? "rotary" : "linear")}>
+          {(["trim", "high", "mid", "low"] as const).map(
+            (key, n) =>
+              (n === 0 ? layout.gain : layout.eq) && (
+                <EQ
+                  key={key}
+                  name={
+                    (partEQ
+                      ? ["Trim", "Vocal", "Instruments", "Drums"]
+                      : ["Trim", "High", "Mid", "Low"])[n]
+                  }
+                  units="db"
+                  max={2}
+                  muted={muted}
+                  v={d[key]}
+                  signal={i + "." + key}
+                  on={(value) => slide(i, d, key, value)}
+                />
+              ),
+          )}
+          {layout.color && (
+            <EQ
+              name="Color"
+              min={-1}
+              max={1}
+              zero={0}
+              units="color"
+              hint={fxNames[fx] + " · " + describe[fx]}
+              muted={muted}
+              v={d.color}
+              signal={i + ".color"}
+              on={(value) => slide(i, d, "color", value)}
+            />
+          )}
+        </div>
+      )}
+      <div className="channelGain">
+        <Fader
+          vertical
+          name={"Channel " + label}
+          signal={i + ".fader"}
+          v={d.fader}
+          muted={muted}
+          on={(x) => slide(i, d, "fader", x)}
+        />
+        {layout.vu && <ChannelMeter s={s} i={i} />}
+      </div>
+      {layout.cross && (
+        <div className="assign" role="group" aria-label={"Route " + label}>
+          {[-1, 0, 1].map((route) => (
+            <button
+              key={route}
+              data-midi={
+                "abcd"[i] +
+                "." +
+                ["routeleft", "routethru", "routeright"][route + 1]
+              }
+              disabled={muted}
+              aria-pressed={d.assign === route}
+              data-hint={
+                route === 0
+                  ? "Through · bypass the crossfader"
+                  : route === -1
+                    ? "Crossfader left"
+                    : "Crossfader right"
+              }
+              onClick={() => act(i, d, "assign", route)}
+            >
+              {route === 0 ? "THR" : route === -1 ? "L" : "R"}
+            </button>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
+export function Mixer({
+  s,
+  layout,
+  cue,
+  phone,
+  bass,
+}: {
+  s: Snapshot;
+  layout: Layout;
+  cue: (i: Side) => void;
+  phone: (op: "blend" | "level" | "master", value?: number) => void;
+  bass: () => void;
+}) {
+  const { board: b, levels, phones: h } = s.view;
+  const [bus, selectBus] = useState<Bus>("master");
+  const reduction = (levels.limiting ?? 0) + (levels.compression ?? 0);
+  const bypass = b.output?.limiter === false;
+  const outputLabel = (value: Bus) => {
+    const main = value === "master";
+    return (
+      <button
+        className={"smallLabel fxRoute" + (main && bypass ? " bypass" : "")}
+        type="button"
+        data-id={"output-" + value}
+        data-hint={
+          main
+            ? bypass
+              ? "Master limiter off · Open sound controls"
+              : "Master EQ, compressor and limiter"
+            : "Headphone EQ"
+        }
+        aria-label={main ? "Master EQ, compressor and limiter" : "Headphone EQ"}
+        popoverTarget={outputId}
+        onClick={() => selectBus(value)}
+      >
+        {main ? "Master" : "Phones"}
+        {main && bypass && <strong aria-label="Limiter off">!</strong>}
+        {main && s.record?.[2] && <i aria-label="Recording master" />}
+        <Icon name="settings" size={12} />
+      </button>
+    );
+  };
+  const disabled = !!s.review;
+  const inUse = b.decks.findIndex(
+    (d) => d.playing && d.color !== 0 && d.owner && d.owner !== s.room?.role,
+  );
+  const order: Side[] = layout.alphabetical
+    ? [0, 1, 2, 3]
+    : layout.mirror
+      ? [3, 1, 0, 2]
+      : [2, 0, 1, 3];
+  return (
+    <section
+      className={
+        "mixer " +
+        (!layout.mixer ? "meterOnly " : "") +
+        (layout.mirror ? "reverse" : "")
+      }
+      aria-label="Mixer"
+      data-section="mixer"
+      data-fx={b.fx}
+      data-labels={layout.values ? "full" : layout.knobLabels}
+    >
+      <div className="mixerColumns">
+        {layout.mixer &&
+          order
+            .slice(0, 2)
+            .map((i) => (
+              <Channel key={i} s={s} layout={layout} i={i} cue={cue} />
+            ))}
+        <OutputPanel s={s} tab={bus} select={selectBus} />
+        <section className="monitor">
+          <div className="master">
+            {outputLabel("master")}
+            <Dial
+              signal="master"
+              muted={disabled}
+              name="Level"
+              units="db"
+              zero={0.8}
+              v={b.master}
+              max={1.5}
+              on={(n) => slide(0, b.decks[0], "master", n)}
+            />
+            <div className="masterScale">
+              <Reduction value={reduction} />
+              <Meter
+                bus={s.review ? undefined : "master"}
+                label="Master peak"
+                v={levels.master}
+              />
+              <div className="decibels" aria-hidden="true">
+                {[0, 6, 12, 18, 24, 36, 48].map((db) => (
+                  <i key={db} style={{ top: (100 * db) / 48 + "%" }}>
+                    {db ? "−" + db : 0}
+                  </i>
+                ))}
+              </div>
+            </div>
+            <output
+              className={
+                bypass && levels.master >= 1
+                  ? "bad"
+                  : reduction >= 0.05
+                    ? "reducing"
+                    : levels.master >= 0.99
+                      ? "bad"
+                      : ""
+              }
+              data-id="reduction-db"
+              data-hint={
+                bypass
+                  ? "Master peak · Limiter off"
+                  : reduction >= 0.05
+                    ? "Gain reduction"
+                    : "Master peak"
+              }
+            >
+              {reduction >= 0.05 && !bypass
+                ? "−" + reduction.toFixed(1) + " dB"
+                : db(levels.master)}
+            </output>
+          </div>
+          {layout.swap && (
+            <button
+              className="bass"
+              data-midi="mix.swap"
+              disabled={disabled}
+              aria-label="Swap bass"
+              data-hint="Swap bass · X"
+              onClick={bass}
+            >
+              <Icon name="swap" size={14} />
+              Low
+            </button>
+          )}
+          {layout.phones && (
+            <div className="headphones">
+              {outputLabel("phones")}
+              <Meter
+                horizontal
+                bus={s.audio.separate && !s.review ? "phones" : undefined}
+                v={s.audio.separate ? levels.phones : 0}
+                label="Headphone level"
+              />
+              <Dial
+                name="Mix"
+                signal="blend"
+                v={h.blend}
+                zero={0}
+                on={(n) => phone("blend", n)}
+                muted={disabled}
+                units="blend"
+              />
+              <Dial
+                name="Level"
+                signal="level"
+                v={h.level}
+                zero={0.7}
+                on={(n) => phone("level", n)}
+                muted={disabled}
+              />
+              <button
+                data-midi="mix.mastercue"
+                aria-pressed={h.master}
+                data-hint="Include master in the headphone mix"
+                className={"pfl " + (h.master ? "lit" : "")}
+                disabled={disabled}
+                onClick={() => phone("master")}
+              >
+                <Icon name="phones" size={12} />
+                Master
+              </button>
+            </div>
+          )}
+        </section>
+        {layout.mixer &&
+          order
+            .slice(2)
+            .map((i) => (
+              <Channel key={i} s={s} layout={layout} i={i} cue={cue} />
+            ))}
+        {layout.mixer &&
+          layout.knobLabels === "shared" &&
+          !layout.values &&
+          (layout.gain || layout.eq || layout.color) &&
+          ["left", "right"].map((side) => (
+            <div className={"pairLegend " + side} key={side} aria-hidden="true">
+              {layout.gain && <span>Trim</span>}
+              {layout.eq && (
+                <>
+                  <span>H</span>
+                  <span>M</span>
+                  <span>L</span>
+                </>
+              )}
+              {layout.color && <span>FX</span>}
+            </div>
+          ))}
+      </div>
+      {(layout.cross || layout.color || layout.beatFx) && layout.mixer && (
+        <div className="cross">
+          {layout.color ? (
+            <label
+              className="fxSelector"
+              data-hint={
+                inUse >= 0 && !disabled
+                  ? "Deck " +
+                    letter(inUse) +
+                    " is using Color. Ask your friend to center it to change FX."
+                  : "Color FX · " + describe[b.fx]
+              }
+            >
+              <span>FX</span>
+              <select
+                aria-label="Color FX"
+                data-midi={"mix.fx" + (b.fx === "dub_echo" ? "dub" : b.fx)}
+                data-id="color-fx"
+                disabled={disabled || inUse >= 0}
+                value={b.fx}
+                onChange={(e) =>
+                  act(
+                    0,
+                    b.decks[0],
+                    "select_fx",
+                    effects.indexOf(e.target.value as ColorFx),
+                  )
+                }
+              >
+                {effects.map((key) => (
+                  <option value={key} key={key}>
+                    {fxNames[key]}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : layout.cross ? (
+            <span className="smallLabel">Crossfader</span>
+          ) : null}
+          {layout.cross && (
+            <>
+              <b>L</b>
+              <Fader
+                name="Crossfader"
+                signal="cross"
+                v={b.cross}
+                min={-1}
+                zero={0}
+                units="cross"
+                muted={disabled}
+                on={(x) => slide(0, b.decks[0], "cross", x)}
+              />
+              <b>R</b>
+              <button
+                type="button"
+                className="bare"
+                data-hint="Center crossfader"
+                aria-label="Center crossfader"
+                disabled={disabled}
+                data-midi="mix.center"
+                data-id="centerCross"
+                onClick={() => slide(0, b.decks[0], "cross", 0)}
+              >
+                <Icon name="center" size={16} />
+              </button>
+            </>
+          )}
+          {layout.beatFx && <BeatFx s={s} />}
+        </div>
+      )}
+    </section>
+  );
+}

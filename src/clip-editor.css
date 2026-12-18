@@ -1,0 +1,160 @@
+dialog:has(.recordingClip) {
+  width: min(990px, 95vw);
+}
+.clipHeading,
+.clipEdges,
+.clipActions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.clipHeading,
+.clipEdges,
+.clipActions {
+  flex-wrap: wrap;
+}
+.clipHeading {
+  color: #b9c9d8;
+}
+.clipHeading strong {
+  color: var(--ink);
+  font-size: 1.34rem;
+}
+.clipLive {
+  margin-left: auto;
+  color: #fa9aa9;
+}
+.clipTools {
+  padding: 0;
+  border: none;
+  margin: 0;
+  min-width: 0;
+  container-type: inline-size;
+}
+.clipEdges {
+  padding: 10px 0;
+  font-size: 1.2rem;
+  color: #acbed0;
+  gap: 16px;
+  font-variant-numeric: tabular-nums;
+}
+.clipEdges span:last-child {
+  margin-left: auto;
+}
+.clipEdges b {
+  font: 1.25rem var(--mono);
+  color: var(--ink);
+}
+.clipFades {
+  display: grid;
+  align-items: center;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) max-content;
+  padding: 12px;
+  border: 1px solid #30404f;
+  background: #111820;
+  border-radius: 5px;
+  gap: 12px 24px;
+}
+.recordingClip .clipFades label:not(.check) {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr) 5.2em;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  margin: 0;
+  color: #e1e9f1;
+  font-size: 1.23rem;
+  white-space: nowrap;
+}
+.clipFades input {
+  min-width: 0;
+  margin: 0;
+  width: 100%;
+  accent-color: var(--ci);
+}
+.clipFades label + label input {
+  accent-color: var(--co);
+}
+.clipFades output {
+  text-align: right;
+  font: 1.16rem var(--mono);
+}
+.recordingClip .clipFades select {
+  width: auto;
+  justify-self: end;
+  font-size: 1.2rem;
+}
+@container (max-width: 70rem) {
+  .clipFades {
+    grid-template-columns: minmax(0, 1fr) max-content;
+  }
+  .recordingClip .clipFades label:not(.check) {
+    grid-column: 1;
+    grid-template-columns: 4.5em minmax(0, 1fr) 5.2em;
+  }
+  .clipFades select {
+    grid-column: 2;
+    grid-row: 1 / 3;
+  }
+}
+@container (max-width: 43rem) {
+  .clipFades {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .clipFades select {
+    grid-area: auto;
+  }
+}
+.clipSaved {
+  color: #94efe0;
+  padding: 10px;
+  background: #102427;
+  border-radius: 4px;
+}
+.clipSaved div {
+  color: var(--ink);
+  font-size: 1.15rem;
+  user-select: text;
+  overflow-wrap: anywhere;
+  margin-top: 3px;
+}
+.clipActions small {
+  color: var(--muted);
+  font-size: 1.16rem;
+}
+.recordingClip .fadeEnvelope {
+  position: absolute;
+  inset: 2.2rem 0;
+  width: 100%;
+  height: calc(100% - 4.4rem);
+  pointer-events: none;
+  z-index: 2;
+}
+.fadeEnvelope polyline {
+  stroke: #71ebde;
+  stroke-width: 2;
+  fill: none;
+  vector-effect: non-scaling-stroke;
+}
+.fadeEnvelope .end {
+  stroke: #ffbb72;
+}
+@media (max-width: 1050px) {
+  .liveClip span {
+    display: none;
+  }
+}
+@media (max-width: 790px) {
+  .recordingClip .cutLocations small {
+    display: none;
+  }
+}
+@media (max-height: 460px) {
+  .clipEdges {
+    padding: 4px 0;
+  }
+  .clipFades {
+    padding: 7px 10px;
+    row-gap: 8px;
+  }
+}

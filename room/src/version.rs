@@ -1,0 +1,177 @@
+//! A release may update the desktop without changing room behavior.
+//! A room's minimum must be supported by every participant, including
+//! after an agreed switch to a clock with a different minor version.
+use serde::{Deserialize, Serialize};
+use std::fmt;
+
+pub const APP: &str = env!("CARGO_PKG_VERSION");
+pub const ROOM: Network = Network {
+    major: 2,
+    // All peers must understand the same master EQ points and band dynamics.
+    minor: 4,
+    min_minor: 4,
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Network {
+    pub major: u16,
+    pub minor: u16,
+    pub min_minor: u16,
+}
+impl Default for Network {
+    fn default() -> Self {
+        ROOM
+    }
+}
+impl fmt::Display for Network {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}.{}", self.major, self.minor)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mismatch {
+    Unversioned,
+    Invalid,
+    GuestTooOld,
+    RoomTooOld,
+}
+impl fmt::Display for Mismatch {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Unversioned => {
+                "This invite predates room versions. Ask for a fresh invite from an updated app."
+            }
+            Self::Invalid => "The room version could not be read. Ask for a new invite.",
+            Self::GuestTooOld => "This room needs a newer app. Check for updates before joining.",
+            Self::RoomTooOld => {
+                "This room uses an older format. Ask the leader to update and create a new room."
+            }
+        })
+    }
+}
+impl std::error::Error for Mismatch {}
+
+impl Network {
+    pub fn valid(self) -> bool {
+        self.major > 0 && self.min_minor <= self.minor
+    }
+    pub fn negotiate(self, room: Self) -> Result<u16, Mismatch> {
+        if !self.valid() || !room.valid() {
+            return Err(Mismatch::Invalid);
+        }
+        if self.major < room.major || (self.major == room.major && self.minor < room.min_minor) {
+            return Err(Mismatch::GuestTooOld);
+        }
+        // A new clock cannot promise a future participant that it will
+        // understand old actions the existing room still permits.
+        if self.major > room.major || self.min_minor > room.min_minor {
+            return Err(Mismatch::RoomTooOld);
+        }
+        Ok(self.minor.min(room.minor))
+    }
+    pub(crate) fn stamp(self) -> String {
+        format!("{}-{}", self, self.min_minor)
+    }
+    pub(crate) fn read(token: &str) -> Result<Self, Mismatch> {
+        let (v, floor) = token.split_once('-').ok_or(Mismatch::Invalid)?;
+        let (a, b) = v.split_once('.').ok_or(Mismatch::Invalid)?;
+        let n = |s: &str| s.parse::<u16>().map_err(|_| Mismatch::Invalid);
+        let net = Self {
+            major: n(a)?,
+            minor: n(b)?,
+            min_minor: n(floor)?,
+        };
+        if !net.valid() || net.stamp() != token {
+            return Err(Mismatch::Invalid);
+        }
+        Ok(net)
+    }
+    pub(crate) fn invitation(token: &str) -> Result<(&str, Self), Mismatch> {
+        let (ticket, stamp) = token.split_once('/').ok_or(Mismatch::Unversioned)?;
+        let room = Self::read(stamp)?;
+        ROOM.negotiate(room)?;
+        Ok((ticket, room))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Build {
+    pub app: String,
+    pub network: Network,
+}
+impl Default for Build {
+    fn default() -> Self {
+        Self {
+            app: APP.into(),
+            network: ROOM,
+        }
+    }
+}
+impl Build {
+    pub(crate) fn check(&self, other: &Self, host: bool) -> Result<u16, Mismatch> {
+        if other.app.len() > 48 || semver::Version::parse(&other.app).is_err() {
+            return Err(Mismatch::Invalid);
+        }
+        if host {
+            other.network.negotiate(self.network)
+        } else {
+            self.network.negotiate(other.network)
+        }
+    }
+}
+/// Keep one data folder when the portable launcher starts a signed update.
+pub fn portable_base(dir: &std::path::Path) -> &std::path::Path {
+    if let Some(hash) = dir.file_name().and_then(|n| n.to_str())
+        && hash.len() == 64
+        && hash
+            .bytes()
+            .all(|v| v.is_ascii_hexdigit() && !v.is_ascii_uppercase())
+        && let Some(versions) = dir.parent()
+        && versions.file_name().is_some_and(|n| n == "Versions")
+        && let Some(base) = versions.parent()
+        && base.join("Selecta.exe").is_file()
+    {
+        return base;
+    }
+    dir
+}
+pub fn bundled(app: &std::path::Path, path: &std::path::Path) -> bool {
+    let base = portable_base(app);
+    path.parent().is_some_and(|dir| {
+        dir == app.join("Crate")
+            || dir == base.join("Crate")
+            || dir.parent().is_some_and(|version| {
+                dir == version.join("Crate") && portable_base(version) == base
+            })
+    })
+}
+/// Only the per-user launcher (or a verified update beside it) opens a
+/// personal library. A copied folder with the marker remains portable.
+pub fn installed(dir: &std::path::Path) -> bool {
+    let base = portable_base(dir);
+    std::env::var_os("LOCALAPPDATA")
+        .is_some_and(|local| profile_at(base, std::path::Path::new(&local)) != base.join("Data"))
+}
+/// The installed launcher and CLI share a profile outside the program folder.
+/// A copied or extracted build always has its own portable profile.
+pub fn data_dir(dir: &std::path::Path) -> std::path::PathBuf {
+    let base = portable_base(dir);
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        return profile_at(base, std::path::Path::new(&local));
+    }
+    base.join("Data")
+}
+
+fn profile_at(base: &std::path::Path, local: &std::path::Path) -> std::path::PathBuf {
+    let installed = local.join("Programs").join("Selecta");
+    if base.join("Selecta.install").is_file()
+        && matches!((installed.canonicalize(),base.canonicalize()), (Ok(a),Ok(b)) if a==b)
+    {
+        local.join("Selecta").join("Data")
+    } else {
+        base.join("Data")
+    }
+}
+#[cfg(test)]
+mod tests;

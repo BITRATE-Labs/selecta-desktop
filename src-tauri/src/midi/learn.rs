@@ -1,0 +1,339 @@
+//! Audition MIDI messages in isolation. A wire is identified by its input, channel,
+//! message family and control number. Only a reviewed assignment can reach disk.
+use super::{Desk, Key, Mapping, Midi, flx10};
+use anyhow::{Context, Result, bail, ensure};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, HashSet},
+    fs,
+    sync::{
+        OnceLock,
+        atomic::{AtomicU32, Ordering},
+    },
+    time::Instant,
+};
+
+type Controls = BTreeMap<String, Binding>;
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Binding {
+    #[serde(flatten)]
+    pub key: Key,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reverse: bool,
+}
+
+pub(super) fn shape(target: &str) -> Option<&'static str> {
+    static ACTIONS: OnceLock<Value> = OnceLock::new();
+    let (side, action) = target.split_once('.')?;
+    let group = match side {
+        "mix" => "mix",
+        "a" | "b" | "c" | "d" => "deck",
+        _ => return None,
+    };
+    let list = ACTIONS.get_or_init(|| {
+        serde_json::from_str(include_str!("../../../src/midi-actions.json")).expect("MIDI actions")
+    });
+    list.get(group)?.get(action)?.as_str()
+}
+fn alias(target: &str) -> Option<String> {
+    let (deck, action) = target.split_once('.')?;
+    let (other, id) = if let Some(id) = action.strip_prefix("padhold") {
+        ("pad", id)
+    } else {
+        ("padhold", action.strip_prefix("pad")?)
+    };
+    Some(format!("{deck}.{other}{id}"))
+}
+fn matches_action(a: &str, b: &str) -> bool {
+    a == b || alias(a).is_some_and(|v| v == b)
+}
+fn ticket() -> u32 {
+    static NEXT: AtomicU32 = AtomicU32::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+#[derive(Clone, Debug, Serialize)]
+struct Candidate {
+    key: Key,
+    fine: bool,
+    value: f64,
+    conflict: Option<String>,
+    factory: bool,
+}
+#[derive(Clone, Debug, Serialize)]
+pub struct Session {
+    ticket: u32,
+    target: String,
+    source: String,
+    candidate: Option<Candidate>,
+    notice: &'static str,
+    listening: bool,
+}
+impl Session {
+    fn new(target: &str, source: &str) -> Self {
+        Self {
+            ticket: ticket(),
+            target: target.into(),
+            source: source.into(),
+            candidate: None,
+            notice: "",
+            listening: !target.is_empty(),
+        }
+    }
+    pub(super) fn interrupted(&mut self) {
+        self.ticket = ticket();
+        self.candidate = None;
+        self.listening = false;
+        self.notice = "The MIDI connection changed. Select a control to listen again.";
+    }
+    #[cfg(test)]
+    pub(in crate::midi) fn fixture(target: &str, source: &str) -> Self {
+        Self::new(target, source)
+    }
+}
+
+// Build the reference labels from the same decoder that runs the hardware.
+// Use one primary address per action. Pads can have extra addresses by bank.
+fn defaults() -> &'static BTreeMap<String, (u8, u8)> {
+    static FACTORY: OnceLock<BTreeMap<String, (u8, u8)>> = OnceLock::new();
+    FACTORY.get_or_init(|| {
+        let mut map = BTreeMap::new();
+        for status in (0x90..=0x9f).chain(0xb0..=0xbf) {
+            for number in 0..128 {
+                let key = Key {
+                    port: String::new(),
+                    status,
+                    number,
+                };
+                if let Some(g) = flx10::native(&key, &flx10::Wire::plain(number, 127)) {
+                    map.entry(g.target).or_insert((status, number));
+                }
+            }
+        }
+        map
+    })
+}
+impl Mapping {
+    pub(super) fn observe(&mut self, key: Key, wire: &flx10::Wire, old: bool) {
+        let Some(m) = self.learn.as_mut() else { return };
+        if !m.listening || (!m.source.is_empty() && m.source != key.port) {
+            return;
+        }
+        if let Some(c) = m.candidate.as_mut() {
+            if c.key == key {
+                c.value = wire.amount;
+            }
+            return;
+        }
+        let axis = shape(&m.target) == Some("axis");
+        match key.status & 0xf0 {
+            0x90 if wire.raw == 0 || old => return,
+            0x90 if axis => {
+                m.notice = "That was a button. Move a knob, fader or pitch wheel.";
+                return;
+            }
+            0xe0 if !axis => {
+                m.notice = "That was a pitch wheel. Press a button or pad.";
+                return;
+            }
+            0xb0 if !axis && wire.amount == 0. => return,
+            _ => (),
+        }
+        let existing = self.controls.iter().find(|(_, b)| b.key == key);
+        let factory = existing.is_none() && self.flx.contains_key(&key.port);
+        let conflict = existing
+            .map(|(name, _)| name.clone())
+            .or_else(|| {
+                if !factory {
+                    return None;
+                }
+                let target = flx10::native(&key, wire)?.target;
+                if self.controls.keys().any(|k| matches_action(k, &target)) {
+                    return None;
+                }
+                Some(target)
+            })
+            .filter(|target| !matches_action(target, &m.target));
+        m.notice = "";
+        m.candidate = Some(Candidate {
+            key,
+            value: wire.amount,
+            fine: wire.fine,
+            conflict,
+            factory,
+        });
+    }
+    fn proposed(&self, action: &str, reverse: bool, replace: bool) -> Result<Controls> {
+        let m = self.learn.as_ref().context("Open MIDI Learn first")?;
+        let target = &m.target;
+        let kind = shape(target).context("Choose a control")?;
+        let mut next = self.controls.clone();
+        let existing = next.keys().find(|k| matches_action(k, target)).cloned();
+        if action == "remove" {
+            next.remove(&existing.context("This control has no custom binding")?);
+            return Ok(next);
+        }
+        ensure!(
+            !reverse || kind == "axis",
+            "Only continuous inputs have a direction"
+        );
+        if action == "edit" {
+            next.get_mut(&existing.context("Assign an input first")?)
+                .unwrap()
+                .reverse = reverse;
+            return Ok(next);
+        }
+        ensure!(action == "assign", "Unknown binding change");
+        let c = m
+            .candidate
+            .as_ref()
+            .context("Move or press a control first")?;
+        ensure!(
+            c.conflict.is_none() || replace,
+            "Review the existing action before moving this input"
+        );
+        if let Some(current) = existing {
+            next.remove(&current);
+        }
+        next.retain(|_, b| b.key != c.key);
+        next.insert(
+            target.clone(),
+            Binding {
+                key: c.key.clone(),
+                reverse,
+            },
+        );
+        Ok(next)
+    }
+    #[cfg(test)]
+    pub(super) fn accept_fixture(&mut self) {
+        self.controls = self.proposed("assign", false, false).unwrap();
+        self.learn = None;
+    }
+}
+impl Midi {
+    pub fn focus(&self) -> Value {
+        let m = self.state.lock();
+        let chosen = m
+            .learn
+            .as_ref()
+            .filter(|s| s.listening)
+            .map(|s| (&s.target, &s.source));
+        json!(chosen)
+    }
+    fn binding_state(&self, detail: bool) -> Value {
+        let ports = self.ports.lock().clone();
+        let state = self.state.lock();
+        let mut result = json!({"session":state.learn, "ports":ports});
+        if detail {
+            result["bindings"] = json!(state.controls);
+            result["flx"] = json!(state.flx.keys().collect::<Vec<_>>());
+            result["factory"] = json!(defaults());
+        }
+        result
+    }
+    pub fn binding(&self, desk: &Desk, v: &Value) -> Result<Value> {
+        let action = v["action"].as_str().unwrap_or("status");
+        if action == "status" {
+            return Ok(self.binding_state(false));
+        }
+        if action == "inspect" {
+            return Ok(self.binding_state(true));
+        }
+        let mut serial = self.serial.lock();
+        if action == "open" {
+            desk.check_calibration()?;
+            ensure!(
+                !self.measuring() && !self.checking() && !self.trace.lock().active(),
+                "Finish the current controller check first"
+            );
+            self.reset_input(desk);
+            self.state.lock().learn = Some(Session::new("", ""));
+        } else if action == "close" {
+            let held = {
+                let mut m = self.state.lock();
+                m.learn = None;
+                m.down
+                    .iter()
+                    .filter(|k| {
+                        k.status < 0xb0
+                            || m.controls
+                                .iter()
+                                .any(|(t, b)| b.key == **k && shape(t) != Some("axis"))
+                    })
+                    .cloned()
+                    .collect::<HashSet<_>>()
+            };
+            self.reset_input(desk);
+            self.state.lock().suppressed = held;
+        } else {
+            let previous = self
+                .state
+                .lock()
+                .learn
+                .clone()
+                .context("Open MIDI Learn first")?;
+            ensure!(
+                v["ticket"].as_u64() == Some(u64::from(previous.ticket)),
+                "The selection changed. Check the highlighted control."
+            );
+            let port = v["port"].as_str().unwrap_or("");
+            let connected = |id: &str| self.ports.lock().iter().any(|p| p.id == id);
+            match action {
+                "select" => {
+                    let target = v["target"].as_str().unwrap_or("");
+                    ensure!(
+                        target.is_empty() || shape(target).is_some(),
+                        "Unknown MIDI control"
+                    );
+                    ensure!(
+                        port.is_empty() || connected(port),
+                        "Choose a connected input"
+                    );
+                    let mut session = Session::new(target, port);
+                    if v["listen"] == false {
+                        session.listening = false;
+                    }
+                    let mut m = self.state.lock();
+                    // A tap on another control also invalidates half a 14-bit message.
+                    for decoder in m.flx.values_mut() {
+                        *decoder = Default::default();
+                    }
+                    m.learn = Some(session);
+                }
+                "assign" | "edit" | "remove" => {
+                    if action == "assign" {
+                        let key = &previous
+                            .candidate
+                            .as_ref()
+                            .context("Move a control first")?
+                            .key;
+                        ensure!(
+                            connected(&key.port),
+                            "Controller disconnected. Choose the input again."
+                        );
+                    }
+                    let next = self.state.lock().proposed(
+                        action,
+                        v["reverse"] == true,
+                        v["replace"] == true,
+                    )?;
+                    let temp = self.path.with_extension("tmp");
+                    fs::write(&temp, serde_json::to_vec_pretty(&next)?)?;
+                    fs::rename(temp, &self.path)?;
+                    let mut selected = Session::new(&previous.target, &previous.source);
+                    selected.listening = false;
+                    let mut m = self.state.lock();
+                    m.controls = next;
+                    m.learn = Some(selected);
+                }
+                _ => bail!("Unknown MIDI Learn action"),
+            }
+        }
+        *serial = Instant::now();
+        drop(serial);
+        Ok(self.binding_state(true))
+    }
+}
+#[cfg(test)]
+mod tests;

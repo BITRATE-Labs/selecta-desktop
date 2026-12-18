@@ -1,0 +1,192 @@
+# Selecta 0.6.2 for Windows
+
+## Save a moment from your set
+
+Press the gold **Flag** beside **Stop** to save a moment without interrupting your mix. Flags use this recording’s clock. Find them on the review timeline and under **Notes**. You can remove a flag without losing your note or favorite. For recordings with a WAV, click a flag in **Recordings** to trim around that moment.
+
+**Session → Switch to performance mode** keeps the flag and hides live clipping. Switch back to practice mode to edit while recording. Your choice is saved locally. Both modes leave your audio settings and saved recordings available.
+
+In practice mode click **Clip** while recording the master, or open a saved mix in **Recordings**. The editor holds the audio captured so far. Recording continues. **Use latest audio** refreshes that snapshot.
+
+**Speakers** at the bottom adjusts playback on this computer. Click the speaker to mute or restore it, or double-click the slider to return to full level. Recordings, the OBS link, separate headphones, booth and other DJs keep their levels.
+
+```mermaid
+flowchart LR
+  A[Clip] --> B[Set In and Out]
+  B --> C[Adjust fades]
+  C --> D[Save WAV]
+  C --> E[Save and copy]
+  E --> F[Paste the file into a chat]
+```
+
+Drag the handles or choose **In** or **Out** and step with the arrows. Use **Snap** for the beatgrid near the selection and **Free** to move one frame at a time. The grid uses a single tempo and can drift over tempo changes. With no grid, divisions are in seconds. Pull either edge of the overview to zoom. Preview during a mix requires separate headphones. **Ctrl+Enter** saves the selected audio and copies the file. Find it in **Data/Clips**. Fades affect only the 48 kHz stereo share copy.
+
+On a deck, use **Save memory cue** to mark the nearest beat. Open **Grid & cues** to move the first beat by 5 ms, or hold **Shift** for 1 ms. Crossing zero wraps to the next downbeat and preserves phrase alignment. Save the grid when it sounds right.
+
+**Using the portable preview?** Open **Selecta.exe** in the extracted folder. Keep the whole folder together in a writable location. This copy starts with practice tracks and keeps its own **Data** beside the app. To play your music, choose **Library → Rekordbox → Use installed library** or add a folder under **Library → Music folders**.
+
+**Using the installed app?** Open **Selecta** from Start. Your [local Rekordbox collection](Rekordbox.md) opens automatically when available. Your library and recordings live in `%LOCALAPPDATA%\Selecta\Data`. [Windows setup](Installation.md) explains how to update or remove this copy.
+
+Choose **Library → Music folders** once and select the folders where you keep music. Selecta picks up new tracks in those folders and their subfolders while idle. Leave **Prefer the best local copy** on to use a matching lossless file for a Beatport entry when available. [How the app compares recordings](Connections.md#find-music-on-this-computer)
+
+For uncertain matches, open [Library → Beatport](Connections.md#use-a-beatport-track) and select **Playlists → Need files**. Double-click a ready track to load an empty deck, then press **Play**.
+
+This unsigned x64 build uses Windows audio and the Microsoft Edge WebView2 Runtime. A computer missing WebView2 needs the runtime before going offline. You can play without an account or a development environment.
+
+**Hear the double in the portable app.** Open **Recordings**, find **Example · Orchard × Wire**, and click **Review**. Choose **2** under the timeline. Click entry **1** and press **Listen**. Try entry **2** to hear deck 2 return after the gap. The **Bass** arrows jump between changes. **Try again · save replay** puts you back at the saved cues offline, with a fresh replay running. Press Play when you're ready.
+
+## Set up the desk
+
+- **Stacked** opens with four moving waveforms above the decks. The white line is now. Decks 1 and 2 sit above 3 and 4. Each deck has a small overview of its whole track. Read the center section from left to right as 3, 1, master and phones, 2, 4. Blue shows lows in the waveforms, orange shows mids and white shows highs. Match tracks to decks by the number and colored accent. Roll the wheel over a moving waveform for fine steps from a few beats to a whole track. The same controls are in the footer. Use [View](Display.md) to enlarge the text or open a locked headset display.
+- The four split icons to the right of the search controls give you one pane, two side by side, two stacked or four in a grid. Each has its own playlist list on the left and tracks on the right. Drag the bars to resize or double-click to balance. Each pane keeps its own folder, search, key, tempo tolerance, selection and sort order. Use the funnel for filters in a narrow pane. The highlighted pane supplies the keyboard selection.
+- **Right-click** a section to customize it, or open **Layout**. Swap rows or sides, arrange the channels in numerical order, choose deck colors, change waveform detail, switch between knobs and sliders, or hide controls. **Split** puts moving waveforms inside each deck. **Browse** makes room for more tracks. Each view saves its own settings. **Reset** restores the current view. In Stacked view, drag either divider above or below the decks. The waveforms shrink as the library grows. Double-click the divider to reset. Use the lock next to **Layout** to protect every split and playlist width.
+
+## Play the double in the portable app
+
+1. In offline practice, click the two up arrows beside **Demo crate**. This loads the first pair. *Glass Orchard* on deck 1 and *Daybreak Wire* on deck 2 are both 174 BPM in 4/4. Deck 1 is 32 bars from the drop and deck 2 is 16. Choose **1 + 2** at the bottom and click **Link marks**. This saves both edits, cues and drops. Click the countdown to hide it.
+2. Leave 1 up, 2 down and the crossfader centered. Turn **Low** on channel 2 down to **KILL**. Light its headphone button with **J**. Set up a separate cue pair first to hear deck 2 privately.
+3. Press **Record** once to save replay and the stereo WAV. No recording starts when you open the app. For just one format, use **Session → Recording settings** before you press Record. Press **A** to start deck 1. Wait 16 bars and press **L** to start deck 2. Its first kick is at 00:22.069 in the example.
+4. At the drops, press **M** to bring channel 2 up and **X** to trade the bass. After eight bars press **M** again to close it. Wait four bars, press **M** to bring it back, then wait another four and press **L** to pause deck 2. Deck 1 keeps playing. The example's two entries start at 00:44.138 and 01:00.690.
+5. Click **Stop** to save the mix. Choose **Recordings → Review**. If music is playing, choose **Stop and review** to pause it or **Keep mixing** to leave the decks running. Or keep mixing with *Thread the Rain* on 3 and *Apricot Static* on 4. Any two decks can share a saved pair. Choose the destination pair before loading from **Saved pairs**.
+
+## Load and mark tracks
+
+For a one-time import, choose **Library → Import folder once** or **Library → Import folders & playlists**. Include subfolders, copy UTF-8 M3U and M3U8 playlists or keep imported tracks private. A playlist can reference music in the selected folders using relative or absolute paths. It stays independent of later changes to the original. You can close the import panel while it runs. Reopen it to check progress or stop before the collection changes.
+
+Local mono and stereo formats include AIFF (.aif and .aiff), supported AIFC, WAV, FLAC, MP3, AAC, M4A, ALAC, Ogg Vorbis, Opus and CAF. Other recognized extensions include .wave, .mp1, .mp2, .mpa, .m4b, .oga, .mka, .mkv, .webm and .mp4. The app uses a supported audio stream and ignores video. Codec, channel and container support can vary. Protected files are outside this build. AppleDouble sidecars beginning with `._` are skipped.
+
+Search by title or artist. Enter a target BPM to reveal the **±6%** menu. Choose an exact match, ±1% through ±6%, or **Custom**. Clearing the BPM hides the menu and keeps that pane’s range. A track marked **Set grid** needs a tempo before it can match the filter. Double-click a track to load the next empty deck. If every deck already has a track, nothing gets replaced. Drag a track onto a deck, select a row and press the deck number, or use the row menu. A highlighted track is already loaded. Right-click any column heading to change the visible fields. Click **DJ plays** to sort by play count. Under **Layout** > **Library**, change **Key notation** from Camelot to musical if you prefer **Am** to **8A**. Hover over a key for the other notation. Pause a playing deck before replacing it.
+
+To save a track while it plays, drag its title or the open part of its deck header to a playlist. Drop on the name to add it at the end, or between tracks at the bright line. You can do this directly on a linked Rekordbox playlist. A **+** beside the position marks your local additions. Rekordbox stays unchanged. Right-click one and choose **Remove local addition** to take it out.
+
+Click **#** to restore playlist order. The numbers keep their original positions when you search or sort the playlist. To hide the numbers in one pane, right-click a heading and clear **# Position**.
+
+Drag a moving waveform to scratch in either direction. Small motions give fine control. Pull further to keep scrolling at up to 3.5 times normal speed. Return to the grab point to hold still. Drag on the narrow whole-track waveform to move through the track. A click snaps to a beat. Hold **Shift** for a free click.
+
+With Sync on, release either waveform to align all playing followers to their master. Drag a follower and the master keeps playing uninterrupted. Drag the master and it continues from where you dropped it.
+
+For larger or smaller text, press **Ctrl +** or **Ctrl -**. **Ctrl 0** follows Windows again. The wheel over a waveform changes the number of beats you see.
+
+### Find the first beat and the start of a phrase
+
+Open the grid icon beside the BPM in offline practice. **Grid & cues** has its own cursor. Click the overview, zoom in, drag the waveform or select **Find playhead**. Choose **Set here** on the row for the first beat, start cue or drop. **Snap to beat** helps when setting the cue or drop. Save the grid to keep the changes.
+
+The grid assumes steady 4/4. Four beats make a bar. The stronger lines group four bars (16 beats) and sixteen bars (64 beats). To shift the first 16-beat line by a bar, select **1** under **16 beats**. To shift the 64-beat line by another four bars, choose **1** under **64 beats**. Each offset accepts 0 through 3. **Layout → Waves** can hide the longest marks and enlarge quieter waveforms. These settings leave the audio level alone.
+
+Folder imports can check missing tempos while the desk is idle. A strong estimate can supply a starting grid for an untagged track. For one track, try **Preview grid** and compare a kick near the beginning with another near the end. **Undo preview** returns to the draft. Check the downbeat by ear, especially on half-time rhythms, intros without drums and tempo changes.
+
+The flag opens **Cues and loops**. Your start cue is amber, memory cues start red, and the white marker follows your selection. Click the symbol beside a saved cue to change its color and icon in this copy. Mint diamonds are suggestions. **Auto cues** shows likely phrases and changes in energy. When the bass comes in late, **Drop phrase** and **Bass** have their own rows. Select a time to inspect it. **Listen** starts a bar before it without moving the deck. Preview goes to separate headphones, or to the stereo output when the desk is idle. Choose **Save cue** on either row to keep that point as a memory cue. You can save both. Use **Layout → Waves → Auto cue diamonds** to hide those marks.
+
+Edits are identified by the entire file's SHA-256. Retagging can change the identity. Re-import moved files before replaying. The app leaves the music files untouched. Tracks decode into RAM before Play is available. Long files and recordings with many edits can need substantial memory. The limit is 90 minutes per edit at 48 kHz. A 68-minute file takes about 1.57 GB of decoded audio memory.
+
+## Playlists and cues
+
+Use **+** beside Playlists to make your own list. Open the menu on a track to add it. You can work entirely from local files.
+
+Open **Library → Rekordbox** to choose a different local database or XML file, pause automatic checks or refresh the linked collection. The link is one-way. Edits made under **Grid & cues** keep the fields you changed. Tempo and the first beat stay together as one grid. A starting cue is separate from pad assignments. On the same pad your cue takes priority. Remove it to reveal the imported cue. Hide an imported cue here and restore it later from the cue list. Make a local copy of a playlist to keep its order independent of refreshes. [Read about refresh and missing tracks](Rekordbox.md).
+
+**Beat jump** starts with −1, +1, −4 and +4 beats across the top. The bottom row uses 16 and 64 beats. Change any slot with the settings icon in the pad bank. On the keyboard, tab into the bank and use the arrows to move between pads. Press Enter or Space to play the selected pad. **Hot cue** stores a position on an empty pad and jumps to a filled one. **Loop** uses the length printed on the pad. Jump, cue and loop leave a paused deck paused. The page number switches between two sets of eight. Open **…** for Pad FX, Keyboard and Key Shift. Holding Keyboard can preview a paused track. Choose **Sampler** to play the 16 built-in hits or [cut your own](Library-and-pads.md#cut-a-sample) from a file or a deck. The [pad table](DDJ-FLX10.md#eight-pads-and-two-pages) covers every mode.
+
+## Keyboard and mixer
+
+The tempo fader starts at **±6%**. Use the menu above it for **±10%**, **±12%**, **±16%** or **±100%**. At −100% the track holds its position in silence. Raise the fader to keep playing or go all the way to +100% for double speed. A synced deck follows its master through the stop and restart. If the next beat is more than four seconds away, Quantize leaves the press unqueued. Raise the tempo or turn off Quantize, then press again.
+
+Hold **Shift** as you begin to drag for finer tempo steps. Double-click the rail to center it. Each channel’s headphone button sits beside its number. The channel meter shows signal even with the fader closed. Check the center master meter for the output. See [keeping the mix in time](Performance.md) for device rates and rehearsal checks.
+
+| Action | Deck 1 | Deck 2 | Deck 3 | Deck 4 |
+| --- | --- | --- | --- | --- |
+| Load selected row | 1 | 2 | 3 | 4 |
+| Play or pause | A | L | Shift+A | Shift+L |
+| Hold from cue, release to return | S | K | Shift+S | Shift+K |
+| Headphone cue | D | J | Shift+D | Shift+J |
+| Loop four bars or exit | Q | O | Shift+Q | Shift+O |
+| Jump back / ahead eight bars | E / W | U / I | Shift+E / Shift+W | Shift+U / Shift+I |
+| Close or open the channel | Z | M | Shift+Z | Shift+M |
+| Nudge back / ahead | C / V | B / N | Shift+C / Shift+V | Shift+B / Shift+N |
+
+**F** searches the highlighted pane. **Alt+1** through **Alt+4** select a visible pane. Use the arrows to choose a row, then **Enter** or **Esc** to leave search. **?** opens the shortcuts. **[** and **]** move the crossfader. **L** and **R** above it assign channels to either side. **THR** bypasses it. **X** trades the lows of the chosen pair, or toggles your own low when a friend controls the other deck.
+
+- **CUE** is the round button above Play. Hold it on a paused deck to play from the saved cue. Release to stop and return there. For private preview, close the channel fader and select its headphone button.
+- The **left and right arrows** step through saved memory cues, loops, the start cue and any saved drop. Open **Layout → Decks → Jump shortcuts** to move or hide the controls.
+- **In** marks a loop start. **Out** closes the loop. Use **½** or **2×** to change its length. The middle button exits the loop.
+- In solo practice, **Align** lets you choose one upcoming point on the master and one on this deck. Both decks must be playing or both paused, with loops off. Check the pair before confirming. Only the second deck moves. You still decide when to press Play.
+- **Master** on a deck chooses the tempo source. The first loaded track gets it. When its channel closes or it stops, another playing deck with an open channel can take over. A headphone-only preview does not take over. The room leader still keeps time for the room.
+- **Sync** follows the master. Arm Sync on the master itself if you want that deck to follow when you switch masters. Open the arrow beside Sync to follow a different independent deck. A paused deck stays at its cue. The follower’s tempo fader and range are parked while it follows. They leave the shared BPM alone. Turning Sync off keeps the playing tempo until you take over with the fader.
+- **Key Lock** holds pitch while you move the tempo. Large shifts can still change the sound. The **0%** button centers and locks the tempo fader until you release it. A synced follower stays with the master.
+- **Eject** clears a paused deck. **Layout → Decks → Allow eject during playback** lets you clear a playing deck in solo practice. Direct loading over a playing deck stays blocked.
+- Under **Layout → Decks**, choose **Sync** and **Key Lock** independently. **Remember each deck** keeps the last switches, pad page and crossfader side for each deck. The next session still opens with empty decks and no master.
+- **Nudge** keys move 4% of a beat per press. The tempo stays the same.
+
+Hold still over a control for help. Pressing it dismisses the hint. Use **Layout → Mixer → Always show names and values** for fixed readouts. Adjust knobs by dragging or pressing arrow keys. Hold Shift for fine changes. Double-click a knob to reset it. A loop that prevents reaching a drop suspends its countdown.
+
+**Quantize is off by default.** You choose when to press Play. To have a deck wait for a beat, show **Quantize** under **Layout** > **Decks** and turn it on for that deck. For example, while deck 1 is playing, press Play on deck 2 during beat 4 to start on beat 1. A playing tempo master supplies the grid when available. Pause, the fader keys and X follow the same rule. In a shared set, leave time for your press to reach the other computer. A late press can land a beat later. Hold Cue and continuous faders stay direct. The controller's Quantize button uses that same per-deck switch for Play and Pause.
+
+## Master and headphone sound
+
+Click **Master** in the center of the mixer for the spectrum, three-band or eight-point EQ, compressor, upward compression and peak limiter. Switch to **Headphones** to adjust the private EQ. A deck’s **Master** button controls timing. The amber meter shows how much gain is being removed. If it stays high throughout a double, lower channel trim or the master level. See [what the meters measure](Performance.md).
+
+The compressor starts on in new profiles. Existing settings are preserved. Lower its threshold to compress more often. A higher ratio reduces loud passages more. Attack and release control how quickly the gain changes. Makeup gain raises the level again before limiting. The stereo limiter starts with a ceiling of −1.5 dBFS. It limits digital samples. Leave extra headroom if you will encode or resample the output.
+
+Click **Phones** to adjust lows, mids and highs for your headphones. This affects only your monitor mix. Master processing changes what reaches the WAV and, in a room, the mix everyone hears.
+
+## The fifth knob
+
+From top to bottom, each channel has a bronze **Trim** knob, three dark EQ knobs (**H** high, **M** mid, **L** low) and a silver **Color** knob (**FX**). Each pair shares one set of labels. Point at any knob or tab to it to read the full name and setting. Under **Layout** > **Mixer** > **Channel labels**, pick **Between channels**, **On hover or focus** or **Every channel**. The same choices work for sliders.
+
+Choose an effect from **FX** beside the crossfader. The selection applies to all four knobs. Turn only the channels you want to hear. Center passes the original sound. Double-click a knob to center it, or select **Off** to bypass all four. During a shared set the selector waits for a friend to center any active Color control on their playing decks.
+
+| FX | Left of center | Right of center |
+| --- | --- | --- |
+| Filter | Keep lows | Keep highs |
+| Space | Dark room | Bright room |
+| Dub Echo | Dark, dotted repeats | Brighter half-beat repeats |
+| Crush | Fewer bits | Lower sample rate |
+| Pitch | Down as much as an octave | Up as much as an octave |
+| Noise | Dark noise | Bright noise |
+
+The effect follows the EQ. You can preview it privately with the fader closed. **Pitch** changes the sound while the beat counter continues at the same speed. See **Layout** > **Mixer** to switch to sliders, hide controls or keep readouts visible.
+
+**Beat FX** beside the crossfader opens a second, independent effect. Select a channel, the master, the sampler or an assigned mic. Set the beat length and depth, then click the **Off** button to switch it on. Click again to bypass. The **Pads & FX** filter under Moves helps find these changes during review.
+
+## Parts and layers
+
+Use **Instant** for live separation. In solo practice, [prepare the track](Library-and-pads.md#prepare-parts) for a more detailed split, starting near the playhead. You can use any finished section immediately.
+
+Use the three part icons in a loaded deck’s title bar for drums, vocal and instruments. Open their arrow for more controls. **Part EQ** gives the three EQ knobs a new job. From top to bottom they set vocal, instrument and drum levels. **Beat FX > Deck FX** lets you choose which parts receive deck effects. These are local estimates, so listen for bleed.
+
+Choose a destination under **Move a part to**, then choose the part. Check the receiving fader first. A playing part stays in time on the new deck. **Dual control** links the two layers on one side (1 and 3 or 2 and 4) for transport, jump and jog moves.
+
+## Outputs and MIDI
+
+For a local [OBS Media Source](Performance.md#send-the-master-to-obs-on-this-pc), open **Audio → OBS**. Start the output, then copy the address and startup options. Headphone cue stays private.
+
+In **Audio > WASAPI**, the master uses channels 1 + 2. With one stereo pair, practice on the master. The footer says **Separate cue unavailable**. For private cue, choose a spare stereo pair on a multichannel device or a second independent endpoint with a distinct name. **Open outputs** restarts sound. Test at low level. Under **Phones**, **Master** adds the master to the blend, **Mix** moves from cue to master, and **Level** sets headphone volume. A reported disconnect closes the affected route. Reopen it after reconnecting. External drivers and virtual mixers can still combine signals.
+
+**Audio > ASIO** can open an installed Windows driver. Inspect its channels, select separate master, headphone and optional booth pairs, then open the outputs. Only assign isolated line and mic feeds in solo practice. The mic opens muted. Master WAV includes audible inputs. Clear inputs and reopen the outputs before using replay or joining a friend.
+
+**DDJ-FLX10** has a built-in test profile. Use **File → Controller settings → Check controls** with the decks paused for a silent test of pad presses, releases and lights. Choose **MIDI ports** if the device appears under a different name. Fader start is off by default. Read the [controller guide](DDJ-FLX10.md) before using the device. Hardware operation and latency still need to be checked on an actual unit. The profile leaves audio routing to you.
+
+**MIDI Learn** lets you replace one fader or build a mapping from scratch. Stop playback and finish any recording offline. Click **MIDI**. Pick a device under **Listen to**, or use the round arrow to connect and rescan. Select a dashed outline, then move a knob or press a button. Compare the previous and new inputs. Choose **Assign**, **Replace binding** or **Move binding** to save. To edit a connection, choose **Custom** in **Bindings**. Change the input, reverse a fader or remove the binding to restore the built-in control. **Done** returns to the decks.
+
+Inputs use MIDI notes, 7-bit control changes and 14-bit pitch bend. The FLX10 also supports its documented pairs of high and low bytes. A pad follows the mode and page on its deck. Try the eight beat jumps after leaving MIDI Learn. Bindings are saved by device in **Data/midi.json**.
+
+## A private set with a friend
+
+1. Open **B2B → Create room**. Use a private LAN address and **Create invite**. Share **Copy invite** privately. A friend chooses **B2B → Join** and pastes it. The first computer keeps time until you pass leadership. Use 127.0.0.1 for separate copies on one PC.
+2. Bring your own tracks. Selecting one for a deck shares audio with the room. Previews can send sections on hover or from the next playlist row. Turn them off in **Layout → Library** or use the lock on private tracks and playlists. Anyone who receives audio can record it.
+3. Load a free deck, wait for **Ready** and press **Play**. To pass a live deck, open **Pass deck** and choose a friend. You stay in control until they press **Accept deck**. Use **Release** to free a stopped deck. Each person starts and stops their own recording.
+4. Use **B2B → People** to pass leadership, manage access or start a vote. Before quitting as leader, wait for the next DJ to accept and get the **Leader** badge. If your connection drops, keep the window open for automatic recovery. Start a new recording after reconnecting. The [room guide](Rooms.md) covers handoffs, partial tracks, privacy and the separate **Matching files** mode.
+
+## Review and files
+
+The decks show the last displayed controls. **Measured sound** shows actual controls, positions and peak dBFS for the audio block at the cursor. The four lanes show the gaps in each channel's contribution. Select an entry or filter by edit. Click any star to return to that time. Notes and favorites stay in your local collection and leave the original performance untouched.
+
+**Tracklist** lets you choose public labels for audible passages, review the result and save a separate JSON file in **Data/Exports**. Leave a label blank to omit that track. Use the trim option if the audio you plan to share starts later or ends earlier. [How these times work](Connections.md#save-a-tracklist-for-vrdex).
+
+**Export CSV** saves three tables in **Data/Exports**. Room recordings add a **.room.json** file with the DJ names, edit labels, room start frame and clock changes. The main file has positions, EQ, Color controls, faders, post-fader channel levels, master processing, gain reduction and final master level, on-air flags, Beat FX settings and sampler peaks. **.actions.csv** lists who did what, the edit, marks, jog state, key shift, active pads and sample boundaries. **.entries.csv** lists audible spans with exclusive end frames. Time runs at 48,000 frames per second. Gains and peaks are linear. A peak of 1 is 0 dBFS.
+
+Use **Favorite here** at as many moments as you like. Reopening the recording goes to the most recent favorite. **Notes** lets you save a comment at a time, edit it and jump between saved moments. Unmarking a favorite keeps its note. The [local tool](Local%20tool.md) can list the exact overlaps, read notes and preview native playlist changes.
+
+**Try again** starts a separate offline recording with Replay on and the selected WAV setting. **Leave review** opens empty offline practice. Personal recordings live under **Data/Takes**. Replay reconstructs sound from local originals. For a shared track you don't have, the timeline remains available and you can listen if you also recorded the stereo WAV. You need the exact local files to retry. If a deck is already playing when you start recording, the replay can include a few seconds of source positions and effect settings needed to reconstruct the opening sound. The visible timeline starts with your press. A replay never includes audio samples. For WAV-only recordings open **master.wav** there. Allow about 461 MB per 20 minutes of stereo float WAV, plus replay files. Keep **Data** private and back it up separately.
+
+**Recording buffered** appears if the drive falls more than two seconds behind. Keep the app open and pause other disk work. The recorder catches up in the background. Its memory is finite. If you see **Recording incomplete**, stop recording, check the drive and start another. Live sound continues. An incomplete capture stays out of the Recordings list. If the drive is writable, **incomplete.json** gives the reason and last captured frame. **Verify.ps1** checks the supplied files and skips personal data.

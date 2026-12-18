@@ -1,0 +1,299 @@
+//! Membership decisions belong to the clock. A name is only a display label.
+use super::*;
+#[cfg(test)]
+mod tests;
+
+const VOTING: u64 = 45 * RATE as u64;
+const COOLDOWN: u64 = 60 * RATE as u64;
+#[derive(Default)]
+pub(super) struct Membership {
+    pub admission: Cookie,
+    blocked: HashSet<Cookie>,
+    pub poll: Option<Poll>,
+    pub next_poll: u64,
+    pub retiring: Vec<(Instant, Channel)>,
+}
+pub(super) struct Poll {
+    id: u64,
+    target: Actor,
+    ends: u64,
+    votes: BTreeMap<Actor, Option<bool>>,
+    needed: usize,
+}
+impl Membership {
+    pub(super) fn finish(&mut self, ports: Channel, reason: Exit) {
+        ports.send(&Msg::Ended(reason));
+        // Allow the final message to leave both sockets without blocking
+        // the mixer or continuing to distribute any deck data.
+        self.retiring.push((Instant::now(), ports));
+    }
+}
+
+impl Clock {
+    pub(super) fn deny(&self, cookie: Cookie, admission: Cookie) -> Option<Exit> {
+        if self.members.blocked.contains(&cookie) {
+            Some(Exit::Removed)
+        } else if self.members.admission != admission && !self.identities.contains_key(&cookie) {
+            Some(Exit::Expired)
+        } else {
+            None
+        }
+    }
+    pub(super) fn ballots(&self) {
+        let Some(poll) = &self.members.poll else {
+            return;
+        };
+        let yes = poll.votes.values().filter(|&&a| a == Some(true)).count();
+        for (&who, p) in &self.participants {
+            if p.person.connected {
+                let answer = poll.votes.get(&who);
+                p.send(&Msg::Ballot(Ballot {
+                    id: poll.id,
+                    target: poll.target,
+                    needed: poll.needed,
+                    yes,
+                    seconds: poll.ends.saturating_sub(self.now).div_ceil(u64::from(RATE)),
+                    eligible: answer.is_some(),
+                    choice: answer.copied().flatten(),
+                }))
+            }
+        }
+    }
+    pub(super) fn finish_poll(&mut self) {
+        if self
+            .members
+            .poll
+            .as_ref()
+            .is_some_and(|v| self.now >= v.ends)
+        {
+            self.members.poll = None;
+            self.update("Vote ended. No one was removed.");
+        }
+    }
+    pub(super) fn update(&mut self, text: &str) {
+        self.roster_changed = true;
+        self.broadcast(&Msg::Update(text.to_owned()), false)
+    }
+    pub(super) fn name(&self, who: Actor) -> String {
+        let name = self
+            .participants
+            .get(&who)
+            .map_or("", |p| p.person.name.as_str());
+        if !name.is_empty()
+            && self
+                .participants
+                .values()
+                .filter(|p| p.person.name == name)
+                .count()
+                == 1
+        {
+            name.to_owned()
+        } else {
+            String::from(who).replace("dj-", "DJ ")
+        }
+    }
+    pub(super) fn access(&self, who: Actor) -> Access {
+        self.participants
+            .get(&who)
+            .map_or(Access::Member, |p| p.person.access)
+    }
+    pub(super) fn live(&self, who: Actor) -> bool {
+        self.participants
+            .get(&who)
+            .is_some_and(|p| p.person.live && p.person.connected)
+    }
+    fn owner(&mut self, who: Actor) {
+        for (&id, p) in &mut self.participants {
+            if id == who {
+                p.person.access = Access::Owner
+            } else if p.person.access == Access::Owner {
+                p.person.access = Access::Member
+            }
+        }
+        if self.members.poll.as_ref().is_some_and(|v| v.target == who) {
+            self.members.poll = None;
+        }
+        self.update(&format!("{} now owns this room.", self.name(who)));
+    }
+    pub(super) fn successor(&mut self, departed: Actor, access: Access) {
+        if self
+            .members
+            .poll
+            .as_ref()
+            .is_some_and(|v| v.target == departed)
+        {
+            self.members.poll = None;
+        }
+        let next = self
+            .participants
+            .values()
+            .map(|p| &p.person)
+            .min_by_key(|p| (!p.live, !p.connected, p.access != Access::Moderator, p.role))
+            .map(|p| p.role);
+        if access == Access::Owner
+            && let Some(next) = next
+        {
+            self.owner(next)
+        }
+    }
+    pub(super) fn manage(&mut self, who: Actor, action: Manage) -> Result<()> {
+        self.finish_poll();
+        let access = self.access(who);
+        ensure!(self.live(who), "Reconnect to the room first");
+        match action {
+            Manage::Grant { target } | Manage::Revoke { target } | Manage::Transfer { target } => {
+                ensure!(
+                    access == Access::Owner,
+                    "Only the owner can change room roles"
+                );
+                ensure!(
+                    target != who && self.live(target),
+                    "Choose another connected DJ"
+                );
+                if matches!(action, Manage::Transfer { .. }) {
+                    self.owner(target);
+                    return Ok(());
+                }
+                let grant = matches!(action, Manage::Grant { .. });
+                ensure!(
+                    self.access(target)
+                        == if grant {
+                            Access::Member
+                        } else {
+                            Access::Moderator
+                        },
+                    "This DJ’s role changed"
+                );
+                self.participants.get_mut(&target).unwrap().person.access = if grant {
+                    Access::Moderator
+                } else {
+                    Access::Member
+                };
+                self.update(&format!(
+                    "{} {}",
+                    self.name(target),
+                    if grant {
+                        "is now a moderator."
+                    } else {
+                        "is no longer a moderator."
+                    }
+                ));
+            }
+            Manage::Remove { target, expected } => {
+                ensure!(
+                    target != who && self.participants.contains_key(&target),
+                    "Choose another DJ in this room"
+                );
+                ensure!(
+                    expected == self.access(target),
+                    "This DJ’s role changed. Check before removing them."
+                );
+                ensure!(
+                    expected != Access::Owner
+                        && (access == Access::Owner
+                            || access == Access::Moderator && expected == Access::Member),
+                    "You can’t remove this DJ"
+                );
+                self.remove(target, false)?;
+            }
+            Manage::Propose { target } => {
+                ensure!(
+                    self.members.poll.is_none(),
+                    "There’s already a vote in progress"
+                );
+                ensure!(
+                    target != who && self.live(target) && self.access(target) != Access::Owner,
+                    "Choose another DJ who isn’t the owner"
+                );
+                ensure!(
+                    self.participants[&who].vote_after <= self.now
+                        && self.participants[&target].vote_after <= self.now,
+                    "Please wait a minute before voting again"
+                );
+                let votes: BTreeMap<_, _> = self
+                    .participants
+                    .iter()
+                    .filter(|(a, p)| **a != target && p.person.live)
+                    .map(|(&a, _)| (a, (a == who).then_some(true)))
+                    .collect();
+                ensure!(
+                    votes.len() >= 2,
+                    "A vote needs at least three DJs in the room"
+                );
+                self.members.next_poll += 1;
+                let needed = votes.len() / 2 + 1;
+                self.members.poll = Some(Poll {
+                    id: self.members.next_poll,
+                    target,
+                    ends: self.now + VOTING,
+                    votes,
+                    needed,
+                });
+                for id in [who, target] {
+                    self.participants.get_mut(&id).unwrap().vote_after = self.now + COOLDOWN;
+                }
+                self.update(&format!("Vote started · Remove {}?", self.name(target)));
+            }
+            Manage::Vote { poll, yes } => {
+                let vote = self
+                    .members
+                    .poll
+                    .as_mut()
+                    .filter(|p| p.id == poll)
+                    .context("That vote has ended")?;
+                let choice = vote
+                    .votes
+                    .get_mut(&who)
+                    .context("You’re not eligible for this vote")?;
+                ensure!(choice.is_none(), "Your vote was counted already");
+                *choice = Some(yes);
+                let count = vote.votes.values().filter(|&&v| v == Some(true)).count();
+                let waiting = vote.votes.values().filter(|v| v.is_none()).count();
+                if count >= vote.needed {
+                    let target = vote.target;
+                    self.members.poll = None;
+                    self.remove(target, true)?;
+                } else if count + waiting < vote.needed {
+                    self.members.poll = None;
+                    self.update("Vote ended. No one was removed.");
+                }
+                self.roster_changed = true;
+            }
+        }
+        Ok(())
+    }
+    fn remove(&mut self, target: Actor, by_vote: bool) -> Result<()> {
+        ensure!(
+            self.access(target) != Access::Owner,
+            "The owner can’t be removed"
+        );
+        let name = self.name(target);
+        if let Some((&cookie, _)) = self.identities.iter().find(|(_, a)| **a == target) {
+            self.members.blocked.insert(cookie);
+        }
+        let p = self
+            .participants
+            .get_mut(&target)
+            .context("This DJ already left")?;
+        if let Some(pair) = p.pair {
+            self.members
+                .finish(std::mem::take(&mut p.ports), Exit::Removed);
+            self.disconnect(pair, true);
+        } else {
+            self.depart(target)
+        }
+        // Removing someone retires every copy of the old invitation.
+        // A brief outage still lets an existing member resume their slot.
+        self.members.admission = random();
+        self.broadcast(&Msg::Admission(self.members.admission), false);
+        self.update(&format!(
+            "{name} {}. The invite has changed.",
+            if by_vote {
+                "was voted out"
+            } else {
+                "was removed"
+            }
+        ));
+        Ok(())
+    }
+}

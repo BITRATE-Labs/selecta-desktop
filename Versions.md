@@ -1,0 +1,34 @@
+# Playing together across versions
+
+Open **Help → Version and updates**. The app number tells you which fixes you have. The room number tells you whether you can play together. The 0.6.0 installer and 0.6.1 previews require a one-time manual upgrade. Windows builds from the private stable channel include a verification key. Downloads also need access for the current Windows user.
+
+## Can I join this room?
+
+```mermaid
+flowchart TD
+    A[Paste an invite] --> B{Does the room version work here?}
+    B -->|Yes| C[Join with the features both sides support]
+    B -->|I need a newer app| D[Help → Version and updates]
+    B -->|Older room or missing version| E[Ask the leader for an updated room invite]
+    D --> F[Open the updated app between sets]
+    F --> A
+    E --> A
+```
+
+Selecta 0.6.2 uses room **2.4**. Every participant needs the new master EQ and dynamics processing to hear the same mix. A friend using a 2.3 room needs a compatible copy and a fresh invite.
+
+New recordings use replay format 4. This build reads formats 2 and 3 using the mixer behavior saved for those versions. Your existing recordings stay as they are.
+
+The app checks the invite, both connections, reconnects and leadership changes. A room declares its minimum compatible version. Newer software can speak an older minor version only when both sides support every required feature. App patches and room versions move independently.
+
+## How do updates work?
+
+On a build with a signed channel, **Automatic** is the default for a new profile. A few seconds after your library opens, the app checks once if you are idle, outside a room and not recording. It downloads compatible updates for the **next launch**. If you started playing right away, use **Check now** between sets. A change that could stop you playing with friends needs your approval. **Notify me** checks without downloading. **Off** cancels the pending update and leaves checks to you. You can also choose **Cancel update** before the next launch.
+
+Always open the original `Selecta.exe`. It checks the signature and installed files, then tries the new app alongside the old one. The new version takes over once its window opens. If a first launch fails before that, open the original again to return to the previous version. The library, MIDI settings and recordings stay in the original `Data` folder. Keep a separate backup before moving a portable installation. A rollback cannot undo edits you make to that folder.
+
+## Verification
+
+Run `SelectaTool.exe version` for the versions compiled into that copy. `Verify.ps1` checks the contents of its own folder against the supplied checksums. A checksum list on its own cannot tell you who sent the ZIP.
+
+The signed update path pins a public Ed25519 key and an HTTPS channel in the executable. A signed notice names the app, platform, versions, archive digest and file list digest. The app accepts a fixed set of package files and checks each hash again when loading an installed version. An invite cannot choose the server, program or key. Stable channel access stays with the provisioned Windows user. Moving the ZIP alone does not grant access. You can still use it offline.

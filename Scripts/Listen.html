@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; media-src 'self' file:; img-src 'self' file:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Glass Orchard × Daybreak Wire | Selecta</title>
+<style>
+:root{color-scheme:dark;--text:#f3f6fa;--muted:#b1c2d4;--mint:#77e9dc;--gold:#f4cb7b;font:16px/1.44 "Segoe UI",system-ui,sans-serif}
+*{box-sizing:border-box} body{margin:0;background:#0a1018;color:var(--text)}
+main{max-width:1200px;margin:auto;padding:20px clamp(12px,3vw,36px)}
+nav,.transport,.sources,.jumps,header,footer{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+header,footer{justify-content:space-between;font-size:.9rem;color:var(--muted)}
+header{margin-bottom:15px} header b{color:var(--mint);letter-spacing:.08em;font-size:.82rem}
+a{color:var(--muted);text-decoration:underline;text-underline-offset:3px}
+a:hover{color:white}h1{font-size:clamp(1.4rem,3vw,2rem);margin:0 0 4px;line-height:1.18}
+p{color:var(--muted);margin:0 0 .9rem}
+section{border-block:1px solid #344351;background:#101820;padding:18px 20px}
+button{font:inherit;font-weight:600;border:1px solid #405165;background:#1c2836;color:inherit;min-height:39px;padding:.46rem .85rem;border-radius:6px;cursor:pointer}
+button:hover{background:#2b3c50} :focus-visible{outline:3px solid var(--gold);outline-offset:3px}
+#play{width:104px;background:var(--mint);color:#0b2020;border-color:transparent}
+#play:hover{background:#abfff6} #play:disabled{opacity:.52;cursor:default}
+.sources{gap:0;margin-left:auto}.sources button{border-radius:0;font-size:.92rem}
+.sources button:first-child{border-radius:6px 0 0 6px}.sources button:last-child{border-radius:0 6px 6px 0}
+.sources button[aria-pressed=true]{background:#1c4745;color:#bafff8;border-color:var(--mint)}
+#phones[aria-pressed=true]{background:#4a3922;color:#ffe5ac;border-color:var(--gold)}
+#stamp{font-size:1.18rem;font-variant-numeric:tabular-nums;font-weight:600}
+input{width:100%;height:22px;accent-color:var(--mint);margin:12px 0 5px;cursor:pointer}
+#note{color:var(--muted);min-height:1.5em;margin:0} #error{color:#ffbea8}
+figure{padding:0;margin:14px 0;position:relative;border:1px solid #2a3946}
+img{width:100%;height:auto;display:block}
+#zone{position:absolute;inset:33.25% 4.74% 21.15% 17.04%;cursor:crosshair;touch-action:none}
+#marker{position:absolute;top:0;height:100%;width:2px;background:white;box-shadow:0 0 1px 1px #0009;pointer-events:none}
+#marker:before{content:"";position:absolute;top:-6px;left:-5px;border:6px solid transparent;border-top:9px solid white}
+.jumps{gap:7px;font-size:.87rem;margin:12px 0}.jumps button{padding:6px 10px;min-height:34px}
+.jumps button span{font-weight:400;color:#b8cedf;margin-left:6px;font-variant-numeric:tabular-nums}
+.jumps button[aria-current=true]{border-color:#5cd3c8;background:#152d32;color:#a9fff9}
+footer{margin-top:12px} small{font-size:.86rem;color:var(--muted)} button:disabled{opacity:.5}
+@media(max-width:740px){section{padding:14px 12px}.sources{margin-left:0}.transport{gap:8px}figure{margin-block:8px}.jumps button{flex-grow:1}#note{min-height:3em}}
+</style>
+</head>
+<body>
+<main>
+<header><b>SELECTA &nbsp; / &nbsp; 174 BPM</b><nav aria-label="Recording files"><a href="Friend/master.wav">Master WAV</a><a href="Friend/timeline.entries.csv">Audible entries</a><a href="Friend/timeline.actions.csv">Control log</a></nav></header>
+<h1>Hear the bass change hands</h1>
+<p>Choose a moment to start one bar before it. Switch between the master and the headphone test at the same point in the set.</p>
+<section aria-label="Listen to the generated double">
+<div class="transport">
+<button id="play" disabled>Play</button><output id="stamp" for="playhead">00:00 / 01:06</output>
+<div class="sources" role="group" aria-label="Listen to">
+<button id="master" aria-pressed="true">Master</button>
+<button id="phones" aria-pressed="false">Headphone test</button>
+</div></div>
+<input id="playhead" aria-label="Recording position" type="range" min="0" max="3177931" step="1" value="0">
+<p id="note">Glass Orchard plays alone on deck 1.</p>
+<div class="jumps" role="group" aria-label="Listen from one bar before">
+<button data-i="0">Start</button><button data-i="1">First cue kick<span>00:22</span></button>
+<button data-i="2">Bass swap<span>00:44</span></button><button data-i="3">Fader down<span>00:55</span></button><button data-i="4">Return<span>01:00</span></button>
+</div>
+<small id="hint">For the first kick, choose Headphone test. You'll hear deck 2 while the master still plays deck 1 alone.</small>
+<div id="error" role="alert"></div>
+</section>
+<figure>
+<img src="double.svg" width="1350" height="690" alt="Deck 1 plays throughout. Deck 2 starts privately after 16 bars. It reaches the master for eight bars, closes for four, then returns for four.">
+<div id="zone" aria-hidden="true"><div id="marker"></div></div>
+</figure>
+<footer><span>Original music · 48 kHz local test capture</span><a href="Friend/verified.json">Independent measurements</a></footer>
+<small>Only this synthetic test captured a headphone signal. It comes from the test harness. Normal recordings contain the master mix and exclude private cue audio. Browser playback is for listening. Use the WAV and the frame log to check exact timing.</small>
+<audio preload="auto" id="mix" src="Friend/master.wav"></audio>
+<audio preload="auto" id="private" src="Headphone-test.wav"></audio>
+</main>
+<script>
+const el=id=>document.getElementById(id), tracks=[el('mix'),el('private')];
+const points=[0,1059310,2118621,2648276,2913103,3177931], rate=48000, end=points.at(-1);
+const seek=el('playhead'), play=el('play'), buttons=[...document.querySelectorAll('[data-i]')];
+const lines=[
+ ["Glass Orchard plays alone on deck 1.", "Headphones are quiet until the first kick on deck 2."],
+ ["Daybreak Wire is playing privately. Deck 1 is the only track on the master.", "Deck 2 starts with its fader down. Listen for the first kick."],
+ ["Both decks drop together. Deck 2 supplies the bass for eight bars.", "Deck 2 is now in the mix. Its low EQ is open."],
+ ["The fader on deck 2 is closed for four bars. Deck 1 keeps playing.", "Deck 2 keeps running in the headphones with its fader down."],
+ ["Deck 2 comes back for four bars. Both decks are on the master.", "Deck 2 stays in the headphones through the return."],
+ ["End of the example. Deck 2 reached the master for 16.552 seconds.", "End of the headphone test."]
+];
+let index=0, job=0, message='', selected=-1, serial=0;
+const song=()=>tracks[index];
+const clock=f=>new Date(Math.floor(f/rate)*1000).toISOString().slice(14,19);
+const position=()=>Math.min(end,Math.max(0,Math.round(song().currentTime*rate)));
+function paint(frame=position()){
+ const now=points.findLastIndex(x=>x<=frame);
+ const current=lines[now][index];
+ if(message!==current){el('note').textContent=message=current;}
+ if(selected!==now){
+   selected=now;
+   buttons.forEach((button,i)=>button.setAttribute('aria-current',String(i===now)));
+ }
+ seek.value=frame;
+ const stamp=clock(frame)+' / '+clock(end);
+ if(el('stamp').textContent!==stamp){el('stamp').textContent=stamp; seek.setAttribute('aria-valuetext',stamp);}
+ el('marker').style.left=(100*frame/end)+'%';
+ const caption=song().paused?'Play':'Pause';
+ if(play.textContent!==caption)play.textContent=caption;
+}
+function tick(){
+ cancelAnimationFrame(job);paint();
+ if(!song().paused)job=requestAnimationFrame(tick);
+}
+function issue(note){
+ el('error').textContent=note;
+}
+function go(frame){
+ song().currentTime=Math.max(0,Math.min(end,Math.round(frame)))/rate;
+ paint();
+}
+async function start(){
+ const request=++serial;
+ const audio=song();
+ if(position()>=end-1)go(0);
+ try{await audio.play();if(request===serial){issue('');tick();}}
+ catch(e){if(request===serial&&e.name!=='AbortError'){issue('The recording could not play. Open the master WAV or check the files beside this page.');paint();}}
+}
+function pause(){serial++;song().pause();tick()}
+function switchTo(n){
+ if(n===index)return;
+ const resume=!song().paused, at=position();
+ pause();index=n;
+ el('master').setAttribute('aria-pressed',String(n===0));
+ el('phones').setAttribute('aria-pressed',String(n===1));
+ go(at);if(resume)start();
+}
+el('master').onclick=()=>switchTo(0);
+el('phones').onclick=()=>switchTo(1);
+play.onclick=()=>song().paused?start():pause();
+seek.oninput=()=>go(Number(seek.value));
+seek.onkeydown=e=>{
+ if(['ArrowLeft','ArrowRight','ArrowDown','ArrowUp'].includes(e.key)){
+  e.preventDefault();const up=e.key==='ArrowRight'||e.key==='ArrowUp';
+  go(position()+(up?1:-1)*rate*60/174*(e.shiftKey?4:1));
+ }
+};
+buttons.forEach((button,i)=>button.onclick=()=>{go(points[i]-rate*240/174);start();});
+const zone=el('zone');
+function point(e){
+ const rect=zone.getBoundingClientRect();
+ go(end*(e.clientX-rect.left)/rect.width);
+}
+zone.onpointerdown=e=>{if(seek.disabled)return;zone.setPointerCapture(e.pointerId);point(e)};
+zone.onpointermove=e=>{if(zone.hasPointerCapture(e.pointerId))point(e)};
+for(const audio of tracks){
+ audio.volume=.65;
+ audio.onended=()=>{if(audio===song())tick()};
+ audio.onerror=()=>issue('Keep this page beside the original WAVs and the Friend folder.');
+ audio.onloadedmetadata=ready;
+}
+function ready(){
+ const ok=tracks.every(item=>Number.isFinite(item.duration)&&Math.abs(item.duration*rate-end)<2);
+ play.disabled=!ok;
+ for(const button of [...buttons,seek,el('master'),el('phones')])button.disabled=!ok;
+ if(!ok&&tracks.every(a=>a.readyState>0))issue('The two files do not match this example.');
+}
+ready();paint();
+</script>
+</body>
+</html>

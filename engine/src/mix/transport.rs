@@ -1,0 +1,274 @@
+//! A wheel reports signed displacement, not audio speed. Spread a small
+//! movement across a short span of the sample clock. Preserve the remaining
+//! displacement if another pulse arrives before that span has ended.
+use super::*;
+
+#[derive(Clone, Copy, Default, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Jog {
+    pub touch: bool,
+    pub scratch: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pointer: bool,
+    pub frames: u32,
+    pub velocity: f64,
+    pub reverse: bool,
+    pub slip: bool,
+    pub ghost: Option<f64>,
+    pub pin: Option<f64>,
+}
+
+impl Jog {
+    pub fn empty(&self) -> bool {
+        *self == Self::default()
+    }
+    pub fn moving(self) -> bool {
+        self.touch || self.frames != 0 || self.reverse
+    }
+    pub fn straight(self) -> bool {
+        !self.moving() && self.ghost.is_none()
+    }
+    pub(super) fn validate(self, len: usize) -> bool {
+        self.frames <= 4800
+            && self.velocity.abs() <= 16.001
+            && self.ghost.is_none_or(|p| (0.0..=len as f64).contains(&p))
+            && self.pin.is_none_or(|p| (0.0..len as f64).contains(&p))
+    }
+}
+impl Deck {
+    pub fn sounding(&self) -> bool {
+        if self.jog.scratch || self.jog.touch {
+            self.jog.frames > 0 && self.jog.velocity != 0.
+        } else {
+            self.playing
+        }
+    }
+    pub fn velocity(&self, base: f64) -> f64 {
+        if self.jog.scratch || self.jog.touch {
+            self.jog.velocity
+        } else if self.jog.reverse {
+            -base
+        } else if self.jog.frames != 0 {
+            base * (1. + self.jog.velocity)
+        } else {
+            base
+        }
+    }
+    fn ghost_start(&mut self) {
+        if self.playing {
+            self.jog.ghost.get_or_insert(self.pos);
+        }
+    }
+    fn ghost_end(&mut self) {
+        if let Some(p) = self.jog.ghost.take() {
+            self.pos = p.min(self.length as f64);
+            if self.pos >= self.length as f64 {
+                self.playing = false;
+                self.holding = false;
+            }
+        }
+    }
+    pub(super) fn reset_motion(&mut self) {
+        self.jog = Jog {
+            // Loop In survives Play, Pause, a beat jump or fine scrubbing
+            // while choosing the end. A new load gets its own empty Jog.
+            pin: self.jog.pin,
+            slip: self.jog.slip,
+            ..Jog::default()
+        };
+    }
+    pub(super) fn wheel(&mut self, op: Op, x: f64) -> Result<()> {
+        match op {
+            Op::Slip => {
+                self.jog.slip = x != 0.;
+                if !self.jog.slip && !self.jog.reverse {
+                    self.jog.ghost = None
+                }
+            }
+            Op::Reverse => {
+                if x != 0. {
+                    ensure!(
+                        self.playing && !self.jog.touch,
+                        "Play the deck before Slip Reverse"
+                    );
+                    self.cancel_motion();
+                    self.loop_out = 0.;
+                    self.ghost_start();
+                    self.jog.reverse = true;
+                } else if self.jog.reverse {
+                    self.jog.reverse = false;
+                    self.ghost_end();
+                }
+            }
+            Op::Touch => {
+                if x != 0. {
+                    if !self.jog.touch {
+                        self.cancel_motion();
+                        self.loop_out = 0.;
+                        self.jog.touch = true;
+                        if self.jog.slip {
+                            self.ghost_start();
+                        }
+                    }
+                } else {
+                    self.jog.touch = false;
+                    if !self.jog.scratch && !self.jog.reverse && !self.looping() {
+                        self.ghost_end();
+                    }
+                }
+            }
+            // Repeated velocity commands renew a short lease. A lost pointer
+            // or disconnected client cannot leave the transport moving.
+            Op::Scrub => {
+                ensure!(x.abs() <= 3.5, "Invalid scrub speed");
+                ensure!(
+                    self.jog.pointer || (!self.jog.touch && !self.jog.reverse),
+                    "Release the jog wheel first"
+                );
+                if !self.jog.pointer {
+                    self.wheel(Op::Touch, 1.)?;
+                    self.jog.pointer = true;
+                }
+                self.jog.scratch = true;
+                self.jog.frames = 4320;
+                self.jog.velocity = x;
+            }
+            Op::Wheel => {
+                ensure!(!self.jog.pointer, "Release the waveform first");
+                ensure!(x.abs() <= HZ && x != 0., "Invalid wheel motion");
+                if self.jog.reverse {
+                    return Ok(());
+                }
+                let scratch = !self.playing || self.jog.touch;
+                if scratch {
+                    self.loop_out = 0.;
+                }
+                let tail = if self.jog.scratch == scratch {
+                    self.jog.velocity * self.jog.frames as f64
+                } else {
+                    0.
+                };
+                self.jog.scratch = scratch;
+                if scratch {
+                    let distance = (tail + x).clamp(-16. * 4800., 16. * 4800.);
+                    let frames = (distance.abs() / 16.).ceil().max(480.);
+                    self.jog.velocity = distance / frames;
+                    self.jog.frames = frames as u32;
+                } else {
+                    // Rim bend cannot reverse, change pitch settings, or move the grid.
+                    self.jog.frames = 2160;
+                    self.jog.velocity = ((tail + x * 0.16) / 2160.).clamp(-0.35, 0.35);
+                }
+            }
+            Op::LetGo => self.cancel_motion(),
+            _ => bail!("Unknown wheel gesture"),
+        }
+        Ok(())
+    }
+    fn cancel_motion(&mut self) {
+        if self.jog.moving() {
+            self.ghost_end();
+            self.jog = Jog {
+                slip: self.jog.slip,
+                pin: self.jog.pin,
+                ..Jog::default()
+            };
+        }
+    }
+    pub(super) fn loop_edge(&mut self, op: Op, x: f64) -> Result<()> {
+        let step = beat(self.marks.bpm);
+        match op {
+            Op::LoopIn => {
+                if self.looping() {
+                    return self.loop_edge(Op::ResizeLoop, 0.5);
+                }
+                ensure!(
+                    self.pos < self.length as f64,
+                    "Choose an earlier loop start"
+                );
+                self.jog.pin = Some(self.pos);
+            }
+            Op::LoopOut => {
+                if self.looping() {
+                    return self.loop_edge(Op::ResizeLoop, 2.);
+                }
+                let start = self.jog.pin.context("Press Loop In first")?;
+                ensure!(self.pos - start >= step / 16., "Move past the loop start");
+                let end = self.pos;
+                self.set_loop(start, end)?;
+            }
+            Op::ResizeLoop => {
+                ensure!(self.looping() && (x == 2. || x == 0.5), "Set a loop first");
+                let len = (self.loop_out - self.loop_in) * x;
+                ensure!(
+                    len >= step / 16. - 0.00001 && len <= step * 128. + 0.00001,
+                    "Loop size limit reached"
+                );
+                self.set_loop(self.loop_in, self.loop_in + len)?;
+            }
+            _ => bail!("Unknown loop gesture"),
+        }
+        Ok(())
+    }
+    pub(super) fn set_loop(&mut self, start: f64, end: f64) -> Result<()> {
+        ensure!(
+            start >= 0. && start + 1. <= end && end <= self.length as f64,
+            "Loop ends outside the track"
+        );
+        self.cancel_motion();
+        if self.jog.slip {
+            self.ghost_start();
+        }
+        self.jog.pin = None;
+        self.loop_in = start;
+        self.loop_out = end;
+        if self.pos >= end {
+            self.pos = start + (self.pos - start) % (end - start);
+        }
+        Ok(())
+    }
+    pub(super) fn exit_loop(&mut self) {
+        self.loop_out = 0.;
+        self.jog.pin = None;
+        if !self.jog.moving() {
+            self.ghost_end();
+        }
+    }
+    // Apply at most the current constant-rate interval.
+    #[inline]
+    pub(super) fn travel(&mut self, speed: f64, base: f64, n: u64) {
+        if let Some(ghost) = &mut self.jog.ghost {
+            *ghost = (*ghost + base * n as f64).min(self.length as f64);
+        }
+        if self.jog.touch || self.jog.scratch || self.jog.reverse {
+            self.pos = (self.pos + speed * n as f64).clamp(0., (self.length as f64 - 1.).max(0.));
+        } else {
+            self.advance(speed * n as f64);
+        }
+        if self.jog.frames > 0 {
+            self.jog.frames = self.jog.frames.saturating_sub(n as u32);
+            if self.jog.frames == 0 {
+                if self.jog.pointer {
+                    self.jog.touch = false;
+                    self.jog.pointer = false;
+                }
+                let scratched = self.jog.scratch;
+                self.jog.scratch = false;
+                self.jog.velocity = 0.;
+                if scratched && !self.jog.touch && !self.jog.reverse {
+                    self.ghost_end()
+                }
+            }
+        }
+    }
+    pub(super) fn travel_span(&mut self, base: f64, mut frames: u64) {
+        while frames > 0 {
+            let n = if self.jog.frames == 0 {
+                frames
+            } else {
+                frames.min(self.jog.frames as u64)
+            };
+            self.travel(self.velocity(base), base, n);
+            frames -= n;
+        }
+    }
+}

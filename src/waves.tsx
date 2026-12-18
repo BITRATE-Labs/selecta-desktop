@@ -1,0 +1,415 @@
+import { useTextScale } from "./display";
+import { useScrub } from "./wave-gesture";
+import { StemCoverage } from "./track-parts";
+import { usePartLayer } from "./stem-wave";
+import { Screen } from "./wave-screen";
+import { invoke } from "@tauri-apps/api/core";
+import type { Bands } from "./wave-painter";
+import { current, listen } from "./motion";
+import { atScreen, now } from "./transport-view";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useMemo,
+  useState,
+  type PointerEvent,
+} from "react";
+import { type Layout, hues } from "./layout";
+import { Icon } from "./icons";
+import {
+  type Deck,
+  type Song,
+  type StemProgress,
+  type Side,
+  blank,
+  HZ,
+  complain,
+  letter,
+  clock,
+} from "./api";
+
+// Duplicated views of the same clip share a single read. Keep the JS cache bounded.
+const silent: Bands = new Uint8Array();
+const cache = new Map<string, Promise<Bands>>();
+export function binsFor(id: string) {
+  let rows = cache.get(id);
+  if (!rows) {
+    rows = invoke<ArrayBuffer>("waveform", { id })
+      .then((raw) => {
+        if (!raw.byteLength || raw.byteLength % 4 !== 0)
+          throw Error("This waveform could not be read.");
+        return new Uint8Array(raw);
+      })
+      .catch((e) => {
+        if (cache.get(id) === rows) cache.delete(id);
+        throw e;
+      });
+    if (cache.size >= 10) cache.delete(cache.keys().next().value!);
+    cache.set(id, rows);
+  }
+  return rows;
+}
+export function Wave({
+  d,
+  song,
+  i,
+  view,
+  overview = false,
+  stems,
+  available,
+  preparing = false,
+  readonly,
+  error,
+  load,
+  stacked = false,
+}: {
+  d: Deck;
+  song?: Song;
+  i: Side;
+  view: Layout;
+  overview?: boolean;
+  stems?: StemProgress | null;
+  available?: [number, number];
+  preparing?: boolean;
+  readonly: boolean;
+  error?: string;
+  load?: () => void;
+  stacked?: boolean;
+}) {
+  const node = useRef<HTMLDivElement>(null);
+  const startPos = useRef(0);
+  const screen = useRef<Screen | null>(null);
+  const [picture, setPicture] = useState<{ id: string; data: Bands }>();
+  const peaks =
+    picture?.id === d.id && !preparing && d.length ? picture.data : silent;
+  const [drag, move] = useState<number>();
+  const [bounds, size] = useState([0, 0]);
+  const {
+    grid,
+    bpm,
+    drop,
+    cue,
+    bar_offset: barOffset = 0,
+    phrase_offset: phraseOffset = 0,
+  } = d.marks;
+  const points = useMemo(() => {
+    const mine = song?.mine?.cues ?? [];
+    const hidden = new Set(song?.mine?.hidden);
+    const used = new Set(mine.flatMap((c) => (c.slot == null ? [] : [c.slot])));
+    const external = (song?.source?.cues ?? []).filter(
+      (c) => !hidden.has(c.key) && (c.slot == null || !used.has(c.slot)),
+    );
+    const saved = [...mine, ...external].map((c) => ({
+      at: c.at,
+      hot: c.slot != null,
+      art: song?.mine?.styles?.[c.key],
+    }));
+    const suggested = view.autoCues
+      ? (song?.suggestions ?? []).flatMap(({ at, bass_at }) =>
+          (bass_at == null ? [at] : [at, bass_at]).map((frame) => ({
+            at: frame,
+            hot: false,
+            auto: true,
+          })),
+        )
+      : [];
+    return [...saved, ...suggested].sort((a, b) => a.at - b.at);
+  }, [song?.mine, song?.source, song?.suggestions, view.autoCues]);
+  const beat = (HZ * 60) / bpm,
+    pos = drag ?? d.pos;
+  const span = overview ? d.length : beat * view.zoom;
+  const layer = usePartLayer(d, peaks, span, stacked && !preparing);
+  const from = overview ? 0 : pos - span / 2;
+  const color = hues[[view.colorA, view.colorB, view.colorC, view.colorD][i]];
+  const ready = !!d.length;
+  const { active, grab } = useScrub(
+    i,
+    d,
+    overview,
+    preparing,
+    readonly || !ready,
+  );
+  useEffect(() => {
+    let active = true;
+    const id = d.id;
+    if (ready && !preparing)
+      binsFor(id)
+        .then((rows) => {
+          if (active) setPicture({ id, data: rows });
+        })
+        .catch((e) => {
+          if (active) complain(e);
+        });
+    return () => {
+      active = false;
+    };
+  }, [ready, d.id, preparing]);
+  useEffect(() => {
+    const observer = new ResizeObserver(([entry]) =>
+      size([entry.contentRect.width, entry.contentRect.height]),
+    );
+    observer.observe(node.current!);
+    return () => observer.disconnect();
+  }, []);
+  const { frequency, ruler, fitQuiet } = view;
+  const text = useTextScale();
+  const scale = window.devicePixelRatio || 1;
+  const fixed = drag !== undefined || preparing || !ready;
+  const fallback = overview ? 0 : pos;
+  const past = useRef<HTMLSpanElement>(null);
+  const needle = useRef<HTMLSpanElement>(null);
+  const length = d.length,
+    id = d.id,
+    rev = d.rev;
+  // The overview moves by a small fraction of a pixel per update. Keep its
+  // extent and cursor on the same clock as the detail, without layout reads.
+  useLayoutEffect(() => {
+    if (!overview || !length || !bounds[0]) return;
+    const line = needle.current,
+      shade = past.current;
+    if (!line || !shade) return;
+    const wave = { side: i, length, id, rev, pos, fixed };
+    let last = -1;
+    return listen((frame) => {
+      const p = atScreen(frame, wave, now());
+      if (p === last) return;
+      last = p;
+      const at = p / length;
+      line.style.transform = "translate3d(" + (at * bounds[0] - 1) + "px,0,0)";
+      shade.style.transform = "scaleX(" + at + ")";
+    });
+  }, [overview, length, id, rev, pos, fixed, i, bounds]);
+  useLayoutEffect(() => {
+    const s = new Screen(node.current!, overview);
+    screen.current = s;
+    return () => {
+      s.close();
+      screen.current = null;
+    };
+  }, [overview]);
+  useLayoutEffect(() => {
+    screen.current?.set(
+      {
+        side: i,
+        id: d.id,
+        rev: d.rev,
+        length: d.length,
+        pos: overview ? 0 : fallback,
+        fixed,
+        w: bounds[0],
+        h: bounds[1],
+        scale,
+        text,
+        beat,
+        span,
+        grid,
+        color,
+        cue,
+        drop,
+        markers: view.markers,
+        longBars: view.longBars,
+        barOffset,
+        phraseOffset,
+        points,
+        ruler,
+        frequency,
+        fitQuiet,
+        split: layer !== peaks,
+        loop_in: d.loop_in,
+        loop_out: d.loop_out,
+        overview,
+      },
+      layer,
+    );
+  }, [
+    fixed,
+    fallback,
+    i,
+    d.id,
+    d.rev,
+    d.length,
+    bounds,
+    scale,
+    text,
+    beat,
+    span,
+    grid,
+    color,
+    cue,
+    drop,
+    view.markers,
+    view.longBars,
+    barOffset,
+    phraseOffset,
+    points,
+    ruler,
+    frequency,
+    fitQuiet,
+    d.loop_in,
+    d.loop_out,
+    overview,
+    layer,
+    peaks,
+  ]);
+  const targetRaw = (e: PointerEvent<HTMLDivElement>) => {
+    const box = e.currentTarget.getBoundingClientRect(),
+      u = (e.clientX - box.x) / box.width;
+    const raw = overview ? u * d.length : startPos.current + (u - 0.5) * span;
+    return Math.max(0, Math.min(d.length - 1, Math.round(raw)));
+  };
+  const target = (e: PointerEvent<HTMLDivElement>) => {
+    const raw = targetRaw(e);
+    const at = e.shiftKey ? raw : grid + Math.round((raw - grid) / beat) * beat;
+    return Math.min(d.length - 1, Math.max(0, Math.round(at)));
+  };
+  const left = (t: number) => ((t - from) / span) * 100 + "%";
+  return (
+    <div
+      data-preparing={preparing || undefined}
+      data-loaded-id={d.id}
+      data-layer={layer !== peaks ? "stems" : undefined}
+      data-bins={peaks.length / 4 || undefined}
+      data-beats={overview ? undefined : Math.round(span / beat)}
+      className={
+        "wave " +
+        (overview ? "overview" : "detail") +
+        (stacked ? " wideWave" : "") +
+        (readonly ? " locked" : "") +
+        (ready ? " loaded" : "")
+      }
+      aria-description={
+        ready
+          ? overview
+            ? "Click or drag to a beat. Hold Shift for a free seek."
+            : "Scroll to zoom. Drag to scratch or hold further from the grab to scan."
+          : "Select a track to load"
+      }
+      aria-label={letter(i) + (overview ? " track overview" : " beat detail")}
+      onPointerDown={(e) => {
+        if (readonly || !ready || e.button !== 0 || active.current) return;
+        e.currentTarget.setPointerCapture(e.pointerId);
+        startPos.current = atScreen(
+          current(),
+          {
+            side: i,
+            id: d.id,
+            rev: d.rev,
+            length: d.length,
+            pos: d.pos,
+            fixed,
+          },
+          now(),
+        );
+        grab(
+          e.pointerId,
+          e.clientX,
+          span / e.currentTarget.getBoundingClientRect().width,
+        );
+        if (overview || preparing) move(target(e));
+      }}
+      onPointerMove={(e) => {
+        if (active.current?.pointer !== e.pointerId) return;
+        const at = target(e);
+        active.current.move(e.clientX, targetRaw(e));
+        if (overview || preparing)
+          move(d.playing && !preparing ? targetRaw(e) : at);
+      }}
+      onPointerUp={(e) => {
+        if (active.current?.pointer !== e.pointerId) return;
+        active.current.end(
+          !readonly && ready ? target(e) : undefined,
+          targetRaw(e),
+        );
+        move(undefined);
+      }}
+      onPointerCancel={(e) => {
+        if (active.current?.pointer === e.pointerId) active.current.end();
+        move(undefined);
+      }}
+      onLostPointerCapture={(e) => {
+        if (active.current?.pointer === e.pointerId) active.current.end();
+        move(undefined);
+      }}
+    >
+      <div className="waveSurface" ref={node} />
+      {ready ? (
+        <>
+          {preparing && overview && (
+            <span className="seeking">Choose a starting beat</span>
+          )}
+          {overview &&
+            d.loop_out > d.loop_in &&
+            d.loop_out > from &&
+            d.loop_in < from + span && (
+              <span
+                className="loopRegion"
+                style={{
+                  left: left(Math.max(d.loop_in, from)),
+                  right:
+                    (1 - Math.min(1, (d.loop_out - from) / span)) * 100 + "%",
+                }}
+              />
+            )}
+          {available && available[1] > available[0] && (
+            <span
+              className="roomRange"
+              aria-label={
+                "Ready for everyone · " +
+                clock(available[0]) +
+                " to " +
+                clock(available[1])
+              }
+              style={{
+                left: left(available[0]),
+                width: ((available[1] - available[0]) / d.length) * 100 + "%",
+              }}
+            />
+          )}
+          <span
+            ref={past}
+            className="past"
+            style={{ width: overview ? "100%" : "50%" }}
+          />
+          <span
+            ref={needle}
+            style={{ left: overview ? 0 : "50%" }}
+            className="needle"
+          />
+          {overview && <StemCoverage d={d} p={stems} compact />}
+          {stacked && <b className="waveId">{letter(i)}</b>}
+          {drag != null && <output>{clock(drag)}</output>}
+        </>
+      ) : (
+        !overview && (
+          <div className="emptyWave">
+            {stacked && <b className="waveId">{letter(i)}</b>}
+            {d.id === blank ? (
+              load ? (
+                <button
+                  className="loadTarget"
+                  title={
+                    "Drop a track or press " +
+                    letter(i) +
+                    " to load your selection"
+                  }
+                  aria-label={"Load on deck " + letter(i)}
+                  onClick={load}
+                >
+                  <Icon name="song" size={18} />
+                  Load selection <kbd>{i + 1}</kbd>
+                </button>
+              ) : (
+                <span>Empty</span>
+              )
+            ) : (
+              <span className={error ? "bad" : ""}>
+                {error || "Preparing audio…"}
+              </span>
+            )}
+          </div>
+        )
+      )}
+    </div>
+  );
+}

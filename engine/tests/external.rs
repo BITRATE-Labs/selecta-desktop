@@ -1,0 +1,143 @@
+use selecta_engine::{
+    take::{Live, Recorder},
+    *,
+};
+fn feed(frames: &[ExternalFrame]) -> LineFeed<'_> {
+    LineFeed {
+        frames,
+        controls: LocalControls {
+            mic_level: 1.,
+            booth: 0.5,
+            input: [1, 0, 1, 2],
+            ..Default::default()
+        },
+        channels: [true; DECKS],
+        mic: true,
+    }
+}
+fn input(n: usize) -> Vec<ExternalFrame> {
+    (0..n)
+        .map(|i| {
+            let x = 0.08 + (i % 101) as f32 * 0.001;
+            ExternalFrame {
+                channels: [[x, -x], [0.17; 2], [-0.3; 2], [0.96; 2]],
+                mic: [0.23; 2],
+            }
+        })
+        .collect()
+}
+#[test]
+fn line_and_mic_require_separate_permissions_and_never_leak_cue() {
+    let frames = input(2109);
+    let mut l = Live::default();
+    let mut out = vec![Output::default(); frames.len()];
+    l.mix.phones.cue[2] = true;
+    l.mix.phones.level = 1.;
+    l.mix.board.decks[1].fader = 1.;
+    l.mix.board.decks[3].fader = 1.;
+    l.render(&mut out);
+    assert!(
+        out.iter()
+            .all(|o| o.master == [0.; 2] && o.phones == [0.; 2])
+    );
+    l.render_local(&mut out, feed(&frames));
+    for (o, f) in out.iter().zip(&frames) {
+        assert_eq!(o.a, f.channels[0]);
+        assert_eq!(o.phones, [-0.3; 2]);
+        assert_eq!(o.master, o.a.map(|x| x * 0.8));
+        assert_eq!(o.booth, o.a.map(|x| x * 0.5));
+        assert_eq!(o.b, [0.; 2]);
+        assert_eq!(o.c, [0.; 2]);
+        assert_eq!(o.d, [0.; 2]);
+    }
+    let mut f = feed(&frames);
+    f.controls.mic = 1;
+    l.render_local(&mut out, f);
+    for o in &out {
+        assert_eq!(o.phones, [-0.3; 2]);
+        for k in 0..2 {
+            assert!((o.master[k] - (o.a[k] + 0.23) * 0.8).abs() < 1e-6);
+        }
+    }
+    l.mix.board.cross = 1.;
+    l.mix.board.master = 0.;
+    f.mic = false;
+    l.render_local(&mut out, f);
+    assert!(
+        out.iter()
+            .all(|o| o.master == [0.; 2] && o.booth == [0.; 2] && o.phones == [-0.3; 2])
+    );
+    l.render(&mut out);
+    assert!(
+        out.iter()
+            .all(|o| o.master == [0.; 2] && o.phones == [0.; 2])
+    );
+}
+
+#[test]
+fn mic_talkover_eq_and_beat_fx_apply_only_while_routed() {
+    let frames = input(48000);
+    let mut f = feed(&frames);
+    let mut l = Live::default();
+    let mut out = vec![Output::default(); frames.len()];
+    l.mix.board.master = 1.;
+    f.controls.mic = 2;
+    l.render_local(&mut out, f);
+    let o = out.last().unwrap();
+    assert!((o.master[0] - o.a[0] * 0.25 - 0.23).abs() < 1e-4);
+    f.controls.mic = 1;
+    f.controls.mic_low = 0.;
+    l.render_local(&mut out, f);
+    let o = out.last().unwrap();
+    assert!((o.master[0] - o.a[0]).abs() < 0.0001);
+    f.controls.mic_low = 1.;
+    f.controls.mic_high = 0.;
+    l.mix.board.beat_fx = BeatFx {
+        on: true,
+        target: MIC,
+        depth: 0.9,
+        effect: 5,
+        ..Default::default()
+    };
+    l.render_local(&mut out, f);
+    assert!(out.iter().any(|o| (o.master[0] - o.a[0]).abs() < 0.1));
+    assert!(out.iter().any(|o| o.master[0] - o.a[0] > 0.22));
+    f.controls.mic = 0;
+    l.render_local(&mut out, f);
+    assert!(out.iter().all(|o| o.master == o.a));
+}
+#[test]
+fn explicit_master_wav_contains_the_final_bus_without_line_cue_or_replay() {
+    let frames = input(3762);
+    let mut f = feed(&frames);
+    f.controls.mic = 1;
+    let mut l = Live::default();
+    l.mix.phones.cue[2] = true;
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .join("work")
+        .join(format!(
+            "inputs-wav-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+    l.recorder = Some(Recorder::start(root.clone(), false, true, Actor::Solo, &l.mix).unwrap());
+    let mut out = vec![Output::default(); frames.len()];
+    l.render_local(&mut out, f);
+    l.recorder.take().unwrap().close().unwrap();
+    let recorded: Vec<f32> = hound::WavReader::open(root.join("master.wav"))
+        .unwrap()
+        .samples()
+        .map(Result::unwrap)
+        .collect();
+    assert!(!root.join("moves.jsonl").exists());
+    assert_eq!(recorded.len(), frames.len() * 2);
+    for (pair, expected) in recorded.as_chunks::<2>().0.iter().zip(frames) {
+        for k in 0..2 {
+            assert!((pair[k] - (expected.channels[0][k] + 0.23) * 0.8).abs() < 1e-6);
+        }
+    }
+}

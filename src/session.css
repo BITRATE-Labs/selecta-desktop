@@ -1,0 +1,623 @@
+.roomTabs,
+.roomButtons,
+.roomHeading,
+.roomHealth,
+.roomHealth > span,
+.latency {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.roomTabs {
+  margin: 4px 0 18px;
+  gap: 4px;
+  background: var(--dark);
+  border-radius: 7px;
+  padding: 4px;
+}
+.roomTabs button {
+  flex: 1;
+  border-color: transparent;
+  background: none;
+  color: var(--muted);
+}
+.roomTabs button[aria-pressed="true"] {
+  color: var(--ink);
+  background: #2b3744;
+  border-color: #425065;
+}
+.roomButtons {
+  justify-content: flex-end;
+  margin-top: 18px;
+}
+.roomSetup .row {
+  align-items: end;
+}
+
+.roomButtons {
+  flex-wrap: wrap;
+}
+.roomHint {
+  font-size: 1.2rem;
+  color: var(--muted);
+  line-height: 1.5;
+  margin: 10px 0 14px;
+}
+button.bare.roomLeader {
+  max-width: 148px;
+  color: var(--accent);
+  padding-inline: 4px;
+}
+button.roomLeader svg {
+  flex-shrink: 0;
+}
+button.room .roomAttention {
+  font-size: 1.2rem;
+  color: var(--dark);
+  background: var(--amber);
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+button.bare.roomDanger {
+  color: #ff94a3;
+}
+button.bare.roomDanger:enabled:hover {
+  background: #472732;
+  border-color: #74404e;
+}
+button.dangerAction {
+  color: #25111b;
+  background: #ff8d9d;
+  border-color: #ffa9b2;
+}
+button.dangerAction:enabled:hover {
+  background: #ffb3be;
+  color: #240911;
+}
+dialog:has(.inRoom) {
+  width: min(790px, 94vw);
+  border-radius: 13px;
+  padding: 21px 24px 19px;
+  background: #1a212b;
+}
+dialog:has(.inRoom) .popHead {
+  margin-bottom: 13px;
+}
+dialog:has(.inRoom) .popHead > button {
+  padding: 0;
+  width: 34px;
+  min-height: 34px;
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  color: #b5c4d7;
+}
+dialog:has(.inRoom) .popHead > button:hover {
+  background: #303b48;
+  color: white;
+}
+.roomHeading {
+  flex: 1;
+  gap: 13px;
+}
+.roomEmblem {
+  display: grid;
+  place-items: center;
+  border-radius: 13px;
+  background: #17393d;
+  color: var(--accent);
+  height: 46px;
+  width: 46px;
+}
+.roomHeading h2 {
+  margin: 0;
+  line-height: 1.2;
+  font-size: 2.1rem;
+}
+.roomHealth {
+  font-size: 1.3rem;
+  color: #c1cad7;
+  margin-top: 4px;
+  gap: 11px;
+}
+.roomHealth > span {
+  gap: 6px;
+}
+.roomHealth > span + span {
+  padding-left: 12px;
+  border-left: 1px solid #495360;
+}
+.roomHealth i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--amber);
+}
+.roomHealth [data-online="true"] i {
+  background: var(--green);
+  box-shadow: 0 0 7px #61efab44;
+}
+.roomInvite {
+  position: relative;
+  margin-left: auto;
+}
+.roomInvite button.inviteButton {
+  padding: 0 13px;
+  min-height: 34px;
+  font-size: 1.3rem;
+  gap: 8px;
+  background: #2a3644;
+  border-color: #455260;
+  min-width: 121px;
+  border-radius: 6px;
+}
+.roomInvite button.inviteButton:hover {
+  background: #344454;
+}
+.roomInvite .manualInvite {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  background: #10161f;
+  width: min(390px, 80vw);
+  padding: 14px;
+  border: 1px solid #354153;
+  border-radius: 8px;
+  z-index: 4;
+}
+.inRoom {
+  --well: #111821;
+  --rule: #2e3946;
+  --row: 65px;
+}
+.liveRoom {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.08fr);
+  gap: 28px;
+  margin: 0 0 15px;
+}
+.liveRoom section {
+  min-width: 0;
+}
+.roomSubhead,
+.roomRequest,
+.focusDJ,
+.person,
+.djName,
+.djBadges,
+.djBadges span,
+.djDecks,
+.sharingTrack,
+.sharedTrackInfo > div,
+.shareState,
+.connection summary {
+  display: flex;
+  align-items: center;
+}
+.roomSubhead {
+  gap: 6px;
+  min-height: 32px;
+  margin-bottom: 3px;
+}
+.roomSubhead h3 {
+  margin: 0;
+  color: #b9c6d6;
+  font-size: 1.3rem;
+  font-weight: 600;
+}
+.roomSubhead button.bare {
+  padding: 0 4px;
+  min-height: 22px;
+  color: var(--muted);
+}
+.roomRoster input[type="search"] {
+  margin: 0 0 8px;
+}
+.people {
+  max-height: calc(var(--row) * 5.55);
+  overflow-y: auto;
+}
+.person,
+.sharingTrack {
+  min-height: var(--row);
+  gap: 11px;
+  border-top: 1px solid var(--rule);
+}
+.person:first-child,
+.sharingTrack:nth-child(2) {
+  border-color: #3b4756;
+}
+.djAvatar {
+  --hue: #81d9d5;
+  background: color-mix(in srgb, var(--hue) 14%, #141c26);
+  color: var(--hue);
+  font-size: 1.3rem;
+  font-weight: 650;
+  flex: 0 0 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+}
+.djAvatar img {
+  width: 36px;
+  height: 36px;
+  object-fit: cover;
+  border-radius: 50%;
+}
+.sharedProfile {
+  display: block;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.roomSetup .attachProfile {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  justify-content: flex-start;
+  overflow-wrap: anywhere;
+}
+.roomSetup .attachProfile input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+.djAvatar[data-hue="2"] {
+  --hue: #c4afff;
+}
+.djAvatar[data-hue="3"] {
+  --hue: #ffbc89;
+}
+.djAvatar[data-hue="4"] {
+  --hue: #98caff;
+}
+.djAvatar[data-hue="5"] {
+  --hue: #f59ab7;
+}
+.djAvatar[data-hue="0"] {
+  --hue: #aedf8b;
+}
+.djName {
+  gap: 8px;
+}
+.djName b,
+.focusDJ strong,
+.sharedTrackInfo strong,
+.bare.roomLeader span {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.djDetails,
+.sharedTrackInfo,
+.roomRequest > div {
+  flex: 1;
+  min-width: 0;
+}
+.djDetails b,
+.focusDJ strong {
+  font-size: 1.5rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+.djDetails small,
+.sharedTrackInfo small,
+.noTrack,
+.connection,
+.roomRequest small {
+  font-size: 1.2rem;
+  color: var(--muted);
+}
+.djBadges {
+  gap: 10px;
+  margin-top: 3px;
+  font-size: 1.2rem;
+  flex-wrap: wrap;
+}
+.djBadges:empty {
+  display: none;
+}
+.djBadges span {
+  gap: 4px;
+}
+.badgeOwner {
+  color: #f3c87b;
+}
+.badgeMod {
+  color: #c2aeff;
+}
+.badgeLead {
+  color: var(--accent);
+}
+.djDecks {
+  gap: 4px;
+  flex-wrap: wrap;
+  max-width: 86px;
+  justify-content: flex-end;
+}
+.deckToken,
+.djDecks span {
+  height: 21px;
+  min-width: 21px;
+  display: grid;
+  place-items: center;
+  line-height: 1;
+  color: var(--color);
+  font-weight: 650;
+  border: 1px solid color-mix(in srgb, var(--color) 32%, #191d24);
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--color) 9%, #111821);
+  font-size: 1.2rem;
+}
+.person .moreDJ {
+  min-width: 28px;
+  width: 28px;
+  min-height: 30px;
+  padding: 0;
+}
+button.bare.roomBack {
+  padding: 2px 4px;
+  min-height: 26px;
+  font-size: 1.3rem;
+  color: var(--accent);
+}
+.focusDJ {
+  gap: 11px;
+  margin: 8px 4px 9px;
+  min-height: 42px;
+}
+.focusDJ > div {
+  min-width: 0;
+}
+.djOptions {
+  display: grid;
+  gap: 2px;
+  grid-template-columns: 1fr;
+}
+.djOptions button.bare {
+  font-size: 1.3rem;
+  justify-content: flex-start;
+  padding: 4px 8px;
+  gap: 12px;
+  min-height: 31px;
+}
+.djOptions .roomDanger:first-of-type,
+.djOptions
+  :is([data-command="propose"], [data-command="remove"]):not(
+    .roomDanger + .roomDanger
+  ) {
+  margin-top: 5px;
+}
+.roleGuide,
+.confirmDJ,
+.leaveCheck,
+.roomRequest {
+  padding: 12px 14px;
+  background: var(--well, #111821);
+  border-radius: 8px;
+  margin: 10px 0 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.roleGuide p,
+.confirmDJ p,
+.leaveCheck p {
+  margin: 4px 0;
+  line-height: 1.5;
+  color: #bcc8d7;
+  font-size: 1.3rem;
+}
+.confirmDJ h3,
+.leaveCheck h3 {
+  font-size: 1.5rem;
+  margin: 0 0 5px;
+}
+.roleGuide strong {
+  color: var(--ink);
+}
+.roleGuide {
+  padding: 7px 11px;
+}
+.roleGuide p {
+  font-size: 1.2rem;
+}
+.roomRequest {
+  gap: 11px;
+  background: #132c32;
+  border: 1px solid #30565b;
+}
+.roomRequest > svg {
+  color: var(--accent);
+}
+.roomRequest b {
+  font-size: 1.4rem;
+}
+.roomRequest small {
+  display: block;
+  color: #c0ccd8;
+  margin-top: 2px;
+}
+.roomRequest[data-id="vote-in-progress"] {
+  border-color: #60404b;
+  background: #301f2a;
+}
+.roomRequest[data-id="vote-in-progress"] > svg {
+  color: #ff99a5;
+}
+.deckToken {
+  min-width: 30px;
+  height: 34px;
+  font-size: 1.6rem;
+}
+.sharedTrackInfo > div {
+  gap: 10px;
+  justify-content: space-between;
+}
+.sharedTrackInfo strong {
+  font-size: 1.4rem;
+  color: var(--ink);
+  font-weight: 600;
+}
+.shareState {
+  color: var(--amber);
+  gap: 4px;
+  font-size: 1.2rem;
+}
+.shareState[data-state="Ready"] {
+  color: var(--muted);
+}
+.shareState[data-state="Playing"] {
+  color: var(--green);
+}
+.shareState[data-state="Unavailable"] {
+  color: var(--red);
+}
+.sharedTrackInfo small {
+  display: block;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+  margin: 1px 0 0;
+}
+.supply {
+  display: block;
+  position: relative;
+  margin: 6px 1px 2px 0;
+  border-radius: 3px;
+  height: 4px;
+  background: #0b1017;
+}
+.supply i,
+.supply b {
+  position: absolute;
+  top: 0;
+  height: 100%;
+  background: var(--color);
+  border-radius: inherit;
+}
+.supply i {
+  opacity: 0.67;
+}
+.supply b {
+  width: 2px;
+  height: 10px;
+  top: -3px;
+  transform: translateX(-1px);
+  background: #fdfdff;
+}
+
+.connection[open] > summary svg:last-child {
+  transform: rotate(180deg);
+}
+.connection {
+  border-top: 1px solid var(--rule);
+}
+.connection > summary {
+  cursor: pointer;
+  gap: 8px;
+  padding: 13px 0 3px;
+  width: fit-content;
+  list-style: none;
+}
+.connection > summary:hover {
+  color: var(--ink);
+}
+.techStats {
+  margin: 10px 0;
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.techStats > div {
+  flex: auto;
+  display: grid;
+  gap: 4px;
+  background: var(--well);
+  padding: 9px;
+  border-radius: 5px;
+}
+.techStats b,
+.transfers b {
+  color: #e5edf7;
+  font-weight: 550;
+}
+.latency {
+  gap: 6px 17px;
+  flex-wrap: wrap;
+}
+.transfers {
+  margin: 12px 0;
+  display: grid;
+  gap: 5px;
+}
+.transfers small {
+  font-size: 1.2rem;
+  overflow-wrap: anywhere;
+}
+.actionBar {
+  justify-content: space-between;
+  padding-top: 15px;
+  border-top: 1px solid var(--line);
+  margin-top: 15px;
+}
+.actionBar button {
+  min-height: 34px;
+  border-radius: 6px;
+}
+.actionBar .primary {
+  padding: 0 18px;
+}
+@media (max-width: 740px) {
+  .liveRoom {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+  .roomEmblem {
+    display: none;
+  }
+  .inRoom {
+    --row: 57px;
+  }
+  .roomRequest {
+    flex-wrap: wrap;
+  }
+  .roomRequest > div {
+    min-width: 160px;
+  }
+}
+.ownership span,
+.roomLeader {
+  max-width: 105px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.roomRange {
+  height: 2px;
+  background: #78eade;
+  bottom: 0;
+  position: absolute;
+  z-index: 2;
+}
+.state .roomStatus {
+  font-size: inherit;
+  min-height: inherit;
+  padding: 0;
+}
+.song[data-private] .trackCell svg {
+  color: var(--amber);
+}
+
+.wave .seeking {
+  position: absolute;
+  pointer-events: none;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: 1.1rem;
+  letter-spacing: 0.02em;
+  color: var(--muted);
+  z-index: 1;
+}

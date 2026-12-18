@@ -1,0 +1,36 @@
+name: Windows offline mixer
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install project dependencies
+        shell: pwsh
+        run: |
+          . ./init.ps1
+          rustup component add rustfmt clippy
+          npm ci --ignore-scripts
+          cargo fetch --locked --target x86_64-pc-windows-msvc
+      - run: npm run check
+      - name: Check first beats, phrase starts and late bass on generated audio
+        shell: pwsh
+        run: |
+          . ./init.ps1
+          cargo build --locked --offline --release -p selecta-engine --example rhythm-lab
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -B Tests/phrase-audio.py work/phrase-ci --check
+      - name: Rehearse one double
+        shell: pwsh
+        run: |
+          . ./init.ps1
+          $crate = "$(./Scripts/release-path.ps1)/Selecta/Crate"
+          cargo run --locked --offline --release --bin crate-maker -- $crate
+          ./Scripts/pair.ps1
+          ./Scripts/rehearse.ps1 -Mode room -Bars 48 -Speed 8
+          cargo run --locked --offline --release --bin room-check -- $crate

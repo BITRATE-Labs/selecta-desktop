@@ -1,0 +1,574 @@
+/* Keep the mode selector and its eight pad targets together. */
+.instruments .bank {
+  position: relative;
+  background: #0c1118;
+  padding: 2px;
+  border-radius: 6px;
+  outline: 1px solid #303b49;
+  outline-offset: 0;
+  margin-inline: 1px;
+}
+.instruments.withBank:has(.markPads, .helpers)::after {
+  content: "";
+  grid-area: 1/3/4/4;
+  align-self: stretch;
+  justify-self: start;
+  margin-block: 4px;
+  transform: translateX(calc(-0.5 * var(--space)));
+  pointer-events: none;
+  border-left: 1px solid #3b4551;
+}
+.instruments .bankModes:not(.extra) {
+  grid-template-columns:
+    minmax(0, 1.45fr) minmax(0, 1.18fr) minmax(0, 0.9fr)
+    minmax(0, 1.24fr) 19px 18px 20px;
+}
+.instruments .bankModes:not(.extra) button span:first-child {
+  display: inline;
+}
+.instruments .bankModes:not(.extra) button span + span {
+  display: none;
+}
+.bankKeys .customHit:before,
+.targetPads .customHit:before {
+  content: "";
+  position: absolute;
+  width: 4px;
+  height: 4px;
+  top: 3px;
+  right: 4px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.instruments .bankKeys .customHit {
+  position: relative;
+}
+.instruments .bankKeys .customHit span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@container bank (max-width:259px) {
+  .instruments .bankModes:not(.extra) {
+    grid-template-columns:
+      minmax(0, 1.16fr) minmax(0, 0.95fr) minmax(0, 1fr)
+      19px 17px 17px 18px;
+  }
+  .instruments .bankModes:not(.extra) button span:first-child {
+    display: none;
+  }
+  .instruments .bankModes:not(.extra) button span + span {
+    display: inline-flex;
+  }
+}
+@container bank (max-width:156px) {
+  .instruments .bankModes:not(.extra) {
+    grid-template-columns: 1.14fr 0.95fr 1fr 17px 15px 15px;
+  }
+  .instruments .bankModes:not(.extra) button {
+    font-size: 0.9rem;
+  }
+  .instruments .bankModes:not(.extra) .bankOptions {
+    display: none;
+  }
+}
+@container bank (max-width:126px) or ((max-width:156px) and (max-width:10rem)) {
+  .instruments .bankModes:not(.extra) {
+    grid-template-columns: 1fr 17px 17px 17px;
+  }
+  .instruments
+    .bankModes:not(.extra)
+    button:not([aria-pressed="true"], .padPage, .bankOptions) {
+    display: none;
+  }
+  .instruments .bankModes:not(.extra) .bankOptions {
+    display: flex;
+  }
+}
+dialog:has(.sampleEditor) {
+  width: min(840px, 95vw);
+  max-height: 96vh;
+  padding: 18px 22px 20px;
+  background: #171d25;
+  border-color: #394655;
+}
+dialog:has(.sampleEditor) .popHead {
+  margin-bottom: 12px;
+}
+.cutHeading,
+.cutBar,
+.cutLocations,
+.cutSource,
+.cutEditLine,
+.cutSteps,
+.cutOutput > div,
+.cutPanel header,
+.privateSample {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.cutHeading svg {
+  color: var(--accent);
+}
+.sampleEditor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  --co: #ffbc71;
+  --ci: #68e5d6;
+}
+.sampleEditor input:not([type="range"]) {
+  background: #0b1119;
+  border-color: #344250;
+  min-width: 0;
+  height: 32px;
+}
+.sampleEditor button {
+  padding: 5px 10px;
+  min-height: 30px;
+  gap: 6px;
+  white-space: nowrap;
+  font-size: 1.3rem;
+}
+.sampleEditor button:not(.bare)[aria-pressed="true"],
+.sampleEditor button.on {
+  color: #a0fff2;
+  border-color: #469990;
+  background: #16393c;
+}
+.sampleEditor h3 {
+  font-size: 1.3rem;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+}
+.cutSource {
+  min-width: 0;
+  gap: 5px;
+}
+.cutFind {
+  display: flex;
+  flex: 1;
+  min-width: 100px;
+  position: relative;
+  align-items: center;
+}
+.cutFind > svg {
+  position: absolute;
+  left: 10px;
+  color: var(--muted);
+}
+.cutFind > input {
+  padding-left: 33px;
+  width: 100%;
+}
+.cutMatches {
+  position: absolute;
+  inset: calc(100% + 4px) 0 auto 0;
+  z-index: 4;
+  background: #202936;
+  box-shadow: 0 12px 24px #0009;
+  border: 1px solid #394858;
+  border-radius: 5px;
+  padding: 4px;
+  max-height: 36vh;
+  overflow: auto;
+}
+.cutMatches button {
+  display: flex;
+  align-items: flex-start;
+  flex-direction: column;
+  gap: 1px;
+  padding: 6px 8px;
+  width: 100%;
+}
+.cutMatches strong,
+.cutMatches small,
+.cutPanel header div > *,
+.targetPads strong {
+  min-width: 0;
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  max-width: 100%;
+}
+.cutMatches small,
+.cutFrom,
+.cutLocations small,
+.cutUnit,
+.cutPanel header span,
+.cutNotice,
+.cutEmpty p {
+  font-size: 1.222rem;
+  color: var(--muted);
+}
+.cutFrom {
+  margin-inline: 11px 2px;
+}
+.cutDeck {
+  width: 32px;
+  font-weight: 700;
+}
+.sampleEditor button.cutDeck[aria-pressed="true"] {
+  background: var(--color);
+  color: #09111a;
+  border-color: var(--color);
+  box-shadow: 0 0 0 1px #07101a;
+}
+.cutDeck[aria-busy="true"] {
+  opacity: 0.65;
+}
+.cutPanel header .cutOrigin {
+  flex: none;
+  color: var(--color);
+  font-weight: 650;
+  border-right: 1px solid #425163;
+  padding-right: 10px;
+}
+.cutBar .zoom {
+  margin-left: 8px;
+}
+.cutBar .zoom .zoomCount {
+  min-width: 3.2ch;
+  font-variant-numeric: tabular-nums;
+}
+.cutPanel,
+.cutEmpty {
+  border: 1px solid #314050;
+  background: #0f151e;
+  border-radius: 7px;
+  overflow: hidden;
+}
+.cutPanel header {
+  justify-content: space-between;
+  padding: 11px 14px 4px;
+}
+.cutPanel header div {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: 10px;
+  margin-right: auto;
+}
+.cutPanel header strong {
+  font-size: 1.521rem;
+}
+.cutPanel header > span {
+  flex: none;
+}
+.cutPanel header .privateSample {
+  color: var(--co);
+}
+.cutBar {
+  padding: 5px 12px 10px;
+  gap: 7px;
+}
+.cutSteps {
+  gap: 0;
+  border: 1px solid #394352;
+  border-radius: 5px;
+  overflow: hidden;
+}
+.cutSteps button,
+.cutLocations button {
+  min-width: 32px;
+  min-height: 26px;
+  padding: 3px 8px;
+}
+.cutSteps button {
+  border: none;
+  border-radius: 0;
+}
+.cutSteps button[aria-pressed="true"] {
+  box-shadow: inset 0 -2px var(--accent);
+}
+.cutDuration {
+  margin-left: auto;
+  color: #dfebf3;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+.cutWave,
+.cutOverview {
+  position: relative;
+  touch-action: none;
+  overflow: hidden;
+  background: #070b12;
+}
+.cutWave {
+  height: clamp(100px, 18vh, 196px);
+  cursor: crosshair;
+  border-block: 1px solid #354353;
+}
+.cutWave:focus-visible,
+.cutOverview:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--accent);
+  outline: none;
+}
+.cutSignal {
+  position: absolute;
+  inset: 15% 0 8%;
+}
+.cutWave canvas,
+.cutOverview canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.cutTick {
+  position: absolute;
+  top: 0;
+  height: 100%;
+  border-left: 1px solid #dce8ff40;
+  pointer-events: none;
+}
+.cutTick b {
+  display: block;
+  padding: 3px 6px;
+  color: #b7c6d8;
+  font-size: 1.144rem;
+  font-weight: 550;
+}
+.cutShade,
+.cutHandle,
+.cutCursor {
+  position: absolute;
+  inset-block: 0;
+  pointer-events: none;
+}
+.cutShade {
+  background: #50e1e516;
+  box-shadow: 0 0 0 5000px #0007;
+}
+.cutHandle {
+  z-index: 3;
+  width: 2px;
+  background: var(--ci);
+  color: var(--ci);
+  font-style: normal;
+}
+.cutHandle.end {
+  background: var(--co);
+  color: var(--co);
+  transform: translateX(-2px);
+}
+.cutHandle b {
+  position: absolute;
+  background: var(--ci);
+  color: #0a1219;
+  border-radius: 0 0 4px 0;
+  font-weight: 750;
+  font-size: 1.092rem;
+  top: 0;
+  padding: 3px 7px;
+}
+.cutHandle.end b {
+  background: var(--co);
+  border-radius: 4px 0 0 0;
+  bottom: 0;
+  top: auto;
+  right: 0;
+}
+.cutHandle.end.flip b {
+  left: 0;
+  right: auto;
+  border-radius: 0 4px 0 0;
+}
+.cutHandle.start.flip b {
+  right: 0;
+  border-radius: 0 0 0 4px;
+}
+.cutHandle.active {
+  box-shadow: 0 0 10px currentColor;
+}
+.cutCursor {
+  width: 2px;
+  background: #fff;
+  box-shadow: 0 0 6px #000;
+}
+.cutOverview {
+  height: clamp(27px, 4.6vh, 46px);
+  cursor: grab;
+  border-bottom: 1px solid #293442;
+}
+.cutOverview:active {
+  cursor: grabbing;
+}
+.cutOverview > i {
+  position: absolute;
+  inset-block: 0;
+  min-width: 2px;
+  pointer-events: none;
+}
+.cutOverview > i {
+  background: #6df9dc54;
+}
+
+.cutLocations {
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  gap: 6px;
+}
+.cutLocations button {
+  flex: none;
+}
+.cutLocations button:first-child span {
+  color: var(--ci);
+}
+.cutLocations button:nth-child(2) span {
+  color: var(--co);
+}
+.cutLocations button:nth-child(2)[aria-pressed="true"] {
+  background: #3b2a1a;
+  border-color: #aa7840;
+  color: #ffe1bc;
+}
+.cutLocations small {
+  margin-left: auto;
+}
+.cutEmpty {
+  display: flex;
+  min-height: min(32vh, 260px);
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+}
+.cutEmpty svg {
+  color: var(--accent);
+}
+.cutEmpty h3 {
+  font-size: 1.625rem;
+}
+.cutEmpty p {
+  margin: 0;
+}
+.cutEditLine input {
+  flex: 1;
+}
+.cutEditLine button {
+  min-height: 32px;
+}
+.cutEditLine .primary {
+  padding-inline: 18px;
+}
+.cutNotice {
+  min-height: 1.35em;
+  margin-top: -4px;
+}
+.cutNotice .good {
+  color: var(--accent);
+}
+.cutBottom {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 210px;
+  gap: 16px;
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.cutRack,
+.cutOutput {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.cutRack .cutBar {
+  padding: 0 0 8px;
+  gap: 5px;
+  height: 35px;
+}
+.cutRack .cutBar h3 {
+  margin-right: 6px;
+}
+.cutRack .cutBar button.bare {
+  padding: 3px 6px;
+}
+.cutRack .cutBar .bare:first-of-type {
+  margin-left: auto;
+}
+.targetPads {
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-auto-rows: minmax(34px, 1fr);
+  gap: 4px;
+}
+.targetPads button {
+  display: flex;
+  justify-content: flex-start;
+  position: relative;
+  align-items: center;
+  padding: 5px 7px;
+  min-width: 0;
+}
+.targetPads small {
+  color: #aebccc;
+  font-size: 1.118rem;
+}
+.targetPads strong {
+  font-size: 1.3rem;
+  font-weight: 550;
+}
+.cutOutput {
+  border-left: 1px solid var(--line);
+  padding: 5px 0 0 16px;
+  justify-content: space-between;
+  gap: 9px;
+}
+.cutOutput > div button {
+  flex: 1;
+}
+.sampleEditor .cutOutput label:not(.check) {
+  flex-direction: row;
+  align-items: center;
+  gap: 11px;
+  color: var(--muted);
+  font-size: 1.222rem;
+}
+.cutOutput input {
+  min-width: 0;
+  width: 100%;
+}
+@media (max-width: 760px) {
+  .cutLocations small,
+  .cutFrom {
+    display: none;
+  }
+  .cutBottom {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .cutOutput {
+    flex-direction: row;
+    align-items: center;
+    border: none;
+    padding: 0;
+  }
+  .cutRack .cutBar button.bare {
+    font-size: 1.17rem;
+  }
+}
+@media (max-height: 720px) {
+  dialog:has(.sampleEditor) {
+    padding: 10px 16px 14px;
+  }
+  .sampleEditor {
+    gap: 7px;
+  }
+  dialog:has(.sampleEditor) .popHead {
+    margin-bottom: 7px;
+  }
+  .cutWave {
+    height: clamp(68px, 15vh, 106px);
+  }
+  .cutBottom {
+    padding-top: 7px;
+  }
+  .cutLocations {
+    padding-block: 6px;
+  }
+  .cutPanel header {
+    padding-top: 6px;
+  }
+}

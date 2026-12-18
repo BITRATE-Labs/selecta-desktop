@@ -1,0 +1,505 @@
+//! One sample clock for every deck. No dependency on an audio device or a library.
+use super::*;
+use socket::{Bytes, Input, Port};
+use std::{net::TcpListener, sync::atomic::AtomicUsize};
+mod dispatch;
+mod handoff;
+mod members;
+mod samples;
+pub(super) use handoff::{Standby, standby};
+mod transfer;
+use members::Membership;
+use transfer::Slot;
+// A clock accepted from a peer runs in this process. Its lifetime is
+// independent of this DJ's deck session, including after Leave or removal.
+// The creator's original SelectaClock process does not need a desktop guard.
+static DEPENDENT_ROOMS: AtomicUsize = AtomicUsize::new(0);
+
+pub fn keeping_time_for_others() -> bool {
+    DEPENDENT_ROOMS.load(Ordering::Acquire) != 0
+}
+
+#[derive(Default)]
+struct CloseGuard(bool);
+impl CloseGuard {
+    fn update(&mut self, needed: bool) {
+        if self.0 != needed {
+            if needed {
+                DEPENDENT_ROOMS.fetch_add(1, Ordering::AcqRel);
+            } else {
+                DEPENDENT_ROOMS.fetch_sub(1, Ordering::AcqRel);
+            }
+            self.0 = needed;
+        }
+    }
+}
+impl Drop for CloseGuard {
+    fn drop(&mut self) {
+        self.update(false);
+    }
+}
+
+pub struct Relay {
+    listener: TcpListener,
+    route: Route,
+    playout: Playout,
+}
+impl Relay {
+    pub fn bind(ip: Ipv4Addr, port: u16) -> Result<Self> {
+        ensure!(
+            private(ip),
+            "Choose a private IPv4 address on this computer"
+        );
+        let listener = TcpListener::bind((ip, port))?;
+        let route = Route {
+            network: ROOM,
+            addr: SocketAddrV4::new(ip, listener.local_addr()?.port()),
+            key: random(),
+            admission: random(),
+        };
+        Ok(Self {
+            listener,
+            route,
+            playout: Playout::default(),
+        })
+    }
+    pub fn with_playout(mut self, playout: Playout) -> Self {
+        self.playout = playout;
+        self
+    }
+    pub fn invite(&self) -> String {
+        self.route.invite()
+    }
+    pub fn run(self, empty_timeout: Duration) -> Result<()> {
+        let (tx, rx) = bounded(1024);
+        let stop = Arc::new(AtomicBool::new(false));
+        socket::accept(self.listener, self.route, tx, stop.clone())?;
+        scheduler::playback();
+        let mut clock = Clock::new();
+        clock.playout = self.playout;
+        clock.members.admission = self.route.admission;
+        let result = clock.serve(rx, empty_timeout);
+        stop.store(true, Ordering::Release);
+        result
+    }
+}
+#[derive(Default)]
+struct Channel {
+    control: Option<Port>,
+    bulk: Option<Port>,
+}
+impl Channel {
+    fn send(&self, m: &Msg) {
+        if let Some(p) = &self.control {
+            let _ = p.send(m);
+        }
+    }
+    fn bytes(&self, data: &Bytes) {
+        if let Some(p) = &self.control {
+            let _ = p.bytes(data.clone());
+        }
+    }
+}
+struct Pending {
+    cookie: Cookie,
+    admission: Cookie,
+    name: String,
+    ports: Channel,
+    since: Instant,
+}
+#[derive(Default)]
+struct Peer {
+    person: Person,
+    vote_after: u64,
+    ports: Channel,
+    pair: Option<u64>,
+    left: Option<Instant>,
+    joining: bool,
+    ticket: u64,
+    issued: HashSet<(Key, usize)>,
+    receiving: HashSet<(Key, usize)>,
+    next_spare: u64,
+    has: HashMap<Key, Vec<bool>>,
+    hints: [Option<Key>; 2],
+    rtt_seen: u64,
+    transfer: Option<(Key, usize, Instant)>,
+}
+impl Peer {
+    fn active(&self) -> bool {
+        self.person.connected && (self.person.live || self.joining)
+    }
+    fn send(&self, m: &Msg) {
+        self.ports.send(m)
+    }
+    fn has(&self, key: Key, i: usize) -> bool {
+        self.has
+            .get(&key)
+            .is_some_and(|pages| pages.get(i) == Some(&true))
+    }
+}
+#[derive(Clone, Copy, Default)]
+struct Aim {
+    // A drag on a paused deck is held until the selected samples are present.
+    seek: Option<(Actor, f64)>,
+    extra: Option<(usize, u64)>,
+}
+#[derive(Default)]
+struct Clock {
+    samples: Vec<RoomPad>,
+    playout: Playout,
+    now: u64,
+    seq: u64,
+    board: Board,
+    participants: BTreeMap<Actor, Peer>,
+    members: Membership,
+    turn: handoff::Turn,
+    identities: HashMap<Cookie, Actor>,
+    links: HashMap<u64, Actor>,
+    pending: HashMap<u64, Pending>,
+    next: u32,
+    tracks: [Option<Key>; DECKS],
+    cache: BTreeMap<Key, Slot>,
+    next_key: Key,
+    aims: [Aim; DECKS],
+    journal: VecDeque<Move>,
+    future: BTreeMap<(u64, u64), (Actor, Change)>,
+    order: u64,
+    roster_changed: bool,
+    load_changed: bool,
+    dirty: bool,
+    last: u64,
+    last_load: u64,
+    last_ping: u64,
+    last_data: u64,
+    last_roster: u64,
+    background: u64,
+    rotation: usize,
+}
+impl Clock {
+    fn new() -> Self {
+        Self {
+            board: Board {
+                output: MasterBus::performance(),
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+    }
+    fn serve(&mut self, rx: Receiver<Input>, empty_timeout: Duration) -> Result<()> {
+        let epoch = Instant::now();
+        let base = self.now;
+        let pulse = self.playout.pulse();
+        let mut seen = epoch;
+        let local = self.turn.timing.leader;
+        let hosted_here = self.turn.timing.generation > 0;
+        let mut guard = CloseGuard::default();
+        loop {
+            if self.turn.finished {
+                // Drop the old listening socket once the final ordered frame
+                // has left the send queues. This clock is no longer active.
+                thread::sleep(Duration::from_millis(450));
+                break;
+            }
+            let now = base + elapsed(epoch);
+            // Confirm the shared timeline twice as often for the short buffer.
+            // A client's audio thread cannot consume any later command early.
+            if now >= self.last + pulse {
+                self.advance(now)?;
+                self.last = now;
+                self.broadcast(&Msg::Pulse(now), true);
+            }
+            if self.last_ping + 24000 <= now {
+                self.last_ping = now;
+                self.broadcast(&Msg::Ping(now), false);
+                self.expire();
+                if self.links.is_empty() {
+                    if seen.elapsed()
+                        >= empty_timeout.max(if self.next == 0 {
+                            Duration::from_secs(30)
+                        } else {
+                            Duration::ZERO
+                        })
+                    {
+                        break;
+                    }
+                } else {
+                    seen = Instant::now();
+                }
+            }
+            if (self.dirty && now >= self.last_data + 72) || now >= self.last_data + 384 {
+                self.last_data = now;
+                self.dirty = false;
+                self.distribute()?;
+            }
+            if self.roster_changed || now >= self.last_roster + 48000 {
+                self.last_roster = now;
+                self.roster_changed = false;
+                guard.update(hosted_here && self.participants.keys().any(|id| Some(*id) != local));
+                self.roster();
+            }
+            if self.load_changed || now >= self.last_load + 7200 {
+                self.last_load = now;
+                self.load_changed = false;
+                self.progress();
+            }
+            let wait = Duration::from_secs_f64(
+                ((self.last + pulse).saturating_sub(base + elapsed(epoch))) as f64 / HZ,
+            );
+            if let Ok(packet) = rx.try_recv() {
+                let then = base + elapsed(epoch);
+                if then > self.now {
+                    self.advance(then)?
+                }
+                self.input(packet);
+                // Don't let a queue of acknowledgements starve the clock.
+                for item in rx.try_iter().take(15) {
+                    if self.turn.finished {
+                        break;
+                    }
+                    self.input(item)
+                }
+            } else {
+                thread::sleep(wait.min(Duration::from_micros(650)));
+            }
+        }
+        Ok(())
+    }
+    fn broadcast(&self, msg: &Msg, only_active: bool) {
+        if let Ok(bytes) = socket::pack(msg) {
+            for p in self
+                .participants
+                .values()
+                .filter(|p| p.person.connected && (!only_active || p.active()))
+            {
+                p.ports.bytes(&bytes)
+            }
+        }
+    }
+    fn notice(&self, who: Actor, err: impl ToString) {
+        if let Some(peer) = self.participants.get(&who) {
+            peer.send(&Msg::Notice(err.to_string()))
+        }
+    }
+    fn input(&mut self, packet: Input) {
+        let (who, result) = match packet {
+            Input::Open {
+                pair,
+                cookie,
+                admission,
+                name,
+                port,
+            } => {
+                self.connect(pair, cookie, admission, name, port);
+                return;
+            }
+            Input::End(pair) => {
+                self.disconnect(pair, false);
+                return;
+            }
+            Input::Page(pair, bytes, digest) => {
+                let Some(&who) = self.links.get(&pair) else {
+                    return;
+                };
+                (who, self.upload(who, bytes, digest))
+            }
+            Input::Json(pair, msg) => {
+                let Some(&who) = self.links.get(&pair) else {
+                    return;
+                };
+                (who, self.command(who, *msg))
+            }
+        };
+        if let Err(e) = result {
+            self.notice(who, e)
+        }
+    }
+    fn connect(&mut self, pair: u64, cookie: Cookie, admission: Cookie, name: String, port: Port) {
+        if self.links.contains_key(&pair) {
+            return;
+        }
+        let pending = self.pending.entry(pair).or_insert_with(|| Pending {
+            cookie,
+            admission,
+            name: label(&name, 28),
+            ports: Channel::default(),
+            since: Instant::now(),
+        });
+        if pending.cookie != cookie || pending.admission != admission {
+            return;
+        }
+        if port.bulk {
+            pending.ports.bulk = Some(port)
+        } else {
+            pending.ports.control = Some(port)
+        }
+        if pending.ports.control.is_none() || pending.ports.bulk.is_none() {
+            return;
+        }
+        let Pending { name, ports, .. } = self.pending.remove(&pair).unwrap();
+        let a = ports.control.as_ref().unwrap();
+        let b = ports.bulk.as_ref().unwrap();
+        if a.peer != b.peer || a.profile != b.profile {
+            return;
+        }
+        let build = a.peer.clone();
+        let profile = a.profile.clone();
+        if self.turn.standby.is_some() && !self.identities.contains_key(&cookie) {
+            return;
+        }
+        if let Some(reason) = self.deny(cookie, admission) {
+            self.members.finish(ports, reason);
+            return;
+        }
+        self.interrupt("The room changed. Try passing the clock again.");
+        let who = *self.identities.entry(cookie).or_insert_with(|| {
+            self.next += 1;
+            Actor::Dj(self.next)
+        });
+        if let Some(old) = self.participants.get(&who).and_then(|m| m.pair) {
+            self.disconnect(old, false)
+        }
+        let first = self.participants.is_empty();
+        let peer = self.participants.entry(who).or_default();
+        peer.person = Person {
+            build,
+            profile,
+            role: who,
+            access: if first {
+                Access::Owner
+            } else {
+                peer.person.access
+            },
+            name,
+            connected: true,
+            ..Default::default()
+        };
+        peer.left = None;
+        peer.ports = ports;
+        peer.pair = Some(pair);
+        self.links.insert(pair, who);
+        if let Some(id) = self.turn.standby {
+            peer.person.live = true;
+            peer.send(&Msg::Bridge(Box::new(Bridge::Registered(id, who))));
+            return;
+        }
+        if first {
+            self.turn.timing.leader = Some(who)
+        }
+        peer.send(&Msg::Welcome(
+            who,
+            self.cache.keys().copied().collect(),
+            self.playout,
+        ));
+        if admission != self.members.admission {
+            peer.send(&Msg::Admission(self.members.admission));
+        }
+        for slot in self.cache.values() {
+            if let Some(spec) = &slot.spec {
+                peer.send(&Msg::Prepare(spec.clone()))
+            }
+        }
+        self.roster_changed = true;
+        self.load_changed = true;
+        self.dirty = true;
+    }
+    fn roster(&self) {
+        let people = self
+            .participants
+            .values()
+            .map(|p| p.person.clone())
+            .collect();
+        self.broadcast(
+            &Msg::Roster {
+                people,
+                voting: self.members.poll.is_some(),
+                timing: self.turn.timing,
+                first_seq: self.journal.front().map_or(0, |item| item.event.seq),
+            },
+            false,
+        );
+        self.ballots()
+    }
+    fn disconnect(&mut self, pair: u64, leave: bool) {
+        self.pending.remove(&pair);
+        let Some(who) = self.links.remove(&pair) else {
+            return;
+        };
+        self.interrupt("A connection changed. The clock stayed here.");
+        let p = self.participants.get_mut(&who).unwrap();
+        p.ports = Channel::default();
+        p.person.live = false;
+        p.person.connected = false;
+        p.pair = None;
+        p.joining = false;
+        p.left = Some(Instant::now());
+        // A reconnect with this cookie still owns its verified, immutable
+        // pages. Only unacknowledged work is requested again.
+        p.receiving.clear();
+        p.issued.clear();
+        p.hints = [None; 2];
+        self.future.retain(|_, (a, _)| *a != who);
+        self.dirty = true;
+        self.roster_changed = true;
+        self.load_changed = true;
+        self.prune();
+        if leave {
+            self.depart(who)
+        }
+    }
+    fn expire(&mut self) {
+        self.members
+            .retiring
+            .retain(|(when, _)| when.elapsed() < Duration::from_secs(1));
+        self.finish_poll();
+        self.expire_handoff();
+        self.pending
+            .retain(|_, p| p.since.elapsed() < Duration::from_secs(5));
+        let gone: Vec<_> = self
+            .participants
+            .iter()
+            .filter(|(_, p)| {
+                p.left
+                    .is_some_and(|x| x.elapsed() >= Duration::from_secs(4))
+            })
+            .map(|(a, _)| *a)
+            .collect();
+        for who in gone {
+            self.depart(who)
+        }
+    }
+    fn depart(&mut self, who: Actor) {
+        let Some(peer) = self.participants.remove(&who) else {
+            return;
+        };
+        if self.turn.timing.leader == Some(who) {
+            self.turn.timing.leader = None;
+        }
+        self.successor(who, peer.person.access);
+        self.supplier_left(who);
+        self.identities.retain(|_, role| *role != who);
+        for i in 0..DECKS {
+            let d = self.board.decks[i];
+            if d.owner == Some(who) {
+                let op = if d.playing || d.jog.moving() {
+                    Op::Offer
+                } else {
+                    Op::Release
+                };
+                let _ = self.commit(who, Change::new(i, op, 1.).on(&d));
+            }
+            if self.aims[i].seek.is_some_and(|(a, _)| a == who) {
+                self.aims[i].seek = None;
+            }
+            // A named invitation never becomes a public one if the recipient leaves.
+            if d.recipient == Some(who) {
+                let _ = self.commit(who, Change::new(i, Op::Decline, 0.).on(&d));
+            }
+        }
+
+        self.roster_changed = true;
+        self.load_changed = true;
+    }
+}
+fn elapsed(epoch: Instant) -> u64 {
+    (epoch.elapsed().as_nanos() * u128::from(RATE) / 1_000_000_000) as u64
+}

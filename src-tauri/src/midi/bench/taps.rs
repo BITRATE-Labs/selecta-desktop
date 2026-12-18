@@ -1,0 +1,130 @@
+//! Count accepted Beat Jump edges before any Learn override. The raw log
+//! remains independent of the counters, even after the user resets them.
+use super::*;
+
+#[derive(Clone, Copy, Default, Serialize)]
+struct Tap {
+    presses: u64,
+    releases: u64,
+    suppressed: u64,
+    unmatched: u64,
+    interrupted: u64,
+    held: bool,
+}
+
+#[derive(Default)]
+pub(super) struct JumpCheck {
+    offsets: [[i16; 8]; 2],
+    // 4 decks × 2 shift states × 2 pages.
+    cards: [[Tap; 8]; 16],
+    selected: Option<usize>,
+    since: u64,
+}
+
+impl JumpCheck {
+    pub(super) fn new(offsets: [[i16; 8]; 2]) -> Self {
+        Self {
+            offsets,
+            ..Self::default()
+        }
+    }
+    pub(super) fn reset(&mut self, count: u64) {
+        *self = Self::new(self.offsets);
+        self.since = count;
+    }
+    pub(super) fn disconnect(&mut self, deck: Option<usize>) {
+        for (i, card) in self.cards.iter_mut().enumerate() {
+            if deck.is_some_and(|n| n != i / 4) {
+                continue;
+            }
+            for tap in card {
+                if std::mem::take(&mut tap.held) {
+                    tap.interrupted += 1
+                }
+            }
+        }
+    }
+    pub(super) fn read(&mut self, status: u8, n: u8, down: bool, accepted: bool) {
+        if (0x90..=0x93).contains(&status) && n == 60 && !down {
+            self.disconnect(Some((status - 0x90) as usize));
+        }
+        if !(0x97..=0x9e).contains(&status) || !(32..48).contains(&n) {
+            return;
+        }
+        let idx = usize::from((status - 0x97) * 2 + (n - 32) / 8);
+        let tap = &mut self.cards[idx][usize::from(n % 8)];
+        self.selected = Some(idx);
+        if down {
+            if accepted {
+                tap.presses += 1;
+                tap.held = true;
+            } else {
+                tap.suppressed += 1;
+            }
+        } else if accepted && tap.held {
+            tap.releases += 1;
+            tap.held = false;
+        } else {
+            tap.unmatched += 1;
+        }
+    }
+    fn card(&self, i: usize) -> Value {
+        let shift = i & 2 != 0;
+        let page = i & 1;
+        let offsets = self.offsets[page].map(|value| if shift { -value } else { value });
+        json!({"deck":i/4+1, "page":page+1, "shift":shift, "beats":offsets, "taps":self.cards[i]})
+    }
+    pub(super) fn view(&self) -> Option<Value> {
+        self.selected.map(|i| self.card(i))
+    }
+    pub(super) fn report(&self) -> Value {
+        let cards = self
+            .cards
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.iter().any(|x| x.presses + x.suppressed + x.unmatched > 0))
+            .map(|(i, _)| self.card(i))
+            .collect::<Vec<_>>();
+        json!({"afterMessage":self.since,"cards":cards})
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn held_repeated_unmatched_and_lost_pads_never_pass_as_complete_taps() {
+        let mut c = Check::new([[1, -2, 3, -4, 5, -6, 7, -8]; 2]);
+        c.read(&[0x9e, 47, 127]);
+        c.read(&[0x9e, 47, 80]);
+        let v = c.jumps.view().unwrap();
+        assert_eq!(v["deck"], 4);
+        assert_eq!(v["shift"], true);
+        assert_eq!(v["page"], 2);
+        assert_eq!(v["beats"][7], 8);
+        let tap = &v["taps"][7];
+        assert_eq!(tap["presses"], 1);
+        assert_eq!(tap["suppressed"], 1);
+        assert_eq!(tap["held"], true);
+        c.read(&[0x93, 60, 0]);
+        c.read(&[0x8e, 47, 64]);
+        let v = c.jumps.view().unwrap();
+        assert_eq!(v["taps"][7]["unmatched"], 1);
+        assert_eq!(v["taps"][7]["interrupted"], 1);
+        assert_eq!(v["taps"][7]["releases"], 0);
+        c.read(&[0x97, 32, 1]);
+        c.disconnected();
+        assert_eq!(c.jumps.view().unwrap()["taps"][0]["interrupted"], 1);
+        c.jumps.reset(c.count);
+        assert!(c.jumps.view().is_none());
+        assert_eq!(c.rows.len(), 5);
+        c.read(&[0x97, 32, 127]);
+        c.read(&[0x87, 32, 67]);
+        let report = c.jumps.report();
+        assert_eq!(report["afterMessage"], 5);
+        assert_eq!(report["cards"].as_array().unwrap().len(), 1);
+        let tap = &report["cards"][0]["taps"][0];
+        assert_eq!(tap["presses"], 1);
+        assert_eq!(tap["releases"], 1);
+        assert_eq!(tap["held"], false);
+    }
+}

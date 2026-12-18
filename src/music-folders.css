@@ -1,0 +1,148 @@
+dialog:has(> .musicRoots) {
+  width: min(65rem, 94vw);
+}
+.musicRoots {
+  display: flex;
+  flex-direction: column;
+  gap: 1.6rem;
+  font-size: 1.4rem;
+  line-height: 1.45;
+  min-width: 0;
+}
+.bpStudio > .musicRoots {
+  overflow-y: auto;
+  margin-inline: auto;
+  padding: 2rem clamp(1.3rem, 4vw, 4rem);
+  width: min(73rem, 100%);
+}
+.musicBack,
+.musicIntro,
+.musicSource,
+.musicProgress,
+.musicEnd,
+.musicMatch label {
+  display: flex;
+  align-items: center;
+  gap: 1.2rem;
+}
+.musicIntro,
+.musicProgress,
+.musicEnd {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.musicBack {
+  position: relative;
+  justify-content: center;
+  min-height: 3.6rem;
+}
+.musicBack button {
+  position: absolute;
+  left: 0;
+}
+.musicBack h3 {
+  font-size: 1.75rem;
+  margin: 0;
+}
+.musicIntro > div,
+.musicSource > div,
+.musicEnd > small {
+  min-width: min(22rem, 100%);
+  flex: 1;
+}
+.musicRoots p,
+.musicRoots small {
+  color: var(--muted);
+  margin: 0.25rem 0 0;
+}
+.musicRoots small {
+  display: block;
+  font-size: 1.25rem;
+}
+.musicRoots strong {
+  font-weight: 600;
+  color: var(--ink);
+  font-size: 1.48rem;
+}
+.musicSources {
+  border: 1px solid var(--line);
+  border-radius: 0.75rem;
+  background: #10161e;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+.musicSource {
+  padding: 1.15rem 1.35rem;
+  border-bottom: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+.musicSource > svg {
+  color: var(--accent);
+}
+.musicSource small,
+.musicSource strong {
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.musicProgress {
+  padding: 0.7rem 1.35rem;
+  background: #1b232e;
+  color: var(--accent);
+}
+.musicSources progress {
+  display: block;
+  width: 100%;
+  height: 0.45rem;
+  accent-color: var(--accent);
+}
+.musicOffline {
+  color: #ffbb74;
+  margin-left: 1rem;
+  font-size: 1.22rem;
+}
+.musicRoots button.bare {
+  color: var(--muted);
+  font-size: 1.3rem;
+}
+.musicRoots button.bare:hover {
+  color: var(--ink);
+}
+.musicRoots p.bad {
+  color: #ff9f9f;
+}
+.musicMatch {
+  padding-block: 0.5rem;
+}
+.musicMatch label.check {
+  flex-direction: row;
+  margin: 0;
+  cursor: pointer;
+  gap: 1rem;
+}
+.musicMatch input {
+  width: 1.75rem;
+  height: 1.75rem;
+  accent-color: var(--accent);
+  margin: 0;
+  cursor: pointer;
+}
+.musicRoots .musicMatch p,
+.musicRoots .musicMatch small {
+  margin-left: 2.75rem;
+}
+.musicMatch small {
+  margin-top: 0.7rem;
+  color: var(--accent);
+}
+.musicEnd {
+  border-top: 1px solid var(--line);
+  padding-top: 1.15rem;
+}
+@media (max-width: 650px) {
+  .musicBack {
+    justify-content: space-between;
+  }
+  .musicBack button {
+    position: static;
+  }
+}

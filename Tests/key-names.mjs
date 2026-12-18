@@ -1,0 +1,51 @@
+import assert from "node:assert/strict";
+import { keyHint, displayKey, phaseAt } from "../src/music.ts";
+
+// An independent list in wheel order catches circular table mistakes.
+const expected = {
+  A: [
+    "G♯m",
+    "E♭m",
+    "B♭m",
+    "Fm",
+    "Cm",
+    "Gm",
+    "Dm",
+    "Am",
+    "Em",
+    "Bm",
+    "F♯m",
+    "C♯m",
+  ],
+  B: ["B", "F♯", "D♭", "A♭", "E♭", "B♭", "F", "C", "G", "D", "A", "E"],
+};
+for (const [mode, notes] of Object.entries(expected)) {
+  for (const [j, note] of notes.entries()) {
+    const code = String(j + 1) + mode;
+    assert.equal(displayKey(note), code);
+    assert.equal(displayKey(code, false), note);
+    assert.ok(keyHint(code)["data-hint"].startsWith(note + " ·"));
+    assert.equal(keyHint(note)["data-hint"], code + " · Camelot");
+    assert.equal(keyHint(note).title, undefined);
+    for (let shift = -24; shift <= 24; shift++) {
+      const changed = displayKey(code, true, shift);
+      assert.equal(displayKey(changed, true, -shift), code);
+      assert.equal(
+        keyHint(note, true, shift)["data-hint"],
+        keyHint(changed)["data-hint"],
+      );
+    }
+  }
+}
+assert.deepEqual(keyHint("unknown"), {});
+assert.equal(displayKey("C# minor"), "12A");
+assert.equal(displayKey("G flat"), "G flat");
+assert.equal(displayKey("E-flat draft"), "E-flat draft");
+for (let beat = -32; beat < 1000; beat++)
+  assert.equal(
+    phaseAt(Math.round((beat * 2880000) / 174), 0, 174).beat,
+    (((beat % 4) + 4) % 4) + 1,
+  );
+console.log(
+  "PASS opposite key tooltip in all 24 keys, transpositions, no invented key, beat numbers 1 to 4",
+);
