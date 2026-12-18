@@ -377,24 +377,12 @@ impl Desk {
         Ok(Value::Array(result))
     }
     fn practice(&self, mode: &mut Mode, session: Session) {
-        session.live.lock().mix.phones.eq = self.preferences.get().monitor;
         *self.native.pending.lock() = [None; DECKS];
-        self.screens.lock().clear();
-        {
-            let mut p = self.pads.lock();
-            p.owners = [0; DECKS];
-            p.dual = [false; 2];
-            p.layer_key = [false; 2];
-            p.repeats = [None; DECKS];
-            p.shift = [false; DECKS];
-            p.quant = [false; DECKS];
-            p.beat_blocked = false;
-        }
         self.midi.drain(false);
         session.live.lock().on_air = Some(self.plays.tx.clone());
         self.obs.lock().take();
         *self.route.lock() = Source::Live(session.live.clone());
-        *mode = Mode::Active(session);
+        self.core.enter(mode, session);
     }
     fn start(&self, s: &Session, replay: bool, wav: bool) -> Result<String> {
         ensure!(

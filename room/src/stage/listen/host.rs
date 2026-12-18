@@ -121,6 +121,10 @@ mod tests {
     use super::*;
     use tungstenite::{Message, stream::MaybeTlsStream};
 
+    // Each of these runs a room in real time. Side by side on a busy runner
+    // their outputs fall behind and rejoin, which isn't what they check.
+    static ONE_ROOM: Mutex<()> = Mutex::new(());
+
     fn signal(dir: &std::path::Path, index: usize) -> Entry {
         let path = dir.join(format!("pulse-{index}.wav"));
         let spec = hound::WavSpec {
@@ -239,6 +243,7 @@ mod tests {
     // host mixes it from the DJ's pages, and both mixes match.
     #[test]
     fn a_polled_dj_supplies_its_deck_and_mixes_what_the_host_mixes() {
+        let _room = ONE_ROOM.lock();
         let dir = tempfile::tempdir().unwrap();
         let (a, b) = (signal(dir.path(), 0), signal(dir.path(), 1));
         let lib = Library::default();
@@ -324,6 +329,7 @@ mod tests {
     }
 
     fn listen_across_a_drop(exact: bool) -> (Vec<Proof>, Vec<Proof>) {
+        let _room = ONE_ROOM.lock();
         let dir = tempfile::tempdir().unwrap();
         let (a, b) = (signal(dir.path(), 0), signal(dir.path(), 1));
         let lib = Library::default();

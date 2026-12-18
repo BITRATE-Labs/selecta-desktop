@@ -1,5 +1,5 @@
 use super::*;
-use selecta_room::stage::{Playout, Reason};
+use selecta_room::stage::Playout;
 use std::{
     io::{BufRead, BufReader},
     net::Ipv4Addr,
@@ -89,17 +89,8 @@ impl Desk {
                 self.room_attempt.load(Ordering::Acquire) == attempt,
                 "Cancelled"
             );
-            {
-                let state = pending.status.lock();
-                if state.group.as_ref().is_some_and(|g| g.ended.is_some()) {
-                    bail!("{}", state.message);
-                }
-                if state.role != Actor::Dj(0) {
-                    break;
-                }
-                if state.notice > 0 {
-                    bail!("Could not connect. Check your internet connection and try again.");
-                }
+            if selecta_desk::session::admitted(&pending)? {
+                break;
             }
             ensure!(
                 std::time::Instant::now() < deadline,
@@ -148,42 +139,19 @@ impl Desk {
             serde_json::from_value(v["profile"].clone())?,
             faults,
         )?;
-        let enabled = !self.data.lock().catalog.previews_off;
-        s.status.lock().group.as_mut().unwrap().prefetch = enabled;
+        selecta_desk::session::previews(&s, !self.data.lock().catalog.previews_off);
         Ok(s)
     }
     pub(super) fn room_request(&self, cmd: &str, v: &Value) -> Result<()> {
         let mode = self.mode.lock();
         let s = mode.session()?;
-        match cmd {
-            "preview" => {
-                let id: Option<Id> = field(v, "id")?;
-                let data = self.data.lock();
-                let safe = id.filter(|i| data.catalog.automatic(*i));
-                let reason = match v["reason"].as_str() {
-                    Some("next") => Reason::Next,
-                    Some("hover") => Reason::Hover,
-                    _ => bail!("Choose hover or next track"),
-                };
-                s.prefetch(safe, reason)
-            }
-            "lead" => s.lead(field(v, "change")?),
-            "manage" => s.manage(field(v, "change")?),
-            "react" => s.react(field(v, "kind")?),
-            _ => bail!("Unknown room action"),
-        }
+        selecta_desk::session::request(s, cmd, v, |id| self.data.lock().catalog.automatic(id))
     }
     pub(super) fn clear_previews(&self) {
         let mode = self.mode.lock();
         if let Ok(s) = mode.session() {
             let enabled = !self.data.lock().catalog.previews_off;
-            let mut status = s.status.lock();
-            if let Some(g) = &mut status.group {
-                g.prefetch = enabled;
-                drop(status);
-                let _ = s.prefetch(None, Reason::Next);
-                let _ = s.prefetch(None, Reason::Hover);
-            }
+            selecta_desk::session::clear_previews(s, enabled);
         }
     }
 }
