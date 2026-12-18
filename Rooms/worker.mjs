@@ -5,6 +5,20 @@
 // A public room publishes its listener key in the directory. The relay can
 // then read the listener lanes of that room, never the lanes of DJs.
 const reject = (status) => new Response(null, { status });
+// A page cannot read the HTTP status of a refused WebSocket, only the close
+// code of an accepted one. Browser lanes are refused this way instead:
+// 4400 invalid, 4404 no such room, 4426 the page is too old for this relay,
+// 4429 room full or too many connections. Desktop lanes keep HTTP statuses.
+const BROWSER = 1;
+function refuse(code) {
+  const { 0: client, 1: server } = new WebSocketPair();
+  server.accept();
+  server.close(code, "");
+  return new Response(null, { status: 101, webSocket: client });
+}
+const CLOSE = { 400: 4400, 404: 4404, 426: 4426, 429: 4429, 503: 4429 };
+const refusal = (browser) => (status) =>
+  browser ? refuse(CLOSE[status]) : reject(status);
 const digest = /^[0-9a-f]{64}$/;
 const ticket = /^[0-9a-f]{32}$/;
 const live = (ws) => ws.readyState === 1;
@@ -75,13 +89,19 @@ export default {
     if (url.protocol !== "https:" && env.LOCAL_HTTP !== "1") return reject(404);
     if (url.pathname === "/v1/admin" && request.method === "POST")
       return admin(request, env);
+    const browser =
+      origin !== null &&
+      url.pathname === "/v1" &&
+      h.get("upgrade")?.toLowerCase() === "websocket";
+    const no = refusal(browser);
     const query = [...url.searchParams.keys()];
+    const known = browser ? ["room", "v"] : ["room"];
     if (
       request.method !== "GET" ||
-      query.some((k) => k !== "room") ||
-      query.length > 1
+      query.some((k) => !known.includes(k)) ||
+      new Set(query).size !== query.length
     )
-      return reject(404);
+      return no(browser ? 400 : 404);
     if (url.pathname === "/health" && !url.search)
       return json({ service: "selecta-rooms", relay: 2 }, cors);
     const key = "selecta-rooms-open/" + h.get("cf-connecting-ip");
@@ -108,7 +128,10 @@ export default {
     if (url.pathname !== "/v1") return reject(404);
     if (h.get("upgrade")?.toLowerCase() !== "websocket") return reject(426);
     // A browser cannot send custom headers on a WebSocket. It may dial a
-    // guest lane by putting the room in the query instead.
+    // guest lane by putting the room in the query instead, with the lane
+    // format it speaks.
+    if (browser && !(Number(url.searchParams.get("v")) >= BROWSER))
+      return no(426);
     const queried = url.searchParams.get("room");
     const room = queried ?? h.get("x-selecta-room");
     const role = queried !== null ? "guest" : h.get("x-selecta-role");
@@ -123,9 +146,9 @@ export default {
       (role === "peer" ? !ticket.test(lane) : lane !== null) ||
       (origin !== null && role !== "guest")
     )
-      return reject(400);
+      return no(400);
     // Anonymous connections. Allow multiple DJs behind the same router.
-    if (!(await env.OPENS.limit({ key })).success) return reject(429);
+    if (!(await env.OPENS.limit({ key })).success) return no(429);
     if (role === "lead" && !(await env.LEADS.limit({ key })).success)
       return reject(429);
     const headers = new Headers(h);
@@ -327,15 +350,17 @@ export class Room {
       if (!this.waiting().length)
         this.ctx.waitUntil(this.cleanupAt(Date.now() + IDLE));
     } else if (role === "guest") {
-      if (!leader) return reject(404);
+      // The edge only lets allowed pages through with an origin.
+      const no = refusal(h.has("origin"));
+      if (!leader) return no(404);
       // Bound work on the leader if a participant repeatedly opens lanes.
       const waiting = this.waiting();
-      if (waiting.length >= WAITING) return reject(429);
+      if (waiting.length >= WAITING) return no(429);
       if (
         this.ctx.getWebSockets("guest").filter(live).length - waiting.length >=
         LANES
       )
-        return reject(503);
+        return no(503);
       const id = crypto.randomUUID().replaceAll("-", "");
       const deadline = Date.now() + 10000;
       this.ctx.acceptWebSocket(server, ["g" + id, "guest"]);
