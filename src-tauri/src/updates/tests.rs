@@ -293,4 +293,18 @@ fn updates_respect_offline_live_rooms_off_notify_and_compatibility() {
         Updates::new(dir, "tools-one", dir).settings()["configured"],
         false
     );
+    // Restart only after a real request, and not after a refused close.
+    let restart = json!({"action":"restart"});
+    u.relaunch().unwrap();
+    u.handle(&restart, idle).unwrap();
+    u.keep_running();
+    u.relaunch().unwrap();
+    u.handle(&restart, idle).unwrap();
+    // Exit opens the launcher in the program folder, which this fixture lacks.
+    assert!(u.relaunch().is_err());
+    u.isolated = true;
+    assert!(u.handle(&restart, idle).is_err(), "labs never relaunch");
+    u.isolated = false;
+    u.handle(&json!({"action":"cancel"}), idle).unwrap();
+    assert!(u.handle(&restart, idle).is_err(), "nothing staged");
 }
