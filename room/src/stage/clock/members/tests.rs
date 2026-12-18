@@ -125,18 +125,18 @@ fn vote_uses_frozen_electorate_one_answer_per_dj_and_a_deadline() -> Result<()> 
         yes: false,
     };
     assert!(c.manage(MOD, Manage::Propose { target: EXTRA }).is_err());
-    assert!(c.manage(DJ, yes).is_err());
-    assert!(c.manage(EXTRA, yes).is_err());
+    assert!(c.manage(DJ, yes.clone()).is_err());
+    assert!(c.manage(EXTRA, yes.clone()).is_err());
     add(&mut c, 5);
-    assert!(c.manage(Actor::Dj(5), yes).is_err());
-    c.manage(MOD, no)?;
-    assert!(c.manage(MOD, yes).is_err());
-    c.manage(OWNER, no)?;
+    assert!(c.manage(Actor::Dj(5), yes.clone()).is_err());
+    c.manage(MOD, no.clone())?;
+    assert!(c.manage(MOD, yes.clone()).is_err());
+    c.manage(OWNER, no.clone())?;
     assert!(c.members.poll.is_none());
     assert!(c.manage(DJ, Manage::Propose { target: EXTRA }).is_err());
     c.now += COOLDOWN;
     c.manage(DJ, Manage::Propose { target: EXTRA })?;
-    assert!(c.manage(MOD, yes).is_err());
+    assert!(c.manage(MOD, yes.clone()).is_err());
     let next = c.members.poll.as_ref().unwrap();
     assert_eq!(next.needed, 3);
     let next_id = next.id;
@@ -169,10 +169,209 @@ fn voted_removal_rotates_admission_and_cancels_pending_commands() -> Result<()> 
     assert!(!c.links.contains_key(&4));
     let fresh = c.members.admission;
     assert_ne!(fresh, old);
-    assert_eq!(c.deny([4; 16], fresh), Some(Exit::Removed));
-    assert_eq!(c.deny([8; 16], old), Some(Exit::Expired));
-    assert_eq!(c.deny([8; 16], fresh), None);
-    assert_eq!(c.deny([2; 16], old), None);
+    assert_eq!(c.deny([4; 16], fresh, false), Some(Exit::Removed));
+    assert_eq!(c.deny([8; 16], old, false), Some(Exit::Expired));
+    assert_eq!(c.deny([8; 16], fresh, false), None);
+    assert_eq!(c.deny([2; 16], old, false), None);
     assert!(c.command(EXTRA, Msg::Manage(remove(DJ))).is_err());
     Ok(())
+}
+
+const LISTENER: Actor = Actor::Dj(9);
+const QUIET: Actor = Actor::Dj(10);
+fn listen(c: &mut Clock, i: u32, name: &str) {
+    add(c, i);
+    let p = c.participants.get_mut(&Actor::Dj(i)).unwrap();
+    p.person.access = Access::Listener;
+    p.person.name = name.into();
+}
+fn act(c: &mut Clock, who: Actor, ticket: u64, m: Change) -> Result<()> {
+    c.command(
+        who,
+        Msg::Action {
+            ticket,
+            m: Box::new(m),
+            card: None,
+        },
+    )
+}
+
+#[test]
+fn listeners_cannot_steer_the_room_until_a_deck_is_passed_to_them() -> Result<()> {
+    let mut c = setup(2);
+    listen(&mut c, 9, "Sam");
+    let claim = |c: &Clock, side: usize| Change::new(side, Op::Claim, 1.).on(&c.board.decks[side]);
+    assert!(
+        {
+            let m = claim(&c, 1);
+            act(&mut c, LISTENER, 1, m)
+        }
+        .is_err()
+    );
+    assert!(c.board.decks[1].owner.is_none());
+    for m in [
+        Manage::Grant { target: DJ },
+        Manage::Propose { target: DJ },
+        Manage::Settings {
+            requests: false,
+            reactions: false,
+        },
+        Manage::Answer {
+            target: LISTENER,
+            accept: true,
+        },
+    ] {
+        assert!(c.command(LISTENER, Msg::Manage(m)).is_err());
+    }
+    assert!(
+        c.command(LISTENER, Msg::Lead(Lead::Offer { target: OWNER }))
+            .is_err()
+    );
+    // Nobody can hand the clock, ownership or a vote to a listener.
+    assert!(
+        c.manage(OWNER, Manage::Transfer { target: LISTENER })
+            .is_err()
+    );
+    assert!(c.manage(DJ, Manage::Propose { target: LISTENER }).is_err());
+    assert!(c.lead(OWNER, Lead::Offer { target: LISTENER }).is_err());
+    // The deliberate handoff still works for a listener.
+    {
+        let m = claim(&c, 0);
+        act(&mut c, OWNER, 1, m)
+    }?;
+    let mut offer = Change::new(0, Op::Offer, 1.).on(&c.board.decks[0]);
+    offer.recipient = Some(LISTENER);
+    act(&mut c, OWNER, 2, offer)?;
+    {
+        let m = claim(&c, 0);
+        act(&mut c, LISTENER, 2, m)
+    }?;
+    assert_eq!(c.board.decks[0].owner, Some(LISTENER));
+    assert!(
+        {
+            let m = claim(&c, 1);
+            act(&mut c, LISTENER, 3, m)
+        }
+        .is_err()
+    );
+    // Removing a listener keeps the code DJs already have.
+    let code = c.members.admission;
+    c.manage(
+        OWNER,
+        Manage::Remove {
+            target: LISTENER,
+            expected: Access::Listener,
+        },
+    )?;
+    assert_eq!(c.members.admission, code);
+    assert!(!c.participants.contains_key(&LISTENER));
+    Ok(())
+}
+
+#[test]
+fn named_listeners_ask_to_play_and_a_decline_changes_nothing_on_the_decks() -> Result<()> {
+    let mut c = setup(3);
+    c.manage(OWNER, Manage::Grant { target: MOD })?;
+    listen(&mut c, 9, "Sam");
+    listen(&mut c, 10, "");
+    assert!(c.manage(QUIET, Manage::Request).is_err());
+    assert!(c.manage(DJ, Manage::Request).is_err());
+    c.manage(LISTENER, Manage::Request)?;
+    assert!(c.manage(LISTENER, Manage::Request).is_err());
+    assert!(
+        c.manage(
+            DJ,
+            Manage::Answer {
+                target: LISTENER,
+                accept: true
+            }
+        )
+        .is_err()
+    );
+    let (seq, board) = (c.seq, format!("{:?}", c.board.decks));
+    c.manage(
+        OWNER,
+        Manage::Answer {
+            target: LISTENER,
+            accept: false,
+        },
+    )?;
+    assert_eq!((c.seq, format!("{:?}", c.board.decks)), (seq, board));
+    assert!(c.asks.is_empty());
+    assert!(c.manage(LISTENER, Manage::Request).is_err());
+    c.now += COOLDOWN;
+    c.manage(LISTENER, Manage::Request)?;
+    // Turning requests off clears the queue and refuses new ones.
+    c.manage(
+        MOD,
+        Manage::Settings {
+            requests: false,
+            reactions: true,
+        },
+    )?;
+    assert!(c.asks.is_empty());
+    assert!(c.manage(LISTENER, Manage::Request).is_err());
+    c.manage(
+        OWNER,
+        Manage::Settings {
+            requests: true,
+            reactions: true,
+        },
+    )?;
+    c.manage(LISTENER, Manage::Request)?;
+    for i in 11..20 {
+        listen(&mut c, i, "Fan");
+        let _ = c.manage(Actor::Dj(i), Manage::Request);
+    }
+    assert_eq!(c.asks.len(), MAX_ASKS);
+    c.manage(
+        OWNER,
+        Manage::Answer {
+            target: LISTENER,
+            accept: true,
+        },
+    )?;
+    assert_eq!(c.access(LISTENER), Access::Member);
+    // A promoted guest can take a free deck like any DJ.
+    let claim = Change::new(1, Op::Claim, 1.).on(&c.board.decks[1]);
+    act(&mut c, LISTENER, 1, claim)?;
+    Ok(())
+}
+
+#[test]
+fn reactions_need_a_name_and_stay_within_rate_limits() -> Result<()> {
+    let mut c = setup(2);
+    listen(&mut c, 9, "Sam");
+    listen(&mut c, 10, "");
+    c.now = 10 * u64::from(RATE);
+    c.command(QUIET, Msg::React(Reaction::Fire))?;
+    assert!(c.participants[&QUIET].reacted.is_none());
+    c.command(LISTENER, Msg::React(Reaction::Fire))?;
+    c.now += 100;
+    c.command(LISTENER, Msg::React(Reaction::Heart))?;
+    assert_eq!(c.reactions.1, 1, "one per second per person");
+    for i in 11..21 {
+        listen(&mut c, i, "Fan");
+        c.command(Actor::Dj(i), Msg::React(Reaction::Hands))?;
+    }
+    assert_eq!(c.reactions.1, 8, "eight per second per room");
+    c.now += u64::from(RATE);
+    c.manage(
+        OWNER,
+        Manage::Settings {
+            requests: true,
+            reactions: false,
+        },
+    )?;
+    c.command(DJ, Msg::React(Reaction::Wave))?;
+    assert!(c.participants[&DJ].reacted.is_none());
+    Ok(())
+}
+
+#[test]
+fn listeners_never_inherit_the_room() {
+    let mut c = setup(1);
+    listen(&mut c, 9, "Sam");
+    c.depart(OWNER);
+    assert_eq!(c.access(LISTENER), Access::Listener);
 }

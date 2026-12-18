@@ -11,7 +11,26 @@ use tungstenite::{
     Error, HandshakeError, Message, WebSocket, client::IntoClientRequest, stream::MaybeTlsStream,
 };
 
-const HOST: &str = "selecta-rooms.perkcord-trials.workers.dev";
+/// The relay. Override it at build time with SELECTA_ROOMS_HOST. Selecta
+/// 0.6.x and earlier used selecta-rooms.perkcord-trials.workers.dev.
+pub const HOST: &str = match option_env!("SELECTA_ROOMS_HOST") {
+    Some(host) => host,
+    None => "selecta-rooms.basicbit.net",
+};
+/// Tests may point a build at a local `wrangler dev` relay on this computer.
+/// Only a loopback address is accepted, and that connection has no TLS.
+fn host() -> (String, bool) {
+    match std::env::var("SELECTA_ROOMS_LOCAL") {
+        Ok(local)
+            if local
+                .parse::<std::net::SocketAddrV4>()
+                .is_ok_and(|a| a.ip().is_loopback()) =>
+        {
+            (local, false)
+        }
+        _ => (HOST.to_string(), true),
+    }
+}
 const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const DIGITS: usize = 20;
 pub(super) type Socket = WebSocket<MaybeTlsStream<TcpStream>>;
@@ -59,6 +78,7 @@ pub(super) fn route(text: &str) -> Result<Route> {
     let admission = bits.to_be_bytes();
     Ok(Route {
         coded: true,
+        room: None,
         admission,
         key: secret(admission),
         network: ROOM,
@@ -66,6 +86,15 @@ pub(super) fn route(text: &str) -> Result<Route> {
     })
 }
 
+/// Everyone who reads a public listing knows this key, including the relay.
+/// It admits a listener, never a DJ.
+pub(super) fn listen_key(admission: Cookie) -> [u8; 32] {
+    Sha256::new()
+        .chain_update(b"selecta/rooms/listen/v1")
+        .chain_update(admission)
+        .finalize()
+        .into()
+}
 pub(super) fn secret(admission: Cookie) -> [u8; 32] {
     Sha256::new()
         .chain_update(b"selecta/rooms/key/v1")
@@ -73,7 +102,7 @@ pub(super) fn secret(admission: Cookie) -> [u8; 32] {
         .finalize()
         .into()
 }
-fn lookup(admission: Cookie) -> String {
+pub(super) fn lookup(admission: Cookie) -> String {
     hex::encode(
         Sha256::new()
             .chain_update(b"selecta/rooms/id/v1")
@@ -91,21 +120,31 @@ impl std::fmt::Display for Missing {
 }
 impl std::error::Error for Missing {}
 
-fn tls(role: &str, id: Cookie, owner: Option<&str>, lane: Option<&str>) -> Result<Socket> {
-    const TIME: Duration = Duration::from_secs(6);
-    const DOWN: &str = "Could not reach the room service. Check your internet connection";
-    let mut request = format!("wss://{HOST}/v1").into_client_request()?;
+fn tls(role: &str, room: &str, owner: Option<&str>, lane: Option<&str>) -> Result<Socket> {
+    let mut request = dial_request("/v1")?;
     let h = request.headers_mut();
     h.insert("x-selecta-role", role.parse()?);
-    h.insert("x-selecta-room", lookup(id).parse()?);
+    h.insert("x-selecta-room", room.parse()?);
     if let Some(owner) = owner {
         h.insert("x-selecta-owner", owner.parse()?);
     }
     if let Some(lane) = lane {
         h.insert("x-selecta-ticket", lane.parse()?);
     }
+    open(request)
+}
+const DOWN: &str = "Could not reach the room service. Check your internet connection";
+fn dial_request(path: &str) -> Result<tungstenite::handshake::client::Request> {
+    let (host, secure) = host();
+    let scheme = if secure { "wss" } else { "ws" };
+    Ok(format!("{scheme}://{host}{path}").into_client_request()?)
+}
+fn open(request: tungstenite::handshake::client::Request) -> Result<Socket> {
+    const TIME: Duration = Duration::from_secs(6);
+    let (host, secure) = host();
     let started = Instant::now();
-    let stream = (HOST, 443)
+    let target = if secure { format!("{host}:443") } else { host };
+    let stream = target
         .to_socket_addrs()
         .context(DOWN)?
         .find_map(|addr| {
@@ -122,10 +161,11 @@ fn tls(role: &str, id: Cookie, owner: Option<&str>, lane: Option<&str>) -> Resul
     stream.set_write_timeout(Some(TIME))?;
     match tungstenite::client_tls_with_config(request, stream, Some(link::config()), None) {
         Ok((mut socket, _)) => {
-            let MaybeTlsStream::Rustls(tls) = socket.get_mut() else {
-                bail!(DOWN);
-            };
-            configure_sender(&mut tls.conn);
+            match socket.get_mut() {
+                MaybeTlsStream::Rustls(tls) => configure_sender(&mut tls.conn),
+                MaybeTlsStream::Plain(_) if !secure => {}
+                _ => bail!(DOWN),
+            }
             Ok(socket)
         }
         Err(HandshakeError::Failure(Error::Http(response))) => match response.status().as_u16() {
@@ -146,22 +186,85 @@ fn configure_sender(tls: &mut rustls::ClientConnection) {
     tls.set_buffer_limit(Some(link::PACKET_LIMIT + MAX_CLIENT_HEADER));
 }
 
-pub(super) fn guest(id: Cookie) -> Result<Socket> {
-    tls("guest", id, None, None)
+pub(super) fn guest(room: &str) -> Result<Socket> {
+    tls("guest", room, None, None)
+}
+
+/// One entry of the public room list. `room` and `key` let anyone join as a
+/// listener; see docs/Rooms.md.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PublicRoom {
+    pub room: String,
+    pub key: String,
+    pub name: String,
+    pub dj: String,
+    pub listeners: usize,
+    pub started: u64,
+    pub app: String,
+    pub network: String,
+    pub requests: bool,
+}
+impl PublicRoom {
+    /// Pass this to the join command instead of a room code.
+    pub fn invite(&self) -> String {
+        format!("listen/{}/{}", self.room, self.key)
+    }
+}
+pub fn public_rooms() -> Result<Vec<PublicRoom>> {
+    #[derive(Deserialize)]
+    struct List {
+        rooms: Vec<PublicRoom>,
+    }
+    let mut ws = open(dial_request("/v1/rooms")?)?;
+    let text = ws.read()?.into_text()?;
+    let _ = ws.close(None);
+    let list: List = serde_json::from_str(&text).context("Unexpected room list")?;
+    Ok(list
+        .rooms
+        .into_iter()
+        .filter(|r| {
+            r.room.len() == 64
+                && r.key.len() == 64
+                && (r.room.clone() + &r.key)
+                    .bytes()
+                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        })
+        .collect())
+}
+
+/// What the room clock asks the relay to show in the public list.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub(super) struct Listing {
+    pub name: String,
+    pub dj: String,
+    pub listeners: usize,
+    pub requests: bool,
+}
+pub(super) enum Door {
+    Rotate(Cookie),
+    List(Option<Listing>),
 }
 
 pub(super) struct Listener {
     admission: Cookie,
     owner: String,
     socket: Socket,
+    listing: Option<Listing>,
+    shown: Option<Listing>,
+    status: Arc<Mutex<String>>,
 }
 
 pub(super) struct Registration {
-    change: Sender<Cookie>,
+    change: Sender<Door>,
+    /// The relay's answer to the latest listing, for the room panel.
+    pub status: Arc<Mutex<String>>,
 }
 impl Registration {
     pub(super) fn rotate(&self, admission: Cookie) {
-        let _ = self.change.send(admission);
+        let _ = self.change.send(Door::Rotate(admission));
+    }
+    pub(super) fn list(&self, listing: Option<Listing>) {
+        let _ = self.change.send(Door::List(listing));
     }
 }
 
@@ -173,22 +276,28 @@ impl Listener {
             admission,
             owner,
             socket,
+            listing: None,
+            shown: None,
+            status: Default::default(),
         })
     }
     fn open(admission: Cookie, owner: &str) -> Result<Socket> {
-        let mut ws = tls("lead", admission, Some(owner), None)?;
+        let mut ws = tls("lead", &lookup(admission), Some(owner), None)?;
         ensure!(
             ws.read()? == Message::text("ready"),
             "Room service is starting. Try again"
         );
-        if let MaybeTlsStream::Rustls(tls) = ws.get_ref() {
-            tls.sock
-                .set_read_timeout(Some(Duration::from_millis(200)))?;
+        let short = Some(Duration::from_millis(200));
+        match ws.get_ref() {
+            MaybeTlsStream::Rustls(tls) => tls.sock.set_read_timeout(short)?,
+            MaybeTlsStream::Plain(s) => s.set_read_timeout(short)?,
+            _ => {}
         }
         Ok(ws)
     }
     pub(super) fn listen(mut self, tx: Sender<socket::Input>) -> Result<Registration> {
-        let (change, rx) = crossbeam_channel::unbounded::<Cookie>();
+        let (change, rx) = crossbeam_channel::unbounded::<Door>();
+        let status = self.status.clone();
         thread::Builder::new()
             .name("room-door".into())
             .spawn(move || {
@@ -196,6 +305,7 @@ impl Listener {
                 loop {
                     let next = self.accept(&rx, &tx);
                     let _ = self.socket.close(None);
+                    self.shown = None;
                     if let Ok(Some(next)) = next {
                         self.admission = next;
                         self.owner = hex::encode(random::<32>());
@@ -208,10 +318,11 @@ impl Listener {
                     }
                     loop {
                         match rx.recv_timeout(backoff) {
-                            Ok(id) => {
+                            Ok(Door::Rotate(id)) => {
                                 self.admission = id;
                                 self.owner = hex::encode(random::<32>());
                             }
+                            Ok(Door::List(listing)) => self.listing = listing,
                             Err(crossbeam_channel::RecvTimeoutError::Disconnected) => return,
                             Err(crossbeam_channel::RecvTimeoutError::Timeout) => (),
                         }
@@ -224,23 +335,44 @@ impl Listener {
                     }
                 }
             })?;
-        Ok(Registration { change })
+        Ok(Registration { change, status })
     }
     fn accept(
         &mut self,
-        rx: &Receiver<Cookie>,
+        rx: &Receiver<Door>,
         tx: &Sender<socket::Input>,
     ) -> Result<Option<Cookie>> {
         let mut sent = Instant::now();
         let mut heard = sent;
         loop {
             match rx.try_recv() {
-                Ok(ticket) => return Ok(Some(ticket)),
+                Ok(Door::Rotate(ticket)) => return Ok(Some(ticket)),
+                Ok(Door::List(listing)) => self.listing = listing,
                 Err(crossbeam_channel::TryRecvError::Disconnected) => return Ok(None),
                 Err(crossbeam_channel::TryRecvError::Empty) => (),
             }
-            if sent.elapsed() >= Duration::from_secs(10) {
-                self.socket.send(Message::text("ping"))?;
+            // A listing doubles as the keepalive. It expires from the
+            // directory 30 seconds after the last one.
+            let changed = self.listing != self.shown;
+            if changed || sent.elapsed() >= Duration::from_secs(10) {
+                let text = match &self.listing {
+                    Some(l) => format!(
+                        "announce {}",
+                        serde_json::json!({
+                            "name": l.name,
+                            "dj": l.dj,
+                            "listeners": l.listeners,
+                            "requests": l.requests,
+                            "app": crate::version::APP,
+                            "network": ROOM.stamp(),
+                            "key": hex::encode(listen_key(self.admission)),
+                        })
+                    ),
+                    None if self.shown.is_some() => "unlist".into(),
+                    None => "ping".into(),
+                };
+                self.socket.send(Message::text(text))?;
+                self.shown = self.listing.clone();
                 sent = Instant::now();
             }
             ensure!(
@@ -260,6 +392,14 @@ impl Listener {
             if lane == "pong" {
                 continue;
             }
+            if let Some(answer) = lane
+                .strip_prefix("refused ")
+                .or_else(|| (lane == "listed").then_some("Listed"))
+                .or_else(|| (lane == "unlisted").then_some(""))
+            {
+                *self.status.lock() = answer.chars().take(120).collect();
+                continue;
+            }
             ensure!(
                 lane.len() == 32 && lane.bytes().all(|x| x.is_ascii_hexdigit()),
                 "Invalid connection"
@@ -268,8 +408,8 @@ impl Listener {
             thread::Builder::new()
                 .name("room-return".into())
                 .spawn(move || {
-                    if let Ok(ws) = tls("peer", admission, Some(&owner), Some(&lane)) {
-                        let _ = socket::accept_relay(ws, secret(admission), tx);
+                    if let Ok(ws) = tls("peer", &lookup(admission), Some(&owner), Some(&lane)) {
+                        let _ = socket::accept_relay(ws, admission, tx);
                     }
                 })?;
         }

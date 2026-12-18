@@ -74,7 +74,7 @@ impl Desk {
         } else {
             let invite: String = field(v, "invite")?;
             ensure!(
-                !invite.contains('/'),
+                !invite.contains('/') || invite.starts_with("listen/"),
                 "Ask for a room code from the latest version of Selecta."
             );
             invite
@@ -169,6 +169,7 @@ impl Desk {
             }
             "lead" => s.lead(field(v, "change")?),
             "manage" => s.manage(field(v, "change")?),
+            "react" => s.react(field(v, "kind")?),
             _ => bail!("Unknown room action"),
         }
     }

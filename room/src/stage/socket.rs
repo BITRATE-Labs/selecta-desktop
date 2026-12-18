@@ -1,6 +1,6 @@
 mod ready;
 use super::*;
-use crate::link::{Cipher, authenticate, connect, connect_version};
+use crate::link::{Cipher, authenticate, authenticate_any, connect, connect_version};
 use ready::Event;
 use std::{
     io::ErrorKind,
@@ -37,6 +37,8 @@ pub(super) struct Port {
     pub peer: Build,
     pub profile: Option<Profile>,
     pub bulk: bool,
+    /// The guest proved the listener key, not the DJ key.
+    pub listener: bool,
     pub local: Ipv4Addr,
     pub remote: Ipv4Addr,
     tx: Sender<Bytes>,
@@ -111,7 +113,9 @@ impl Transport for tungstenite::stream::MaybeTlsStream<TcpStream> {
     fn tcp(&self) -> &TcpStream {
         match self {
             Self::Rustls(tls) => &tls.sock,
-            _ => unreachable!("The relay requires TLS"),
+            // Only a local test relay is plain.
+            Self::Plain(s) => s,
+            _ => unreachable!("Unsupported relay stream"),
         }
     }
     fn endpoints(&self) -> Result<(Ipv4Addr, Ipv4Addr)> {
@@ -150,6 +154,7 @@ pub(super) fn accept(
 }
 fn lane(
     bulk: bool,
+    listener: bool,
     stream: &impl Transport,
     peer: Build,
     profile: Option<Profile>,
@@ -165,6 +170,7 @@ fn lane(
             remote,
             outbound: Arc::new(Event::new()?),
             bulk,
+            listener,
             tx,
             close: Default::default(),
         },
@@ -178,23 +184,22 @@ fn server(s: TcpStream, route: Route, tx: Sender<Input>) -> Result<()> {
         network: route.network,
         ..Build::default()
     };
-    accept_lane(
-        connect_version(s, true, route.addr, route.key, &offered)?,
-        tx,
-    )
+    let keys = [route.key, edge::listen_key(route.admission)];
+    accept_lane(connect_version(s, true, route.addr, &keys, &offered)?, tx)
 }
-pub(super) fn accept_relay(ws: edge::Socket, key: [u8; 32], tx: Sender<Input>) -> Result<()> {
-    accept_lane(authenticate(ws, true, key, &Build::default())?, tx)
+pub(super) fn accept_relay(ws: edge::Socket, admission: Cookie, tx: Sender<Input>) -> Result<()> {
+    let keys = [edge::secret(admission), edge::listen_key(admission)];
+    accept_lane(authenticate_any(ws, true, &keys, &Build::default())?, tx)
 }
 fn accept_lane<S: Transport>(
-    (mut ws, mut cipher, peer): (WebSocket<S>, Cipher, Build),
+    (mut ws, mut cipher, peer, key): (WebSocket<S>, Cipher, Build, usize),
     tx: Sender<Input>,
 ) -> Result<()> {
     let hello: Hello = serde_json::from_slice(&cipher.open(ws.read()?)?)?;
     // Optional profile cards are part of the 2.0 baseline. connect() has
     // already negotiated the protocol before either side sends a Hello.
     let profile = hello.profile.filter(Profile::valid);
-    let (port, rx) = lane(hello.bulk, ws.get_ref(), peer, profile)?;
+    let (port, rx) = lane(hello.bulk, key == 1, ws.get_ref(), peer, profile)?;
     let outbound = port.outbound.clone();
     let close = port.close.clone();
     let pair = hello.pair;
@@ -236,7 +241,7 @@ pub(super) fn dial(
             name: name.to_string(),
         };
         if route.remote() {
-            let stream = edge::guest(route.admission)?;
+            let stream = edge::guest(&route.relay_room())?;
             let lane = authenticate(stream, false, route.key, &Build::default())?;
             open_lane(lane, hello, tx.clone(), delay)
         } else {
@@ -264,7 +269,7 @@ fn open_lane<S: Transport>(
 ) -> Result<Port> {
     let (bulk, pair) = (hello.bulk, hello.pair);
     ws.send(cipher.seal(&serde_json::to_vec(&hello)?)?)?;
-    let (mut port, rx) = lane(bulk, ws.get_ref(), peer, None)?;
+    let (mut port, rx) = lane(bulk, false, ws.get_ref(), peer, None)?;
     port.handshake_ms = cipher.handshake_ms;
     let pump = Pump {
         pair,

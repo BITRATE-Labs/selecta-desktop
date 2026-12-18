@@ -1240,7 +1240,21 @@ impl Desk {
                 }
                 return Ok(Value::Null);
             }
-            "preview" | "manage" | "lead" => self.room_request(cmd, &v)?,
+            "preview" | "manage" | "lead" | "react" => self.room_request(cmd, &v)?,
+            // The public room list. Join one with {"cmd":"join","invite":room.invite}.
+            "public_rooms" => {
+                let rooms = selecta_room::stage::public_rooms()?;
+                return Ok(json!(
+                    rooms
+                        .iter()
+                        .map(|r| {
+                            let mut v = json!(r);
+                            v["invite"] = json!(r.invite());
+                            v
+                        })
+                        .collect::<Vec<_>>()
+                ));
+            }
             "beatport" => return self.beatport_request(&v),
             "privacy" | "previews" | "xml" | "cancel_xml" | "cancel_import" | "playlist"
             | "cues" | "pads" | "bank" | "pad" => {
