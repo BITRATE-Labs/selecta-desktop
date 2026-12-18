@@ -5,6 +5,7 @@ Open **Help → Version and updates**. The app number tells you which fixes you 
 ## Next version
 
 - Your Beatport streaming playlists from Rekordbox appear under **Beatport** without signing in, with the tracks you already have on disk. Selecta reads Rekordbox's own cache, so a list can be out of date; each one says when it was cached. See [Beatport playlists from Rekordbox](Connections.md#beatport-playlists-from-rekordbox).
+- Testing builds: once you sign in to Beatport, every playlist in your account appears under **Beatport** with all its tracks and stays current in the background. **Beatport connection check** in the Beatport settings records what Beatport's service returns, without names, for Help → Diagnostics. Sign-in stays off in release builds until that check passes.
 
 ## What's new in 0.7.0
 

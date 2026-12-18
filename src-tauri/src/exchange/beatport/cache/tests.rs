@@ -51,7 +51,54 @@ fn saved(key: &str, items: usize) -> SavedList {
             .collect(),
         listed: None,
         cached: None,
+        version: None,
     }
+}
+fn named(key: &str, name: &str, items: usize, listed: Option<u32>) -> SavedList {
+    SavedList {
+        name: name.into(),
+        listed,
+        ..saved(key, items)
+    }
+}
+
+// Rekordbox's IDs are checked against the account's list, not assumed.
+#[test]
+fn cached_copy_goes_only_when_the_account_list_is_the_same_playlist() {
+    let mut sets = BTreeMap::new();
+    for l in [
+        // Same ID and name: the same playlist, even with more tracks now.
+        named("bp-playlist-11", "Warm Up", 9, Some(9)),
+        named("bp-rekordbox-11", "warm up", 0, Some(7)),
+        // Same ID, other name, same count: renamed since Rekordbox cached it.
+        named("bp-playlist-12", "Peak", 4, Some(4)),
+        named("bp-rekordbox-12", "Peak time", 4, Some(4)),
+        // Same ID but nothing else agrees: IDs do not correspond, keep both.
+        named("bp-playlist-13", "Closing", 30, Some(30)),
+        named("bp-rekordbox-13", "Ambient", 0, Some(2)),
+        // Another ID, one account list with this name and count: the same.
+        named("bp-playlist-500", "Digging", 5, Some(5)),
+        named("bp-rekordbox-14", "Digging", 0, Some(5)),
+        // Two account lists match by name and count: ambiguous, keep it.
+        named("bp-playlist-501", "Twin", 2, Some(2)),
+        named("bp-playlist-502", "Twin", 2, Some(2)),
+        named("bp-rekordbox-15", "Twin", 0, Some(2)),
+        // Only in Rekordbox.
+        named("bp-rekordbox-16", "Cache only", 3, Some(3)),
+    ] {
+        sets.insert(l.key.clone(), l);
+    }
+    assert!(reconcile(&mut sets));
+    let cached: Vec<_> = sets
+        .keys()
+        .filter(|k| k.starts_with(PREFIX))
+        .map(String::as_str)
+        .collect();
+    assert_eq!(
+        cached,
+        ["bp-rekordbox-13", "bp-rekordbox-15", "bp-rekordbox-16"]
+    );
+    assert!(!reconcile(&mut sets));
 }
 
 #[test]
@@ -163,10 +210,8 @@ fn malformed_files_never_change_anything_or_panic() {
 fn account_copy_wins_and_only_unlisted_cache_lists_are_removed() {
     let dir = folder(&[("upl", UPL), ("plt9100001", PLT1), ("plt9100002", PLT2)]);
     let mut sets = BTreeMap::new();
-    sets.insert(
-        "bp-playlist-9100002".into(),
-        saved("bp-playlist-9100002", 4),
-    );
+    let account = named("bp-playlist-9100002", "half cached", 4, None);
+    sets.insert("bp-playlist-9100002".into(), account.clone());
     sets.insert("bp-playlist-5".into(), saved("bp-playlist-5", 1));
     sets.insert(
         "bp-rekordbox-9100002".into(),
@@ -189,7 +234,7 @@ fn account_copy_wins_and_only_unlisted_cache_lists_are_removed() {
             "bp-rekordbox-9100003"
         ]
     );
-    assert_eq!(sets["bp-playlist-9100002"], saved("bp-playlist-9100002", 4));
+    assert_eq!(sets["bp-playlist-9100002"], account);
     let first = &sets["bp-rekordbox-9100001"];
     assert_eq!((first.items.len(), first.listed), (3, Some(3)));
     assert!(first.cached.is_some());

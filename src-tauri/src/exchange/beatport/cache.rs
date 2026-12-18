@@ -188,9 +188,6 @@ pub fn apply(sets: &mut BTreeMap<String, SavedList>, lists: Vec<Playlist>) -> bo
     let mut keep = BTreeSet::new();
     for p in lists {
         let key = format!("{PREFIX}{}", p.id);
-        if sets.contains_key(&format!("bp-playlist-{}", p.id)) {
-            continue;
-        }
         let old = sets.get(&key);
         let (items, cached) = match p.rows {
             Some((items, when)) => (items, Some(when)),
@@ -204,12 +201,48 @@ pub fn apply(sets: &mut BTreeMap<String, SavedList>, lists: Vec<Playlist>) -> bo
                 items,
                 listed: Some(p.listed),
                 cached,
+                version: None,
             },
         );
         keep.insert(key);
     }
     sets.retain(|k, _| !k.starts_with(PREFIX) || keep.contains(k));
+    reconcile(sets);
     *sets != before
+}
+
+/// One entry per playlist: drop a cached list when an account list is the
+/// same playlist. Rekordbox's playlist IDs are not documented as account
+/// IDs, so an equal ID counts only when the name or the track count agrees
+/// too. A different ID counts when exactly one account list has the same
+/// name and track count. Anything else stays as a separate list.
+pub fn reconcile(sets: &mut BTreeMap<String, SavedList>) -> bool {
+    let count = |l: &SavedList| l.listed.unwrap_or(l.items.len() as u32);
+    let account: Vec<_> = sets
+        .iter()
+        .filter(|(k, _)| k.starts_with("bp-playlist-"))
+        .map(|(_, l)| (l.name.to_lowercase(), count(l)))
+        .collect();
+    let drop: Vec<String> = sets
+        .iter()
+        .filter_map(|(k, cached)| {
+            let id = k.strip_prefix(PREFIX)?;
+            let name = cached.name.to_lowercase();
+            let same_id = sets
+                .get(&format!("bp-playlist-{id}"))
+                .is_some_and(|a| a.name.to_lowercase() == name || cached.listed == Some(count(a)));
+            let by_name = account
+                .iter()
+                .filter(|(n, c)| *n == name && cached.listed == Some(*c))
+                .count()
+                == 1;
+            (same_id || by_name).then(|| k.clone())
+        })
+        .collect();
+    for k in &drop {
+        sets.remove(k);
+    }
+    !drop.is_empty()
 }
 
 /// Cheap change check so a periodic refresh does not parse unchanged files.

@@ -37,6 +37,15 @@ fn store_links_are_typed_and_discard_tracking_parameters() {
             .kind,
         "playlist"
     );
+    // A public playlist page is read from the catalog, not as the account's.
+    let public = Link::parse("https://www.beatport.com/playlist/deep-cuts/4321").unwrap();
+    assert_eq!(
+        (public.kind, public.url.as_str()),
+        (
+            "curated",
+            "https://www.beatport.com/playlist/deep-cuts/4321"
+        )
+    );
     assert!(filename(Path::new("01 - Identical.wav")).is_none());
     assert!(filename(Path::new("2026-12-01.wav")).is_none());
     assert_eq!(filename(Path::new("[346761] Grey.flac")), Some("346761"));

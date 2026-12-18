@@ -155,10 +155,11 @@ impl Desk {
             let purchases = self.data.lock().catalog.beatport.purchases.clone();
             let import = *self.importing.lock();
             let progress = import.beatport.then_some(import);
+            let sync = self.bp_sync_status();
             let status = self.beatport.task.lock();
             return Ok(
                 json!({"account":account,"task":&*status,"folder":folder,"purchases":purchases,"scan":progress,
-                "waiting":status.pending.iter().map(|j|&j.id).collect::<Vec<_>>()}),
+                "waiting":status.pending.iter().map(|j|&j.id).collect::<Vec<_>>(),"sync":sync}),
             );
         }
         if op == "cancel_scan" {
@@ -250,25 +251,20 @@ impl Desk {
         let id = track_id(v)?;
         let kind = v["kind"].as_str().unwrap_or("playlist");
         ensure!(
-            matches!(kind, "playlist" | "release" | "chart"),
+            matches!(kind, "playlist" | "curated" | "release" | "chart"),
             "Choose a playlist, release or chart"
         );
         let key = format!("bp-{kind}-{id}");
         let epoch = self.bp_epoch();
+        let _one = self.beatport.lists.lock();
         let original = self.data.lock().catalog.beatport.sets.get(&key).cloned();
-        let saved = if op == "save_playlist" {
+        let (saved, skipped) = if op == "save_playlist" {
             let name = field::<String>(v, "name")?;
-            let records = self.bp_list(kind, id, name, epoch)?;
-            // The provider has no revision on all page shapes. Recheck the
-            // order before replacing a playlist, including duplicate tracks.
-            let checked = self.bp_list(kind, id, records.name.clone(), epoch)?;
-            ensure!(
-                records == checked,
-                "The track list changed during sync. Open it again."
-            );
-            Some(records)
+            let mut get = |p: &str| self.bp_get(p, epoch);
+            let (list, skipped) = self.bp_list(&mut get, kind, id, name, None)?;
+            (Some(list), skipped)
         } else {
-            None
+            (None, 0)
         };
         let count = saved.as_ref().map_or(0, |s| s.items.len());
         self.mode.lock().session()?;
@@ -284,7 +280,7 @@ impl Desk {
         if let Some(list) = saved {
             sets.insert(key.clone(), list);
             // The account copy replaces the one read from Rekordbox's cache.
-            sets.remove(&format!("{}{id}", beatport::cache::PREFIX));
+            beatport::cache::reconcile(sets);
         } else {
             sets.remove(&key);
         }
@@ -298,7 +294,7 @@ impl Desk {
         // Read the cache again next time, so a forgotten playlist returns.
         self.beatport.cache.lock().take();
         self.generation.fetch_add(1, Ordering::Relaxed);
-        Ok(json!({"count":count}))
+        Ok(json!({"count":count,"skipped":skipped}))
     }
     // Rekordbox's own cache of the account's Beatport playlists. Local and
     // read-only, so it does not need sign-in. Runs when the Rekordbox

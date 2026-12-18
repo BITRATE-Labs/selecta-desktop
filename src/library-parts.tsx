@@ -18,7 +18,7 @@ import {
   type Four,
   type Side,
 } from "./api";
-import { OpenBeatport } from "./beatport";
+import { notCached, OpenBeatport } from "./beatport";
 import { here, type Point } from "./crate";
 import {
   acceptsPlaylist,
@@ -547,7 +547,7 @@ export const SourceTree = memo(function SourceTree({
         className={
           "playlistItem " +
           (source === list.key ? "chosen" : "") +
-          (list.warning && !list.note ? " notCached" : "")
+          (notCached(list) ? " notCached" : "")
         }
         onContextMenu={kind === "list" ? (e) => actions(here(e)) : undefined}
         onDragOver={(e) => {
@@ -586,7 +586,7 @@ export const SourceTree = memo(function SourceTree({
             .filter(Boolean)
             .join(" · "),
           !!list.overlay?.placed.size,
-          !!list.note && !!list.warning,
+          !!list.warning && !notCached(list),
         )}
 
         {(kind === "list" || (kind === "bpSet" && openBeatport)) && (

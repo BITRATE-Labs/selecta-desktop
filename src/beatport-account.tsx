@@ -11,9 +11,88 @@ import {
   type Quality,
   type View,
   type SourceTrack,
+  type Sync,
 } from "./beatport";
 
 export type Work = (fn: () => Promise<void>) => void;
+function when(seconds: number) {
+  const d = new Date(seconds * 1000);
+  const time = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  return d.toDateString() === new Date().toDateString()
+    ? time
+    : d.toLocaleDateString([], { day: "numeric", month: "short" }) + " " + time;
+}
+// The account's playlists, read in the background: progress, last sync,
+// Refresh and anything that could not be read.
+export function AccountSync({
+  sync,
+  work,
+  update,
+  busy,
+}: {
+  sync: Sync;
+  work: Work;
+  update: () => Promise<void>;
+  busy: boolean;
+}) {
+  const [open, show] = useState(false);
+  const issues = sync.problems.length + (sync.stopped ? 1 : 0);
+  return (
+    <div className="bpSync" data-id="bp-sync">
+      <span role="status">
+        {sync.running
+          ? sync.waiting
+            ? "Beatport asked Selecta to wait · continuing at " +
+              when(sync.waiting)
+            : sync.total
+              ? `Reading playlists ${Math.min(sync.done + 1, sync.total).toLocaleString()} of ${sync.total.toLocaleString()}`
+              : "Reading your playlists…"
+          : sync.synced
+            ? "Playlists synced " + when(sync.synced)
+            : "Playlists not synced yet"}
+      </span>
+      {sync.running && sync.total > 0 && (
+        <progress value={sync.done} max={sync.total} />
+      )}
+      {issues > 0 && (
+        <button
+          className="bare bpWarn"
+          data-id="bp-sync-issues"
+          aria-expanded={open}
+          onClick={() => show(!open)}
+        >
+          {issues === 1 ? "1 problem" : issues + " problems"}
+        </button>
+      )}
+      {!sync.running && (
+        <button
+          className="bare"
+          data-id="bp-refresh"
+          disabled={busy}
+          onClick={() =>
+            work(async () => {
+              await callBP("sync_now");
+              await update();
+            })
+          }
+        >
+          <Icon name="reset" size={14} />
+          Refresh
+        </button>
+      )}
+      {open && issues > 0 && (
+        <ul>
+          {sync.stopped && <li>{sync.stopped}</li>}
+          {sync.problems.map((p, i) => (
+            <li key={i}>
+              <b>{p.name}</b> {p.message}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
 export function BeatportPreferences({
   purchaseStatus,
   activity,
@@ -36,7 +115,8 @@ export function BeatportPreferences({
   busy: boolean;
 }) {
   const [remember, keep] = useState(false),
-    [feedback, report] = useState("");
+    [feedback, report] = useState(""),
+    [checked, note] = useState("");
   const { account, folder, task } = activity;
   function connect() {
     work(async () => {
@@ -56,21 +136,56 @@ export function BeatportPreferences({
               Signed in
               {account.remember ? " on this computer" : " for this session"}
             </p>
-            <button
-              data-id="bp-disconnect"
-              disabled={busy}
-              onClick={() =>
-                work(async () => {
-                  await callBP("disconnect");
-                  await update();
-                })
-              }
-            >
-              Disconnect
-            </button>
-            <small>
-              Disconnecting stops downloads. Music and saved playlists stay on
-              this computer.
+            <AccountSync
+              sync={activity.sync}
+              work={work}
+              update={update}
+              busy={busy}
+            />
+            <div className="bpLine">
+              <button
+                data-id="bp-disconnect"
+                disabled={busy}
+                onClick={() =>
+                  work(async () => {
+                    await callBP("disconnect");
+                    await update();
+                  })
+                }
+              >
+                Disconnect
+              </button>
+              <button
+                data-id="bp-check"
+                disabled={busy}
+                onClick={() =>
+                  work(async () => {
+                    const r = await callBP<{
+                      steps: {
+                        ok?: boolean;
+                        status?: number;
+                        error?: string;
+                      }[];
+                    }>("check");
+                    const failed = r.steps.filter(
+                      (s) =>
+                        s.ok === false || s.error || (s.status ?? 200) !== 200,
+                    ).length;
+                    note(
+                      (failed
+                        ? `Connection check: ${failed} of ${r.steps.length} steps failed.`
+                        : "Connection check finished.") +
+                        " The result is in Help → Diagnostics.",
+                    );
+                  })
+                }
+              >
+                Beatport connection check
+              </button>
+            </div>
+            <small data-id="bp-check-result">
+              {checked ||
+                "Disconnecting stops downloads. Music and saved playlists stay on this computer."}
             </small>
           </>
         ) : account.signing ? (

@@ -9,7 +9,7 @@ The only list is the table in [flags.rs](../src-tauri/src/flags.rs). The fronten
 | `flx` | off | on | No DDJ-FLX4, FLX6 or FLX10 profile: no auto-detection or port claim, no lights, jog screens or meter routing, no Check controls, jog calibration or MIDI ports picker. Generic MIDI Learn still works. |
 | `asio` | off | on | The Audio outputs driver picker is hidden. ASIO drivers are not listed, inspected or opened. WASAPI is unchanged. |
 | `steamvr` | off | on | View → Headset display is hidden and OpenVR is never started. |
-| `beatport_signin` | off | on | No sign-in, saved grant, catalog search or downloads. The Catalog tab is hidden. Local purchases, playlists on disk and file matching still work. |
+| `beatport_signin` | off | on | No sign-in, saved grant, account playlist sync, connection check, catalog search or downloads. The Catalog tab is hidden. Local purchases, playlists on disk, Rekordbox's cached Beatport playlists and file matching still work. |
 | `stems` | on | on | Studio stem preparation. The instant split is not a flag. |
 
 Off means unreachable and idle, not deleted. Settings saved by a testing build (`controller-ports.json`, a Beatport grant, ASIO output choices, headset placement) stay on disk untouched and come back when the flag does.
@@ -31,3 +31,5 @@ A testing build has a **Development** menu with a checkbox per flag. Choices are
 3. Run `npm run check`. The test in `flags.rs` lists what a release build must hide, so update it in the same change.
 
 Once a flag has been on in releases for a version or two, delete its row, its `Flag` variant and its guards.
+
+`beatport_signin` graduates once the **Beatport connection check** passes against a live account: sign-in, the playlist list and one playlist's tracks all answer 200, and the report in Help → Diagnostics lists no missing required field. Until then the account features have only met the offline fixtures in `Tests/beatport.py`. A mismatch in that report is fixed in the field table at the top of `src-tauri/src/desk/catalog/beatport/store.rs`.

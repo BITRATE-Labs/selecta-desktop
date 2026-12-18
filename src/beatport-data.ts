@@ -24,8 +24,19 @@ type SavedSet = {
   cached?: number;
 };
 const months = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
-// Rekordbox's copy of an account playlist can be partial or missing.
+// Rekordbox's copy of an account playlist can be partial or missing. An
+// account copy can leave out unavailable entries or rows past 5,000.
 function describe(list: SavedSet): Pick<Playlist, "note" | "warning"> {
+  const n = list.items.length;
+  if (list.key.startsWith("bp-playlist-"))
+    return list.listed == null || list.listed <= n
+      ? {}
+      : {
+          warning:
+            n >= 5000
+              ? "Only the first 5,000 tracks are kept"
+              : `${(list.listed - n).toLocaleString()} unavailable on Beatport`,
+        };
   if (!list.key.startsWith("bp-rekordbox-")) return {};
   if (list.cached == null)
     return {
@@ -34,7 +45,6 @@ function describe(list: SavedSet): Pick<Playlist, "note" | "warning"> {
     };
   const d = new Date(list.cached * 1000);
   const note = `From Rekordbox · cached ${d.getDate()} ${months[d.getMonth()]} ${d.getFullYear()}`;
-  const n = list.items.length;
   return list.listed != null && list.listed !== n
     ? {
         note,
@@ -42,7 +52,8 @@ function describe(list: SavedSet): Pick<Playlist, "note" | "warning"> {
       }
     : { note };
 }
-export const notCached = (list: Playlist) => !!list.warning && !list.note;
+export const notCached = (list: Playlist) =>
+  list.key.startsWith("bp-rekordbox-") && !list.note;
 export type Shelf = {
   pinned: Record<string, string | null>;
   automatic?: Record<
