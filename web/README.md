@@ -50,14 +50,17 @@ The site has no server code, analytics or third-party scripts and stores nothing
 
 ## Needs from the relay
 
-The page cannot reach today's relay. `Rooms/worker.mjs` rejects any request with an `Origin` header and reads the room and role from `x-selecta-*` headers, which a browser WebSocket cannot send. `src/relay.ts` is coded against these shapes, ready to rename:
+`src/relay.ts` follows the relay lane's branch (`claude/relay`): browser lanes at `wss://<relay>/v1?room=<id>` from an allowed origin, and `GET /v1/rooms` returning `{ "rooms": [{ "room", "key", "name", "dj", "listeners", "started", "app", "network", "requests" }] }`. A listed room joins with the invite `listen/<room>/<key>`. Until that branch merges, the room crate here reads only room codes and direct invites, and today's deployed relay refuses browsers.
 
-- `GET wss://<relay>/v1?room=<64 hex>&role=listener`, allowed from `https://selecta.basicbit.net` and `http://localhost:*`. The page opens two of these per join, like a desktop guest. Each must be paired with a leader `peer` lane, exactly as `guest` is. The listener sends encrypted frames upstream too, so the role cannot be receive-only at the socket level. Its first frame is 72 bytes, like a guest's.
-- A refused join should finish the WebSocket handshake and close with code `4404` (no such room) or `4429` (room full or rate limited). A browser cannot read an HTTP 404 or 429 from a failed handshake.
-- `GET https://<relay>/v1/rooms` returning `{ "rooms": [{ "name", "code", "djs": [names], "listeners": n }] }` with CORS for the site's origin. A public room has to publish its code, because the key derives from it.
+At merge, in `room/src/stage/listen.rs`:
+
+- `endpoint()` uses `self.route.relay_room()` instead of `edge::lookup(self.route.admission)`, so a listed room dials its published id.
+- `message()` accepts the new `Msg::Reacted`, `Msg::React` and the roster's `settings` and `requests`, and the view reports them. Today an unknown message makes the listener reconnect.
+
+Still open on the relay side: a refused browser join is an HTTP status, which a page cannot read. Closing the accepted socket with `4404` (no such room) or `4429` (full or rate limited) would let the page say which. `refusal()` in `src/relay.ts` already reads those codes.
 
 ## Known limits
 
-- The clock treats a browser listener as a DJ. It appears in the room's people list, counts toward removal votes and could be chosen as owner. DJs wait for **Ready** on a new deck until the listener has the audio around the playhead too. The listener answers a clock handoff by reconnecting instead of taking part, which can make the handoff fail. Fixing this needs a listener flag in the join message and clock rules that skip listeners. That belongs to the room protocol, not the page.
+- On this branch, a page that joins with a room code is a DJ to the clock. It appears in the people list, counts toward removal votes and could become owner. DJs wait for **Ready** until it has the audio around the playhead. It answers a clock handoff by reconnecting, which can make the handoff fail. The relay lane's listener key (`Access::Listener`) fixes this for rooms joined from the public list.
 - Joining mixes the room's recent history before the first sound, a quarter second of audio per callback. A long set takes a few seconds to join.
 - Desktop browsers only. Safari is untested.

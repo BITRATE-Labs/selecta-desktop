@@ -31,6 +31,7 @@ const ended: Record<string, string> = {
   incompatible: "This room changed to a version this page can’t play.",
   expired: "This room has closed or its code has changed.",
   removed: "You were removed from this room.",
+  full: "This room is full right now.",
 };
 
 export function unsupported(): string | null {

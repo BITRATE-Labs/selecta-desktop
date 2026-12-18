@@ -1,6 +1,6 @@
 import { StrictMode, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { publicRooms, RELAY, type PublicRoom } from "./relay";
+import { invite, publicRooms, RELAY, type PublicRoom } from "./relay";
 import { Listening, unsupported, type Status } from "./room";
 import "./web.css";
 
@@ -48,10 +48,10 @@ function Home({ join }: { join: (code: string, name?: string) => void }) {
         ) : (
           <ul className="rooms">
             {rooms.map((r) => (
-              <li key={r.code}>
-                <button onClick={() => join(r.code, r.name)}>
+              <li key={r.room}>
+                <button onClick={() => join(invite(r), r.name)}>
                   <span>{r.name}</span>
-                  <span className="quiet">{r.djs.join(", ")}</span>
+                  <span className="quiet">{r.dj}</span>
                 </button>
               </li>
             ))}
