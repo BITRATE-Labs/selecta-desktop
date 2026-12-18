@@ -1,5 +1,6 @@
 //! A snapshot assembled from an explicit list of measurements. Never serialize
 //! an audio route, raw exception, room state, collection or access settings.
+//! The reviewed report adds the scrubbed local log and crash records.
 use super::*;
 use std::{
     io::Write,
@@ -89,7 +90,9 @@ impl Desk {
                 self.diagnostic_preview.lock().take();
             }
             "preview" => {
-                let report = serde_json::to_string_pretty(&self.diagnostic_snapshot(display))?;
+                let mut snapshot = self.diagnostic_snapshot(display);
+                snapshot["logs"] = crate::logs::report();
+                let report = serde_json::to_string_pretty(&snapshot)?;
                 let id = format!("{:032x}", rand::random::<u128>());
                 let result = json!({"id":id,"text":report});
                 *self.diagnostic_preview.lock() = Some(Preview { id, report });

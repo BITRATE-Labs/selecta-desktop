@@ -212,3 +212,11 @@ In **Help → Diagnostics**, select **Count controls**, close the window and mix
 Counting starts off. **Pause** keeps the totals. **Stop and clear** erases them. Quitting clears them too. A saved diagnostic report includes the counts you reviewed. The map stays on this computer.
 
 You can use the map without recording. Independently, when you record a replay, the exported actions CSV includes the input used for each move when available. Older recordings and moves with no identifiable input say **unknown**.
+
+## When something goes wrong
+
+Selecta keeps a log in **Data/Logs** (installed copies: `%LOCALAPPDATA%\Selecta\Data\Logs`; portable copies: the **Data** folder next to `Selecta.exe`). **Help → Open logs folder** opens it. **selecta.log** records the version, audio output changes and failures, MIDI controllers coming and going, room connections and reconnects, update checks, tracks that failed to load and every message Selecta showed you. Each file stops at about 2 MB and the two previous files are kept. If Selecta stops unexpectedly, it also saves a **crash-*.txt** file there and mentions it the next time it opens.
+
+Before anything is written, music paths become `<path>`, your Windows user folder becomes `%USERPROFILE%`, tracks appear only as a short ID and room codes, keys and tokens become `<redacted>`. The log may name your audio driver or controller.
+
+To report a problem, open **Help → Diagnostics → Review report**. The report adds the recent log lines and the last three crash files to the usual measurements. Read it, select **Save report**, and send the saved file from **Data/Checks** to the person helping you. Nothing is uploaded.

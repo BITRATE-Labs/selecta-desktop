@@ -682,6 +682,26 @@ impl Desk {
                     }
                 }
                 let room = s.status.lock().clone();
+                crate::logs::changed(
+                    "room",
+                    &format!(
+                        "room: {:?} {} · reconnects {} · {}",
+                        room.role,
+                        if room.online { "online" } else { "offline" },
+                        room.reconnects,
+                        room.message
+                    ),
+                );
+                for (i, e) in room.loading_error.iter().enumerate() {
+                    // The id is a content hash. Never the title or the path.
+                    let text = e.as_ref().map(|(id, _, why)| {
+                        format!(
+                            "deck {i}: track {} failed to load. {why}",
+                            &id.to_string()[..10]
+                        )
+                    });
+                    crate::logs::changed(&format!("load {i}"), &text.unwrap_or_default());
+                }
                 if room.online
                     && let Some(g) = room.group.as_ref()
                 {
@@ -751,6 +771,15 @@ impl Desk {
             result["headset"] = json!(true);
         }
         result["audio"] = json!(self.audio.status.lock().clone());
+        crate::logs::changed(
+            "audio",
+            &format!(
+                "audio: {} · {} outputs · {}",
+                result["audio"]["detail"].as_str().unwrap_or_default(),
+                result["audio"]["devices"].as_array().map_or(0, Vec::len),
+                result["audio"]["error"].as_str().unwrap_or_default()
+            ),
+        );
         result["audio"]["local"] = json!(*self.audio.local.lock());
         result["warning"] = json!(std::mem::take(&mut *self.error.lock()));
         result["learning"] = self.midi.focus();
@@ -1194,7 +1223,7 @@ impl Desk {
                 return self.sample_command(cmd, &v);
             }
             "updates" => {
-                return self.updates.handle(&v, || {
+                let result = self.updates.handle(&v, || {
                     let mode = self.mode.lock();
                     let Ok(s) = mode.session() else { return false };
                     if s.status.lock().role != Actor::Solo
@@ -1205,6 +1234,17 @@ impl Desk {
                     let l = s.live.lock();
                     l.recorder.is_none() && l.mix.board.decks.iter().all(|d| !d.playing)
                 });
+                let action = v["action"].as_str().unwrap_or("status");
+                if action != "status" {
+                    crate::logs::line(&match &result {
+                        Ok(s) => format!(
+                            "updates {action}: available {} · pending {}",
+                            s["update"]["build"], s["pending"]
+                        ),
+                        Err(e) => format!("updates {action} failed. {e:#}"),
+                    });
+                }
+                return result;
             }
             "usage_settings" => return Ok(self.usage.settings()),
             "usage_set" => self.usage.configure(field(&v, "choice")?)?,

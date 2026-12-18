@@ -688,8 +688,19 @@ export function issue(
   });
   return item.done;
 }
+// Notices and uncaught errors go to the local log. The native side scrubs
+// and rate-limits them.
+const note = (text: string) =>
+  void send("log", { action: "ui", text }).catch(() => {});
+window.addEventListener("error", (e) =>
+  note("error: " + String(e.error?.stack ?? e.message)),
+);
+window.addEventListener("unhandledrejection", (e) =>
+  note("unhandled: " + String(e.reason?.stack ?? e.reason)),
+);
 export function complain(e: unknown) {
   window.dispatchEvent(new CustomEvent("notice", { detail: String(e) }));
+  note("notice: " + String(e));
 }
 export function slide(i: Side, d: Deck, op: string, value: number) {
   return issue(

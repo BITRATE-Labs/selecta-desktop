@@ -204,7 +204,7 @@ export function Diagnostics({ close }: { close: () => void }) {
           <>
             <p>
               Only the text below goes into the local file. It includes the last
-              128 controller messages from your check, if any.
+              128 controller messages from your check, if any, and recent logs.
             </p>
             <textarea
               readOnly
@@ -332,9 +332,10 @@ export function Diagnostics({ close }: { close: () => void }) {
               )}
             </section>
             <p>
-              Review audio timing, room health and controller messages before
-              saving. Track names, file paths, device names and invites stay
-              out.
+              Review audio timing, room health, controller messages, recent logs
+              and crash reports before saving. Track names, file paths, room
+              codes and invites stay out. Logs may name your audio driver or
+              controller.
             </p>
             <div className="diagButtons">
               {!!count && (
