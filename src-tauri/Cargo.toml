@@ -31,6 +31,7 @@ parking_lot.workspace = true
 rand.workspace = true
 selecta-engine.workspace = true
 selecta-room.workspace = true
+selecta-desk.workspace = true
 cpal = "0.16"
 midir = "0.10"
 maolan-asio = "=0.0.1"

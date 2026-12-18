@@ -1,7 +1,7 @@
 [workspace]
 resolver = "2"
-members = ["engine", "room", "src-tauri", "web/wasm"]
-default-members = ["engine", "room"]
+members = ["engine", "room", "desk", "src-tauri", "web/wasm"]
+default-members = ["engine", "room", "desk"]
 
 [workspace.package]
 version = "0.7.0"
@@ -20,6 +20,7 @@ sha2 = "0.10"
 hound = "3.5"
 selecta-engine = { path = "engine" }
 selecta-room = { path = "room" }
+selecta-desk = { path = "desk" }
 
 [profile.dev]
 debug = 0

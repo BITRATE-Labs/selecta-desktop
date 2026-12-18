@@ -68,6 +68,12 @@ pub struct Session {
     stop: Arc<AtomicBool>,
     cut: Arc<AtomicBool>,
     group: Option<Sender<stage::Local>>,
+    polled: Option<Box<Mutex<Polled>>>,
+}
+/// The coordinator and its loader queue, run by `pump` on the caller's thread.
+struct Polled {
+    worker: Coordinator,
+    work: Receiver<(usize, Deck, LoadJob)>,
 }
 impl Drop for Session {
     fn drop(&mut self) {
@@ -90,6 +96,29 @@ impl Session {
     pub fn solo(lib: Library, live: Live) -> Self {
         Self::start(lib, live, None, Actor::Solo, Faults::default())
     }
+    /// Offline practice without threads, for the browser: nothing happens
+    /// until `pump`, which commits queued requests and runs loads inline.
+    pub fn polled(lib: Library, live: Live, faults: Faults) -> Self {
+        Self::begin(lib, live, None, Actor::Solo, faults, false)
+    }
+    /// Commit everything requested so far. Only for a `polled` session.
+    pub fn pump(&self) {
+        let Some(polled) = &self.polled else { return };
+        let Polled { worker, work } = &mut *polled.lock();
+        loop {
+            let result = if let Ok(r) = worker.rx.try_recv() {
+                worker.request(r)
+            } else if let Ok((side, d, job)) = work.try_recv() {
+                let result = job.prepare(&worker.lib);
+                worker.complete((side, d, job, result))
+            } else {
+                break;
+            };
+            if let Err(e) = result {
+                worker.notice(e.to_string());
+            }
+        }
+    }
     pub fn host(lib: Library, ip: Ipv4Addr, port: u16, faults: Faults) -> Result<Self> {
         Ok(Self::start(
             lib,
@@ -109,6 +138,16 @@ impl Session {
         ))
     }
     fn start(lib: Library, live: Live, pipe: Option<Pipe>, role: Actor, faults: Faults) -> Self {
+        Self::begin(lib, live, pipe, role, faults, true)
+    }
+    fn begin(
+        lib: Library,
+        live: Live,
+        pipe: Option<Pipe>,
+        role: Actor,
+        faults: Faults,
+        threads: bool,
+    ) -> Self {
         let (tx, rx) = bounded(1024);
         let live = Arc::new(Mutex::new(live));
         let status = Arc::new(Mutex::new(Status {
@@ -121,7 +160,7 @@ impl Session {
         let cut = pipe.as_ref().map(|p| p.cut.clone()).unwrap_or_default();
         let (jobs, work) = bounded::<(usize, Deck, LoadJob)>(8);
         let (done, results) = bounded(8);
-        for _ in 0..2 {
+        for _ in 0..if threads { 2 } else { 0 } {
             let lib = lib.clone();
             let work = work.clone();
             let done = done.clone();
@@ -162,10 +201,16 @@ impl Session {
             window: LeadWindow::default(),
             offset: 0,
         };
-        thread::Builder::new()
-            .name("deck-coordinator".into())
-            .spawn(move || worker.run())
-            .expect("coordinator thread");
+        let polled = if threads {
+            thread::Builder::new()
+                .name("deck-coordinator".into())
+                .spawn(move || worker.run())
+                .expect("coordinator thread");
+            None
+        } else {
+            drop(done);
+            Some(Box::new(Mutex::new(Polled { worker, work })))
+        };
         Self {
             tx,
             live,
@@ -173,6 +218,7 @@ impl Session {
             stop,
             cut,
             group: None,
+            polled,
         }
     }
     pub fn request(&self, m: Change) -> Result<()> {

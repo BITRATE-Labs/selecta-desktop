@@ -1,0 +1,15 @@
+[package]
+name = "selecta-desk"
+version.workspace = true
+edition.workspace = true
+
+# The desk rules shared by Selecta for Windows (src-tauri) and the browser
+# (web/wasm). No threads, files, devices or Tauri: the host supplies those
+# through `Platform` and `preferences::Store`.
+[dependencies]
+selecta-engine.workspace = true
+selecta-room.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+parking_lot.workspace = true

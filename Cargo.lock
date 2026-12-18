@@ -3455,6 +3455,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 
 [[package]]
+name = "selecta-desk"
+version = "0.7.0"
+dependencies = [
+ "anyhow",
+ "parking_lot",
+ "selecta-engine",
+ "selecta-room",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "selecta-desktop"
 version = "0.7.0"
 dependencies = [
@@ -3475,6 +3487,7 @@ dependencies = [
  "quick-xml 0.42.0",
  "rand 0.8.8",
  "rfd",
+ "selecta-desk",
  "selecta-engine",
  "selecta-room",
  "semver",

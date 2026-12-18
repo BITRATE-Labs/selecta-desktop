@@ -83,6 +83,7 @@ pub(super) fn open(
         stop: Default::default(),
         cut: Default::default(),
         group: Some(local),
+        polled: None,
     };
     let (done, results) = bounded(32);
     let (jobs, work) = bounded::<(Key, LoadJob)>(16);

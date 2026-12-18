@@ -579,7 +579,7 @@ impl Desk {
                 let change = input::tag(Change::new(i, Op::BeatJump, by).on(&d));
                 self.control(change)?;
                 let now = Instant::now();
-                self.pads.lock().repeats[i] = Some(catalog::Repeat {
+                self.pads.lock().repeats[i] = Some(selecta_desk::Repeat {
                     change,
                     next: now + Duration::from_millis(215),
                     until: now + Duration::from_secs(10),
