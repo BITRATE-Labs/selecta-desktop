@@ -158,7 +158,7 @@ function paintLevels(t: number) {
             peak,
             m.peak - Math.min(dt, Math.max(0, t - m.holdUntil)) / 650,
           );
-    if (peak > 0 && peak >= m.peak) m.holdUntil = t + (channel ? 145 : 280);
+    if (peak > 0 && peak >= m.peak) m.holdUntil = t + 145;
     if (marker !== m.peak) {
       m.peak = marker;
       m.marker.style.transform = markerPosition(marker, m.horizontal);

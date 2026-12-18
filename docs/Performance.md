@@ -40,7 +40,7 @@ Use **Speakers** in the footer to turn down or mute this computer without changi
 
 Each deck meter shows its signal after trim and EQ, before the channel fader and crossfader. A moving deck meter with the fader down is normal. The recording timeline measures the channel after both faders. The final meter shows the processed stereo master. The amber reduction indicator shows when processing turns the signal down.
 
-The filled bar follows average energy (RMS). The short line holds a peak for 145 ms. Full scale on a deck sits three quarters of the way up. The top quarter shows extra gain from trim or EQ. A red peak line means the deck has reached +3 dBFS inside the floating-point mixer. Check the master separately for output clipping.
+The filled bar follows average energy (RMS). The short line holds a peak for 145 ms. A deck meter runs from −45 to +3 dBFS in equal steps, so full scale sits 15/16 of the way up. The bar's colours are set for average level: a loud master at unity sits in the yellow, about 3 dB of trim takes it into orange and full trim into red. The peak line has its own colours: orange from −1 dBFS and red above full scale inside the floating-point mixer. The master meter holds its peak line the same way, red at 0 dBFS. Check the master separately for output clipping.
 
 The spectrum combines energy from both channels into bands spaced by a third of an octave. Compare the bass, middle and treble against the same source at the same level. Use the separate RMS and peak readings for overall signal level. These are digital levels, not a measurement of the sound pressure in the room.
 

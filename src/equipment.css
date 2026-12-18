@@ -510,7 +510,9 @@
   inset: 0;
   background: #323a40;
   transform-origin: top;
-  will-change: transform;
+  /* No will-change here: a layer of its own snaps to device pixels apart
+     from the bands it covers and leaves a one-pixel strip of colour at
+     fractional widths and display scales. */
 }
 .vu.horizontal b {
   transform-origin: right;
