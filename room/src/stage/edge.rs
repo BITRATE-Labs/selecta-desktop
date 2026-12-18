@@ -519,4 +519,23 @@ mod tests {
         }
         assert!(route("selecta2/127.0.0.1:5000").is_err());
     }
+
+    #[test]
+    fn a_listed_room_says_why_this_app_cannot_join() {
+        let room = |network: &str| PublicRoom {
+            room: String::new(),
+            key: String::new(),
+            name: String::new(),
+            dj: String::new(),
+            listeners: 0,
+            started: 0,
+            app: String::new(),
+            network: network.into(),
+            requests: true,
+        };
+        assert_eq!(room(&ROOM.stamp()).problem(), None);
+        assert!(room("3.0-0").problem().unwrap().contains("newer app"));
+        assert!(room("2.8-8").problem().unwrap().contains("older format"));
+        assert!(room("").problem().is_some());
+    }
 }

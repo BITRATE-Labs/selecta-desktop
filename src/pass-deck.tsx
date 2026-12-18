@@ -8,6 +8,7 @@ import {
   type Room,
   type Side,
   type Role,
+  listening,
 } from "./api";
 import { Icon } from "./icons";
 import { hint } from "./deck-hints";
@@ -43,6 +44,8 @@ export function PassDeck({ room, d, i }: { room: Room; d: Deck; i: Side }) {
       },
     });
   }
+  // A listener plays only a deck someone passes to them.
+  if (!d.owner && listening({ room })) return null;
   if (!d.owner)
     return (
       <div className="ownership">

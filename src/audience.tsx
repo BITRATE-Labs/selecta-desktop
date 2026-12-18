@@ -112,9 +112,11 @@ const askText = {
 function HostSettings() {
   const feed = useRoomFeed();
   const s = feed.settings;
-  const [title, retitle] = useState(s?.listing ?? "");
+  // Follows the room until the owner edits it.
+  const [typed, retitle] = useState<string>();
   if (!s) return null;
   const owner = feed.access === "owner";
+  const title = typed ?? s.listing ?? "";
   const name = title.trim() || feed.name;
   return (
     <fieldset className="startOptions roomOptions">
