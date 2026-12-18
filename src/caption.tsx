@@ -1,7 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState, type MouseEvent, type ReactNode } from "react";
-import { complain } from "./api";
-import { Logo } from "./widgets";
+import { complain, send, type Snapshot } from "./api";
+import { Logo, Pop } from "./widgets";
+import { restartWarning, updateButton } from "./shell-rules";
+import type { UpdateState } from "./updates";
+import { PlayRequests } from "./audience";
 import "./caption.css";
 
 type WindowAction =
@@ -18,7 +21,93 @@ function isBar(e: MouseEvent) {
   );
 }
 
-export function Caption({ children }: { children: ReactNode }) {
+// Renders nothing until a newer version is known. Never forces a restart.
+function UpdateButton({
+  s,
+  state,
+  open,
+}: {
+  s: Snapshot;
+  state?: UpdateState;
+  open: () => void;
+}) {
+  const [restarting, setRestarting] = useState(false);
+  const [asking, ask] = useState("");
+  const button = updateButton(state, restarting);
+  if (!button) return null;
+  const room = s.room?.role !== "solo" && !s.review ? s.room : undefined;
+  const g = room?.group;
+  const warning = restartWarning(
+    s.view.board.decks.some((d) => d.playing),
+    !!s.record,
+    !room
+      ? "solo"
+      : g?.timing.leader === room.role && g.people.length > 1
+        ? "keeper"
+        : "member",
+  );
+  async function restart() {
+    ask("");
+    setRestarting(true);
+    try {
+      await send("updates", { action: "restart" });
+      // The usual close path: the room clock guard and recording flush.
+      await invoke("caption", { action: "close" });
+    } catch (e) {
+      complain(e);
+    }
+    // Still here: the close guard kept the window open, or the restart failed.
+    window.setTimeout(() => setRestarting(false), 4000);
+  }
+  return (
+    <>
+      <button
+        type="button"
+        className="bare updateButton"
+        data-id="title-update"
+        title={button.hint}
+        disabled={restarting}
+        onClick={() =>
+          !button.restart ? open() : warning ? ask(warning) : void restart()
+        }
+      >
+        {button.label}
+        <span>{button.version}</span>
+      </button>
+      {asking && (
+        <Pop title="Restart to update?" close={() => ask("")}>
+          <div className="updatePanel">
+            <p>{asking}</p>
+            <div className="updateActions">
+              <button className="bare" onClick={() => ask("")}>
+                Not now
+              </button>
+              <button
+                className="primary"
+                data-id="title-update-confirm"
+                onClick={() => void restart()}
+              >
+                Restart
+              </button>
+            </div>
+          </div>
+        </Pop>
+      )}
+    </>
+  );
+}
+
+export function Caption({
+  children,
+  s,
+  update,
+  openUpdates,
+}: {
+  children: ReactNode;
+  s: Snapshot;
+  update?: UpdateState;
+  openUpdates: () => void;
+}) {
   const [maximized, setMaximized] = useState(false);
   useEffect(() => {
     let query = 0;
@@ -73,6 +162,8 @@ export function Caption({ children }: { children: ReactNode }) {
         <strong data-drag>Selecta</strong>
       </div>
       {children}
+      <PlayRequests />
+      <UpdateButton s={s} state={update} open={openUpdates} />
       <div role="group" className="windowTools" aria-label="Window controls">
         <button
           type="button"

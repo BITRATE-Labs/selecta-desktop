@@ -198,7 +198,7 @@ pub struct Desk {
     diagnostic_preview: Mutex<Option<diagnostics::Preview>>,
     activity: input::Activity,
     usage: Usage,
-    updates: crate::updates::Updates,
+    pub(crate) updates: crate::updates::Updates,
     services: crate::services::Services,
     mode: Mutex<Mode>,
     lib: Library,
