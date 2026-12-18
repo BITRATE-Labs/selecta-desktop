@@ -2,6 +2,18 @@
 
 A static site for listening to a Selecta room in a desktop browser. Type a room code or pick a public room, press **Start listening**, and hear the room's mix with who is on which deck. Listening is anonymous. Reacting or asking to play asks for a name, rejoins with it (a gap of a quarter second measured) and then does it. When the host accepts, the page says to use Selecta on Windows: browsers can't take a deck yet.
 
+## Practice
+
+`practice.html` (**Practice** on the home page) runs Selecta's own desk UI from `../src` on the generated demo crate, in the tab: load, play, cue, nudge, beat jump, loop, tempo, sync, key lock, trim, EQ, faders, crossfader, master and meters, with mouse and keyboard. The desk rules come from the shared `selecta-desk` crate, the audio from the same engine as the desktop, both in an AudioWorklet (`src/practice-worklet.ts`, `wasm/src/desk.rs`). `src/tauri.ts` stands in for the Tauri API. What else the desktop UI asks for, and why the browser says no for now, is the command table in `PARITY.md`. Deck settings and track edits stay in this browser's IndexedDB; nothing is uploaded.
+
+```
+npm run web:build
+node web/check-practice.mjs      # plays the reference mix through the UI in headless Edge
+node web/bench-practice.mjs      # audio-thread cost of two key-locked decks, in Node
+```
+
+`check-practice.mjs` drives the real controls (keys and clicks over the DevTools protocol), records the browser's master and events, renders the same events with the native engine (`wasm/examples/practice-replay.rs`) and compares the two like the listener check does. It also unmixes A and B from the master to check the fader moves and the bass swap, measures the audio thread with key lock on two decks, reloads to check the saved settings, and saves screenshots at 1440×900 and 1920×1080 under `work/practice-check/<run>/`.
+
 ## How it works
 
 - **Rust, compiled to wasm** (`web/wasm`, wrapping `room/src/stage/listen.rs`): the room code to room id and key, the encrypted handshake, the version check, every room message, audio page verification, the room clock and the same mixer the desktop uses. Nothing in TypeScript parses the protocol or touches the key.
@@ -49,11 +61,12 @@ The browser's mix is not bit-identical to the desktop's. Its floating-point math
 3. Add the custom domain `selecta.basicbit.net`.
 4. Open the site, join a room from the desktop app, and check the browser console shows no CSP errors.
 
-The site has no server code, analytics or third-party scripts and stores nothing.
+The site has no server code, analytics or third-party scripts. Practice keeps deck settings and track edits in the browser's IndexedDB; listening stores nothing. No cross-origin isolation headers are needed.
 
 ## Known limits
 
-- A browser can listen, react and ask to play, not take a deck. See `PARITY.md` for the plan.
+- A browser can listen, react and ask to play, not take a deck. Practice has only the demo crate; your own music is the next slice. See `PARITY.md` for the plan.
+- Opening practice takes about 8 seconds while the tab generates the demo crate.
 - A browser accepted as a DJ answers a clock handoff by reconnecting to the old room, which has gone. Listeners are sent away before a handoff, so this only affects accepted browsers.
 - A page that joined with a room code loses the room when the code changes (a DJ is removed), and says the room has ended. Pick it from the public list or ask for the new code.
 - The browser's mix is not bit-identical to the desktop's (different maths library, and joining skips ahead). The envelopes agree to a few parts in a million.

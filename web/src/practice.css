@@ -46,3 +46,13 @@
 .windowTools {
   display: none !important;
 }
+/* Title bar buttons for what the browser can't do yet (web/PARITY.md):
+   playing in a room, recording and replays, audio devices, controllers.
+   Their menu items stay and say why when chosen. */
+[data-id="room"],
+[data-id="record"],
+[data-id="takes"],
+[data-id="audio"],
+[data-id="map-decks"] {
+  display: none !important;
+}
