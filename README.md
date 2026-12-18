@@ -1,5 +1,7 @@
 # Selecta
 
+![Selecta on first launch with four decks and an empty library](Design/selecta.png)
+
 Selecta is a four-deck DJ app for Windows. Play offline or go back to back with a friend. Each of you can load music from your own collection and cue it in headphones.
 
 Add a music folder and double-click a track to load it on a free deck. While recording, press the gold flag to mark a moment. In **Recordings**, jump back to the flag to hear the mix or save a clip.

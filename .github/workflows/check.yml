@@ -1,13 +1,19 @@
 name: Windows offline mixer
-on: [push, pull_request]
+on:
+  push:
+    paths-ignore: ['**.md', 'Design/**']
+  pull_request:
+concurrency:
+  group: check-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
   check:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
         with:
           node-version: 24
       - name: Install project dependencies
