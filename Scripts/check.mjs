@@ -35,6 +35,7 @@ await Promise.all([
     "key-names",
     "start-lines-check",
     "room-service",
+    "shell",
   ].map((test) => run(process.execPath, "Tests/" + test + ".mjs")),
   run(process.execPath, "Tests/selecta/vault-vector.mjs"),
   run("python", "Tests/beatport-reader.py"),

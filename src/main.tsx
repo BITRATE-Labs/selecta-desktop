@@ -98,6 +98,7 @@ import "./deck-tools.css";
 import { LearnDecks } from "./midi-learn";
 import "./midi-learn.css";
 import { Caption } from "./caption";
+import { Reactions } from "./audience";
 import { waveLimit } from "./visible-audio";
 import { useWaveZoom } from "./wave-gesture";
 import { ClipEditor } from "./clip-editor";
@@ -260,7 +261,7 @@ function App() {
       complain(err);
     }
   }, []);
-  useUpdateCheck(lib.generation != null && !lib.qa);
+  const update = useUpdateCheck(lib.generation != null && !lib.qa);
   const autoChecked = useRef(false);
   const [sourceError, sourceFailed] = useState(false);
   const hasProfile = lib.discovery?.personal;
@@ -977,7 +978,7 @@ function App() {
           }}
         >
           <DeckHints />
-          <Caption>
+          <Caption s={s} update={update} openUpdates={() => show("updates")}>
             <MenuBar
               items={{
                 File: [
@@ -1243,7 +1244,9 @@ function App() {
                 ],
               }}
             />
-            <span className="grow captionSpace" data-drag />
+            <span className="grow captionSpace" data-drag>
+              <Reactions />
+            </span>
             {review ? (
               <>
                 <span className="badge amber">Read-only</span>
