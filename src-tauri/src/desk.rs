@@ -1232,6 +1232,10 @@ impl Desk {
                 self.preferences.change(option, on);
             }
             "build" => return Ok(json!(selecta_room::version::Build::default())),
+            "features" => return Ok(crate::flags::report(&self.root)),
+            "feature_set" => {
+                crate::flags::set(&self.root, &field::<String>(&v, "name")?, field(&v, "on")?)?
+            }
             "pointer" => {
                 if let Some(mode) = self.mode.try_lock()
                     && let Ok(s) = mode.session()

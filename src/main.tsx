@@ -79,6 +79,7 @@ import { providers } from "./music";
 import { LinkedLibraries, readLinked } from "./linked-libraries";
 import { SourceSetup, readSource, readFolder, FolderSetup } from "./source";
 import { MenuBar } from "./menus";
+import { loadFeatures } from "./flags";
 import {
   AudioSetup,
   Learn,
@@ -1897,4 +1898,6 @@ function App() {
     </OpenSampler.Provider>
   );
 }
-createRoot(document.getElementById("root")!).render(<App />);
+void loadFeatures().then(() =>
+  createRoot(document.getElementById("root")!).render(<App />),
+);

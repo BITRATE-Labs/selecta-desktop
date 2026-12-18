@@ -21,12 +21,14 @@ $version=(Get-Content -LiteralPath package.json -Raw|ConvertFrom-Json).version
 $oldFeed=$env:SELECTA_DESKTOP_UPDATE_FEED
 $oldKey=$env:SELECTA_DESKTOP_UPDATE_KEY
 $oldSigning=$env:SELECTA_DESKTOP_SIGNING_KEY_PATH
+$oldBuild=$env:SELECTA_BUILD # Feature flags: stable builds are release builds (docs/Feature-flags.md)
 try {
     $env:SELECTA_DESKTOP_UPDATE_FEED=$config.feed
     $env:SELECTA_DESKTOP_UPDATE_KEY=$config.key
     $env:SELECTA_DESKTOP_SIGNING_KEY_PATH=$config.path
     if ($Action -eq 'Build'){
         if(Test-Path -LiteralPath "$rel/Feed"){throw 'This version was signed already. Bump the version to build again.'}
+        $env:SELECTA_BUILD='release' # Feature flags (docs/Feature-flags.md)
         & "$PSScriptRoot/package.ps1"
         if ($LASTEXITCODE) {throw 'Packaging failed'}
         & "$PSScriptRoot/installer.ps1"
@@ -51,4 +53,5 @@ try {
     $env:SELECTA_DESKTOP_UPDATE_FEED=$oldFeed
     $env:SELECTA_DESKTOP_UPDATE_KEY=$oldKey
     $env:SELECTA_DESKTOP_SIGNING_KEY_PATH=$oldSigning
+    $env:SELECTA_BUILD=$oldBuild # Feature flags
 }

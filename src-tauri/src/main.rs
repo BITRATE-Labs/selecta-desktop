@@ -8,6 +8,7 @@ mod display;
 mod exchange;
 #[cfg(windows)]
 mod explorer;
+mod flags;
 mod headset;
 mod https;
 mod midi;
@@ -333,6 +334,7 @@ fn launch() -> anyhow::Result<()> {
         };
         (root, String::new())
     };
+    flags::init(&root);
     let data = root.join("WebView");
     fs::create_dir_all(&data)?;
     let trial = !qa.is_empty();
