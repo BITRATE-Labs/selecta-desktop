@@ -61,9 +61,10 @@ pub(super) fn run(root: PathBuf) -> Result<()> {
     two.wait("reconnect", |x| x.room.status.lock().reconnects == 1)?;
     ensure!(two.who() == identity, "Identity changed");
     eprintln!("Restored seat");
-    one.load(0, &a)?;
+    // Start both transfers together to exercise a busy audio lane.
+    one.room.request(Change::select(0, a.id, a.marks, 0))?;
+    two.room.request(Change::select(1, b.id, b.marks, 0))?;
     one.ready(0)?;
-    two.load(1, &b)?;
     two.ready(1)?;
     for d in [&one, &two] {
         d.wait("matching exact edits", |x| {
@@ -71,6 +72,10 @@ pub(super) fn run(root: PathBuf) -> Result<()> {
             decks[0].id == a.id && decks[1].id == b.id && decks[..2].iter().all(|t| t.ready())
         })?;
     }
+    ensure!(
+        two.room.status.lock().reconnects == 1,
+        "Unexpected reconnect preparing tracks"
+    );
     one.act(0, Op::Fader, 0.55)?;
     two.act(1, Op::Fader, 0.)?;
     two.room.live.lock().mix.phones.cue[1] = true;
@@ -118,12 +123,18 @@ pub(super) fn run(root: PathBuf) -> Result<()> {
         .map(|p| p.rtt_ms)
         .collect::<Vec<_>>();
     let mut summary = json!({"shared":comparison,"leader_at":at,"host_holds":one.metrics().during_play,"friend_holds":two.metrics().during_play,"host_received":one.metrics().received,"rejoined":two.room.status.lock().reconnects,"first_code_retired":true,"removed_code_retired":true});
+    // Keep the room-frame boundaries of each connection attempt, so any
+    // output wait can be checked against joins and removals after the set.
+    let frame = || one.room.live.lock().mix.frame;
+    let old_code = frame();
     handoff::rejected(&first)?;
     let next = code(&one);
+    let joining = frame();
     let third = Desk::with_network(&next, 2, None, started, Faults::default())?;
     one.wait("third joined", |d| {
         d.metrics().people.iter().filter(|p| p.live).count() == 3
     })?;
+    let removing = frame();
     one.room.manage(Manage::Remove {
         target: third.who(),
         expected: Access::Member,
@@ -131,9 +142,15 @@ pub(super) fn run(root: PathBuf) -> Result<()> {
     one.wait("replace code", |d| code(d) != next && code(d) == code(&two))?;
     third.wait("removed", |d| d.metrics().ended.is_some())?;
     pause(600);
+    let retired_code = frame();
     handoff::rejected(&next)?;
+    let fresh_join = frame();
     let new_dj = Desk::with_network(&code(&one), 3, None, started, Faults::default())?;
     new_dj.wait("new code", |d| d.board().decks[1].id == b.id)?;
+    summary["connection_frames"] = json!({
+        "old_code":old_code, "join":joining, "remove":removing,
+        "removed_code":retired_code, "new_code":fresh_join, "ready":frame()
+    });
     pause(550);
     summary["before_rtt_ms"] = json!(before);
     summary["first_devices"] = json!(first_devices);
@@ -148,8 +165,16 @@ pub(super) fn run(root: PathBuf) -> Result<()> {
         serde_json::to_vec_pretty(&summary)?,
     )?;
     ensure!(
-        one.metrics().during_play == 0 && two.metrics().during_play == 0,
+        [&one, &two, &new_dj]
+            .iter()
+            .all(|d| d.metrics().during_play == 0),
         "Playback interrupted"
+    );
+    ensure!(
+        one.room.status.lock().reconnects == 0
+            && two.room.status.lock().reconnects == 1
+            && new_dj.room.status.lock().reconnects == 0,
+        "Unexpected reconnect during room rehearsal"
     );
     Ok(())
 }

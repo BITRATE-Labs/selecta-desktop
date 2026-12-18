@@ -34,6 +34,7 @@ globalThis.Response = class {
 function service() {
   const names = new Map();
   const sockets = [];
+  const alarms = [];
   let allowed = true;
   const env = {
     OPENS: { limit: () => ({ success: allowed }) },
@@ -54,7 +55,11 @@ function service() {
             },
             setWebSocketAutoResponse() {},
             waitUntil() {},
-            storage: { setAlarm() {} },
+            storage: {
+              async setAlarm(at, options) {
+                alarms.push({ at, options });
+              },
+            },
           });
         }
         return new Room(names.get(name));
@@ -76,8 +81,31 @@ function service() {
     );
     return result.status === 101 ? sockets.at(-1) : result.status;
   }
-  return { open, room: () => env.ROOMS.get(id), busy: () => (allowed = false) };
+  return {
+    open,
+    alarms,
+    room: () => env.ROOMS.get(id),
+    busy: () => (allowed = false),
+  };
 }
+
+test("guest cleanup never gates the live clock or postpones an earlier deadline", async () => {
+  const s = service();
+  await s.open("lead");
+  const first = await s.open("guest");
+  const next = await s.open("guest");
+  const options = { allowConcurrency: true, allowUnconfirmed: true };
+  assert.deepEqual(s.alarms, [{ at: first.state.deadline, options }]);
+  first.state.deadline = 0;
+  await s.room().alarm();
+  assert.equal(first.readyState, 3);
+  assert.equal(next.readyState, 1);
+  assert.deepEqual(s.alarms[1], { at: next.state.deadline, options });
+  next.state.deadline = 0;
+  await s.room().alarm();
+  assert.equal(next.readyState, 3);
+  assert.equal(s.alarms.length, 2);
+});
 
 test("unknown codes, invalid headers, duplicate leaders and wrong return tickets fail closed", async () => {
   const s = service();

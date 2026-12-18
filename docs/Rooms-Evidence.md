@@ -10,6 +10,15 @@ Run the [hosted checks](BUILD.md) in fresh output folders. The relay is live. Bo
 * In a separate Windows test, two copies of Selecta each imported a different file with the same name, one at 44.1 kHz and one at 48 kHz. A guest reconnected and took over the clock at frame 381,821. Both recordings matched over all 257,140 common stereo frames. Neither player reported a hold during playback.
 * Check `proof.json` for the common recording interval, action frames and app hash. Use `--inspect` on the same folders to recheck saved files without contacting the relay. The test checks the first audible sample, silence during headphone cue, both pitches and the gap after each pause.
 
+Two later checks found issues that a WAV comparison alone would miss.
+
+* After a deliberate disconnect, the guest reconnected a second time while loading. One capture traced this to the audio sender at frame 149,104. The offline test `slow_upload_keeps_one_complete_websocket_frame` holds a TLS writer full and verifies that the sender waits without duplicating the block.
+* The guest held output for 480 frames during a 45.24 ms gap in timing updates. The internet buffer now reserves 96 ms including transit. The test `internet_reserve_survives_six_intervals_between_confirmations` simulates a 48 ms gap at different points between device callbacks.
+
+The Windows rerun matched 262,771 stereo frames with one deliberate reconnect and no holds during playback. A separate test involving new arrivals still detected a 4 ms hold at frame 367,929 after the clock transfer. Timing messages were 69.92 ms apart. The relay now schedules cleanup of unanswered connection attempts without waiting for a storage write before forwarding clock messages. The test logs the room frame for each join, removal and code check.
+
+On the updated relay the first two clients matched 626,880 frames. The late arrival matched 24,832 frames. No client held output during playback. One waited for two timing updates before either track started (5 ms and 130 ms). A clean repeat cannot establish the cause of the earlier gap or guarantee uninterrupted playback on other connections.
+
 These runs used one PC. Matching samples on the room timeline do not measure when two physical sound cards play those samples.
 
 ## 0.6.1 practice build

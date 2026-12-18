@@ -121,7 +121,13 @@ fn tls(role: &str, id: Cookie, owner: Option<&str>, lane: Option<&str>) -> Resul
     stream.set_read_timeout(Some(TIME))?;
     stream.set_write_timeout(Some(TIME))?;
     match tungstenite::client_tls_with_config(request, stream, Some(link::config()), None) {
-        Ok((socket, _)) if matches!(socket.get_ref(), MaybeTlsStream::Rustls(_)) => Ok(socket),
+        Ok((mut socket, _)) => {
+            let MaybeTlsStream::Rustls(tls) = socket.get_mut() else {
+                bail!(DOWN);
+            };
+            configure_sender(&mut tls.conn);
+            Ok(socket)
+        }
         Err(HandshakeError::Failure(Error::Http(response))) => match response.status().as_u16() {
             404 | 410 => Err(Missing.into()),
             429 => bail!("Too many room connections. Try again shortly"),
@@ -129,6 +135,15 @@ fn tls(role: &str, id: Cookie, owner: Option<&str>, lane: Option<&str>) -> Resul
         },
         _ => bail!(DOWN),
     }
+}
+
+// The pump flushes one message before sending another. A partial write can
+// fill the default 64 KiB TLS buffer mid-frame, returning zero to WebSocket
+// (which means disconnect). Let one bounded frame fit, including its mask.
+// A slow socket then returns WouldBlock on flush, which the pump retries.
+fn configure_sender(tls: &mut rustls::ClientConnection) {
+    const MAX_CLIENT_HEADER: usize = 14;
+    tls.set_buffer_limit(Some(link::PACKET_LIMIT + MAX_CLIENT_HEADER));
 }
 
 pub(super) fn guest(id: Cookie) -> Result<Socket> {
@@ -264,6 +279,77 @@ impl Listener {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn slow_upload_keeps_one_complete_websocket_frame() {
+        // Exercise the real Rustls writer and WebSocket framing without a
+        // network. Before the handshake no buffered record can drain.
+        use std::io::{self, Read, Write};
+        use tungstenite::protocol::Role;
+        struct Stalled {
+            tls: rustls::ClientConnection,
+            accepted: usize,
+            blocked: bool,
+        }
+        impl Read for Stalled {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                Err(ErrorKind::WouldBlock.into())
+            }
+        }
+        impl Write for Stalled {
+            fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+                let n = self.tls.writer().write(data)?;
+                self.accepted += n;
+                Ok(n)
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                if self.blocked {
+                    Err(ErrorKind::WouldBlock.into())
+                } else {
+                    Ok(())
+                }
+            }
+        }
+        #[expect(
+            deprecated,
+            reason = "Match the pinned WebSocket provider in this pre-handshake test"
+        )]
+        let provider = rustls::crypto::ring::default_provider();
+        let config = std::sync::Arc::new(
+            rustls::ClientConfig::builder_with_provider(provider.into())
+                .with_safe_default_protocol_versions()
+                .unwrap()
+                .with_root_certificates(rustls::RootCertStore::empty())
+                .with_no_client_auth(),
+        );
+        for size in [PAGE * 8 + 13 + 40, link::PACKET_LIMIT] {
+            let mut tls =
+                rustls::ClientConnection::new(config.clone(), HOST.try_into().unwrap()).unwrap();
+            configure_sender(&mut tls);
+            let mut ws = WebSocket::from_raw_socket(
+                Stalled {
+                    tls,
+                    accepted: 0,
+                    blocked: true,
+                },
+                Role::Client,
+                Some(link::config()),
+            );
+            let err = ws.send(Message::Binary(vec![0; size].into())).unwrap_err();
+            assert!(
+                matches!(&err, Error::Io(e) if e.kind()==ErrorKind::WouldBlock),
+                "{err}"
+            );
+            assert_eq!(ws.get_ref().accepted, size + 14);
+            ws.get_mut().blocked = false;
+            ws.flush().unwrap();
+            assert_eq!(
+                ws.get_ref().accepted,
+                size + 14,
+                "Resent part of an audio page"
+            );
+        }
+    }
 
     #[test]
     fn code_round_trip_hides_route_and_separates_keys() {

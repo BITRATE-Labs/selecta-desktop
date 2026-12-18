@@ -1,4 +1,4 @@
-//! One private IPv4 peer, bound to the chosen interface. Only encrypted control packets cross the socket.
+//! Session encryption and version negotiation for loopback and relayed sockets.
 use crate::{
     Faults,
     version::{Build, Mismatch, Network, ROOM},
@@ -77,10 +77,11 @@ pub(crate) fn random<const N: usize>() -> [u8; N] {
     x
 }
 const TIMEOUT: Duration = Duration::from_secs(3);
+pub(crate) const PACKET_LIMIT: usize = 2 * 1024 * 1024;
 pub(crate) fn config() -> WebSocketConfig {
     WebSocketConfig::default()
-        .max_message_size(Some(2 * 1024 * 1024))
-        .max_frame_size(Some(2 * 1024 * 1024))
+        .max_message_size(Some(PACKET_LIMIT))
+        .max_frame_size(Some(PACKET_LIMIT))
 }
 pub(crate) struct Cipher {
     pub(crate) handshake_ms: u64,
@@ -99,6 +100,8 @@ impl Cipher {
         ad
     }
     pub(crate) fn seal(&mut self, plain: &[u8]) -> Result<Message> {
+        // The 24-byte nonce and 16-byte authentication tag travel in the frame.
+        ensure!(plain.len() <= PACKET_LIMIT - 40, "Room packet is too large");
         let nonce = random::<24>();
         let mut buf = nonce.to_vec();
         let ad = self.aad(self.host, self.sent);

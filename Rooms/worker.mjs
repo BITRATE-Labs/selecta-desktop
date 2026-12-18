@@ -60,6 +60,15 @@ export class Room {
     return this.ctx.getWebSockets(tag).find(live);
   }
 
+  cleanupAt(deadline) {
+    // The ticket itself enforces expiry. This alarm only closes abandoned
+    // sockets. Let existing DJs exchange clock messages while it is saved.
+    return this.ctx.storage.setAlarm(deadline, {
+      allowConcurrency: true,
+      allowUnconfirmed: true,
+    });
+  }
+
   fetch(request) {
     const h = request.headers;
     const role = h.get("x-selecta-role");
@@ -81,15 +90,16 @@ export class Room {
         .filter((ws) => live(ws) && !ws.deserializeAttachment().paired);
       if (waiting.length >= 32) return reject(429);
       const id = crypto.randomUUID().replaceAll("-", "");
+      const deadline = Date.now() + 10000;
       this.ctx.acceptWebSocket(server, ["g" + id, "guest"]);
       server.serializeAttachment({
         to: "p" + id,
         paired: false,
-        deadline: Date.now() + 10000,
+        deadline,
       });
       leader.send(id);
-      // A failed dial must not keep an unanswered socket open indefinitely.
-      this.ctx.waitUntil(this.ctx.storage.setAlarm(Date.now() + 11000));
+      // Existing unanswered dials already have an earlier cleanup scheduled.
+      if (!waiting.length) this.ctx.waitUntil(this.cleanupAt(deadline));
     } else {
       if (!leader || leader.deserializeAttachment().owner !== owner)
         return reject(403);
@@ -113,7 +123,7 @@ export class Room {
       if (state.deadline <= Date.now()) close(ws);
       else next = Math.min(next, state.deadline);
     }
-    if (next < Infinity) return this.ctx.storage.setAlarm(next);
+    if (next < Infinity) return this.cleanupAt(next);
   }
 
   webSocketMessage(ws, data) {

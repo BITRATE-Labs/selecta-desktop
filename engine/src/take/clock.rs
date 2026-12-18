@@ -18,12 +18,14 @@ impl Playout {
             Self::Standard => 960,
             Self::Short => 576,
             Self::Extra => 1920,
-            Self::Internet => 3840,
+            // Twelve 8 ms intervals. Even after transit this covers a
+            // six-interval arrival gap and an extra device callback.
+            Self::Internet => 4608,
         }
     }
     /// A timing report has already spent roughly half a round trip on
     /// the network. Hold it for the remaining part of the common delay.
-    /// Keep at least 40 ms of confirmed sound for path jitter.
+    /// Keep at least 56 ms of confirmed sound for path jitter.
     pub fn transit(self, round_trip_ms: u64) -> u64 {
         if self == Self::Internet {
             round_trip_ms.min(80) * 24
@@ -269,6 +271,35 @@ mod tests {
         }
         assert_eq!(Playout::Extra.transit(80), 0);
     }
+    #[test]
+    fn internet_reserve_survives_six_intervals_between_confirmations() {
+        // One measured gap was 45.24 ms. With 8 ms pulses, hold five
+        // successive reports so the interval to the next one is 48 ms.
+        // Move the gap across all phases of a 5 ms output callback.
+        let mode = Playout::Internet;
+        let reserve = mode.frames() - mode.transit(105);
+        for first_lost in 21..61 {
+            let mut c = RoomClock::waiting();
+            c.start(reserve, reserve);
+            let mut frame = 0;
+            for ms in (0..700u64).step_by(5) {
+                let i = ms * 48 / mode.pulse();
+                if !(first_lost..first_lost + 5).contains(&i) {
+                    c.confirm(
+                        reserve + i * mode.pulse(),
+                        std::time::Duration::from_millis(5),
+                    );
+                }
+                assert!(
+                    c.can_render(frame, 240),
+                    "device held at {ms} ms, loss at pulse {first_lost}"
+                );
+                frame += 240;
+                assert!(frame <= c.through);
+            }
+        }
+    }
+
     #[test]
     fn extra_playout_covers_a_delayed_confirmation_without_guessing() {
         // 5 ms callbacks. Move a 32 ms delivery interruption across every

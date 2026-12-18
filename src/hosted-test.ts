@@ -11,6 +11,19 @@ export async function hosted(
 ) {
   const me = first ? 0 : 1;
   const { snap, click, until, sleep, wait, input, live } = h;
+  const history: object[] = [];
+  notes.connectionHistory = history;
+  function observe(phase: string, s: Awaited<ReturnType<typeof snap>>) {
+    const room = s.room!;
+    history.push({
+      phase,
+      at: s.view.at,
+      reconnects: room.reconnects,
+      rtt: room.rtt_ms,
+      interruption: room.group?.interruption,
+      bufferMs: room.group?.buffer_ms,
+    });
+  }
   const mark = (phase: string) => send("qa_phase", { phase, set: true });
   const reach = (phase: string) =>
     wait(() => send<boolean>("qa_phase", { phase }), phase, 30000);
@@ -103,6 +116,7 @@ export async function hosted(
     "room connected",
     (s) => s.room?.online && !!s.room.group,
   );
+  observe("joined", joined);
   const code = joined.room!.invite;
   check(
     code.length === 24 &&
@@ -135,12 +149,14 @@ export async function hosted(
     (s) => s.room?.group?.people.filter((p) => p.live).length === 2,
   );
   await barrier("met");
+  observe("before cut", await snap());
   if (!first) await send("qa_cut");
   if (!first)
     await until(
       "automatic return",
       (s) => s.room?.online && s.room.reconnects === 1,
     );
+  observe("returned", await snap());
   await barrier("returned");
   await until(
     "restored roster",
@@ -173,6 +189,7 @@ export async function hosted(
     "audio ready",
     30000,
   );
+  observe("prepared", loaded);
   notes.edits = loaded.view.board.decks.slice(0, 2).map((d) => d.id);
   check(
     loaded.view.board.decks[me].id === local.id &&
@@ -186,6 +203,7 @@ export async function hosted(
     (s) => s.view.board.decks[0].fader === 1 && !s.view.board.decks[1].fader,
   );
   await barrier("ready");
+  observe("record", await snap());
   notes.take = await send("start", { replay: true, wav: true });
   await barrier("recording");
   if (first) await live(0, "play");
@@ -218,6 +236,7 @@ export async function hosted(
       s.room.group.timing.generation === 1,
   );
   check(moved.room!.invite !== code, "Old code still active");
+  observe("leader", moved);
   notes.switch = moved.room!.group!.timing.switched_at;
   await click("back-decks");
   await sleep(900);
@@ -225,6 +244,7 @@ export async function hosted(
   const state = await snap();
   const room = state.room!,
     g = room.group!;
+  observe("playing", state);
   notes.starts = state.view.board.decks.slice(0, 2).map((d) => d.starts);
   notes.playing = state.view.board.decks.slice(0, 2).map((d) => d.playing);
   notes.cues = state.view.phones.cue;

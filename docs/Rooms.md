@@ -90,7 +90,7 @@ The relay needs to stay online. The computer with the **Leader** badge still run
 
 ## How alignment works
 
-The clock allows 80 ms for timing messages and buffering. Each computer estimates how much time the message spent in transit and buffers the remainder, keeping at least 40 ms for network variation. The delay from pressing Play to hearing the first beat also includes the trip to the leader, the controller and the sound device. Computer clocks and network paths differ, so speakers in separate rooms may play the same mix a few milliseconds apart.
+The clock allows 96 ms for timing messages and buffering. Each computer estimates how much time the message spent in transit and buffers the remainder, keeping at least 56 ms for network variation. The delay from pressing Play to hearing the first beat also includes the trip to the leader, the controller and the sound device. Computer clocks and network paths differ, so speakers in separate rooms may play the same mix a few milliseconds apart.
 
 The supplying computer reads and checks the whole file, decodes it once to stereo at 48 kHz and sends quarter-second blocks on demand. The room serves the playhead, seeks and loop entrances before spare transfers. When more than four people connect, the clock spaces out the background transfers for each listener. The pages around a new seek still go first. Audio uses a separate connection from controls. Exact 16-bit samples can travel as integers. Other samples travel as their original 32-bit float values. Each block is checked before use.
 

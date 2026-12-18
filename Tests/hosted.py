@@ -10,7 +10,7 @@ from room_lab import digest, pcm, read, run_desktops, same_audio, source
 def inspect(profile, r, side):
     assert r["starts"] == [1, 1] and r["playing"] == [True, True]
     assert r["cues"] == [side == 0, side == 1, False, False]
-    assert r["reconnects"] == side and r["received"] > 0
+    assert r["received"] > 0
     assert r["misses"] == 0 and r["late"] == 0 and r["duringPlay"] == 0, r
     folder = profile / "Takes" / r["take"]
     assert not (folder / "output-holds.json").exists(), "Physical-output hold"
@@ -75,11 +75,16 @@ def verify(root, app, roles, results, ids):
         "actions": moves["one"],
         "handoff": results["one"]["switch"],
         "rejoins": results["two"]["reconnects"],
+        "connection_history": [results[k].get("connectionHistory") for k in roles],
         "matches": same_audio(waves),
         "received": [results[k]["received"] for k in roles],
         "holds_during_play": [results[k]["duringPlay"] for k in roles],
     }
     print(json.dumps(proof))
+    returns = [results[k]["reconnects"] for k in roles]
+    if returns != [0, 1]:
+        (root / "extra-reconnect.json").write_text(json.dumps(proof, indent=2), encoding="utf8")
+        raise AssertionError(f"Unexpected reconnect count {returns}, expected one guest return")
     (root / "proof.json").write_text(json.dumps(proof, indent=2), encoding="utf8")
 
 
