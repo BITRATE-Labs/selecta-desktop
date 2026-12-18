@@ -13,6 +13,149 @@ Checked on this branch (2026-12-18):
 - **Size: larger than 6,800.** `desk.rs` plus `desk/` is 13,348 lines, 11,156 without tests. About 5,700 of them are platform-independent (command dispatch, catalog, folders, grids, cuts, preferences, preload, session, tracklist, clips). The rest is Beatport (about 3,700), rekordbox (about 1,100), hardware, OBS, stems, clipboard and motion. The audio engine (`engine/`, 14,215 lines) and the room protocol (`room/`, 12,263 lines) already compile for `wasm32-unknown-unknown`: the listener ships both.
 - **The swap is not the hard part.** The desk assumes threads, blocking sockets and a shared `Mutex<Live>` between the desk and the audio callback. `wasm32-unknown-unknown` has none of those without cross-origin isolation. That, not the command surface, sets the size.
 
+## Command table
+
+Every command the desktop UI can send, and what the practice page does with it. `web/src/tauri.ts` reads this table at build time, so it is the only list; `web/test/parity.test.ts` fails if a desktop command is missing from it.
+
+- **desk**: answered by the browser desk (`web/wasm/src/desk.rs`, built on the shared `selecta-desk` crate) in the AudioWorklet.
+- **page**: answered by the page itself.
+- **later**: refused with the reason shown, until a later slice.
+- **never**: refused with the reason shown; not planned for the browser.
+
+| Command | Browser | What happens |
+| --- | --- | --- |
+| `snapshot` | desk | The browser desk answers it, as `Desk::snapshot` does: decks, mixer, pads, deck settings, one browser output. |
+| `library` | desk | The demo crate, generated in the browser with the desktop's IDs and rows. |
+| `control` | desk | `Core::control` from the shared crate: load, play, cue, nudge, jump, loop, tempo, sync, key lock, trim, EQ, faders, crossfader, master, FX. |
+| `phones` | desk | `Core::phones`. One stereo output, so the cue mix is not heard separately. |
+| `shown` | desk | `Core::shown`. |
+| `deck_setting` | desk | Deck preferences, saved in IndexedDB. |
+| `edit` | desk | `Core::regrid` and `edited`: grid and cue edits on a demo track, saved in IndexedDB. |
+| `bank` | desk | `Core::bank`. |
+| `pad` | desk | `Core::pad`: beat jump, loop, FX, keyboard and key pads. Hot cue and sampler pads say they are not available yet. |
+| `midi_view` | desk | `Core::pad_view`. |
+| `speakers` | desk | Speaker level for this tab, saved in IndexedDB. |
+| `spectrum` | desk | The mixer's spectrum. |
+| `build` | desk | The wasm build's version. |
+| `features` | desk | All desktop-only features off: stems, ASIO, FLX profiles, SteamVR, Beatport sign-in. |
+| `transport_view` | desk | Direct command. `Core::motion`. |
+| `waveform` | desk | Direct command. `Core::waveform`. |
+| `part_window` | desk | Direct command. `Core::part_window`. |
+| `log` | page | Notices go to the browser console; there is no crash log. |
+| `display` | page | The tab's size and pixel ratio. The browser applies its own text size. |
+| `privacy_page` | page | Opens the privacy page in a new tab. |
+| `caption` | page | Direct command. A tab has no window: the window buttons are hidden and dragging the title bar does nothing. |
+| `import` | later | Your own music is not available in the browser yet. Practice with the demo crate. |
+| `drop_files` | later | Your own music is not available in the browser yet. Practice with the demo crate. |
+| `prepare_local` | later | Your own music is not available in the browser yet. Practice with the demo crate. |
+| `previews` | later | Your own music is not available in the browser yet. Practice with the demo crate. |
+| `privacy` | later | Your own music is not available in the browser yet. Practice with the demo crate. |
+| `playlist` | later | Your own music is not available in the browser yet. Practice with the demo crate. |
+| `cover` | later | Your own music is not available in the browser yet. Practice with the demo crate. |
+| `analysis` | later | Your own music is not available in the browser yet. Practice with the demo crate. |
+| `cancel_grids` | later | Your own music is not available in the browser yet. Practice with the demo crate. |
+| `native_resolve` | later | Your own music is not available in the browser yet. Practice with the demo crate. |
+| `xml` | later | Your own music is not available in the browser yet. Practice with the demo crate. |
+| `cancel_xml` | later | Your own music is not available in the browser yet. Practice with the demo crate. |
+| `cancel_import` | later | Your own music is not available in the browser yet. Practice with the demo crate. |
+| `pick_native` | later | Your own music is not available in the browser yet. Practice with the demo crate. |
+| `library_index` | later | Your own music is not available in the browser yet. Practice with the demo crate. |
+| `cues` | later | Hot cues and saved cue lists are not available in the browser yet. |
+| `pads` | later | Changing beat jump sizes is not available in the browser yet. |
+| `link` | later | Saved deck pairs are not available in the browser yet. |
+| `recall` | later | Saved deck pairs are not available in the browser yet. |
+| `dual` | later | Four-deck dual control is not available in the browser yet. |
+| `clip_open` | later | Samples and clips are not available in the browser yet. |
+| `clip_close` | later | Samples and clips are not available in the browser yet. |
+| `clip_preview` | later | Samples and clips are not available in the browser yet. |
+| `clip_stop` | later | Samples and clips are not available in the browser yet. |
+| `clip_wave` | later | Samples and clips are not available in the browser yet. |
+| `clip_save` | later | Samples and clips are not available in the browser yet. |
+| `clip_copy` | later | Samples and clips are not available in the browser yet. |
+| `sample_open` | later | Samples and clips are not available in the browser yet. |
+| `sample_wave` | later | Samples and clips are not available in the browser yet. |
+| `sample_edit` | later | Samples and clips are not available in the browser yet. |
+| `sample_listen` | later | Samples and clips are not available in the browser yet. |
+| `sample_stop` | later | Samples and clips are not available in the browser yet. |
+| `cue_listen` | later | Cue previews need a second output. Not available in the browser yet. |
+| `cue_stop` | later | Cue previews need a second output. Not available in the browser yet. |
+| `start` | later | Recording is not available in the browser yet. |
+| `stop` | later | Recording is not available in the browser yet. |
+| `record_flag` | later | Recording is not available in the browser yet. |
+| `takes` | later | Recording is not available in the browser yet. |
+| `review` | later | Recording is not available in the browser yet. |
+| `listen` | later | Recording is not available in the browser yet. |
+| `seek` | later | Recording is not available in the browser yet. |
+| `moment` | later | Recording is not available in the browser yet. |
+| `export` | later | Recording is not available in the browser yet. |
+| `retry` | later | Recording is not available in the browser yet. |
+| `tracklist_sources` | later | Recording is not available in the browser yet. |
+| `tracklist_preview` | later | Recording is not available in the browser yet. |
+| `tracklist_save` | later | Recording is not available in the browser yet. |
+| `tracklist_copy` | later | Recording is not available in the browser yet. |
+| `room` | later | Playing in a room from the browser is not available yet. Listen to rooms from the home page. |
+| `join` | later | Playing in a room from the browser is not available yet. Listen to rooms from the home page. |
+| `offline` | later | Playing in a room from the browser is not available yet. Listen to rooms from the home page. |
+| `cancel_room` | later | Playing in a room from the browser is not available yet. Listen to rooms from the home page. |
+| `manage` | later | Playing in a room from the browser is not available yet. Listen to rooms from the home page. |
+| `lead` | later | Playing in a room from the browser is not available yet. Listen to rooms from the home page. |
+| `react` | later | Playing in a room from the browser is not available yet. Listen to rooms from the home page. |
+| `preview` | later | Playing in a room from the browser is not available yet. Listen to rooms from the home page. |
+| `pointer` | later | Playing in a room from the browser is not available yet. Listen to rooms from the home page. |
+| `public_rooms` | later | Playing in a room from the browser is not available yet. Listen to rooms from the home page. |
+| `devices` | later | Controllers are not available in the browser yet. |
+| `midi` | later | Controllers are not available in the browser yet. |
+| `midi_ports` | later | Controllers are not available in the browser yet. |
+| `midi_patch` | later | Controllers are not available in the browser yet. |
+| `midi_check` | later | Controllers are not available in the browser yet. |
+| `calibrate` | later | Controllers are not available in the browser yet. |
+| `midi_options` | later | Controllers are not available in the browser yet. |
+| `binding` | later | Controllers are not available in the browser yet. |
+| `diagnostics` | later | Diagnostics are not available in the browser yet. |
+| `host` | never | Hosting a room's clock in a tab is not planned: a background tab is throttled. Needs Selecta for Windows. |
+| `audio` | never | Audio devices, ASIO and line inputs: the browser has one output. Needs Selecta for Windows. |
+| `asio_drivers` | never | Audio devices, ASIO and line inputs: the browser has one output. Needs Selecta for Windows. |
+| `asio_inspect` | never | Audio devices, ASIO and line inputs: the browser has one output. Needs Selecta for Windows. |
+| `local_audio` | never | Audio devices, ASIO and line inputs: the browser has one output. Needs Selecta for Windows. |
+| `headset` | never | The VR headset display. Needs Selecta for Windows. |
+| `headset_state` | never | The VR headset display. Needs Selecta for Windows. |
+| `headset_pixels` | never | The VR headset display. Needs Selecta for Windows. |
+| `obs` | never | OBS. Needs Selecta for Windows. |
+| `beatport` | never | Beatport, Selecta and VRDex accounts. Needs Selecta for Windows. |
+| `selecta` | never | Beatport, Selecta and VRDex accounts. Needs Selecta for Windows. |
+| `selecta_apply` | never | Beatport, Selecta and VRDex accounts. Needs Selecta for Windows. |
+| `selecta_download` | never | Beatport, Selecta and VRDex accounts. Needs Selecta for Windows. |
+| `vrdex` | never | Beatport, Selecta and VRDex accounts. Needs Selecta for Windows. |
+| `vrdex_picture` | never | Beatport, Selecta and VRDex accounts. Needs Selecta for Windows. |
+| `vrdex_sets` | never | Beatport, Selecta and VRDex accounts. Needs Selecta for Windows. |
+| `stems` | never | Stems. Needs Selecta for Windows. |
+| `updates` | never | The website updates itself. |
+| `usage_settings` | never | The website collects no usage data. |
+| `usage_set` | never | The website collects no usage data. |
+| `feature_set` | never | The website is a release build; it has no development features. |
+| `qa_arm` | never | Desktop test hook. |
+| `qa_blocks` | never | Desktop test hook. |
+| `qa_bus` | never | Desktop test hook. |
+| `qa_code` | never | Desktop test hook. |
+| `qa_cut` | never | Desktop test hook. |
+| `qa_device` | never | Desktop test hook. |
+| `qa_duplicate` | never | Desktop test hook. |
+| `qa_invite` | never | Desktop test hook. |
+| `qa_join` | never | Desktop test hook. |
+| `qa_lights` | never | Desktop test hook. |
+| `qa_midi` | never | Desktop test hook. |
+| `qa_phase` | never | Desktop test hook. |
+| `qa_read` | never | Desktop test hook. |
+| `qa_release` | never | Desktop test hook. |
+| `qa_room_code` | never | Desktop test hook. |
+| `qa_room_delay` | never | Desktop test hook. |
+| `qa_stall` | never | Desktop test hook. |
+| `qa_workload` | never | Desktop test hook. |
+| `qa_screen` | never | Desktop test hook. |
+| `qa_guard` | never | Desktop test hook. |
+| `qa_result` | never | Desktop test hook. |
+| `qa_exit` | never | Desktop test hook. |
+
 ## Commands by area
 
 | Area | Commands | What the browser needs |

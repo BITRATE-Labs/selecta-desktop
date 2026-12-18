@@ -89,6 +89,12 @@ function Home({ join }: { join: (code: string, name?: string) => void }) {
         />
         <button disabled={!code.trim()}>Listen</button>
       </form>
+      <p className="practice">
+        <a href="practice.html" data-id="practice">
+          Practice
+        </a>{" "}
+        on Selecta’s decks with the demo crate, in this tab.
+      </p>
       <section aria-labelledby="public-rooms">
         <h2 id="public-rooms">Public rooms</h2>
         {rooms === undefined ? (
@@ -141,7 +147,7 @@ function Footer() {
         is stored after you close the tab.
       </p>
       <p>
-        To play, use <a href={DOWNLOAD}>Selecta for Windows</a>.
+        To play in a room, use <a href={DOWNLOAD}>Selecta for Windows</a>.
       </p>
     </footer>
   );

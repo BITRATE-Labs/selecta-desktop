@@ -1,4 +1,5 @@
 // The browser site. `npm run web:build` writes static files to web/dist.
+import { join } from "node:path";
 import { defineConfig, loadEnv } from "vite";
 
 export default defineConfig(({ mode, command }) => {
@@ -18,7 +19,8 @@ export default defineConfig(({ mode, command }) => {
     "script-src 'self' 'wasm-unsafe-eval'",
     // Vite's dev server injects styles and a hot-reload socket.
     dev ? "style-src 'self' 'unsafe-inline'" : "style-src 'self'",
-    "img-src 'self'",
+    // The desktop UI inlines its small SVG and PNG assets.
+    "img-src 'self' data:",
     `connect-src 'self' ${relaySrc}${loopback}${dev ? " ws://localhost:*" : ""}`,
     "base-uri 'none'",
     "form-action 'none'",
@@ -26,7 +28,24 @@ export default defineConfig(({ mode, command }) => {
   return {
     root: import.meta.dirname,
     envDir: import.meta.dirname,
-    build: { outDir: "dist", emptyOutDir: true, target: "es2022" },
+    // Practice runs the desktop UI (../src); its one Tauri import is
+    // answered by the browser desk.
+    resolve: {
+      alias: {
+        "@tauri-apps/api/core": join(import.meta.dirname, "src/tauri.ts"),
+      },
+    },
+    build: {
+      outDir: "dist",
+      emptyOutDir: true,
+      target: "es2022",
+      rollupOptions: {
+        input: {
+          listen: join(import.meta.dirname, "index.html"),
+          practice: join(import.meta.dirname, "practice.html"),
+        },
+      },
+    },
     worker: { format: "es" },
     plugins: [
       {

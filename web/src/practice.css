@@ -1,0 +1,48 @@
+/* The start screen, before the desktop UI and its styles load. */
+#start {
+  font:
+    15px/1.4 "Segoe UI Variable Text",
+    "Segoe UI",
+    system-ui,
+    sans-serif;
+  color: #d3dbe6;
+  background: #090b0f;
+  min-height: 100vh;
+  display: grid;
+  place-content: center;
+  gap: 16px;
+  text-align: center;
+}
+#start:empty {
+  display: none;
+}
+#start h1 {
+  margin: 0;
+  font-size: 28px;
+  font-weight: 600;
+  color: #e5ebf3;
+}
+#start p {
+  margin: 0;
+  color: #a6b1c1;
+}
+#start button {
+  justify-self: center;
+  font: inherit;
+  color: inherit;
+  background: #191d24;
+  border: 1px solid #2e3641;
+  border-radius: 3px;
+  padding: 8px 20px;
+  cursor: pointer;
+}
+#start a {
+  color: #78eade;
+}
+#start [role="alert"] {
+  color: #ff7182;
+}
+/* A browser tab has no window to minimize, maximize or close. */
+.windowTools {
+  display: none !important;
+}

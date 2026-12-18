@@ -1,6 +1,8 @@
-//! The browser listener: the room crate's `Listener` behind a small C ABI.
-//! The AudioWorklet owns one instance. The page owns the WebSockets and
-//! passes binary frames in and out; nothing here touches the network.
+//! The browser's Rust behind a small C ABI, loaded by an AudioWorklet: the
+//! room crate's `Listener` (the page owns the WebSockets and passes binary
+//! frames in and out; nothing here touches the network), and the practice
+//! desk (`desk_*`, see desk.rs).
+mod desk;
 use selecta_room::stage::listen::Listener;
 use std::cell::RefCell;
 
@@ -231,6 +233,123 @@ pub extern "C" fn proofs() {
             .unwrap_or_default();
         text(s, serde_json::to_vec(&p).unwrap_or_default())
     })
+}
+
+thread_local! {
+    static DESK: RefCell<Option<desk::Desk>> = const { RefCell::new(None) };
+}
+/// Run `f` on the desk; its bytes, or its error text, go to `out`.
+fn on_desk(f: impl FnOnce(&mut desk::Desk) -> anyhow::Result<Vec<u8>>) -> i32 {
+    let r = DESK.with_borrow_mut(|d| match d.as_mut() {
+        Some(d) => f(d),
+        None => Err(anyhow::anyhow!("Open practice first")),
+    });
+    with(|s| match r {
+        Ok(bytes) => {
+            s.out = bytes;
+            OK
+        }
+        Err(e) => {
+            text(s, format!("{e:#}"));
+            RETRY
+        }
+    })
+}
+/// # Safety
+/// Both are slices passed with `alloc`: saved settings and saved track
+/// edits as JSON, or empty.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn desk_open(
+    settings: *const u8,
+    settings_len: usize,
+    edits: *const u8,
+    edits_len: usize,
+) -> i32 {
+    // SAFETY: see the function contract.
+    let (settings, edits) = unsafe { (slice(settings, settings_len), slice(edits, edits_len)) };
+    match desk::Desk::open(settings, edits) {
+        Ok(d) => {
+            DESK.with_borrow_mut(|x| *x = Some(d));
+            OK
+        }
+        Err(e) => with(|s| {
+            text(s, format!("{e:#}"));
+            RETRY
+        }),
+    }
+}
+/// # Safety
+/// `json` is a slice passed with `alloc`: one `request` from the desktop UI.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn desk_request(json: *const u8, len: usize) -> i32 {
+    // SAFETY: see the function contract.
+    let json = unsafe { slice(json, len) };
+    on_desk(|d| {
+        let v = serde_json::from_slice(json)?;
+        Ok(serde_json::to_vec(&d.request(v)?)?)
+    })
+}
+/// # Safety
+/// `id` is a slice passed with `alloc`: an edit ID in hex.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn desk_waveform(id: *const u8, len: usize) -> i32 {
+    // SAFETY: see the function contract.
+    let id = String::from_utf8_lossy(unsafe { slice(id, len) }).into_owned();
+    on_desk(|d| d.waveform(selecta_engine::Id::try_from(id)?))
+}
+/// # Safety
+/// `json` is a slice passed with `alloc`: a waveform region query.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn desk_part_window(json: *const u8, len: usize) -> i32 {
+    // SAFETY: see the function contract.
+    let json = unsafe { slice(json, len) };
+    on_desk(|d| d.part_window(serde_json::from_slice(json)?))
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn desk_motion() -> i32 {
+    on_desk(|d| Ok(serde_json::to_vec(&d.motion())?))
+}
+/// Interleaved stereo at 48 kHz.
+#[unsafe(no_mangle)]
+pub extern "C" fn desk_render(frames: usize) -> *const f32 {
+    DESK.with_borrow_mut(|d| match d.as_mut() {
+        Some(d) => d.render(frames).as_ptr(),
+        None => std::ptr::null(),
+    })
+}
+/// 0 when nothing changed; 1 with settings or 2 with track edits in `out`.
+#[unsafe(no_mangle)]
+pub extern "C" fn desk_store() -> i32 {
+    let saved = DESK.with_borrow_mut(|d| d.as_mut().and_then(desk::Desk::store));
+    match saved {
+        Some((kind, bytes)) => with(|s| {
+            s.out = bytes;
+            kind
+        }),
+        None => 0,
+    }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn desk_capture() {
+    DESK.with_borrow_mut(|d| d.as_mut().map(desk::Desk::capture));
+}
+/// Events and digests as JSON in `out`; call `desk_master` next.
+#[unsafe(no_mangle)]
+pub extern "C" fn desk_captured() -> i32 {
+    on_desk(|d| {
+        let (json, raw) = d.captured()?;
+        MASTER.with_borrow_mut(|m| *m = raw);
+        Ok(json)
+    })
+}
+thread_local! {
+    static MASTER: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+}
+/// The captured master, little-endian f32 pairs, in `out`.
+#[unsafe(no_mangle)]
+pub extern "C" fn desk_master() {
+    let raw = MASTER.with_borrow_mut(std::mem::take);
+    with(|s| s.out = raw)
 }
 
 // Random bytes for nonces and identities: a ChaCha generator seeded once

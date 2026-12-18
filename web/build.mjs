@@ -26,7 +26,11 @@ run(
   ],
   // rand 0.9 (inside tungstenite) asks getrandom 0.3 for a backend; the
   // listener supplies seeded ChaCha bytes from crypto.getRandomValues.
-  { RUSTFLAGS: '--cfg getrandom_backend="custom"' },
+  // SIMD (every current browser has it) keeps key lock on two decks well
+  // inside the audio callback.
+  {
+    RUSTFLAGS: '--cfg getrandom_backend="custom" -C target-feature=+simd128',
+  },
 );
 mkdirSync(join(import.meta.dirname, "public"), { recursive: true });
 copyFileSync(
