@@ -9,12 +9,14 @@ type Item = {
   key?: string;
   unavailable?: boolean;
   selected?: boolean;
+  hidden?: boolean;
 };
 export function MenuBar({ items }: { items: Record<string, Item[]> }) {
   const root = useRef<HTMLDivElement>(null);
   const [menu, pick] = useState("");
   const close = () => pick("");
   const all = Object.keys(items);
+  const shown = (m: string) => items[m].filter((item) => !item.hidden);
   useEffect(() => {
     const outside = (e: PointerEvent) => {
       if (!root.current?.contains(e.target as Node)) close();
@@ -108,7 +110,7 @@ export function MenuBar({ items }: { items: Record<string, Item[]> }) {
           </button>
           {menu === m && (
             <div role="menu" className="menuList">
-              {items[m].map((item) => (
+              {shown(m).map((item) => (
                 <button
                   key={item.name}
                   data-id={item.id}

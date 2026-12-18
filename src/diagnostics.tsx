@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { send, complain, type BuildInfo } from "./api";
 import { Pop } from "./widgets";
+import { buildKind } from "./flags";
 import { Icon } from "./icons";
 import { ControlMap, type Counts, type CountAction } from "./control-map";
 import "./diagnostics.css";
@@ -121,7 +122,7 @@ function Activity({ report: s }: { report: Report }) {
                   : live.playing + " playing"}
           </span>
           <small>
-            Selecta {s.build.app} · Room {s.build.network.major}.
+            Selecta {s.build.app} {buildKind()} · Room {s.build.network.major}.
             {s.build.network.minor}
           </small>
         </section>
@@ -204,7 +205,7 @@ export function Diagnostics({ close }: { close: () => void }) {
           <>
             <p>
               Only the text below goes into the local file. It includes the last
-              128 controller messages from your check, if any.
+              128 controller messages from your check, if any, and recent logs.
             </p>
             <textarea
               readOnly
@@ -332,9 +333,10 @@ export function Diagnostics({ close }: { close: () => void }) {
               )}
             </section>
             <p>
-              Review audio timing, room health and controller messages before
-              saving. Track names, file paths, device names and invites stay
-              out.
+              Review audio timing, room health, controller messages, recent logs
+              and crash reports before saving. Track names, file paths, room
+              codes and invites stay out. Logs may name your audio driver or
+              controller.
             </p>
             <div className="diagButtons">
               {!!count && (

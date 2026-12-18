@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { type BuildInfo, send, complain } from "./api";
+import { type BuildInfo, send } from "./api";
 import { Icon } from "./icons";
 import { Pop } from "./widgets";
 import "./updates.css";
@@ -41,26 +41,31 @@ function version({ network: n }: BuildInfo) {
 function request(action: string, fields?: object) {
   return send<UpdateState>("updates", { action, ...fields });
 }
-// Evaluate once after the library is available. Native code checks the room,
-// live playback and recording again before fetching even the release notice.
+let publish: (s: UpdateState) => void = () => {};
+// Check 9 s after the library is available, then on focus at most every
+// 30 minutes. Native code checks the room, live playback and recording again
+// before fetching even the release notice. The title bar shows the result.
 export function useUpdateCheck(ready: boolean) {
+  const [state, load] = useState<UpdateState>();
   useEffect(() => {
+    publish = load;
+    void request("status").then(load, () => {});
     if (!ready) return;
-    const timer = window.setTimeout(() => {
-      void request("startup")
-        .then((s) => {
-          if (!s.update) return;
-          const name = "Selecta " + s.update.build.app;
-          if (s.pending) complain(name + " is ready for next launch");
-          else if (s.policy !== "off")
-            complain(name + " is available · Help → Version and updates");
-        })
-        .catch(() => {
-          /* An offline start is normal. */
-        });
-    }, 9000);
-    return () => window.clearTimeout(timer);
+    let next = Date.now() + 9000;
+    const check = () => {
+      if (document.hidden || Date.now() < next) return;
+      next = Date.now() + 30 * 60e3;
+      // An offline start is normal. Stay quiet.
+      void request("startup").then(load, () => {});
+    };
+    const timer = window.setTimeout(check, 9000);
+    window.addEventListener("focus", check);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("focus", check);
+    };
   }, [ready]);
+  return state;
 }
 export function Updates({
   close,
@@ -70,6 +75,9 @@ export function Updates({
   installed: boolean;
 }) {
   const [state, load] = useState<UpdateState>();
+  useEffect(() => {
+    if (state) publish(state);
+  }, [state]);
   const [action, working] = useState("");
   const [error, warn] = useState("");
   useEffect(() => {

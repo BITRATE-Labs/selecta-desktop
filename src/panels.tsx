@@ -20,9 +20,11 @@ import {
   send,
   issue,
   complain,
+  mayUse,
 } from "./api";
 import { Pop } from "./widgets";
 import { ControllerProfile } from "./controller";
+import { on } from "./flags";
 import { AsioSetup } from "./audio-routing";
 import { JumpTest } from "./jump-check";
 import { Icon } from "./icons";
@@ -235,20 +237,22 @@ export function AudioSetup({ s, close }: { s: Snapshot } & Close) {
         aria-labelledby="devices-tab"
         hidden={tab !== "devices"}
       >
-        <label className="audioDriver">
-          Audio driver
-          <select
-            data-id="audio-driver"
-            value={driver}
-            onChange={(e) => {
-              setDriver(e.target.value);
-              warn("");
-            }}
-          >
-            <option value="wasapi">Windows audio (WASAPI)</option>
-            <option value="asio">ASIO</option>
-          </select>
-        </label>
+        {on("asio") && (
+          <label className="audioDriver">
+            Audio driver
+            <select
+              data-id="audio-driver"
+              value={driver}
+              onChange={(e) => {
+                setDriver(e.target.value);
+                warn("");
+              }}
+            >
+              <option value="wasapi">Windows audio (WASAPI)</option>
+              <option value="asio">ASIO</option>
+            </select>
+          </label>
+        )}
         {driver === "asio" ? (
           <AsioSetup s={s} close={close} />
         ) : (
@@ -547,7 +551,7 @@ export function Learn({
         </button>
         <span>Pick a control on the decks, or search all bindings.</span>
       </div>
-      {m && (
+      {m && on("flx") && (
         <ControllerProfile
           onPorts={refresh}
           m={m}
@@ -826,7 +830,7 @@ export function canLoad(d: Deck, s: Snapshot) {
     !d.jog?.touch &&
     !d.jog?.frames &&
     !d.jog?.reverse &&
-    (!d.owner || d.owner === s.room?.role) &&
+    mayUse(d, s) &&
     s.room?.online
   );
 }

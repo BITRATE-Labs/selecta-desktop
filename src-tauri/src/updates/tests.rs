@@ -76,11 +76,10 @@ impl Fixture {
     }
     fn feed(&self, r: &Release, bytes: &[u8]) {
         let fixtures = self.dir.path().join("Fixtures");
-        let dest = fixtures.join(&r.release.app);
-        fs::create_dir_all(&dest).unwrap();
+        fs::create_dir_all(&fixtures).unwrap();
         fs::write(fixtures.join("public.hex"), hex::encode(self.store.key)).unwrap();
         fs::write(fixtures.join("channel.json"), sign(&self.key, r)).unwrap();
-        fs::write(dest.join("Selecta-win-x64.zip"), bytes).unwrap();
+        fs::write(fixtures.join("Selecta-win-x64.zip"), bytes).unwrap();
     }
 }
 #[test]
@@ -93,7 +92,7 @@ fn release_probe_reports_only_the_compiled_build_and_channel() {
         production().map(|(url, key)| json!({"feed": url.as_str(), "key": hex::encode(key)}));
     assert_eq!(
         report,
-        json!({"build": Build::default(), "channel": channel})
+        json!({"build": Build::default(), "channel": channel, "kind": crate::flags::kind()})
     );
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
     assert!(report_channel(dir.path()).is_err());
@@ -105,6 +104,16 @@ fn feed_requires_a_pinned_public_key_and_an_exact_https_channel() {
     let key = hex::encode(f.store.key);
     let url = "https://example.invalid/portable/channel.json";
     assert!(endpoint(url, &key).is_some());
+    // Every build carries the committed public channel unless a test overrides it.
+    let committed: Value = serde_json::from_str(include_str!("../../update-channel.json")).unwrap();
+    let public = endpoint(
+        committed["feed"].as_str().unwrap(),
+        committed["key"].as_str().unwrap(),
+    );
+    assert!(public.is_some());
+    if option_env!("SELECTA_DESKTOP_UPDATE_FEED").is_none() {
+        assert_eq!(production(), public);
+    }
     assert!(endpoint(url, &"00".repeat(32)).is_none());
     for bad in [
         "http://example.invalid/channel.json",
@@ -284,4 +293,18 @@ fn updates_respect_offline_live_rooms_off_notify_and_compatibility() {
         Updates::new(dir, "tools-one", dir).settings()["configured"],
         false
     );
+    // Restart only after a real request, and not after a refused close.
+    let restart = json!({"action":"restart"});
+    assert!(!u.relaunch().unwrap());
+    u.handle(&restart, idle).unwrap();
+    u.keep_running();
+    assert!(!u.relaunch().unwrap());
+    u.handle(&restart, idle).unwrap();
+    // Exit opens the launcher in the program folder, which this fixture lacks.
+    assert!(u.relaunch().is_err());
+    u.isolated = true;
+    assert!(u.handle(&restart, idle).is_err(), "labs never relaunch");
+    u.isolated = false;
+    u.handle(&json!({"action":"cancel"}), idle).unwrap();
+    assert!(u.handle(&restart, idle).is_err(), "nothing staged");
 }

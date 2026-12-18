@@ -50,6 +50,20 @@ header .brand .logo {
 header .captionSpace {
   align-self: stretch;
   min-width: 36px;
+  position: relative;
+}
+/* Quiet title-bar notices: plain text, no fill until hover. */
+header button.bare.updateButton,
+header .playRequest {
+  flex: none;
+  gap: 6px;
+  margin-right: 6px;
+  color: var(--accent);
+}
+header .updateButton span,
+header .playRequest > span {
+  color: var(--muted);
+  font-weight: 450;
 }
 header .windowTools {
   display: flex;
@@ -106,7 +120,29 @@ header .windowTools {
     padding-inline: 4px;
   }
   header .roomLeader span,
+  header .updateButton span,
   header .badge {
     display: none;
   }
+}
+/* Reaction bubbles stay inside the drag area and never take the pointer. */
+header .reactions {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  contain: strict;
+}
+header .reactions > span {
+  position: absolute;
+  bottom: 4px;
+  font-size: 1.6rem;
+  line-height: 1;
+  opacity: 0;
+  will-change: transform, opacity;
+}
+header .playRequest {
+  display: flex;
+  align-items: center;
+  color: var(--ink);
 }

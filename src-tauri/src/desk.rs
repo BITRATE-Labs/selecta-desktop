@@ -198,7 +198,7 @@ pub struct Desk {
     diagnostic_preview: Mutex<Option<diagnostics::Preview>>,
     activity: input::Activity,
     usage: Usage,
-    updates: crate::updates::Updates,
+    pub(crate) updates: crate::updates::Updates,
     services: crate::services::Services,
     mode: Mutex<Mode>,
     lib: Library,
@@ -682,6 +682,26 @@ impl Desk {
                     }
                 }
                 let room = s.status.lock().clone();
+                crate::logs::changed(
+                    "room",
+                    &format!(
+                        "room: {:?} {} · reconnects {} · {}",
+                        room.role,
+                        if room.online { "online" } else { "offline" },
+                        room.reconnects,
+                        room.message
+                    ),
+                );
+                for (i, e) in room.loading_error.iter().enumerate() {
+                    // The id is a content hash. Never the title or the path.
+                    let text = e.as_ref().map(|(id, _, why)| {
+                        format!(
+                            "deck {i}: track {} failed to load. {why}",
+                            &id.to_string()[..10]
+                        )
+                    });
+                    crate::logs::changed(&format!("load {i}"), &text.unwrap_or_default());
+                }
                 if room.online
                     && let Some(g) = room.group.as_ref()
                 {
@@ -751,6 +771,15 @@ impl Desk {
             result["headset"] = json!(true);
         }
         result["audio"] = json!(self.audio.status.lock().clone());
+        crate::logs::changed(
+            "audio",
+            &format!(
+                "audio: {} · {} outputs · {}",
+                result["audio"]["detail"].as_str().unwrap_or_default(),
+                result["audio"]["devices"].as_array().map_or(0, Vec::len),
+                result["audio"]["error"].as_str().unwrap_or_default()
+            ),
+        );
         result["audio"]["local"] = json!(*self.audio.local.lock());
         result["warning"] = json!(std::mem::take(&mut *self.error.lock()));
         result["learning"] = self.midi.focus();
@@ -1194,7 +1223,7 @@ impl Desk {
                 return self.sample_command(cmd, &v);
             }
             "updates" => {
-                return self.updates.handle(&v, || {
+                let result = self.updates.handle(&v, || {
                     let mode = self.mode.lock();
                     let Ok(s) = mode.session() else { return false };
                     if s.status.lock().role != Actor::Solo
@@ -1205,6 +1234,17 @@ impl Desk {
                     let l = s.live.lock();
                     l.recorder.is_none() && l.mix.board.decks.iter().all(|d| !d.playing)
                 });
+                let action = v["action"].as_str().unwrap_or("status");
+                if action != "status" {
+                    crate::logs::line(&match &result {
+                        Ok(s) => format!(
+                            "updates {action}: available {} · pending {}",
+                            s["update"]["build"], s["pending"]
+                        ),
+                        Err(e) => format!("updates {action} failed. {e:#}"),
+                    });
+                }
+                return result;
             }
             "usage_settings" => return Ok(self.usage.settings()),
             "usage_set" => self.usage.configure(field(&v, "choice")?)?,
@@ -1232,6 +1272,10 @@ impl Desk {
                 self.preferences.change(option, on);
             }
             "build" => return Ok(json!(selecta_room::version::Build::default())),
+            "features" => return Ok(crate::flags::report(&self.root)),
+            "feature_set" => {
+                crate::flags::set(&self.root, &field::<String>(&v, "name")?, field(&v, "on")?)?
+            }
             "pointer" => {
                 if let Some(mode) = self.mode.try_lock()
                     && let Ok(s) = mode.session()
@@ -1240,7 +1284,30 @@ impl Desk {
                 }
                 return Ok(Value::Null);
             }
-            "preview" | "manage" | "lead" => self.room_request(cmd, &v)?,
+            "preview" | "manage" | "lead" | "react" => self.room_request(cmd, &v)?,
+            // The public room list. Join one with {"cmd":"join","invite":room.invite}.
+            "public_rooms" => {
+                let rooms = selecta_room::stage::public_rooms()?;
+                return Ok(json!(
+                    rooms
+                        .iter()
+                        .map(|r| {
+                            let mut v = json!(r);
+                            v["invite"] = json!(r.invite());
+                            v["problem"] = json!(r.problem());
+                            v
+                        })
+                        .collect::<Vec<_>>()
+                ));
+            }
+            // Help → Privacy. A fixed page; the guide isn't shipped because
+            // older updaters accept only the existing guide names.
+            "privacy_page" => {
+                crate::https::open_in_browser(&url::Url::parse(
+                    "https://github.com/BITRATE-Labs/selecta-desktop/blob/main/docs/Privacy.md",
+                )?)?;
+                return Ok(Value::Null);
+            }
             "beatport" => return self.beatport_request(&v),
             "privacy" | "previews" | "xml" | "cancel_xml" | "cancel_import" | "playlist"
             | "cues" | "pads" | "bank" | "pad" => {

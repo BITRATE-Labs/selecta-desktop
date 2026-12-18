@@ -14,6 +14,7 @@ import {
   waveDeck,
   cssSide,
   hotkey,
+  mayUse,
 } from "./api";
 import { type Layout, type Update } from "./layout";
 import { ChannelMeter, Fader } from "./widgets";
@@ -41,7 +42,7 @@ export function loadError(s: Snapshot, i: Side) {
 }
 export function owned(s: Snapshot, i: Side) {
   const d = s.view.board.decks[i];
-  return !s.review && (!d.owner || d.owner === s.room?.role);
+  return !s.review && mayUse(d, s);
 }
 export function Zoom({
   layout,

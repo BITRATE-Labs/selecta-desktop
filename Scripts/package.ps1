@@ -48,14 +48,20 @@ if ($LASTEXITCODE -ne 0) {throw 'Metadata failed'}
 if ($Trial) {node Scripts/notices.mjs $Trial} else {node Scripts/notices.mjs}
 if ($LASTEXITCODE -ne 0) {throw 'Third-party notices failed'}
 Copy-Item -LiteralPath $readerLicenses -Destination "$out/Notices"
-$files = @(& "$PSScriptRoot/Verify.ps1" -Inventory)
+$releaseKind = $env:SELECTA_BUILD -eq 'release' # Feature flags (docs/Feature-flags.md)
+$files = @(& "$PSScriptRoot/Verify.ps1" -Inventory -Release:$releaseKind)
 if (Compare-Object -CaseSensitive @($files -clike 'StemEngine/*') $stemFiles) { throw 'Unexpected stem runtime inventory' }
 New-Item -ItemType Directory -Force -Path "$out/docs" | Out-Null
 # Existing updaters accept fixed guide filenames. Include new controller
 # instructions in the MIDI guide so old installations can take the update.
+# Release builds hide the FLX profiles, so they leave out the controller guides
+# and every passage between <!-- testing --> and <!-- /testing -->.
 foreach ($name in ($files -clike "docs/*")) {
     $guide = Get-Content -LiteralPath $name -Raw -Encoding utf8
-    if ($name -eq 'docs/MIDI Learn.md') {
+    if ($releaseKind) {
+        $guide = $guide -replace '(?s)<!-- testing -->.*?<!-- /testing -->', ''
+        if ($guide -match 'Controllers\.md|DDJ-FLX10\.md|<!-- /?testing -->') { throw "$name still points release users to a testing guide" }
+    } elseif ($name -eq 'docs/MIDI Learn.md') {
         $guide = $guide.TrimEnd() + "`n`n" + (Get-Content -LiteralPath 'docs/Controllers.md' -Raw -Encoding utf8)
     }
     $guide = $guide.Replace('](Controllers.md)', '](MIDI%20Learn.md#controller-profiles)')

@@ -2,18 +2,44 @@
   "name": "selecta-rooms",
   "main": "worker.mjs",
   "compatibility_date": "2026-05-01",
+  // Keep the workers.dev host until no 0.6.x builds remain in use.
   "workers_dev": true,
   "preview_urls": false,
-  "observability": { "enabled": false },
-  "durable_objects": {
-    "bindings": [{ "name": "ROOMS", "class_name": "Room" }]
+  "routes": [{ "pattern": "selecta-rooms.basicbit.net", "custom_domain": true }],
+  "observability": { "enabled": true, "head_sampling_rate": 1 },
+  "vars": {
+    "ORIGINS": "https://selecta.basicbit.net,http://localhost:5173,http://127.0.0.1:5173"
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }],
+  // ADMIN_TOKEN is a secret: npx wrangler secret put ADMIN_TOKEN
+  "durable_objects": {
+    "bindings": [
+      { "name": "ROOMS", "class_name": "Room" },
+      { "name": "DIRECTORY", "class_name": "Directory" }
+    ]
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["Room"] },
+    { "tag": "v2", "new_sqlite_classes": ["Directory"] }
+  ],
   "ratelimits": [
     {
       "name": "OPENS",
       "namespace_id": "6192743",
       "simple": { "limit": 180, "period": 60 }
+    },
+    {
+      "name": "LEADS",
+      "namespace_id": "6192744",
+      "simple": { "limit": 10, "period": 60 }
+    },
+    {
+      "name": "LISTS",
+      "namespace_id": "6192745",
+      "simple": { "limit": 20, "period": 60 }
     }
-  ]
+  ],
+  // Every five minutes: pair two lanes in a room object and check the list.
+  "triggers": { "crons": ["*/5 * * * *"] },
+  // basic@basicbit.net must be a verified Email Routing destination.
+  "send_email": [{ "name": "ALERTS", "destination_address": "basic@basicbit.net" }]
 }

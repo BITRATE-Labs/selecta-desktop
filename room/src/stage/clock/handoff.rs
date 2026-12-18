@@ -52,7 +52,7 @@ impl Clock {
                     "Only the current leader can pass the clock"
                 );
                 ensure!(
-                    target != who && self.live(target),
+                    target != who && self.live(target) && self.access(target) != Access::Listener,
                     "Choose another connected DJ"
                 );
                 ensure!(
@@ -116,6 +116,24 @@ impl Clock {
         result
     }
     fn plan(&mut self) -> Result<()> {
+        // The next clock has a new code and an unlisted room. Listeners
+        // return through the public list once the new leader lists it.
+        let listeners: Vec<_> = self
+            .participants
+            .iter()
+            .filter(|(_, p)| p.person.access == Access::Listener)
+            .map(|(&a, p)| (a, p.pair))
+            .collect();
+        for (who, pair) in listeners {
+            let p = self.participants.get_mut(&who).unwrap();
+            self.members
+                .finish(std::mem::take(&mut p.ports), Exit::Expired);
+            match pair {
+                Some(pair) => self.disconnect(pair, true),
+                None => self.depart(who),
+            }
+        }
+        self.settings.listing = None;
         ensure!(
             self.participants
                 .values()

@@ -1,3 +1,4 @@
+import { on } from "./flags";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { clock, HZ, songMap, type Library, type Song, type Side } from "./api";
 import { displayKey, keyHint, tempo } from "./music";
@@ -514,6 +515,8 @@ export const Beatport = memo(function Beatport({
     report("");
     navigate("account");
   };
+  // The Catalog needs a signed-in account.
+  const tabs = nav.filter(([id]) => id !== "search" || on("beatport_signin"));
   const offline =
     tab !== "local" && tab !== "account" && tab !== "queue" && !account?.signed;
   return (
@@ -552,7 +555,7 @@ export const Beatport = memo(function Beatport({
     >
       <div className="bpStudio">
         <nav aria-label="Beatport sections">
-          {nav.map(([id, icon, label]) => (
+          {tabs.map(([id, icon, label]) => (
             <button
               className="bare"
               key={id}

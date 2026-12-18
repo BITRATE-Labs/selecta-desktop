@@ -1,4 +1,4 @@
-# Selecta 0.6.6 (development)
+# Selecta 0.7.0 (development)
 
 Start with [how to play](manual.md) or the [build and test guide](BUILD.md). The links below pair visible features with their implementation and checks.
 

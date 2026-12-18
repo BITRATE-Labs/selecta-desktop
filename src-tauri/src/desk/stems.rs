@@ -272,6 +272,10 @@ fn files(root: &Path, id: Id, n: usize) -> Vec<usize> {
 }
 impl Desk {
     pub(super) fn stem_request(&self, v: &Value) -> Result<()> {
+        ensure!(
+            crate::flags::on(crate::flags::Flag::Stems),
+            "Studio stems are off in this build"
+        );
         let side: usize = field(v, "side")?;
         let action: &str = v["action"].as_str().context("Choose a stem action")?;
         let mode = self.mode.lock();

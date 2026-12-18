@@ -157,19 +157,22 @@ pub(crate) fn launch(dir: &Path) -> Result<Launch> {
     let store = Store::new(base, key);
     if base != dir {
         store.installed(dir, &Build::default())?;
-    } else if let Some(next) = store.next(&Version::parse(selecta_room::version::APP)?) {
-        let mut command = std::process::Command::new(next.join("Selecta.exe"));
-        command.current_dir(&next);
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            command.creation_flags(0x08000000);
-        }
-        if command.spawn().is_ok() {
-            return Ok(Launch::Forwarded);
-        }
+    } else if let Some(next) = store.next(&Version::parse(selecta_room::version::APP)?)
+        && spawn(&next).is_ok()
+    {
+        return Ok(Launch::Forwarded);
     }
     Ok(Launch::Local(selecta_room::version::data_dir(base)))
+}
+pub(super) fn spawn(dir: &Path) -> std::io::Result<()> {
+    let mut command = std::process::Command::new(dir.join("Selecta.exe"));
+    command.current_dir(dir);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000);
+    }
+    command.spawn().map(drop)
 }
 pub(crate) fn started(dir: &Path) -> Result<()> {
     let base = selecta_room::version::portable_base(dir);

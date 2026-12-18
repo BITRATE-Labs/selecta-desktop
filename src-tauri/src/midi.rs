@@ -203,8 +203,11 @@ impl Midi {
             .ok()
             .and_then(|x| serde_json::from_slice(&x).ok())
             .unwrap_or_default();
+        // Without native profiles a pinned port would only show a waiting
+        // notice. Leave the file for a build that has them.
         let patch = fs::read(path.with_file_name("controller-ports.json"))
             .ok()
+            .filter(|_| crate::flags::on(crate::flags::Flag::Flx))
             .and_then(|x| serde_json::from_slice(&x).ok())
             .unwrap_or_default();
         Self {

@@ -1,3 +1,4 @@
+import { on } from "./flags";
 import { useRef, useState } from "react";
 import {
   act,
@@ -116,7 +117,7 @@ export function StemCoverage({
 function Quality({ s, i }: { s: Snapshot; i: Side }) {
   const d = s.view.board.decks[i],
     state = s.stems?.decks[i];
-  if (!d.length || s.review) return null;
+  if (!d.length || s.review || !on("stems")) return null;
   if (!s.stems)
     return <small>Rooms use the same instant split for everyone.</small>;
   const p = state?.id === d.id && state.rev === d.rev ? state : null;
