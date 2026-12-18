@@ -650,6 +650,30 @@ impl Listener {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+    // A listener accepted as a DJ comes back as the same person on the same
+    // route, by code or from the public list.
+    #[test]
+    fn a_promotion_keeps_the_route_and_the_person() {
+        for code in [
+            edge::code(edge::ticket()),
+            format!("listen/{}/{}", "ab".repeat(32), "cd".repeat(32)),
+        ] {
+            let ear = Listener::new(&code, "Ana", 48_000).unwrap();
+            let ticket = ear.promotion();
+            let (route, cookie) = promoted(ticket.strip_prefix("promoted/").unwrap()).unwrap();
+            assert_eq!(cookie, Some(ear.cookie));
+            assert_eq!(
+                (route.key, route.admission, route.room),
+                (ear.route.key, ear.route.admission, ear.route.room)
+            );
+            assert!(route.remote() && route.invite().is_empty());
+        }
+    }
+}
+
 fn elapsed(ms: f64) -> Duration {
     Duration::from_micros((ms.max(0.) * 1000.) as u64)
 }

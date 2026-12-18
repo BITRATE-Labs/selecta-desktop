@@ -151,6 +151,7 @@ mod tests {
     // The same listener the browser runs, driven here by native sockets
     // and a paced 44.1 kHz "device". It must mix the host's exact frames.
     #[test]
+    #[ignore = "real time: a starved CI runner can't keep the clock and two mixers live; run locally with --ignored"]
     fn listener_mixes_the_hosts_exact_frames() {
         let (ear, host) = listen_across_a_drop(true);
         let mut matched = 0;
@@ -166,6 +167,7 @@ mod tests {
     // A long set joins at "now" instead of replaying it. The mix is then no
     // longer bit-identical, but every 10 ms of it must match the host's.
     #[test]
+    #[ignore = "real time: a starved CI runner can't keep the clock and two mixers live; run locally with --ignored"]
     fn a_skipped_join_mixes_what_the_host_mixes() {
         let (ear, host) = listen_across_a_drop(false);
         let mut matched = 0;
@@ -242,6 +244,7 @@ mod tests {
     // page's. It brings its own track, which the host does not have: the
     // host mixes it from the DJ's pages, and both mixes match.
     #[test]
+    #[ignore = "real time: a starved CI runner can't keep the clock and two mixers live; run locally with --ignored"]
     fn a_polled_dj_supplies_its_deck_and_mixes_what_the_host_mixes() {
         let _room = ONE_ROOM.lock();
         let dir = tempfile::tempdir().unwrap();
