@@ -92,6 +92,18 @@ pub(crate) struct Cipher {
     received: u64,
 }
 impl Cipher {
+    /// A guest lane driven one packet at a time by a caller that owns the
+    /// socket, such as a web page. `authenticate` remains the reference.
+    pub(crate) fn guest(key: [u8; 32], challenge: [u8; 32]) -> Self {
+        Self {
+            handshake_ms: 0,
+            cipher: XChaCha20Poly1305::new(&key.into()),
+            challenge,
+            host: false,
+            sent: 0,
+            received: 0,
+        }
+    }
     fn aad(&self, host: bool, seq: u64) -> [u8; 41] {
         let mut ad = [0; 41];
         ad[..32].copy_from_slice(&self.challenge);

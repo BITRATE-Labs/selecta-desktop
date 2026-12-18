@@ -1,0 +1,516 @@
+import { StrictMode, useEffect, useRef, useState } from "react";
+import { createRoot } from "react-dom/client";
+import { Bubbles } from "../../src/bubbles";
+import { NameStep } from "../../src/name-step";
+import {
+  outside,
+  reactionKinds,
+  readRoom,
+  type Feed,
+  type ReactionKind,
+} from "../../src/shell-rules";
+import "../../src/welcome.css";
+import { Ear } from "./ear";
+import { invite, publicRooms, RELAY, type PublicRoom } from "./relay";
+import {
+  listenerModule,
+  Listening,
+  unsupported,
+  type RoomView,
+  type Status,
+} from "./room";
+import "./web.css";
+
+const deckName = "ABCD";
+const DOWNLOAD =
+  "https://github.com/BITRATE-Labs/selecta-desktop/releases/latest";
+const reactionNames: Record<ReactionKind, string> = {
+  fire: "Fire",
+  hands: "Hands up",
+  heart: "Heart",
+  wow: "Wow",
+  laugh: "Laugh",
+  wave: "Wave",
+};
+
+// Why this page can't join a listed room, from the room crate's own check.
+let checker: Promise<Ear> | undefined;
+const problems = (rooms: PublicRoom[]) =>
+  (checker ??= listenerModule().then(
+    (m) => new Ear(m, crypto.getRandomValues(new Uint8Array(32))),
+  )).then((ear) =>
+    rooms.map((r) =>
+      new TextDecoder().decode(
+        ear.problem(new TextEncoder().encode(r.network)),
+      ),
+    ),
+  );
+
+type Listed = PublicRoom & { problem: string };
+function Home({ join }: { join: (code: string, name?: string) => void }) {
+  const [code, setCode] = useState("");
+  const [rooms, setRooms] = useState<Listed[] | null | undefined>();
+  useEffect(() => {
+    let live = true;
+    const load = async () => {
+      const list = await publicRooms();
+      const why = list ? await problems(list).catch(() => []) : [];
+      if (live)
+        setRooms(
+          list?.map((r, i) => ({ ...r, problem: why[i] ?? "" })) ?? null,
+        );
+    };
+    void load();
+    const t = setInterval(() => {
+      if (document.visibilityState === "visible") void load();
+    }, 10000);
+    return () => {
+      live = false;
+      clearInterval(t);
+    };
+  }, []);
+  return (
+    <main className="home">
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (code.trim()) join(code.trim());
+        }}
+      >
+        <input
+          className="headline"
+          aria-label="Room code"
+          placeholder="Room code"
+          autoFocus
+          spellCheck={false}
+          autoComplete="off"
+          value={code}
+          onChange={(e) => setCode(e.target.value)}
+        />
+        <button disabled={!code.trim()}>Listen</button>
+      </form>
+      <section aria-labelledby="public-rooms">
+        <h2 id="public-rooms">Public rooms</h2>
+        {rooms === undefined ? (
+          <p className="quiet">Looking for rooms…</p>
+        ) : rooms === null ? (
+          <p className="quiet" role="alert">
+            Public rooms are unavailable right now.
+          </p>
+        ) : rooms.length === 0 ? (
+          <p className="quiet">No public rooms right now.</p>
+        ) : (
+          <ul className="rooms" data-id="public-room-list">
+            {rooms.map((r) => (
+              <li key={r.room} data-room={r.name}>
+                <span>
+                  <strong>{r.name}</strong>
+                  <span className="quiet">
+                    {r.dj}
+                    {r.dj && " · "}
+                    {r.listeners === 1
+                      ? "1 listening"
+                      : r.listeners + " listening"}
+                  </span>
+                  {r.problem && <small>{r.problem}</small>}
+                </span>
+                <button
+                  disabled={!!r.problem}
+                  aria-label={"Listen to " + r.name}
+                  onClick={() => join(invite(r), r.name)}
+                >
+                  Listen
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+      <Footer />
+    </main>
+  );
+}
+
+function Footer() {
+  return (
+    <footer className="privacy">
+      <p>
+        This page connects only to this site and to the Selecta room relay at{" "}
+        {RELAY}. Room audio and track titles arrive encrypted and are decoded in
+        your browser. Nothing is uploaded, there are no analytics, and nothing
+        is stored after you close the tab.
+      </p>
+      <p>
+        To play, use <a href={DOWNLOAD}>Selecta for Windows</a>.
+      </p>
+    </footer>
+  );
+}
+
+const askText = {
+  idle: "",
+  pending: "Waiting for the host",
+  declined: "The host said not now",
+  accepted: "",
+};
+
+// What the person asked for before they had a name. It runs once the room
+// knows the name.
+type Pending = { name: string; then: (l: Listening) => void };
+
+function Room({
+  code,
+  name,
+  leave,
+}: {
+  code: string;
+  name?: string;
+  leave: () => void;
+}) {
+  const [status, setStatus] = useState<Status | null>(null);
+  const [volume, setVolume] = useState(0.8);
+  const [feed, setFeed] = useState<Feed>(outside);
+  const [gate, setGate] = useState<{ reason: string; then: Pending["then"] }>();
+  const [asking, setAsking] = useState(false);
+  const [notice, setNotice] = useState("");
+  const room = useRef<Listening | null>(null);
+  // The last live view stays on screen through a rejoin.
+  const shown = useRef<RoomView | null>(null);
+  const feedRef = useRef<Feed>(outside);
+  const seenNotices = useRef(0);
+  const pending = useRef<Pending | null>(null);
+  const bubbles = useRef(new Set<(r: { kind: string }) => void>());
+  const [listen] = useState(() => (show: (r: { kind: string }) => void) => {
+    bubbles.current.add(show);
+    return () => void bubbles.current.delete(show);
+  });
+  useEffect(() => () => room.current?.stop(), []);
+  useEffect(() => {
+    if (room.current) room.current.gain.gain.value = volume;
+  }, [volume]);
+  // The room's answers are short-lived; the request state stays on screen.
+  useEffect(() => {
+    if (!notice) return;
+    const t = setTimeout(() => setNotice(""), 8000);
+    return () => clearTimeout(t);
+  }, [notice]);
+
+  const onStatus = (s: Status) => {
+    setStatus(s);
+    if (s.kind !== "listening") return;
+    shown.current = s.view;
+    const { feed: next, bubbles: fresh } = readRoom(feedRef.current, {
+      role: s.view.role,
+      group: s.view.group,
+    });
+    fresh.forEach((b) => bubbles.current.forEach((show) => show(b)));
+    if (JSON.stringify(next) !== JSON.stringify(feedRef.current)) {
+      feedRef.current = next;
+      setFeed(next);
+    }
+    if (next.queued || next.ask !== "pending") setAsking(false);
+    if (s.view.notices > seenNotices.current) {
+      seenNotices.current = s.view.notices;
+      setNotice(s.view.notice);
+      // A refused request comes back as a notice, never in the list.
+      if (!next.queued) setAsking(false);
+    }
+    const p = pending.current;
+    if (p && next.name === p.name && room.current) {
+      pending.current = null;
+      p.then(room.current);
+    }
+  };
+
+  const start = () => {
+    setNotice("");
+    feedRef.current = outside;
+    setFeed(outside);
+    shown.current = null;
+    const check = location.hash.startsWith("#check");
+    // The audio checks (web/check-audio.mjs, web/check-relay.mjs) collect
+    // mixer digests here.
+    const hook = window as {
+      selectaCheck?: (m: unknown, ctx: AudioContext) => void;
+      selectaSilence?: (from: number, to: number) => void;
+      selectaDrop?: () => void;
+    };
+    const l = new Listening(code, onStatus, {
+      proofs: check ? (m) => hook.selectaCheck?.(m, l.ctx) : undefined,
+      silence: check ? (a, b) => hook.selectaSilence?.(a, b) : undefined,
+      replayAll: location.hash.includes("replay-all"),
+      acted: (problem) => {
+        if (problem) {
+          setNotice(problem);
+          setAsking(false);
+        }
+      },
+    });
+    if (check) hook.selectaDrop = () => l.interrupt();
+    l.gain.gain.value = volume;
+    room.current = l;
+    l.start().catch((e) => l.stop("error", String(e?.message ?? e)));
+  };
+
+  // Listening needs no name. Reacting and asking to play do; the room fixes
+  // a name at join, so the page rejoins with it and then does the action.
+  const withName = (reason: string, then: Pending["then"]) => {
+    if (feed.name) return room.current && then(room.current);
+    setGate({ reason, then });
+  };
+  const react = (kind: ReactionKind) =>
+    withName("Choose a name before you react.", (l) => l.react(kind));
+  const request = () =>
+    withName("Choose a name before you ask to play.", (l) => {
+      setAsking(true);
+      setNotice("");
+      l.request();
+    });
+
+  const short = code
+    .replace(/[^0-9a-z]/gi, "")
+    .slice(0, 4)
+    .toUpperCase();
+  const title = name ?? (code.includes("/") ? "Local room" : "Room " + short);
+  const view = status?.kind === "listening" ? status.view : shown.current;
+  const stopped = status?.kind === "stopped" ? status : null;
+  const playing =
+    view?.decks.map((d, i) => ({ ...d, i })).filter((d) => d.title) ?? [];
+  const listener = feed.access === "listener";
+  const others = feed.count - feed.names.length;
+  const ask = asking && feed.ask !== "declined" ? "pending" : feed.ask;
+  return (
+    <main className="room">
+      <header>
+        <h1>{title}</h1>
+        <button className="plain" onClick={leave}>
+          Leave
+        </button>
+      </header>
+      {!status ? (
+        <button className="start" onClick={start}>
+          Start listening
+        </button>
+      ) : stopped ? (
+        <section className="stopped" role="alert">
+          <p className={"state stopped " + stopped.stop}>{stopped.message}</p>
+          <div className="actions">
+            {stopped.stop === "outdated" ? (
+              <button onClick={() => location.reload()}>Reload</button>
+            ) : (
+              <button onClick={start}>Try again</button>
+            )}
+            <button className="plain" onClick={leave}>
+              Back to rooms
+            </button>
+          </div>
+        </section>
+      ) : (
+        <>
+          <p className={"state " + status.kind} aria-live="polite">
+            {describe(status)}
+          </p>
+          {view && (
+            <div className="stage">
+              <Bubbles listen={listen} />
+              <ul className="decks">
+                {playing.length === 0 && (
+                  <li className="quiet">No tracks loaded yet.</li>
+                )}
+                {playing.map((d) => (
+                  <li
+                    key={d.i}
+                    className={d.playing && d.level > 0.001 ? "live" : ""}
+                  >
+                    <span className="deck">{deckName[d.i]}</span>
+                    <span className="track">
+                      {d.title}
+                      {d.artist && <span className="quiet"> {d.artist}</span>}
+                    </span>
+                    <span className="quiet">{d.dj ?? ""}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {view && (
+            <section className="audience" aria-labelledby="audience">
+              <p>
+                {view.people.length
+                  ? "DJs: " + view.people.map((p) => p.name || "DJ").join(", ")
+                  : "No DJs connected."}
+              </p>
+              <h2 id="audience" data-id="audience-count">
+                {feed.count ? feed.count + " listening" : "No one listening"}
+              </h2>
+              {!!feed.names.length && (
+                <p className="quiet" data-id="audience-names">
+                  {feed.names.join(", ")}
+                  {others > 0 &&
+                    " and " + others + (others === 1 ? " other" : " others")}
+                </p>
+              )}
+              {feed.settings?.reactions && (
+                <div className="reactionPicker" role="group" aria-label="React">
+                  {(Object.keys(reactionKinds) as ReactionKind[]).map((k) => (
+                    <button
+                      key={k}
+                      className="bare"
+                      data-id={"react-" + k}
+                      aria-label={reactionNames[k]}
+                      title={reactionNames[k]}
+                      onClick={() => react(k)}
+                    >
+                      {reactionKinds[k]}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {feed.settings && !feed.settings.reactions && (
+                <p className="quiet">The host turned reactions off.</p>
+              )}
+              {listener && feed.settings?.requests && (
+                <div className="playAsk">
+                  {askText[ask] && <span>{askText[ask]}</span>}
+                  {(ask === "idle" || ask === "declined") && (
+                    <button data-id="request-play" onClick={request}>
+                      {ask === "declined" ? "Ask again" : "Request to play"}
+                    </button>
+                  )}
+                </div>
+              )}
+              {["member", "moderator", "owner"].includes(feed.access) && (
+                <p className="accepted" data-id="accepted">
+                  You’re in. Playing from the browser is coming; open Selecta on
+                  Windows to take a deck.{" "}
+                  <a href={DOWNLOAD}>Download Selecta</a>
+                </p>
+              )}
+              {notice && (
+                <p className="notice" role="status">
+                  {notice}
+                </p>
+              )}
+            </section>
+          )}
+          <div className="controls">
+            <meter
+              min={0}
+              max={1}
+              value={status.kind === "listening" ? status.peak : 0}
+              aria-label="Master level"
+            />
+            <label>
+              Volume
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.01}
+                value={volume}
+                onChange={(e) => setVolume(+e.target.value)}
+              />
+            </label>
+          </div>
+        </>
+      )}
+      {gate && (
+        <NameGate
+          reason={gate.reason}
+          close={() => setGate(undefined)}
+          done={(chosen) => {
+            pending.current = { name: chosen, then: gate.then };
+            setGate(undefined);
+            room.current?.rename(chosen);
+          }}
+        />
+      )}
+      <Footer />
+    </main>
+  );
+}
+
+// The desktop's welcome field in a page-sized dialog.
+function NameGate({
+  reason,
+  done,
+  close,
+}: {
+  reason: string;
+  done: (name: string) => void;
+  close: () => void;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const d = ref.current!;
+    d.showModal();
+    return () => d.close();
+  }, []);
+  return (
+    <dialog
+      ref={ref}
+      className="nameGate"
+      onCancel={(e) => {
+        e.preventDefault();
+        close();
+      }}
+    >
+      <button className="plain close" onClick={close} aria-label="Close">
+        Close
+      </button>
+      <NameStep
+        lead={reason}
+        hint="Everyone in the room sees this name."
+        keep={false}
+        done={done}
+      />
+    </dialog>
+  );
+}
+
+function describe(s: Status): string {
+  switch (s.kind) {
+    case "starting":
+      return "Starting audio";
+    case "connecting":
+      return s.renaming
+        ? "Adding your name"
+        : s.attempt > 1
+          ? "Connecting again"
+          : "Connecting";
+    case "reconnecting":
+      return "Connection lost. Reconnecting";
+    case "stopped":
+      return s.message;
+    case "listening":
+      return s.view.decks.some((d) => d.playing && d.level > 0.001)
+        ? "Live"
+        : "Connected. Nothing playing";
+  }
+}
+
+function App() {
+  const problem = unsupported();
+  // A code is the room key. Never put it in the URL, where it would reach logs.
+  const [room, setRoom] = useState<{ code: string; name?: string } | null>(
+    null,
+  );
+  if (problem)
+    return (
+      <main className="home">
+        <p className="state stopped">{problem}</p>
+        <Footer />
+      </main>
+    );
+  return room ? (
+    <Room {...room} leave={() => setRoom(null)} />
+  ) : (
+    <Home join={(code, name) => setRoom({ code, name })} />
+  );
+}
+
+createRoot(document.getElementById("root")!).render(
+  <StrictMode>
+    <App />
+  </StrictMode>,
+);

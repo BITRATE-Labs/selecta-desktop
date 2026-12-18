@@ -1,0 +1,283 @@
+/* Values copied from src/style.css :root so the site matches the desktop. */
+:root {
+  font:
+    10px/1.3 "Segoe UI Variable Text",
+    "Segoe UI",
+    system-ui,
+    sans-serif;
+  color-scheme: dark;
+  color: #d3dbe6;
+  background: #090b0f;
+  --ink: #e5ebf3;
+  --muted: #a6b1c1;
+  --line: #2e3641;
+  --panel: #191d24;
+  --accent: #78eade;
+  --green: #61efab;
+  --red: #ff7182;
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  font-size: 1.5rem;
+}
+main {
+  max-width: 72rem;
+  margin: 0 auto;
+  padding: 8rem 2.4rem 4rem;
+  display: grid;
+  gap: 3.2rem;
+}
+h1,
+h2 {
+  margin: 0;
+  font-weight: 600;
+  color: var(--ink);
+}
+h1 {
+  font-size: 3.2rem;
+}
+h2 {
+  font-size: 1.5rem;
+  color: var(--muted);
+}
+p {
+  margin: 0;
+}
+.quiet {
+  color: var(--muted);
+}
+button,
+input {
+  font: inherit;
+  color: inherit;
+}
+button {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  padding: 0.8rem 1.6rem;
+  cursor: pointer;
+}
+button:hover:not(:disabled) {
+  border-color: var(--muted);
+}
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+button.plain {
+  background: none;
+  border-color: transparent;
+  color: var(--muted);
+  padding-right: 0;
+}
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.home form {
+  display: grid;
+  gap: 1.6rem;
+  justify-items: center;
+}
+.headline {
+  width: 100%;
+  text-align: center;
+  font-size: 4.8rem;
+  font-weight: 600;
+  color: var(--ink);
+  background: none;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  padding: 0.8rem 0;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.headline::placeholder {
+  text-transform: none;
+  letter-spacing: 0;
+  color: #4b5563;
+}
+.headline:focus {
+  outline: none;
+  border-bottom-color: var(--accent);
+}
+section {
+  display: grid;
+  gap: 1.2rem;
+}
+.rooms,
+.decks {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.4rem;
+}
+.rooms li {
+  display: flex;
+  align-items: center;
+  gap: 1.6rem;
+  padding: 1rem 0;
+  border-bottom: 1px solid var(--line);
+}
+.rooms li > span {
+  flex: 1;
+  display: grid;
+  min-width: 0;
+}
+.rooms strong {
+  color: var(--ink);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+small {
+  color: var(--muted);
+  font-size: 1.3rem;
+}
+.room header {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+}
+.start {
+  justify-self: start;
+  font-size: 2rem;
+  padding: 1.2rem 2.4rem;
+  border-color: var(--accent);
+}
+.state.stopped {
+  color: var(--ink);
+}
+.state.stopped.error,
+.state.stopped.outdated {
+  color: var(--red);
+}
+input {
+  accent-color: var(--accent);
+}
+.decks li {
+  display: grid;
+  grid-template-columns: 2.4rem 1fr auto;
+  gap: 1.2rem;
+  padding: 1rem 0;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+}
+.decks .deck {
+  font-weight: 600;
+}
+.decks .track {
+  color: var(--ink);
+}
+.decks li.live .deck {
+  color: var(--green);
+}
+.controls {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 2.4rem;
+  align-items: center;
+}
+.controls label {
+  display: flex;
+  gap: 1.2rem;
+  align-items: center;
+  color: var(--muted);
+}
+meter {
+  width: 100%;
+  height: 0.6rem;
+}
+.privacy {
+  display: grid;
+  gap: 0.8rem;
+  color: var(--muted);
+  font-size: 1.3rem;
+  max-width: 56rem;
+}
+a {
+  color: var(--accent);
+}
+button.bare {
+  background: none;
+  border-color: transparent;
+}
+button.bare:hover:not(:disabled) {
+  background: #353e4b;
+  border-color: transparent;
+}
+button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #071815;
+  font-weight: 700;
+}
+/* Bubbles rise in a band above the deck list and never take the pointer. */
+.stage {
+  position: relative;
+}
+.stage .reactions {
+  position: absolute;
+  inset: auto 0 100%;
+  height: 4rem;
+  overflow: hidden;
+  pointer-events: none;
+  contain: strict;
+}
+.stage .reactions > span {
+  position: absolute;
+  bottom: 0.4rem;
+  font-size: 2.4rem;
+  line-height: 1;
+  opacity: 0;
+  will-change: transform, opacity;
+}
+.audience {
+  gap: 0.8rem;
+}
+.audience h2 {
+  color: var(--ink);
+}
+.reactionPicker {
+  margin-top: 0.4rem;
+}
+.playAsk,
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 1.6rem;
+  color: var(--muted);
+}
+.accepted {
+  color: var(--ink);
+  max-width: 56rem;
+}
+.notice {
+  color: var(--muted);
+}
+.stopped {
+  gap: 1.6rem;
+}
+dialog.nameGate {
+  background: var(--bg, #090b0f);
+  color: inherit;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  padding: 2.4rem;
+}
+dialog.nameGate::backdrop {
+  background: #000000b3;
+}
+dialog.nameGate .close {
+  position: absolute;
+  top: 1.6rem;
+  right: 2.4rem;
+}

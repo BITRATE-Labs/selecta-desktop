@@ -9,7 +9,10 @@
     "fmt": "prettier --write src index.html \"Scripts/*.mjs\" \"Tests/*.mjs\" \"Rooms/*.mjs\"",
     "lint": "eslint src --max-warnings=0",
     "check": "pwsh -NoProfile -File Scripts/check.ps1",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "web:build": "node web/build.mjs",
+    "web:dev": "node web/build.mjs --wasm-only && vite web",
+    "web:check": "prettier --check web/src web/test \"web/*.mjs\" web/vite.config.ts web/index.html && tsc --noEmit -p web && eslint web/src web/test --max-warnings=0 && node --test web/test/*.test.ts"
   },
   "dependencies": {
     "@tauri-apps/api": "^2",

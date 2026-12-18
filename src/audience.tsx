@@ -1,13 +1,8 @@
 // Audience, reactions and requests to play. Fed by public-rooms.ts.
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { complain } from "./api";
-import {
-  bubbleCap,
-  bubbleLife,
-  claimSlot,
-  reactionKinds,
-  type ReactionKind,
-} from "./shell-rules";
+import { Bubbles } from "./bubbles";
+import { reactionKinds, type ReactionKind } from "./shell-rules";
 import {
   hideReactions,
   named,
@@ -31,42 +26,8 @@ const reactionNames: Record<ReactionKind, string> = {
 };
 
 // Bubbles float inside the title bar's drag area, never over decks or meters.
-// A fixed set of nodes is reused; only transform and opacity animate.
 export function Reactions() {
-  const box = useRef<HTMLSpanElement>(null);
-  useEffect(() => {
-    const nodes = Array.from(box.current!.children) as HTMLElement[];
-    const ends = nodes.map(() => 0);
-    const still = matchMedia("(prefers-reduced-motion: reduce)");
-    return onReaction(({ kind }) => {
-      const glyph = reactionKinds[kind as ReactionKind];
-      const now = performance.now();
-      const i = claimSlot(ends, now);
-      if (!glyph || i < 0) return;
-      ends[i] = now + bubbleLife;
-      const node = nodes[i];
-      node.textContent = glyph;
-      node.dataset.kind = kind;
-      node.style.left = 6 + Math.random() * 88 + "%";
-      node.animate(
-        still.matches
-          ? [{ opacity: 0 }, { opacity: 1, offset: 0.2 }, { opacity: 0 }]
-          : [
-              { opacity: 0, transform: "translateY(4px) scale(0.8)" },
-              { opacity: 1, offset: 0.2 },
-              { opacity: 0, transform: "translateY(-18px) scale(1)" },
-            ],
-        { duration: bubbleLife, easing: "ease-out" },
-      );
-    });
-  }, []);
-  return (
-    <span className="reactions" ref={box} aria-hidden>
-      {Array.from({ length: bubbleCap }, (_, i) => (
-        <span key={i} />
-      ))}
-    </span>
-  );
+  return <Bubbles listen={onReaction} />;
 }
 
 // Host side: who is asking, with Accept and Decline. Never a dialog.

@@ -27,6 +27,14 @@ class Socket {
 globalThis.WebSocketPair = class {
   0 = new Socket();
   1 = new Socket();
+  constructor() {
+    // Closing the accepted end delivers its code to the page's end.
+    const close = this[1].close.bind(this[1]);
+    this[1].close = (code) => {
+      close(code);
+      this[0].close(code);
+    };
+  }
 };
 globalThis.WebSocketRequestResponsePair = class {};
 const Real = globalThis.Response;
@@ -363,7 +371,7 @@ test("browsers connect only from allowed pages and only as guests", async () => 
   assert.equal((await s.request("/v1/rooms", evil)).status, 403);
   const listed = await s.request("/v1/rooms", good);
   assert.equal(listed.headers.get("access-control-allow-origin"), good.origin);
-  const room = "/v1?room=" + "1".repeat(64);
+  const room = "/v1?v=1&room=" + "1".repeat(64);
   assert.equal(
     (await s.request(room, { upgrade: "websocket", ...evil })).status,
     403,
@@ -372,19 +380,56 @@ test("browsers connect only from allowed pages and only as guests", async () => 
     (await s.request(room, { upgrade: "websocket", ...good })).status,
     101,
   );
-  assert.equal(
-    (await s.request(room + "&x=1", { upgrade: "websocket", ...good })).status,
-    404,
-  );
-  assert.equal(
-    await s.open("lead", undefined, "2".repeat(64), "1".repeat(64), good),
-    400,
-  );
+  const lead = await s.request("/v1?v=1", {
+    upgrade: "websocket",
+    "x-selecta-role": "lead",
+    "x-selecta-room": "1".repeat(64),
+    "x-selecta-owner": "2".repeat(64),
+    ...good,
+  });
+  assert.equal(lead.webSocket.code, 4400);
   assert.equal(
     typeof (await s.open("guest", undefined, undefined, "1".repeat(64), good)),
     "object",
   );
   assert.equal((await s.request("/health", evil)).status, 403);
+});
+
+test("a refused browser lane is accepted and closed with a code the page can read", async () => {
+  const s = service();
+  const page = { upgrade: "websocket", origin: "https://selecta.basicbit.net" };
+  const dial = async (query) => {
+    const r = await s.request("/v1?" + query, page);
+    assert.equal(r.status, 101);
+    return r.webSocket.code;
+  };
+  const room = "room=" + "1".repeat(64);
+  assert.equal(await dial("v=1&" + room), 4404);
+  const lead = await s.open("lead");
+  assert.equal(await dial("v=1&" + room), undefined);
+  const page1 = lead.sent.at(-1);
+  assert.equal(await dial(room), 4426);
+  assert.equal(await dial("v=0&" + room), 4426);
+  assert.equal(await dial("v=1&room=nope"), 4400);
+  assert.equal(await dial("v=1&x=1&" + room), 4400);
+  assert.equal(await dial("v=1&v=2&" + room), 4400);
+  // Fill the room with paired lanes, then the next page is told it is full.
+  for (let i = 0; i < LANES - 1; i++) {
+    await s.open("guest");
+    await s.open("peer", lead.sent.at(-1));
+  }
+  await s.open("peer", page1);
+  assert.equal(await dial("v=1&" + room), 4429);
+  s.allowed.OPENS = false;
+  assert.equal(await dial("v=1&" + room), 4429);
+  // Desktop lanes still read HTTP statuses.
+  assert.equal(await s.open("guest"), 429);
+  s.allowed.OPENS = true;
+  assert.equal(await s.open("guest"), 503);
+  assert.equal(
+    await s.open("guest", undefined, undefined, "4".repeat(64)),
+    404,
+  );
 });
 
 test("the operator can delist a room and pause the directory", async () => {

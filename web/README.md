@@ -1,0 +1,60 @@
+# Selecta on the web
+
+A static site for listening to a Selecta room in a desktop browser. Type a room code or pick a public room, press **Start listening**, and hear the room's mix with who is on which deck. Listening is anonymous. Reacting or asking to play asks for a name, rejoins with it (a gap of a quarter second measured) and then does it. When the host accepts, the page says to use Selecta on Windows: browsers can't take a deck yet.
+
+## How it works
+
+- **Rust, compiled to wasm** (`web/wasm`, wrapping `room/src/stage/listen.rs`): the room code to room id and key, the encrypted handshake, the version check, every room message, audio page verification, the room clock and the same mixer the desktop uses. Nothing in TypeScript parses the protocol or touches the key.
+- **AudioWorklet** (`src/worklet.ts`): runs that wasm on the audio thread. It mixes 48 kHz frames, follows the room clock's rate the way the desktop output does, and keeps playing while the tab is in the background.
+- **Page** (`src/room.ts`, `src/relay.ts`): opens the two WebSockets a room member uses (controls and audio pages), passes binary frames to and from the worklet, and reconnects after a drop. `src/relay.ts` is the only file that knows the relay's URLs and close codes.
+- **Shared with the desktop** (`../src`): the name field (`name-step.tsx`, `welcome.css`), reaction bubbles (`bubbles.tsx`) and the room rules for the audience, requests and reactions (`shell-rules.ts`). None of them imports Tauri.
+
+Every way in, room code or public list, joins with the listener key, so the page is an `Access::Listener` to the clock. It joins at "now": the clock admits it with the audio around each playhead and the listener skips the set's history (`Warm::skip`). On a 229 s set that took the join from 20.5 s of silence to 1.1 s and a reconnect from 3.3 s to 0.9 s (`check-relay.mjs`).
+
+## Build
+
+```
+npm ci
+npm run web:build        # web/dist: index.html, assets, listener.wasm, _headers
+npm run web:check        # types, lint, wasm wrapper tests (after web:build)
+```
+
+The relay host is fixed at build time: `VITE_SELECTA_RELAY=rooms.example.net npm run web:build`. It defaults to `selecta-rooms.basicbit.net`. The Content-Security-Policy (meta tag and `_headers`) allows only this site and that relay.
+
+## Try it locally
+
+The browser can join a desktop clock on the same computer without the relay.
+
+```
+npm run web:dev                                              # http://localhost:5173
+cargo run --release -p selecta-web --example web-host work/web-dev 600
+```
+
+`web-host` plays the generated demo crate and prints `INVITE selecta2/127.0.0.1:…`. Paste that invite into the code field.
+
+## Audio check
+
+```
+node web/check-audio.mjs 90
+```
+
+This runs `web-host`, a loopback static server and headless Edge (or Chrome) through the DevTools protocol, as `Tests/lab-webview.mjs` does. The page joins, listens with its tab in the background for a quarter of the run, then drops both sockets and reconnects. For every second of mixer frames, both sides report a SHA-256, a 10 ms envelope and the time it was rendered (host) or reached the speakers (browser output timestamp). `work/web-check/<run>/result.json` holds the comparison. The check stays out of CI because headless audio timing on shared runners is not reliable.
+
+The browser's mix is not bit-identical to the desktop's. Its floating-point maths functions come from Rust's own library instead of the Windows C runtime. The 10 ms envelopes agree to about 3 parts in 10 million.
+
+## Deploy (one time, by the author)
+
+1. Deploy the relay (`Rooms/worker.mjs`, browser close codes and `v=1` lanes) to `selecta-rooms.basicbit.net`, and make sure its `ORIGINS` lists the site.
+2. In Cloudflare, create a Pages project (or a Worker with static assets) from this repository with build command `npm ci && npm run web:build` and output directory `web/dist`. Set `VITE_SELECTA_RELAY` if the relay host differs.
+3. Add the custom domain `selecta.basicbit.net`.
+4. Open the site, join a room from the desktop app, and check the browser console shows no CSP errors.
+
+The site has no server code, analytics or third-party scripts and stores nothing.
+
+## Known limits
+
+- A browser can listen, react and ask to play, not take a deck. See `PARITY.md` for the plan.
+- A browser accepted as a DJ answers a clock handoff by reconnecting to the old room, which has gone. Listeners are sent away before a handoff, so this only affects accepted browsers.
+- A page that joined with a room code loses the room when the code changes (a DJ is removed), and says the room has ended. Pick it from the public list or ask for the new code.
+- The browser's mix is not bit-identical to the desktop's (different maths library, and joining skips ahead). The envelopes agree to a few parts in a million.
+- Desktop browsers only. Safari is untested.

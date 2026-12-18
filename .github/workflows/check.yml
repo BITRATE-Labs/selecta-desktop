@@ -24,6 +24,14 @@ jobs:
           npm ci --ignore-scripts
           cargo fetch --locked --target x86_64-pc-windows-msvc
       - run: npm run check
+      - name: Build the web listener and check its wasm wrapper
+        shell: pwsh
+        run: |
+          . ./init.ps1
+          rustup target add wasm32-unknown-unknown
+          npm run web:build
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm run web:check
       - name: Check first beats, phrase starts and late bass on generated audio
         shell: pwsh
         run: |

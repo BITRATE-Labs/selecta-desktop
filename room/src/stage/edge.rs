@@ -1,5 +1,6 @@
 //! Outbound room sockets. Neither the TLS endpoint nor any HTTP header
 //! contains the code or the derived key for the encrypted desktop session.
+#![cfg_attr(target_arch = "wasm32", allow(unused_imports, dead_code))]
 use super::*;
 use crate::link;
 use sha2::{Digest, Sha256};
@@ -139,6 +140,13 @@ fn dial_request(path: &str) -> Result<tungstenite::handshake::client::Request> {
     let scheme = if secure { "wss" } else { "ws" };
     Ok(format!("{scheme}://{host}{path}").into_client_request()?)
 }
+// The browser build reuses the code, key and room lookup above. Its page
+// opens the relay socket itself, so only the desktop dials here.
+#[cfg(target_arch = "wasm32")]
+fn open(_: tungstenite::handshake::client::Request) -> Result<Socket> {
+    bail!("The page opens the room socket")
+}
+#[cfg(not(target_arch = "wasm32"))]
 fn open(request: tungstenite::handshake::client::Request) -> Result<Socket> {
     const TIME: Duration = Duration::from_secs(6);
     let (host, secure) = host();
@@ -181,6 +189,7 @@ fn open(request: tungstenite::handshake::client::Request) -> Result<Socket> {
 // fill the default 64 KiB TLS buffer mid-frame, returning zero to WebSocket
 // (which means disconnect). Let one bounded frame fit, including its mask.
 // A slow socket then returns WouldBlock on flush, which the pump retries.
+#[cfg(not(target_arch = "wasm32"))]
 fn configure_sender(tls: &mut rustls::ClientConnection) {
     const MAX_CLIENT_HEADER: usize = 14;
     tls.set_buffer_limit(Some(link::PACKET_LIMIT + MAX_CLIENT_HEADER));
@@ -296,6 +305,7 @@ impl Listener {
         );
         let short = Some(Duration::from_millis(200));
         match ws.get_ref() {
+            #[cfg(not(target_arch = "wasm32"))]
             MaybeTlsStream::Rustls(tls) => tls.sock.set_read_timeout(short)?,
             MaybeTlsStream::Plain(s) => s.set_read_timeout(short)?,
             _ => {}

@@ -249,12 +249,14 @@ impl Clock {
         }
         self.participants[&who].has(key, i)
     }
-    fn all_have(&self, key: Key, i: usize) -> bool {
+    /// Every active participant has this page. Track pages leave listeners
+    /// out: a listener never holds up a deck, it may miss a moment instead.
+    fn all_have(&self, key: Key, i: usize, listeners: bool) -> bool {
         self.cache[&key].loaded(i)
             && self
                 .participants
                 .iter()
-                .filter(|(_, p)| p.active())
+                .filter(|(_, p)| p.active() && (listeners || p.person.access != Access::Listener))
                 .all(|(&a, _)| self.cached_by(a, key, i))
     }
     pub(super) fn sample_ready(&self, pad: &RoomPad) -> bool {
@@ -262,12 +264,12 @@ impl Clock {
             s.spec.is_some()
                 && !s.failed
                 && s.card.frames == pad.cut.frames() as usize
-                && (0..s.pages.len()).all(|p| self.all_have(pad.key, p))
+                && (0..s.pages.len()).all(|p| self.all_have(pad.key, p, true))
         })
     }
     pub(super) fn ready_at(&self, key: Key, at: usize) -> bool {
         let s = &self.cache[&key];
-        s.spec.is_some() && at < s.card.frames && s.range(at).all(|i| self.all_have(key, i))
+        s.spec.is_some() && at < s.card.frames && s.range(at).all(|i| self.all_have(key, i, false))
     }
     fn priority(&self) -> Vec<Need> {
         let mut need = Vec::new();
@@ -512,6 +514,7 @@ impl Clock {
             .iter()
             .filter(|(a, p)| {
                 p.active()
+                    && p.person.access != Access::Listener
                     && (slot.spec.is_none()
                         || slot.range(focus).any(|j| {
                             !self.cached_by(**a, key, j) || (!slot.loaded(j) && **a == slot.source)
@@ -656,7 +659,7 @@ impl Clock {
             if span
                 .clone()
                 .chain(travel.clone())
-                .any(|j| !self.all_have(key, j))
+                .any(|j| !self.all_have(key, j, false))
             {
                 if let Some(owner) = d.owner {
                     let _ = self.commit(owner, Change::new(i, Op::Pause, 0.).on(&d));
@@ -694,15 +697,22 @@ impl Clock {
             }) {
                 continue;
             }
+            // A guest that joins at "now" needs only the audio around each
+            // playhead. Everyone else replays the set and needs all of it.
+            let skip = self.participants[&who]
+                .ports
+                .control
+                .as_ref()
+                .is_some_and(|p| p.skip);
             if self.tracks.iter().enumerate().any(|(i, k)| {
                 let Some(key) = k else { return false };
                 let s = &self.cache[key];
                 self.board.decks[i].ready()
-                    && (s
-                        .used
-                        .iter()
-                        .enumerate()
-                        .any(|(j, u)| *u && !self.cached_by(who, *key, j))
+                    && (!skip
+                        && s.used
+                            .iter()
+                            .enumerate()
+                            .any(|(j, u)| *u && !self.cached_by(who, *key, j))
                         || s.range(self.board.decks[i].pos as usize)
                             .any(|j| !self.cached_by(who, *key, j)))
             }) {
