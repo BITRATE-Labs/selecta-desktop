@@ -23,7 +23,7 @@ const js = (file, ...args) =>
 await Promise.all([
   ...[
     "versions",
-    "channel",
+    "feed",
     "selecta",
     "beatport",
     "vrdex",
