@@ -8,6 +8,10 @@
 //
 //   node web/check-relay.mjs [seconds=300] [long-join-at=200]
 //
+// With SELECTA_SITE=https://selecta.basicbit.net it checks the deployed site
+// and the live relay instead: nothing is built or served, no local relay is
+// started, and the room is listed publicly on the live relay while it runs.
+//
 // Writes work/web-relay/<run>/: result.json and a screenshot per state.
 import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -31,14 +35,21 @@ mkdirSync(run, { recursive: true });
 const target = process.env.CARGO_TARGET_DIR || join(root, "target");
 const site = join(run, "site");
 const must = (r) => r.status === 0 || process.exit(r.status ?? 1);
+const deployed = process.env.SELECTA_SITE?.replace(/\/$/, "");
 
-must(
-  spawnSync(
-    process.execPath,
-    [join(import.meta.dirname, "build.mjs"), "--outDir", site, "--emptyOutDir"],
-    { stdio: "inherit", env: { ...process.env, VITE_SELECTA_RELAY: relay } },
-  ),
-);
+if (!deployed)
+  must(
+    spawnSync(
+      process.execPath,
+      [
+        join(import.meta.dirname, "build.mjs"),
+        "--outDir",
+        site,
+        "--emptyOutDir",
+      ],
+      { stdio: "inherit", env: { ...process.env, VITE_SELECTA_RELAY: relay } },
+    ),
+  );
 must(
   spawnSync(
     "cargo",
@@ -54,37 +65,43 @@ must(
     { cwd: root, stdio: "inherit" },
   ),
 );
-const server = await serve(site);
-const origin = `http://127.0.0.1:${server.address().port}`;
+const server = deployed ? null : await serve(site);
+const origin = deployed ?? `http://127.0.0.1:${server.address().port}`;
+const health = deployed
+  ? "https://selecta-rooms.basicbit.net/health"
+  : `http://${relay}/health`;
 
 // Only the process tree started here is ever stopped.
-const wrangler = spawn(
-  "npx",
-  [
-    "--yes",
-    "wrangler@4",
-    "dev",
-    "--config",
-    "Rooms/wrangler.jsonc",
-    "--ip",
-    "127.0.0.1",
-    "--port",
-    String(relayPort),
-    "--local",
-    "--var",
-    "LOCAL_HTTP:1",
-    "--var",
-    `ORIGINS:${origin}`,
-    "--show-interactive-dev-session=false",
-  ],
-  {
-    cwd: root,
-    stdio: ["ignore", "ignore", "inherit"],
-    shell: true,
-    windowsHide: true,
-  },
-);
+const wrangler = deployed
+  ? null
+  : spawn(
+      "npx",
+      [
+        "--yes",
+        "wrangler@4",
+        "dev",
+        "--config",
+        "Rooms/wrangler.jsonc",
+        "--ip",
+        "127.0.0.1",
+        "--port",
+        String(relayPort),
+        "--local",
+        "--var",
+        "LOCAL_HTTP:1",
+        "--var",
+        `ORIGINS:${origin}`,
+        "--show-interactive-dev-session=false",
+      ],
+      {
+        cwd: root,
+        stdio: ["ignore", "ignore", "inherit"],
+        shell: true,
+        windowsHide: true,
+      },
+    );
 const stopRelay = () => {
+  if (!wrangler) return;
   if (process.platform === "win32")
     spawnSync("taskkill", ["/pid", String(wrangler.pid), "/t", "/f"], {
       stdio: "ignore",
@@ -98,7 +115,7 @@ try {
   const started = Date.now();
   for (;;) {
     try {
-      if ((await fetch(`http://${relay}/health`)).ok) break;
+      if ((await fetch(health)).ok) break;
     } catch {
       // Still starting.
     }
@@ -112,7 +129,9 @@ try {
     [run, String(seconds), "relay", "Web check"],
     {
       stdio: ["pipe", "pipe", "inherit"],
-      env: { ...process.env, SELECTA_ROOMS_LOCAL: relay },
+      env: deployed
+        ? { ...process.env, SELECTA_ROOMS_LOCAL: "" }
+        : { ...process.env, SELECTA_ROOMS_LOCAL: relay },
     },
   );
   const born = Date.now();
@@ -144,7 +163,11 @@ try {
   const hostDone = hostLine(/^DONE$/, (seconds + 60) * 1000);
   const hostAge = () => (Date.now() - born) / 1000;
 
-  edge = await browser(join(run, "browser"), run);
+  edge = await browser(
+    join(run, "browser"),
+    run,
+    deployed ? ["--mute-audio"] : [],
+  );
   const A = edge.page;
   const state = (p) =>
     p.evaluate("document.querySelector('.state')?.textContent ?? ''");
@@ -385,7 +408,7 @@ try {
 } finally {
   edge?.close();
   host?.kill();
-  server.close();
+  server?.close();
   stopRelay();
   writeFileSync(join(run, "result.json"), JSON.stringify(results, null, 2));
 }
