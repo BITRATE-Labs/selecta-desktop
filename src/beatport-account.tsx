@@ -1,3 +1,4 @@
+import { on } from "./flags";
 import { useState } from "react";
 import { PurchaseFolder, type usePurchases } from "./beatport-purchases";
 import { Icon } from "./icons";
@@ -95,7 +96,9 @@ export function BeatportPreferences({
               {account.lab
                 ? "Practice with the offline Beatport test library."
                 : !account.configured
-                  ? "Sign-in is off in this test profile. You can still match local files."
+                  ? on("beatport_signin")
+                    ? "Sign-in is off in this test profile. You can still match local files."
+                    : "Beatport sign-in isn’t in this release yet. You can still match local files."
                   : account.native
                     ? "Use your Beatport account to browse playlists and find tracks. Enter your details in the Windows prompt. Your password isn’t saved."
                     : "Sign in on Beatport’s website to browse your playlists and find tracks."}

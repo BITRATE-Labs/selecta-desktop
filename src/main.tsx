@@ -79,7 +79,7 @@ import { providers } from "./music";
 import { LinkedLibraries, readLinked } from "./linked-libraries";
 import { SourceSetup, readSource, readFolder, FolderSetup } from "./source";
 import { MenuBar } from "./menus";
-import { loadFeatures } from "./flags";
+import { loadFeatures, on } from "./flags";
 import {
   AudioSetup,
   Learn,
@@ -1047,6 +1047,7 @@ function App() {
                       ? "Headset display · On"
                       : "Headset display…",
                     id: "headset-display",
+                    hidden: !on("steamvr"),
                     run: () => show("headset"),
                     icon: "headset",
                   },

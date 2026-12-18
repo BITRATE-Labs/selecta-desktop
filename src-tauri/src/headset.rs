@@ -140,6 +140,10 @@ impl Monitor {
         show: Option<bool>,
         recenter: bool,
     ) -> Result<()> {
+        ensure!(
+            crate::flags::on(crate::flags::Flag::SteamVr),
+            "The headset display is off in this build"
+        );
         ensure!(cfg.valid(), "Choose a valid headset size and position");
         let mut task = self.task.lock();
         let mut req = self.pipe.request.lock();
