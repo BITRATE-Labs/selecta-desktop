@@ -296,3 +296,37 @@ fn verify_file(path: &Path, want: &str) -> Result<()> {
     );
     Ok(())
 }
+
+// Check the real release inventory before building a ZIP. A new file must
+// also be permitted by the version doing the installation.
+#[cfg(all(test, windows))]
+#[test]
+fn portable_inventory_is_accepted_by_the_desktop_updater() {
+    let inventory = std::process::Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-File"])
+        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../Scripts/Verify.ps1"))
+        .arg("-Inventory")
+        .output()
+        .expect("Windows PowerShell");
+    assert!(
+        inventory.status.success(),
+        "{}",
+        String::from_utf8_lossy(&inventory.stderr)
+    );
+    let paths = std::str::from_utf8(&inventory.stdout).unwrap();
+    let mut seen = BTreeSet::new();
+    for path in paths.lines() {
+        assert!(permitted(path), "The updater refuses {path}");
+        assert!(seen.insert(path.to_ascii_lowercase()), "Duplicate {path}");
+    }
+    for name in [
+        "Selecta.exe",
+        "SelectaTool.exe",
+        "SelectaClock.exe",
+        "docs/MIDI Learn.md",
+        "LICENSE",
+        "Verify.ps1",
+    ] {
+        assert!(seen.contains(&name.to_ascii_lowercase()), "Missing {name}");
+    }
+}

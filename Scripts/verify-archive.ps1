@@ -8,7 +8,7 @@ $root = if ($Trial) { (Resolve-Path "work/$Trial").Path } else { (Resolve-Path $
 $dir = Join-Path $root 'Selecta'
 $version=(Get-Item -LiteralPath "$dir/Selecta.exe").VersionInfo.ProductVersion
 $clean = [version]$version -ge [version]'0.6.3'
-$required = if ($clean) { 31 } elseif ($version -eq '0.5.0') { 52 } elseif (Test-Path -LiteralPath "$dir/StemEngine/SelectaParts.exe") { 64 } else { 58 }
+$required = if ($clean) { 1 + @(& "$PSScriptRoot/Verify.ps1" -Inventory).Count } elseif ($version -eq '0.5.0') { 52 } elseif (Test-Path -LiteralPath "$dir/StemEngine/SelectaParts.exe") { 64 } else { 58 }
 $archive=Join-Path $root 'Selecta-win-x64.zip'
 $ziphash=(Get-FileHash -Algorithm SHA256 -LiteralPath $archive).Hash
 if($ziphash -ne (Get-Content -LiteralPath "$root/Selecta-win-x64.sha256").Split(' ')[0]) {throw 'ZIP checksum'}

@@ -48,12 +48,21 @@ if ($LASTEXITCODE -ne 0) {throw 'Metadata failed'}
 if ($Trial) {node Scripts/notices.mjs $Trial} else {node Scripts/notices.mjs}
 if ($LASTEXITCODE -ne 0) {throw 'Third-party notices failed'}
 Copy-Item -LiteralPath $readerLicenses -Destination "$out/Notices"
-$guides = @('Installation.md','Rekordbox.md','MIDI Learn.md','Performance.md','manual.md','Rooms.md','Local tool.md','Controllers.md','DDJ-FLX10.md','Library-and-pads.md','Display.md','Versions.md','Connections.md','ORIGINS.md')
+$files = @(& "$PSScriptRoot/Verify.ps1" -Inventory)
+if (Compare-Object -CaseSensitive @($files -clike 'StemEngine/*') $stemFiles) { throw 'Unexpected stem runtime inventory' }
 New-Item -ItemType Directory -Force -Path "$out/docs" | Out-Null
-foreach ($name in $guides) { Copy-Item -LiteralPath "docs/$name" -Destination "$out/docs" }
+# Existing updaters accept fixed guide filenames. Include new controller
+# instructions in the MIDI guide so old installations can take the update.
+foreach ($name in ($files -clike "docs/*")) {
+    $guide = Get-Content -LiteralPath $name -Raw -Encoding utf8
+    if ($name -eq 'docs/MIDI Learn.md') {
+        $guide = $guide.TrimEnd() + "`n`n" + (Get-Content -LiteralPath 'docs/Controllers.md' -Raw -Encoding utf8)
+    }
+    $guide = $guide.Replace('](Controllers.md)', '](MIDI%20Learn.md#controller-profiles)')
+    [IO.File]::WriteAllText((Join-Path $out $name), $guide, [Text.UTF8Encoding]::new($false))
+}
 Copy-Item -LiteralPath 'LICENSE','Scripts/Verify.ps1' -Destination $out
 # Never package a test profile, a library, or a recording.
-$files = @($guides | ForEach-Object { "docs/$_" }) + $stemFiles + @('LibraryReader.exe','Notices/Reader licenses.txt','Selecta.exe','SelectaTool.exe','SelectaClock.exe','LICENSE','OpenVR/LICENSE','OpenVR/openvr_api.dll','Verify.ps1','Notices/License texts.txt','Notices/Libraries.json')
 $lines = foreach ($name in $files) {
     $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $out $name)).Hash
     "$hash  $name"
