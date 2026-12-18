@@ -242,3 +242,68 @@ export function compare(hostProofs, pageProofs) {
     connections,
   };
 }
+
+// The practice page's controls, driven as a person would (a real mouse and
+// keyboard), and its desk read through the UI's own `invoke`.
+export function controls({ call, evaluate }) {
+  async function size(width, height) {
+    await call("Emulation.setDeviceMetricsOverride", {
+      width,
+      height,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+    await delay(400);
+  }
+  // A real mouse click at the middle of the element.
+  async function click(selector, button = "left") {
+    const box = await evaluate(`(() => {
+      const el = document.querySelector(${JSON.stringify(selector)});
+      if (!el) return null;
+      el.scrollIntoView({ block: "nearest" });
+      const r = el.getBoundingClientRect();
+      return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+    })()`);
+    if (!box) throw Error("No " + selector);
+    for (const type of ["mouseMoved", "mousePressed", "mouseReleased"])
+      await call("Input.dispatchMouseEvent", {
+        type,
+        ...box,
+        button: type === "mouseMoved" ? "none" : button,
+        buttons: type === "mousePressed" ? (button === "left" ? 1 : 2) : 0,
+        clickCount: 1,
+        pointerType: "mouse",
+      });
+    await delay(150);
+  }
+  const codes = { Home: 36, End: 35, Escape: 27, ArrowUp: 38, ArrowDown: 40 };
+  async function key(k) {
+    const letter = k.length === 1;
+    const base = {
+      key: k,
+      code: letter ? (/\d/.test(k) ? "Digit" : "Key") + k.toUpperCase() : k,
+      windowsVirtualKeyCode: letter ? k.toUpperCase().charCodeAt(0) : codes[k],
+    };
+    await call("Input.dispatchKeyEvent", {
+      type: "keyDown",
+      ...base,
+      ...(letter ? { text: k } : {}),
+    });
+    await call("Input.dispatchKeyEvent", { type: "keyUp", ...base });
+  }
+  const read = (cmd, args = {}) =>
+    evaluate(
+      `selectaRead("request", { req: ${JSON.stringify({ cmd, ...args })} })`,
+    );
+  const motion = () => evaluate(`selectaRead("transport_view")`);
+  async function until(what, test, ms = 20000) {
+    const t = Date.now();
+    for (;;) {
+      const s = await read("snapshot");
+      if (test(s)) return s;
+      if (Date.now() - t > ms) throw Error("Timed out: " + what);
+      await delay(100);
+    }
+  }
+  return { size, click, key, read, motion, until };
+}

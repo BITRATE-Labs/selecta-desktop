@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { page, readTable } from "../src/commands.ts";
+import { page, readMenu, readTable } from "../src/commands.ts";
 
 const read = (path: string) =>
   readFileSync(new URL("../../" + path, import.meta.url), "utf8");
@@ -51,4 +51,14 @@ test("every refusal says why, and every page row has a handler", () => {
     Object.keys(page).filter((n) => table.get(n)?.kind !== "page"),
     [],
   );
+});
+
+test("each listed menu item is in the desktop menus and leads to a refusal", () => {
+  const menus = read("src/main.tsx");
+  const items = readMenu(read("web/PARITY.md"));
+  assert.ok(items.size > 20);
+  for (const [item, cmd] of items) {
+    assert.ok(menus.includes(`"${item}`), item);
+    assert.match(table.get(cmd)?.kind ?? "", /later|never/, item);
+  }
 });

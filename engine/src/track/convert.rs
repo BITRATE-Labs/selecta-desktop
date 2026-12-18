@@ -81,8 +81,12 @@ impl<'a> Convert<'a> {
             ..Self::new(0..limit)
         }
     }
+    // Products of a frame count and a rate need 64 bits: usize is 32 in wasm.
     fn frames(&self, inputs: usize) -> usize {
-        inputs.saturating_mul(OUT).saturating_add(self.rate / 2) / self.rate
+        ((inputs as u64)
+            .saturating_mul(OUT as u64)
+            .saturating_add(self.rate as u64 / 2)
+            / self.rate as u64) as usize
     }
 
     pub fn reserve(&mut self, rate: u32, expected: usize) -> Result<()> {
@@ -191,16 +195,17 @@ impl Filter {
         // Its index zero is the left edge of the window at input 'first'.
         // The first retained frame can be minutes into the original. Always
         // calculate its filter phase from the absolute output frame.
+        let clock = |at: usize| at as u64 * self.rate as u64;
         while keep.start + out.len() < goal.min(keep.end) {
-            let clock = (keep.start + out.len()) * self.rate;
-            let offset = clock / OUT - self.first;
+            let clock = clock(keep.start + out.len());
+            let offset = (clock / OUT as u64) as usize - self.first;
             let Some(samples) = self.pending.get(offset..offset + self.kernel.width) else {
                 break;
             };
-            let phase = (clock % OUT) * self.kernel.phases;
+            let phase = (clock % OUT as u64) as usize * self.kernel.phases;
             out.push(self.kernel.at(samples, phase as f64 / OUT as f64));
         }
-        let next = (keep.start + out.len()) * self.rate / OUT;
+        let next = (clock(keep.start + out.len()) / OUT as u64) as usize;
         let used = (next - self.first).min(self.pending.len());
         self.pending.drain(..used);
         self.first += used;

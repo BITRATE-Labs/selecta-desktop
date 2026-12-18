@@ -48,11 +48,42 @@
 }
 /* Title bar buttons for what the browser can't do yet (web/PARITY.md):
    playing in a room, recording and replays, audio devices, controllers.
-   Their menu items stay and say why when chosen. */
+   Their menu items are disabled with the reason as a tooltip. */
 [data-id="room"],
 [data-id="record"],
 [data-id="takes"],
 [data-id="audio"],
 [data-id="map-decks"] {
   display: none !important;
+}
+/* After a reload, a remembered music folder needs permission again. */
+.reconnect {
+  position: fixed;
+  left: 50%;
+  bottom: 16px;
+  transform: translateX(-50%);
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 8px 8px 14px;
+  font:
+    13px/1.4 "Segoe UI Variable Text",
+    "Segoe UI",
+    system-ui,
+    sans-serif;
+  color: #d3dbe6;
+  background: #191d24;
+  border: 1px solid #2e3641;
+  border-radius: 4px;
+  box-shadow: 0 6px 24px #0008;
+}
+.reconnect button {
+  font: inherit;
+  color: #090b0f;
+  background: #78eade;
+  border: 0;
+  border-radius: 3px;
+  padding: 6px 12px;
+  cursor: pointer;
 }

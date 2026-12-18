@@ -4,13 +4,16 @@ A static site for listening to a Selecta room in a desktop browser. Type a room 
 
 ## Practice
 
-`practice.html` (**Practice** on the home page) runs Selecta's own desk UI from `../src` on the generated demo crate, in the tab: load, play, cue, nudge, beat jump, loop, tempo, sync, key lock, trim, EQ, faders, crossfader, master and meters, with mouse and keyboard. The desk rules come from the shared `selecta-desk` crate, the audio from the same engine as the desktop, both in an AudioWorklet (`src/practice-worklet.ts`, `wasm/src/desk.rs`). `src/tauri.ts` stands in for the Tauri API. What else the desktop UI asks for, and why the browser says no for now, is the command table in `PARITY.md`. Deck settings and track edits stay in this browser's IndexedDB; nothing is uploaded.
+`practice.html` (**Practice** on the home page) runs Selecta's own desk UI from `../src` in the tab, on the generated demo crate and on your own WAV, FLAC and MP3 files: import a folder (**Library → Import folder once…**) or drop files on the page, then search, filter, load, play, cue, set hot cues, edit the grid, loop, mix. The desk rules come from the shared `selecta-desk` crate, the audio from the same engine as the desktop, both in an AudioWorklet (`src/practice-worklet.ts`, `wasm/src/desk.rs`); tracks are read and decoded by the desktop's decoders on Workers (`src/music.ts`, `src/decode-worker.ts`). `src/tauri.ts` stands in for the Tauri API. What else the desktop UI asks for, and why the browser says no for now, is the command table in `PARITY.md`; those menu items are disabled with the reason. Deck settings, the catalogue and where your music is stay in this browser's IndexedDB; tracks are never uploaded or changed.
 
 ```
 npm run web:build
 node web/check-practice.mjs      # plays the reference mix through the UI in headless Edge
+node web/check-music.mjs         # your own music: 31 generated tracks through the page (needs ffmpeg)
 node web/bench-practice.mjs      # audio-thread cost of two key-locked decks, in Node
 ```
+
+`check-music.mjs` generates test tracks once (`make-music.mjs`, into `work/music-test/`), compares the browser's decoders with the desktop's, adds the tracks through the page's file input, checks tags, search and filters, loads tracks while another plays, records a two-deck mix and renders it again natively, loads every track to measure memory, reloads, and saves screenshots under `work/music-check/<run>/`. The numbers are in `PARITY.md`.
 
 `check-practice.mjs` drives the real controls (keys and clicks over the DevTools protocol), records the browser's master and events, renders the same events with the native engine (`wasm/examples/practice-replay.rs`) and compares the two like the listener check does. It also unmixes A and B from the master to check the fader moves and the bass swap, measures the audio thread with key lock on two decks, reloads to check the saved settings, and saves screenshots at 1440×900 and 1920×1080 under `work/practice-check/<run>/`.
 
@@ -61,12 +64,12 @@ The browser's mix is not bit-identical to the desktop's. Its floating-point math
 3. Add the custom domain `selecta.basicbit.net`.
 4. Open the site, join a room from the desktop app, and check the browser console shows no CSP errors.
 
-The site has no server code, analytics or third-party scripts. Practice keeps deck settings and track edits in the browser's IndexedDB; listening stores nothing. No cross-origin isolation headers are needed.
+The site has no server code, analytics or third-party scripts. Practice keeps deck settings, the catalogue and folder handles in the browser's IndexedDB; music files are read where they are and never uploaded; listening stores nothing. No cross-origin isolation headers are needed.
 
 ## Known limits
 
-- A browser can listen, react and ask to play, not take a deck. Practice has only the demo crate; your own music is the next slice. See `PARITY.md` for the plan.
-- Opening practice takes about 8 seconds while the tab generates the demo crate.
+- A browser can listen, react and ask to play, not take a deck. See `PARITY.md` for the plan.
+- Your own music: WAV, FLAC and MP3. A remembered folder (Chromium) needs **Reconnect your music folder** once per visit; in other browsers, and for files dropped one by one, tracks are for that visit only. No playlists, sampler, cover art or rekordbox, Serato or VirtualDJ libraries yet.
 - A browser accepted as a DJ answers a clock handoff by reconnecting to the old room, which has gone. Listeners are sent away before a handoff, so this only affects accepted browsers.
 - A page that joined with a room code loses the room when the code changes (a DJ is removed), and says the room has ended. Pick it from the public list or ask for the new code.
 - The browser's mix is not bit-identical to the desktop's (different maths library, and joining skips ahead). The envelopes agree to a few parts in a million.

@@ -160,15 +160,8 @@ impl Batch {
                 if private {
                     catalog.private_tracks.insert(entry.id.to_string());
                 }
-                match entries.entry(entry.id) {
-                    std::collections::hash_map::Entry::Occupied(mut prev) => {
-                        // Re-link the exact file while keeping edits and marks.
-                        prev.get_mut().path = entry.path;
-                    }
-                    std::collections::hash_map::Entry::Vacant(slot) => {
-                        slot.insert(entry);
-                        new += 1;
-                    }
+                if shared::admit(&mut entries, entry) {
+                    new += 1;
                 }
             }
         }

@@ -71,9 +71,13 @@ pub struct Session {
     polled: Option<Box<Mutex<Polled>>>,
 }
 /// The coordinator and its loader queue, run by `pump` on the caller's thread.
+/// A load waits until its clip is in the library's cache: the browser
+/// decodes off the audio thread and hands the clip over (`wanted`, `refuse`).
 struct Polled {
     worker: Coordinator,
     work: Receiver<(usize, Deck, LoadJob)>,
+    waiting: Vec<(usize, Deck, LoadJob)>,
+    refused: Vec<(Id, String)>,
 }
 impl Drop for Session {
     fn drop(&mut self) {
@@ -97,26 +101,73 @@ impl Session {
         Self::start(lib, live, None, Actor::Solo, Faults::default())
     }
     /// Offline practice without threads, for the browser: nothing happens
-    /// until `pump`, which commits queued requests and runs loads inline.
+    /// until `pump`, which commits queued requests and finishes loads whose
+    /// clips have arrived.
     pub fn polled(lib: Library, live: Live, faults: Faults) -> Self {
         Self::begin(lib, live, None, Actor::Solo, faults, false)
     }
     /// Commit everything requested so far. Only for a `polled` session.
     pub fn pump(&self) {
         let Some(polled) = &self.polled else { return };
-        let Polled { worker, work } = &mut *polled.lock();
+        let Polled {
+            worker,
+            work,
+            waiting,
+            refused,
+        } = &mut *polled.lock();
+        while let Ok(job) = work.try_recv() {
+            waiting.push(job);
+        }
+        let mut i = 0;
+        while i < waiting.len() {
+            let (_, d, job) = &waiting[i];
+            let refusal = refused.iter().find(|(id, _)| *id == d.id);
+            if job.current() && refusal.is_none() && worker.lib.cached(d.id).is_none() {
+                i += 1;
+                continue;
+            }
+            let (side, d, job) = waiting.swap_remove(i);
+            let result = match refusal {
+                Some((_, why)) if job.current() => Err(anyhow!("{why}")),
+                _ => job.prepare(&worker.lib),
+            };
+            if let Err(e) = worker.complete((side, d, job, result)) {
+                worker.notice(e.to_string());
+            }
+        }
+        refused.clear();
         loop {
             let result = if let Ok(r) = worker.rx.try_recv() {
                 worker.request(r)
             } else if let Ok((side, d, job)) = work.try_recv() {
-                let result = job.prepare(&worker.lib);
-                worker.complete((side, d, job, result))
+                waiting.push((side, d, job));
+                continue;
             } else {
                 break;
             };
             if let Err(e) = result {
                 worker.notice(e.to_string());
             }
+        }
+    }
+    /// Edits a polled session is waiting for, once each.
+    pub fn wanted(&self) -> Vec<Id> {
+        let Some(polled) = &self.polled else {
+            return vec![];
+        };
+        let mut ids: Vec<Id> = Vec::new();
+        for (_, d, job) in &polled.lock().waiting {
+            if job.current() && !ids.contains(&d.id) {
+                ids.push(d.id);
+            }
+        }
+        ids
+    }
+    /// The clip for `id` cannot be supplied: its waiting loads fail with `why`
+    /// at the next `pump`.
+    pub fn refuse(&self, id: Id, why: String) {
+        if let Some(polled) = &self.polled {
+            polled.lock().refused.push((id, why));
         }
     }
     pub fn host(lib: Library, ip: Ipv4Addr, port: u16, faults: Faults) -> Result<Self> {
@@ -209,7 +260,12 @@ impl Session {
             None
         } else {
             drop(done);
-            Some(Box::new(Mutex::new(Polled { worker, work })))
+            Some(Box::new(Mutex::new(Polled {
+                worker,
+                work,
+                waiting: Vec::new(),
+                refused: Vec::new(),
+            })))
         };
         Self {
             tx,
@@ -955,5 +1011,59 @@ mod timing_tests {
         event.board = host;
         local.decks[0].loop_out = 35000.;
         assert_eq!(aligned_frame(60000, &local, &event), 64600);
+    }
+}
+
+#[cfg(test)]
+mod polled_tests {
+    use super::*;
+    #[test]
+    fn a_polled_load_waits_for_its_clip_or_its_refusal() {
+        let lib = Library::default();
+        let mut ids = vec![];
+        for n in 0..2u8 {
+            let id = Id([n + 1; 32]);
+            lib.entries.write().insert(
+                id,
+                Entry {
+                    id,
+                    path: "only in the browser.wav".into(),
+                    title: String::new(),
+                    artist: String::new(),
+                    key: String::new(),
+                    marks: Marks::default(),
+                    tagged: true,
+                    has_grid: false,
+                    meta: Default::default(),
+                },
+            );
+            ids.push(id);
+        }
+        let s = Session::polled(lib.clone(), Live::default(), Faults::default());
+        for (side, id) in ids.iter().enumerate() {
+            s.request(Change::select(side, *id, Marks::default(), 0))
+                .unwrap();
+        }
+        for _ in 0..3 {
+            s.pump();
+        }
+        assert_eq!(s.wanted(), ids);
+        assert!(s.planned().decks.iter().all(|d| !d.ready()));
+        lib.remember(Arc::new(Clip::new(ids[0], vec![[0.1; 2]; 48000])));
+        s.refuse(ids[1], "Reconnect your music folder".into());
+        s.pump();
+        s.pump();
+        assert!(s.wanted().is_empty());
+        let b = s.planned();
+        assert!(b.decks[0].ready() && b.decks[0].length == 48000);
+        assert!(!b.decks[1].ready());
+        assert!(
+            s.status
+                .lock()
+                .message
+                .contains("Reconnect your music folder")
+        );
+        lib.release();
+        assert!(lib.cached(ids[0]).is_some(), "a deck holds it");
     }
 }

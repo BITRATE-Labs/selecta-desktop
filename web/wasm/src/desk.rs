@@ -1,37 +1,26 @@
-//! Practice in the browser: the shared desk (`selecta-desk`) on the generated
-//! demo crate, run by the page's AudioWorklet on the audio thread. Commands
-//! arrive as the desktop's JSON requests; the mixer renders between them.
-//! The session is polled, so nothing here starts a thread.
+//! Practice in the browser: the shared desk (`selecta-desk`) on the demo
+//! crate and the person's own music, run by the page's AudioWorklet on the
+//! audio thread. Commands arrive as the desktop's JSON requests; the mixer
+//! renders between them. The session is polled, so nothing here starts a
+//! thread, and nothing here decodes: a load waits until the page's Worker
+//! hands its clip over (`wanted`, `clip_*`).
 use anyhow::{Context, Result, bail, ensure};
 use parking_lot::Mutex;
 use selecta_desk::{
-    Core, JUMPS, Platform, Speakers, edited, field,
+    Core, JUMPS, Platform, Speakers,
+    catalog::{self, Local},
+    edited, field,
+    grids::{Queue, missing},
     preferences::{Profile, Settings, Store},
 };
-use selecta_engine::{demo, spectrum, *};
+use selecta_engine::{demo, rhythm, spectrum, *};
 use selecta_room::{Faults, Library, Session, stage::listen::Witness};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::sync::Arc;
+use std::{cell::Cell, sync::Arc};
 
 pub const LATER: &str = "Not available in the browser yet";
-
-/// One stereo output and nothing else.
-struct Browser;
-impl Platform for Browser {
-    fn running(&self) -> bool {
-        true
-    }
-    fn sample(&self, _: &Session, _: &mut Change) -> Result<()> {
-        bail!("Samples are not available in the browser yet")
-    }
-    fn jumps(&self) -> [[i16; 8]; 2] {
-        JUMPS
-    }
-    fn hot_cue(&self, _: usize, _: &Deck, _: usize, _: bool) -> Result<Option<Change>> {
-        bail!("Hot cues are not available in the browser yet")
-    }
-}
 
 /// Changed settings wait here until the page saves them in IndexedDB.
 #[derive(Clone, Default)]
@@ -39,6 +28,27 @@ struct Saved(Arc<Mutex<Option<Settings>>>);
 impl Store for Saved {
     fn changed(&self, now: Settings) {
         *self.0.lock() = Some(now);
+    }
+}
+
+/// The browser's catalogue: the person's own rows, every track's cue
+/// notes and the beat jump sizes. Saved in IndexedDB as one JSON value.
+#[derive(Serialize, Deserialize)]
+#[serde(default)]
+struct Shelf {
+    entries: Vec<Entry>,
+    local: Local,
+    jumps: [i16; 8],
+    jumps2: [i16; 8],
+}
+impl Default for Shelf {
+    fn default() -> Self {
+        Self {
+            entries: vec![],
+            local: Local::new(),
+            jumps: JUMPS[0],
+            jumps2: JUMPS[1],
+        }
     }
 }
 
@@ -55,7 +65,18 @@ struct Capture {
 pub struct Desk {
     core: Core,
     saved: Saved,
+    /// Demo rows edited since the last save.
     edited: bool,
+    /// Saved demo edits, applied when the demo rows arrive.
+    demo_edits: Vec<Entry>,
+    shelf: Mutex<Shelf>,
+    /// The catalogue changed since the last save.
+    dirty: Cell<bool>,
+    grids: Mutex<Queue>,
+    generation: u64,
+    importing: Value,
+    /// A clip arriving from the page, a slice per call between quanta.
+    incoming: Option<Vec<Stereo>>,
     speakers: Speakers,
     block: Vec<Output>,
     audio: Vec<f32>,
@@ -63,20 +84,39 @@ pub struct Desk {
     capture: Option<Capture>,
 }
 
+/// One stereo output and the browser's catalogue.
+impl Platform for Desk {
+    fn running(&self) -> bool {
+        true
+    }
+    fn sample(&self, _: &Session, _: &mut Change) -> Result<()> {
+        bail!("Samples are not available in the browser yet")
+    }
+    fn claim_grid(&self, id: Id) {
+        self.grids.lock().claim(id);
+    }
+    fn jumps(&self) -> [[i16; 8]; 2] {
+        let s = self.shelf.lock();
+        [s.jumps, s.jumps2]
+    }
+    fn hot_cue(&self, i: usize, d: &Deck, pad: usize, shift: bool) -> Result<Option<Change>> {
+        let jump = catalog::hot_pad(&mut self.shelf.lock().local, &[], i, d, pad, shift)?;
+        if jump.is_none() {
+            self.dirty.set(true);
+        }
+        Ok(jump)
+    }
+}
+
 /// The demo crate as the desktop generates it: the same WAV bytes give the
 /// same edit IDs, and the samples are what a deck decodes from them.
-fn demo_crate(lib: &Library) -> Result<Vec<Id>> {
-    let mut ids = vec![];
-    for (n, title) in demo::TITLES.iter().enumerate() {
-        let (wav, data) = demo::study(n)?;
-        let id = Id(Sha256::digest(&wav).into());
-        let row = demo_entry(n, title, id, wav.len(), data.len());
-        drop(wav);
-        lib.entries.write().insert(id, row);
-        lib.remember(Arc::new(Clip::new(id, data)));
-        ids.push(id);
-    }
-    Ok(ids)
+pub fn study(n: usize) -> Result<(Entry, Clip)> {
+    let title = demo::TITLES.get(n).context("No such demo track")?;
+    let (wav, data) = demo::study(n)?;
+    let id = Id(Sha256::digest(&wav).into());
+    let row = demo_entry(n, title, id, wav.len(), data.len());
+    drop(wav);
+    Ok((row, Clip::new(id, data)))
 }
 
 /// The row `demo::generate` writes for study `n` (see the native test).
@@ -105,28 +145,35 @@ fn demo_entry(n: usize, title: &str, id: Id, bytes: usize, frames: usize) -> Ent
 }
 
 impl Desk {
-    /// `settings` and `edits` are what the page saved last time, or empty.
-    pub fn open(settings: &[u8], edits: &[u8]) -> Result<Self> {
+    /// What the page saved last time, or empty: settings, edited demo rows
+    /// and the catalogue. `demos` are the demo crate's rows, in order, if the
+    /// page has them yet (`demos` request otherwise).
+    pub fn open(settings: &[u8], edits: &[u8], shelf: &[u8], demos: &[u8]) -> Result<Self> {
         let lib = Library::default();
-        let ids = demo_crate(&lib)?;
+        let demo_rows: Vec<Entry> = serde_json::from_slice(demos)?;
         let mut warning = String::new();
-        if !edits.is_empty() {
-            match serde_json::from_slice::<Vec<Entry>>(edits) {
-                Ok(rows) => {
-                    let mut entries = lib.entries.write();
-                    for row in rows {
-                        if let Some(e) = entries.get_mut(&row.id) {
-                            *e = Entry {
-                                path: e.path.clone(),
-                                meta: e.meta.clone(),
-                                ..row
-                            };
-                        }
-                    }
-                }
-                Err(e) => warning = format!("Could not read saved track edits. {e}"),
+        let mut shelf: Shelf = if shelf.is_empty() {
+            Shelf::default()
+        } else {
+            serde_json::from_slice(shelf).unwrap_or_else(|e| {
+                warning = format!("Could not read your saved library. {e}");
+                Shelf::default()
+            })
+        };
+        {
+            let mut entries = lib.entries.write();
+            for row in shelf.entries.drain(..) {
+                entries.insert(row.id, row);
             }
         }
+        let demo_edits = if edits.is_empty() {
+            vec![]
+        } else {
+            serde_json::from_slice::<Vec<Entry>>(edits).unwrap_or_else(|e| {
+                warning = format!("Could not read saved track edits. {e}");
+                vec![]
+            })
+        };
         let value = if settings.is_empty() {
             Settings::default()
         } else {
@@ -138,17 +185,44 @@ impl Desk {
         let saved = Saved::default();
         let preferences = Profile::new(value, Box::new(saved.clone()));
         let session = Session::polled(lib.clone(), value.offline(), Faults::default());
-        let core = Core::new(lib, session, preferences, ids, vec![], warning);
-        Ok(Self {
+        let core = Core::new(lib, session, preferences, vec![], vec![], warning);
+        let mut desk = Self {
             speakers: Speakers::new(RATE, value.speakers),
             core,
             saved,
             edited: false,
+            demo_edits,
+            shelf: Mutex::new(shelf),
+            dirty: Cell::new(false),
+            grids: Mutex::default(),
+            generation: 0,
+            importing: json!({"active": false, "folder": false, "completed": 0, "total": 0, "cancel": false}),
+            incoming: None,
             block: Vec::new(),
             audio: Vec::new(),
             device: 0,
             capture: None,
-        })
+        };
+        desk.demos(demo_rows);
+        Ok(desk)
+    }
+
+    /// The demo crate's rows, with the edits saved for them.
+    fn demos(&mut self, rows: Vec<Entry>) {
+        let mut entries = self.core.lib.entries.write();
+        for mut row in rows {
+            if let Some(edit) = self.demo_edits.iter().find(|e| e.id == row.id) {
+                row = Entry {
+                    path: row.path,
+                    meta: row.meta,
+                    ..edit.clone()
+                };
+            }
+            self.core.demo_ids.push(row.id);
+            entries.insert(row.id, row);
+        }
+        drop(entries);
+        self.generation += 1;
     }
 
     fn session<T>(&self, f: impl FnOnce(&Session) -> T) -> Result<T> {
@@ -170,87 +244,18 @@ impl Desk {
         }
     }
 
-    /// The desktop's `request` command, for the commands practice uses.
+    fn changed(&mut self) {
+        self.dirty.set(true);
+        self.generation += 1;
+    }
+
+    /// The desktop's `request` command, for the commands the browser
+    /// answers, and the page's own (`add_rows`, `grid_*`, `importing`,
+    /// `wanted`, `refuse`, `row`, `notice`, `demos`).
     pub fn request(&mut self, v: Value) -> Result<Value> {
         let cmd = v["cmd"].as_str().context("Missing command")?.to_owned();
-        let core = &self.core;
-        let result = selecta_desk::input::from(selecta_desk::input::source(&v), || {
-            Ok::<_, anyhow::Error>(match cmd.as_str() {
-                "snapshot" => self.snapshot(v["navigation"] == true),
-                "library" => self.collection(),
-                "control" => {
-                    core.control(&Browser, field(&v, "change")?)?;
-                    Value::Null
-                }
-                "phones" => {
-                    core.phones(v)?;
-                    Value::Null
-                }
-                "shown" => {
-                    core.shown(
-                        field(&v, "token")?,
-                        field(&v, "board")?,
-                        field(&v, "phones")?,
-                    );
-                    Value::Null
-                }
-                "deck_setting" => {
-                    core.preferences
-                        .change(field(&v, "setting")?, field(&v, "on")?);
-                    Value::Null
-                }
-                "edit" => {
-                    let (id, marks) = core.regrid(&v)?;
-                    let mut entries = core.lib.entries.write();
-                    edited(entries.get_mut(&id).context("Missing file")?, marks, &v);
-                    Value::from(true)
-                }
-                "bank" => {
-                    core.bank(
-                        field(&v, "side")?,
-                        field(&v, "bank")?,
-                        field(&v, "page").unwrap_or(0),
-                    )?;
-                    Value::Null
-                }
-                "pad" => {
-                    core.pad(
-                        &Browser,
-                        field(&v, "side")?,
-                        field(&v, "slot")?,
-                        Some((
-                            field(&v, "id")?,
-                            field(&v, "rev")?,
-                            field(&v, "bank")?,
-                            field(&v, "page").unwrap_or(0),
-                        )),
-                        field(&v, "down").unwrap_or(true),
-                        field(&v, "shift").unwrap_or(false),
-                    )?;
-                    Value::Null
-                }
-                "midi_view" => {
-                    core.pad_view(&v)?;
-                    Value::Null
-                }
-                "speakers" => {
-                    let value = field::<f32>(&v, "value")?;
-                    ensure!((0.0..=1.0).contains(&value), "Invalid speaker level");
-                    core.preferences.speakers(value);
-                    Value::Null
-                }
-                "spectrum" => {
-                    let mut block = spectrum::buffer();
-                    self.session(|s| s.live.lock().spectrum.read(v["phones"] == true, &mut block))?;
-                    json!(spectrum::measure(&block))
-                }
-                "build" => json!(selecta_room::version::Build::default()),
-                // Desktop-only panels stay hidden: stems, ASIO, FLX, SteamVR
-                // and Beatport sign-in are all off.
-                "features" => json!({"kind": "release", "on": {}, "list": []}),
-                _ => bail!(LATER),
-            })
-        });
+        let result =
+            selecta_desk::input::from(selecta_desk::input::source(&v), || self.command(&cmd, &v));
         if cmd == "edit" && result.is_ok() {
             self.edited = true;
         }
@@ -258,13 +263,271 @@ impl Desk {
         result
     }
 
+    fn command(&mut self, cmd: &str, v: &Value) -> Result<Value> {
+        let core = &self.core;
+        Ok(match cmd {
+            "snapshot" => self.snapshot(v["navigation"] == true),
+            "library" => self.collection(),
+            "control" => {
+                core.control(self, field(v, "change")?)?;
+                Value::Null
+            }
+            "phones" => {
+                core.phones(v.clone())?;
+                Value::Null
+            }
+            "shown" => {
+                core.shown(field(v, "token")?, field(v, "board")?, field(v, "phones")?);
+                Value::Null
+            }
+            "deck_setting" => {
+                core.preferences
+                    .change(field(v, "setting")?, field(v, "on")?);
+                Value::Null
+            }
+            "edit" => {
+                let (id, marks) = core.regrid(v)?;
+                {
+                    let mut shelf = self.shelf.lock();
+                    let mut entries = core.lib.entries.write();
+                    let e = entries.get_mut(&id).context("Missing file")?;
+                    let before = e.clone();
+                    edited(e, marks, v);
+                    shelf.local.entry(id).or_default().remember(&before, e);
+                }
+                self.changed();
+                Value::from(true)
+            }
+            "cues" => {
+                self.cues(v)?;
+                Value::Null
+            }
+            "pads" => {
+                let mut shelf = self.shelf.lock();
+                [shelf.jumps, shelf.jumps2] = catalog::jumps(v, [shelf.jumps, shelf.jumps2])?;
+                drop(shelf);
+                self.changed();
+                Value::Null
+            }
+            "analysis" => self.analysis(v)?,
+            "cancel_grids" => {
+                self.grids.lock().cancel();
+                Value::Null
+            }
+            "bank" => {
+                core.bank(
+                    field(v, "side")?,
+                    field(v, "bank")?,
+                    field(v, "page").unwrap_or(0),
+                )?;
+                Value::Null
+            }
+            "pad" => {
+                core.pad(
+                    self,
+                    field(v, "side")?,
+                    field(v, "slot")?,
+                    Some((
+                        field(v, "id")?,
+                        field(v, "rev")?,
+                        field(v, "bank")?,
+                        field(v, "page").unwrap_or(0),
+                    )),
+                    field(v, "down").unwrap_or(true),
+                    field(v, "shift").unwrap_or(false),
+                )?;
+                Value::Null
+            }
+            "midi_view" => {
+                core.pad_view(v)?;
+                Value::Null
+            }
+            "speakers" => {
+                let value = field::<f32>(v, "value")?;
+                ensure!((0.0..=1.0).contains(&value), "Invalid speaker level");
+                core.preferences.speakers(value);
+                Value::Null
+            }
+            "spectrum" => {
+                let mut block = spectrum::buffer();
+                self.session(|s| s.live.lock().spectrum.read(v["phones"] == true, &mut block))?;
+                json!(spectrum::measure(&block))
+            }
+            "build" => json!(selecta_room::version::Build::default()),
+            // Desktop-only panels stay hidden: stems, ASIO, FLX, SteamVR
+            // and Beatport sign-in are all off.
+            "features" => json!({"kind": "release", "on": {}, "list": []}),
+            "add_rows" => self.add_rows(v)?,
+            "importing" => {
+                self.importing = v["state"].clone();
+                Value::Null
+            }
+            "grid_next" => {
+                let mut q = self.grids.lock();
+                match q.pending.front() {
+                    Some(id) => json!({"id": id, "epoch": q.epoch}),
+                    None => {
+                        *q = Queue {
+                            epoch: q.epoch,
+                            ..Default::default()
+                        };
+                        Value::Null
+                    }
+                }
+            }
+            "grid_done" => self.grid_done(v)?,
+            "row" => json!(core.lib.lookup(field(v, "id")?)?),
+            "demos" => {
+                self.demos(field(v, "rows")?);
+                Value::Null
+            }
+            "notice" => {
+                core.warn(field(v, "text")?);
+                Value::Null
+            }
+            "wanted" => json!(self.session(Session::wanted)?),
+            "refuse" => {
+                let (id, why) = (field::<Id>(v, "id")?, field::<String>(v, "error")?);
+                self.session(|s| s.refuse(id, why))?;
+                Value::Null
+            }
+            _ => bail!(LATER),
+        })
+    }
+
+    /// Scanned files from the page join the library.
+    fn add_rows(&mut self, v: &Value) -> Result<Value> {
+        let rows: Vec<Entry> = field(v, "rows")?;
+        let count = rows.len();
+        let mut new = 0;
+        let mut untagged = vec![];
+        {
+            let mut entries = self.core.lib.entries.write();
+            for row in rows {
+                let id = row.id;
+                if catalog::admit(&mut entries, row) {
+                    new += 1;
+                }
+                if entries.get(&id).is_some_and(missing) {
+                    untagged.push(id);
+                }
+            }
+        }
+        if v["analyze"] == true {
+            self.grids.lock().enqueue(untagged);
+        }
+        self.changed();
+        Ok(json!({"count": count, "new": new}))
+    }
+
+    /// A measured grid from the page's Worker, for the edit at the front of
+    /// the queue. As on the desktop, a manual edit or a loaded deck wins.
+    fn grid_done(&mut self, v: &Value) -> Result<Value> {
+        let id: Id = field(v, "id")?;
+        let epoch: u64 = field(v, "epoch")?;
+        let measured: Option<rhythm::Analysis> = field(v, "analysis").unwrap_or(None);
+        let mut q = self.grids.lock();
+        if !q.current(id, epoch) {
+            return Ok(Value::Null);
+        }
+        q.pending.pop_front();
+        let on_deck = self.session(|s| s.planned().decks.iter().any(|d| d.id == id))?;
+        let manual = self.shelf.lock().local.get(&id).is_some_and(|n| n.manual);
+        let Some(a) = measured.filter(|a| a.recommended && !on_deck && !manual) else {
+            return Ok(Value::Null);
+        };
+        {
+            let mut entries = self.core.lib.entries.write();
+            let Some(e) = entries.get_mut(&id).filter(|e| missing(e)) else {
+                return Ok(Value::Null);
+            };
+            e.marks = a.grid_for(e.marks);
+            e.tagged = true;
+            e.has_grid = true;
+        }
+        q.found += 1;
+        drop(q);
+        self.changed();
+        Ok(Value::Null)
+    }
+
+    /// The desktop's `cues` request, on the browser's notes. Nothing is
+    /// imported from another library here.
+    fn cues(&mut self, v: &Value) -> Result<()> {
+        let i = field::<usize>(v, "side")?;
+        let d = self.core.prepared(i)?;
+        let jump = if v["action"] == "memory" {
+            ensure!(
+                d.id == field::<Id>(v, "id")? && d.rev == field::<u64>(v, "rev")?,
+                "Track changed. Press again."
+            );
+            catalog::memory_cue(&mut self.shelf.lock().local, &d)?;
+            None
+        } else {
+            ensure!(
+                d.id == field::<Id>(v, "id")? && d.rev == field::<u64>(v, "rev")?,
+                "The track changed. Reopen its cues"
+            );
+            catalog::cue_edit(&mut self.shelf.lock().local, &[], i, &d, v)?
+        };
+        match jump {
+            Some(m) => self.core.control(self, m)?,
+            None => self.changed(),
+        }
+        Ok(())
+    }
+
+    /// The desktop's `analysis` for a loaded edit. The page's Worker measured
+    /// the clip when it decoded it, so nothing heavy runs here.
+    fn analysis(&mut self, v: &Value) -> Result<Value> {
+        let id: Id = field(v, "id")?;
+        let rev: u64 = field(v, "rev")?;
+        let side: usize = field(v, "side")?;
+        ensure!(side < DECKS, "Choose a deck");
+        let (clip, marks) = {
+            let mode = self.core.mode.lock();
+            let live = mode.session()?.live.lock();
+            let d = live.mix.board.decks[side];
+            if d.id != id || d.rev != rev || !d.ready() {
+                return Ok(Value::Null);
+            }
+            (live.mix.clips[side].clone(), d.marks)
+        };
+        let Some(clip) = clip.filter(|c| c.id == id && !c.data.is_empty()) else {
+            return Ok(Value::Null);
+        };
+        let draft = self.core.lib.measure(&clip);
+        let (changed, basis) = {
+            let d = self.session(|s| s.planned().decks[side])?;
+            if d.id != id || d.rev != rev {
+                return Ok(Value::Null);
+            }
+            let shelf = self.shelf.lock();
+            let local = shelf.local.get(&id);
+            let mut entries = self.core.lib.entries.write();
+            let Some(e) = entries.get_mut(&id) else {
+                return Ok(Value::Null);
+            };
+            (
+                catalog::adopt(draft.as_deref(), d.marks, marks, e, local, false),
+                catalog::cue_basis(marks, e, local, false),
+            )
+        };
+        if changed {
+            self.changed();
+        }
+        Ok(catalog::suggestions(&clip, marks, basis, draft))
+    }
+
     fn snapshot(&self, navigation: bool) -> Value {
         let core = &self.core;
         let (mut r, _) = core.view();
         r["pads"] = json!(*core.pads.lock());
-        r["importing"] =
-            json!({"active": false, "folder": false, "completed": 0, "total": 0, "cancel": false});
-        r["generation"] = json!(0);
+        r["importing"] = self.importing.clone();
+        if let Some(progress) = self.grids.lock().status() {
+            r["grids"] = progress;
+        }
+        r["generation"] = json!(self.generation);
         r["recent"] = json!([]);
         core.settings(&mut r);
         let speakers = core.preferences.get().speakers;
@@ -289,6 +552,7 @@ impl Desk {
 
     fn collection(&self) -> Value {
         let core = &self.core;
+        let shelf = self.shelf.lock();
         json!({
             "songs": core.lib.list(),
             "demos": core.demo_ids,
@@ -296,13 +560,19 @@ impl Desk {
             "links": [],
             "root": "",
             "qa": "",
-            "generation": 0,
+            "generation": self.generation,
             "totals": {},
+            "catalog": {"local": shelf.local, "playlists": [], "jumps": shelf.jumps, "jumps2": shelf.jumps2},
             "discovery": {"installed": false, "files": [], "personal": false},
         })
     }
 
+    /// Waveforms of clips this tab holds; a library row is decoded only
+    /// when it is loaded.
     pub fn waveform(&self, id: Id) -> Result<Vec<u8>> {
+        let held = self.core.lib.cached(id).is_some()
+            || self.session(|s| s.live.lock().mix.clips.iter().flatten().any(|c| c.id == id))?;
+        ensure!(held, "Load this track to see its waveform");
         self.core.waveform(id)
     }
     pub fn part_window(&self, v: Value) -> Result<Vec<u8>> {
@@ -312,7 +582,40 @@ impl Desk {
         json!(self.core.motion())
     }
 
-    /// Saved state for the page to keep: settings, then edited demo rows.
+    /// Room for a clip of `frames` arriving from the page; returns where to
+    /// write the next slice.
+    pub fn clip_begin(&mut self, frames: usize) -> Result<*mut f32> {
+        ensure!((1..=MAX_FRAMES).contains(&frames), "Track too long");
+        let data = self.incoming.insert(Vec::with_capacity(frames));
+        Ok(data.as_mut_ptr().cast())
+    }
+    /// The page wrote `frames` more stereo frames; where the next go.
+    pub fn clip_fill(&mut self, frames: usize) -> Result<*mut f32> {
+        let data = self.incoming.as_mut().context("No clip arriving")?;
+        ensure!(data.len() + frames <= data.capacity(), "Too much audio");
+        // SAFETY: the page wrote `frames` stereo f32 frames (any bit pattern
+        // is a valid f32) into the spare capacity `clip_begin`/`clip_fill`
+        // pointed at, and nothing else touched the vector in between.
+        unsafe { data.set_len(data.len() + frames) };
+        Ok(data.as_mut_ptr().wrapping_add(data.len()).cast())
+    }
+    /// The whole clip arrived, with the peaks and measurement the Worker
+    /// made. Drop clips no deck holds, then hand it to the waiting load.
+    pub fn clip_end(&mut self, id: Id, peaks: &[u8], analysis: &[u8]) -> Result<()> {
+        let data = self.incoming.take().context("No clip arriving")?;
+        ensure!(data.len() == data.capacity(), "Audio incomplete");
+        let peaks = peaks.as_chunks::<4>().0.to_vec();
+        let clip = Clip::with_peaks(id, data, peaks)?;
+        let lib = &self.core.lib;
+        lib.release();
+        lib.measured(id, serde_json::from_slice(analysis)?);
+        lib.remember(Arc::new(clip));
+        self.pump();
+        Ok(())
+    }
+
+    /// Saved state for the page to keep: 1 settings, 2 edited demo rows,
+    /// 3 the catalogue.
     pub fn store(&mut self) -> Option<(i32, Vec<u8>)> {
         if let Some(s) = self.saved.0.lock().take() {
             self.speakers.set(s.speakers);
@@ -326,6 +629,22 @@ impl Desk {
                 .filter_map(|id| self.core.lib.lookup(*id).ok())
                 .collect();
             return Some((2, serde_json::to_vec(&rows).ok()?));
+        }
+        if self.dirty.take() {
+            // ponytail: the whole catalogue as one JSON value on the audio
+            // thread; a few thousand rows is tens of milliseconds. Save rows
+            // apart from notes, or from a Worker, when libraries get large.
+            let mut shelf = self.shelf.lock();
+            shelf.entries = self
+                .core
+                .lib
+                .list()
+                .into_iter()
+                .filter(|e| !self.core.demo_ids.contains(&e.id))
+                .collect();
+            let bytes = serde_json::to_vec(&*shelf).ok();
+            shelf.entries.clear();
+            return Some((3, bytes?));
         }
         None
     }
@@ -403,16 +722,67 @@ mod tests {
         demo::generate(&dir).unwrap();
         let native = Library::default();
         let native_ids = native.demos(&dir).unwrap();
-        let web = Library::default();
-        assert_eq!(demo_crate(&web).unwrap(), native_ids);
-        for id in native_ids {
+        for (n, id) in native_ids.into_iter().enumerate() {
+            let (made_row, made) = study(n).unwrap();
             let mut row = native.lookup(id).unwrap();
             row.path = row.path.file_name().unwrap().into();
-            assert_eq!(json!(web.lookup(id).unwrap()), json!(row));
+            assert_eq!(json!(made_row), json!(row));
             let decoded = native.load(id).unwrap();
-            let made = web.cached(id).unwrap();
             assert!(decoded.data == made.data && decoded.peaks == made.peaks);
         }
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Own music in a tab: a row joins, its load waits for the clip the page
+    /// decodes, hot cues and memory cues land in the saved catalogue, and the
+    /// catalogue opens again after a reload.
+    #[test]
+    fn own_music_loads_from_a_handed_over_clip_and_keeps_its_cues() {
+        let (mut row, clip) = study(1).unwrap();
+        row.path = "Music/Study.wav".into();
+        let id = row.id;
+        let mut desk = Desk::open(b"", b"", b"", b"[]").unwrap();
+        let added = desk
+            .request(json!({"cmd": "add_rows", "rows": [row], "analyze": true}))
+            .unwrap();
+        assert_eq!(added["new"], 1);
+        let marks = desk.core.lib.lookup(id).unwrap().marks;
+        let select = Change::select(0, id, marks, 0);
+        desk.request(json!({"cmd": "control", "change": select}))
+            .unwrap();
+        assert_eq!(desk.request(json!({"cmd": "wanted"})).unwrap(), json!([id]));
+        let p = desk.clip_begin(clip.data.len()).unwrap();
+        // SAFETY: as the page does: write the frames where clip_begin said.
+        unsafe { std::ptr::copy_nonoverlapping(clip.data.as_ptr().cast(), p, clip.data.len() * 2) };
+        desk.clip_fill(clip.data.len()).unwrap();
+        desk.clip_end(id, clip.peaks.as_flattened(), b"null")
+            .unwrap();
+        for _ in 0..200 {
+            desk.render(128);
+        }
+        let d = desk.core.mode.lock().session().unwrap().planned().decks[0];
+        assert!(d.ready() && d.id == id);
+        assert_eq!(desk.waveform(id).unwrap(), clip.peaks.as_flattened());
+        desk.request(json!({"cmd": "bank", "side": 0, "bank": "hot"}))
+            .unwrap();
+        desk.request(
+            json!({"cmd": "pad", "side": 0, "slot": 2, "id": id, "rev": d.rev, "bank": "hot"}),
+        )
+        .unwrap();
+        desk.request(json!({"cmd": "cues", "side": 0, "id": id, "rev": d.rev, "action": "memory"}))
+            .unwrap();
+        let mut saved = None;
+        while let Some((kind, bytes)) = desk.store() {
+            if kind == 3 {
+                saved = Some(bytes);
+            }
+        }
+        let saved = saved.unwrap();
+        let again = Desk::open(b"", b"", &saved, b"[]").unwrap();
+        let lib = again.collection();
+        assert_eq!(lib["songs"][0]["id"], json!(id));
+        let cues = &lib["catalog"]["local"][id.to_string()]["cues"];
+        assert_eq!(cues.as_array().unwrap().len(), 2);
+        assert!(cues.as_array().unwrap().iter().any(|c| c["slot"] == 2));
     }
 }

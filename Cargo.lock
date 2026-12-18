@@ -3460,6 +3460,7 @@ version = "0.7.0"
 dependencies = [
  "anyhow",
  "parking_lot",
+ "rand 0.8.8",
  "selecta-engine",
  "selecta-room",
  "serde",
@@ -3557,6 +3558,7 @@ dependencies = [
  "selecta-desk",
  "selecta-engine",
  "selecta-room",
+ "serde",
  "serde_json",
  "sha2 0.10.9",
 ]

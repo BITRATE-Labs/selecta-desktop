@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     fs::File,
-    io::{Read, Seek},
+    io::{Cursor, Read, Seek},
     ops::Range,
     path::{Path, PathBuf},
     sync::Arc,
@@ -24,7 +24,7 @@ use symphonia::core::{
     errors::Error,
     formats::FormatOptions,
     formats::{FormatReader, Track},
-    io::MediaSourceStream,
+    io::{MediaSource, MediaSourceStream},
     meta::{MetadataOptions, StandardTagKey},
     probe::Hint,
 };
@@ -133,6 +133,21 @@ impl Clip {
     pub fn new(id: Id, data: Vec<Stereo>) -> Self {
         Self::analyze(id, data, &|| true).expect("uninterrupted analysis")
     }
+    /// A decoded clip with the peaks measured where it was decoded (the
+    /// browser decodes in a Worker and hands both to the audio thread).
+    pub fn with_peaks(id: Id, data: Vec<Stereo>, peaks: Vec<[u8; 4]>) -> Result<Self> {
+        ensure!(
+            peaks.len() == data.len().div_ceil(Self::peak_stride(data.len())),
+            "Waveform does not match the audio"
+        );
+        Ok(Self {
+            id,
+            data,
+            peaks,
+            pages: None,
+            detail: Default::default(),
+        })
+    }
     pub fn peak_stride(frames: usize) -> usize {
         frames.div_ceil(64000).max(120)
     }
@@ -225,11 +240,17 @@ fn source(
 }
 
 fn probe_file(file: File, path: &Path) -> Result<symphonia::core::probe::ProbeResult> {
+    probe_source(Box::new(file), path)
+}
+fn probe_source(
+    source: Box<dyn MediaSource>,
+    path: &Path,
+) -> Result<symphonia::core::probe::ProbeResult> {
     let mut hint = Hint::new();
     if let Some(s) = path.extension().and_then(|s| s.to_str()) {
         hint.with_extension(s);
     }
-    let src = MediaSourceStream::new(Box::new(file), Default::default());
+    let src = MediaSourceStream::new(source, Default::default());
     let probe = symphonia::default::get_probe().format(
         &hint,
         src,
@@ -337,12 +358,17 @@ pub fn music_file(path: &Path) -> bool {
 /// Read only the container and tags. Treat this as a search hint until a
 /// cancellable full scan has bound it to exact bytes.
 pub fn inspect_tags(path: &Path) -> Result<Entry> {
-    read_entry(path, Id::default(), probe_file(File::open(path)?, path)?)
+    read_entry(
+        path,
+        Id::default(),
+        probe_file(File::open(path)?, path)?,
+        size(path),
+    )
 }
 
 pub fn scan_while(path: &Path, current: &dyn Fn() -> bool) -> Result<Entry> {
     let (id, probe) = source(path, current)?;
-    read_entry(path, id, probe)
+    read_entry(path, id, probe, size(path))
 }
 
 pub fn scan(path: &Path) -> Result<Entry> {
@@ -362,7 +388,7 @@ pub fn scan_matching(
         return Ok(None);
     }
     let (id, probe) = source(path, current)?;
-    let entry = read_entry(path, id, probe)?;
+    let entry = read_entry(path, id, probe, size(path))?;
     ensure!(current(), "Selection changed");
     Ok(matches(&entry).then_some(entry))
 }
@@ -434,7 +460,7 @@ pub fn header(path: &Path) -> Result<AudioHeader> {
     };
     let rate = cp.sample_rate.unwrap_or_default();
     let (channels, bits) = stream_layout(cp);
-    let entry = read_entry(path, Id::default(), probe)?;
+    let entry = read_entry(path, Id::default(), probe, size(path))?;
     Ok(AudioHeader {
         codec,
         rate,
@@ -449,10 +475,59 @@ pub fn header(path: &Path) -> Result<AudioHeader> {
             .unwrap_or(0.),
     })
 }
+fn size(path: &Path) -> Option<u64> {
+    path.metadata().ok().map(|m| m.len())
+}
+/// The browser reads a picked file into memory. These formats need nothing
+/// but the bytes: AIFF, M4A and Opus reread the file for their framing.
+fn in_memory(name: &Path) -> Result<()> {
+    let ext = name.extension().unwrap_or_default().to_string_lossy();
+    ensure!(
+        matches!(
+            ext.to_ascii_lowercase().as_str(),
+            "wav" | "wave" | "flac" | "mp3"
+        ),
+        "Use WAV, FLAC or MP3 files"
+    );
+    Ok(())
+}
+/// `scan` for a file read into memory: the same edit ID (SHA-256 of the
+/// bytes), tags and fields. `name` is the file's name or relative path.
+pub fn scan_bytes(name: &Path, bytes: Vec<u8>) -> Result<Entry> {
+    in_memory(name)?;
+    let id = Id(Sha256::digest(&bytes).into());
+    let size = Some(bytes.len() as u64);
+    read_entry(
+        name,
+        id,
+        probe_source(Box::new(Cursor::new(bytes)), name)?,
+        size,
+    )
+}
+/// `decode_while` for a file read into memory: the same samples and peaks.
+pub fn decode_bytes(
+    entry: &Entry,
+    bytes: Vec<u8>,
+    current: &dyn Fn() -> bool,
+) -> Result<Arc<Clip>> {
+    in_memory(&entry.path)?;
+    ensure!(current(), "Selection changed");
+    let id = Id(Sha256::digest(&bytes).into());
+    let probe = probe_source(Box::new(Cursor::new(bytes)), &entry.path)?;
+    let full = decode_probe(
+        entry,
+        id,
+        probe,
+        convert::Convert::bounded(MAX_FRAMES),
+        current,
+    )?;
+    Ok(Arc::new(Clip::analyze(entry.id, full.data, current)?))
+}
 fn read_entry(
     path: &Path,
     id: Id,
     mut probe: symphonia::core::probe::ProbeResult,
+    size: Option<u64>,
 ) -> Result<Entry> {
     let stem = path.file_stem().unwrap_or_default().to_string_lossy();
     let (artist, title) = stem.split_once(" - ").unwrap_or(("", &stem));
@@ -495,19 +570,19 @@ fn read_entry(
             if let Some(n) = form.frames.or(cp.n_frames).filter(|_| rate > 0) {
                 let seconds = n as f64 / rate as f64;
                 fields.insert("TotalTime".into(), seconds.to_string());
-                if let Ok(file) = path.metadata()
+                if let Some(bytes) = size
                     && seconds > 0.
                 {
                     fields.insert(
                         "BitRate".into(),
-                        ((file.len() as f64 * 0.008 / seconds).round() as u64).to_string(),
+                        ((bytes as f64 * 0.008 / seconds).round() as u64).to_string(),
                     );
                 }
             }
         }
     }
-    if let Ok(file) = path.metadata() {
-        fields.insert("Size".into(), file.len().to_string());
+    if let Some(bytes) = size {
+        fields.insert("Size".into(), bytes.to_string());
     }
     if let Some(ext) = path.extension() {
         fields.insert("Kind".into(), ext.to_string_lossy().to_uppercase());
@@ -709,11 +784,21 @@ fn decode_frames(entry: &Entry, keep: Range<usize>, current: &dyn Fn() -> bool) 
 
 fn decode_into(
     entry: &Entry,
-    mut raw: convert::Convert<'_>,
+    raw: convert::Convert<'_>,
     current: &dyn Fn() -> bool,
 ) -> Result<Decoded> {
     ensure!(current(), "Selection changed");
     let (id, probe) = source(&entry.path, current)?;
+    decode_probe(entry, id, probe, raw, current)
+}
+
+fn decode_probe(
+    entry: &Entry,
+    id: Id,
+    probe: symphonia::core::probe::ProbeResult,
+    mut raw: convert::Convert<'_>,
+    current: &dyn Fn() -> bool,
+) -> Result<Decoded> {
     ensure!(
         id == entry.id,
         "File changed. Re-import this folder to select the new edit"

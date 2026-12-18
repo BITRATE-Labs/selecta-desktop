@@ -1,6 +1,8 @@
 // Practice on the audio thread: the desk answers the page's commands between
 // render quanta, and the mixer renders every quantum. The desk's own event
-// queue hands changes to the mixer, as on the desktop.
+// queue hands changes to the mixer, as on the desktop. A track decoded by a
+// Worker arrives whole and is copied in a slice per quantum, so a long file
+// never holds up the audio.
 import { PracticeDesk } from "./practice-wasm";
 
 declare const sampleRate: number;
@@ -14,8 +16,20 @@ type Options = {
     seed: Uint8Array;
     settings: Uint8Array;
     edits: Uint8Array;
+    catalog: Uint8Array;
+    demos: Uint8Array;
   };
 };
+type Clip = {
+  type: "clip";
+  id: Uint8Array;
+  data: Float32Array;
+  peaks: Uint8Array;
+  analysis: Uint8Array;
+  done: number;
+};
+// 2 MB of audio per quantum: a seven-minute track (161 MB) in 0.2 s.
+const SLICE = 1 << 19;
 type Call = {
   type: "call";
   id: number;
@@ -36,11 +50,15 @@ class Practice extends AudioWorkletProcessor {
   private commands = 0;
   private quanta = 0;
   private second = 0;
+  private worst = 0;
+  private late = 0;
+  private clips: Clip[] = [];
   constructor(options: Options) {
     super();
-    const { module, seed, settings, edits } = options.processorOptions;
+    const { module, seed, settings, edits, catalog, demos } =
+      options.processorOptions;
     const desk = new PracticeDesk(module, seed);
-    const opened = desk.open(settings, edits);
+    const opened = desk.open(settings, edits, catalog, demos);
     if (opened.ok) this.desk = desk;
     this.port.postMessage({
       type: "open",
@@ -48,7 +66,12 @@ class Practice extends AudioWorkletProcessor {
       error: opened.data,
       rate: sampleRate,
     });
-    this.port.onmessage = ({ data }: { data: Call }) => {
+    this.port.onmessage = ({ data }: { data: Call | Clip }) => {
+      if (data.type === "clip") {
+        data.done = -1;
+        this.clips.push(data);
+        return;
+      }
       const began = clock();
       try {
         this.answer(data);
@@ -57,6 +80,31 @@ class Practice extends AudioWorkletProcessor {
       }
       this.commands += clock() - began;
     };
+  }
+  // The next slice of the first arriving clip; the page hears when it is in.
+  private arrive(desk: PracticeDesk) {
+    const c = this.clips[0];
+    let ok = true;
+    if (c.done < 0) {
+      ok = desk.clipBegin(c.data.length / 2);
+      c.done = 0;
+    } else if (c.done < c.data.length) {
+      const end = Math.min(c.data.length, c.done + SLICE);
+      ok = desk.clipFill(c.data.subarray(c.done, end));
+      c.done = end;
+    } else {
+      const r = desk.clipEnd(c.id, c.peaks, c.analysis);
+      ok = r.ok;
+      if (ok) this.port.postMessage({ type: "clip", id: c.id, ok });
+      this.clips.shift();
+    }
+    if (!ok) {
+      const error = desk.error();
+      this.port.postMessage({ type: "clip", id: c.id, ok, error }, [
+        error.buffer,
+      ]);
+      this.clips.shift();
+    }
   }
   private answer(m: Call) {
     const desk = this.desk;
@@ -96,6 +144,7 @@ class Practice extends AudioWorkletProcessor {
     if (!this.desk) return true;
     const began = clock();
     try {
+      if (this.clips.length) this.arrive(this.desk);
       const pcm = this.desk.render(left.length);
       for (let i = 0; i < left.length; i++) {
         left[i] = pcm[2 * i];
@@ -106,6 +155,9 @@ class Practice extends AudioWorkletProcessor {
     }
     const now = clock();
     this.busy += now - began;
+    this.worst = Math.max(this.worst, now - began);
+    // Longer than the quantum lasts: the output's buffer has to cover it.
+    if (now - began > (left.length / sampleRate) * 1000) this.late++;
     this.quanta++;
     if (now - this.second >= 1000) {
       this.port.postMessage({
@@ -114,9 +166,12 @@ class Practice extends AudioWorkletProcessor {
         commandMs: this.commands,
         quantumMs: (left.length / sampleRate) * 1000,
         quanta: this.quanta,
+        worstMs: this.worst,
+        late: this.late,
+        memory: this.desk.memory(),
       });
       this.second = now;
-      this.busy = this.commands = this.quanta = 0;
+      this.busy = this.commands = this.quanta = this.worst = this.late = 0;
     }
     return true;
   }

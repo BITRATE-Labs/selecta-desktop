@@ -169,3 +169,43 @@ fn long_recording_limits_match_for_deck_and_room() -> Result<()> {
     assert!(Clip::paged(id, MAX_FRAMES + 1, vec![]).is_err());
     Ok(())
 }
+
+#[test]
+fn a_file_read_into_memory_is_the_same_edit() -> Result<()> {
+    // 44.1 kHz, so the bytes path also goes through the resampler.
+    let name = format!("Test Press - Memory {}.wav", std::process::id());
+    let file = Scratch(std::env::temp_dir().join(&name));
+    let spec = hound::WavSpec {
+        channels: 2,
+        sample_rate: 44100,
+        bits_per_sample: 16,
+        sample_format: hound::SampleFormat::Int,
+    };
+    let mut w = hound::WavWriter::create(&file.0, spec)?;
+    for i in 0..44100 * 3 {
+        let v = ((i as f32 * 0.031).sin() * 9000.) as i16;
+        w.write_sample(v)?;
+        w.write_sample(-v / 2)?;
+    }
+    w.finalize()?;
+    let bytes = fs::read(&file.0)?;
+    let name = Path::new(&name);
+    let mut on_disk = scan(&file.0)?;
+    let in_memory = scan_bytes(name, bytes.clone())?;
+    on_disk.path = name.into();
+    assert_eq!(
+        serde_json::to_value(&on_disk)?,
+        serde_json::to_value(&in_memory)?
+    );
+    let a = decode(&scan(&file.0)?)?;
+    let b = decode_bytes(&in_memory, bytes.clone(), &|| true)?;
+    assert!(a.frames() == 144000 && a.data == b.data && a.peaks == b.peaks);
+    let rebuilt = Clip::with_peaks(b.id, b.data.clone(), b.peaks.clone())?;
+    assert_eq!(rebuilt.peaks, a.peaks);
+    assert!(Clip::with_peaks(b.id, b.data.clone(), vec![]).is_err());
+    let mut changed = bytes;
+    changed[100] ^= 1;
+    assert!(decode_bytes(&in_memory, changed, &|| true).is_err());
+    assert!(scan_bytes(Path::new("x.aiff"), vec![]).is_err());
+    Ok(())
+}

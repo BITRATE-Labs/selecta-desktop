@@ -1,6 +1,6 @@
 # Browser parity plan
 
-What it would take for the website to do what Selecta for Windows does. The listener (milestone 1), room interaction (milestone 2) and slice 1, practice on the demo crate, are done; see `README.md`.
+What it would take for the website to do what Selecta for Windows does. The listener (milestone 1), room interaction (milestone 2), slice 1 (practice on the demo crate) and slice 2 (your own music) are done; see `README.md`.
 
 ## Slice 1: practice in the browser (done)
 
@@ -22,6 +22,34 @@ Measured (`web/check-practice.mjs`, `web/bench-practice.mjs`, headless Edge and 
 - The reference mix (the 174 BPM double from `room/src/bin/rehearse.rs`, played with the UI's keys and buttons) rendered again by the native engine from the browser's events: 72 seconds, every 10 ms envelope within 2.3e-7, every sample within 6e-8 (one float step). No second is bit-identical: wasm uses Rust's maths library, not the Windows C runtime.
 - Opening practice takes about 8 seconds: generating four 132-second studies dominates (about 1.1 s each natively). Generating them in parallel Workers would bring it near 2 s.
 
+## Slice 2: your own music (done)
+
+On the practice page a person can add their own WAV, FLAC and MP3 files and play a real set with them. **Import folder once…** (or **Import folders & playlists…**) picks a folder: Chromium remembers it (`showDirectoryPicker`); other browsers read the folder's files for this visit (`<input webkitdirectory>`). Files or folders dropped anywhere on the page are added too. The start screen says: "Your tracks are read on this computer, never uploaded or changed." The library is the desktop's: list, search by title and artist, filter by key and by a percentage around a BPM, sort, tags from the files (title, artist, BPM, key), manual edits, a folder per import. Missing tempos are measured on a Worker after an import, as the desktop does between sets. Decks get the waveform, BPM, an editable straight grid, memory and hot cues (through `Platform::hot_cue`), loops and the rest of slice 1. The catalogue (rows, cue notes, grids, beat jump sizes) is kept in IndexedDB and is there after a reload; a remembered folder then needs one click on **Reconnect your music folder** (a bar at the bottom of the page) before its tracks play, because the browser asks again each visit. Files dropped one by one are for that visit only: after a reload their rows stay and loading one says to drop it again.
+
+How it is built:
+
+- **Moved into `selecta-desk`** (`desk/src/catalog.rs`, `desk/src/grids.rs`), out of `src-tauri/src/desk/catalog*`: cue notes (`Notes`, manual fields, cue styles), the cue rules (`point`, `add_cue`, `style_cue`, `change_cue`, `hot_pad`, `memory_cue`, `adjacent`, `cue_edit`, `select_point`, `nearest_memory_beat`), cue suggestions (`cue_basis`, `adopt`, `suggestions`), beat jump sizes (`jumps`), admitting a scanned file (`admit`) and the tempo queue (`grids::Queue`, `missing`) with its tests; `exchange::Cue` is now `catalog::Cue`. The desktop's `Catalog` keeps what is about other libraries (rekordbox, Serato, VirtualDJ, Beatport, playlists, privacy) and passes its imported cues to the shared rules. Preload, cuts (sampler) and clips stay in `src-tauri`: nothing in this slice needs them.
+- **The engine reads bytes** (`engine::scan_bytes`, `decode_bytes`, `Clip::with_peaks`): the same symphonia code as `scan` and `decode`, on a file read into memory. The resampler's frame arithmetic is now 64-bit: `usize` is 32 bits in wasm and long files at 44.1 kHz overflowed it.
+- **Loads wait for their clip** (`room`): a polled `Session` no longer decodes in `pump`; a load waits until its clip is in the library's cache (`Session::wanted`, `refuse`), so nothing is decoded on the audio thread. `Library::measured` takes the Worker's tempo measurement, `Library::release` lets go of clips no deck holds.
+- **The page** (`web/src/music.ts`, `folders.ts`, `decode-worker.ts`): keeps where each track's file is (folder handles and file handles in IndexedDB, picked files in memory), reads tags and edit IDs on Workers, and when the desk wants a track decodes it on a Worker and posts the samples, peaks and measurement to the worklet. The worklet copies 2 MB per render quantum into the desk's memory (`desk_clip_*`), so a long track never holds up the audio. Workers end after each job, so their memory goes back.
+- **Track identity** is the desktop's: the edit ID is the SHA-256 of the file's bytes, computed by the same Rust, so a browser and a desktop agree on tracks, frame counts and sample positions (what the room protocol shares).
+- **Practice opens at once.** The desk opens without the demo crate; its rows are made on four Workers in parallel the first time and kept in IndexedDB for this build; a demo's audio is made on a Worker when a deck wants it.
+- **Unavailable menu items** are disabled with the reason as a tooltip: `src/menus.tsx` asks one function, `selectaUnavailable`, which the page answers from the command table and the menu table below. The desktop defines no such function.
+
+Decoders: the desktop's own (symphonia), compiled to wasm; no WebCodecs or `decodeAudioData`. `web/check-music.mjs` decodes one file of each format and rate natively and with the Worker's code: the edit IDs, rows, frame counts and peaks are identical for all; WAV and FLAC samples are bit-identical at 44.1 and 48 kHz (the seven-minute FLAC too); MP3 samples differ by at most 9e-7 (under a 16-bit step, 3e-5), from the maths library in the MP3 synthesis, and one peak byte differs in one file. In Node the wasm decoder takes 0.3–1.0 s for a 4–7 minute track.
+
+Memory: the tab holds decoded audio only for the tracks on its decks and the one arriving: when a clip arrives the desk drops every clip no deck holds. Nothing decoded is stored; a track is decoded from its file each time it is loaded. IndexedDB holds the catalogue (JSON), the demo rows and the folder and file handles, never audio. Wasm memory does not shrink, so the worklet keeps its high-water mark: loading all 31 generated tracks (3.5–7 minutes each) one after another onto deck B, with deck A loaded, it peaked at 529 MB and stayed there. A seven-minute track is 161 MB decoded. Workers peak at about four times the file plus the decoded track, then end.
+
+Measured (`web/check-music.mjs`, headless Edge on this machine, 31 generated tracks: 10 WAV, 11 FLAC, 10 MP3, with known tags; `web/make-music.mjs` makes them):
+
+- Adding the 31 files through the page's file input: 1.05 s until the library listed them; the 10 untagged WAVs' tempos were measured in 6.5 s, all exactly right. Title, artist, key and BPM tags read for every file.
+- Search ("Study 1", "Test H"), the key filter (8A: 3 tracks) and key + 126 BPM ±6% (1 track) through the pane's own fields, matching the expected counts.
+- Load while playing: deck A playing, the seven-minute FLAC loaded onto deck B. The Worker decoded it in 0.43 s; it was playable with its whole waveform 0.65 s after the desk asked for it (0.93 s from the key press); the waveform arrives with the audio, so both times are the same. On the audio thread, per second: 0.6%, 4.4%, 1.1% and 1.1% of each quantum; one quantum read 5 ms on the worklet's 1 ms clock, in the second its memory grew from 258 to 412 MB for the new track; Chromium's `playbackStats` counted no underrun during the load (3 before it, all at startup). Every own track loaded in turn: median 0.76 s to playable, slowest 2.8 s.
+- A two-deck mix of a FLAC and an MP3 (play, the second deck in, bass swap, crossfader), with a hot cue, a memory cue and a grid edit on the way, recorded and rendered again natively from the same files (`practice-replay` with the music folder): 17 s, every 10 ms envelope within 3.1e-7, every sample within 5.4e-7 (the MP3's decode difference).
+- After a reload: 35 rows, both cues and the grid edit kept.
+- Practice opening (`check-practice.mjs`): the decks are usable 0.24 s after **Start practice** (slice 1: about 8 s); on a first visit the demo crate is listed after 3.3 s, while four Workers make its rows; on the next visit both take 0.17 s. The slice 1 reference mix still passes: envelopes within 2.3e-7, samples within 6e-8.
+
+What slice 3 needs (taking a deck in a room): a sans-IO DJ client (`room/src/stage/client.rs` as `listen.rs` is) driven by the page's WebSockets, with the desk's polled `Session` on top. The browser now has what a deck in a room asks for: the exact edit IDs, the same frame counts, and decoded clips it can serve as room pages (`Clip::page`). Still needed: the session and room glue from `src-tauri/src/desk/session.rs`, private tracks and previews (`privacy`, `previews`), and a way to keep a deck's clip while the room needs its pages.
 
 ## The claim, checked
 
@@ -46,14 +74,14 @@ Every command the desktop UI can send, and what the practice page does with it. 
 | Command | Browser | What happens |
 | --- | --- | --- |
 | `snapshot` | desk | The browser desk answers it, as `Desk::snapshot` does: decks, mixer, pads, deck settings, one browser output. |
-| `library` | desk | The demo crate, generated in the browser with the desktop's IDs and rows. |
+| `library` | desk | The demo crate and your own music: rows, cue notes and beat jump sizes, kept in IndexedDB. |
 | `control` | desk | `Core::control` from the shared crate: load, play, cue, nudge, jump, loop, tempo, sync, key lock, trim, EQ, faders, crossfader, master, FX. |
 | `phones` | desk | `Core::phones`. One stereo output, so the cue mix is not heard separately. |
 | `shown` | desk | `Core::shown`. |
 | `deck_setting` | desk | Deck preferences, saved in IndexedDB. |
-| `edit` | desk | `Core::regrid` and `edited`: grid and cue edits on a demo track, saved in IndexedDB. |
+| `edit` | desk | `Core::regrid`, `edited` and the shared cue notes: grid and track edits, saved in IndexedDB. |
 | `bank` | desk | `Core::bank`. |
-| `pad` | desk | `Core::pad`: beat jump, loop, FX, keyboard and key pads. Hot cue and sampler pads say they are not available yet. |
+| `pad` | desk | `Core::pad`: beat jump, loop, FX, keyboard, key and hot cue pads (`catalog::hot_pad`). Sampler pads say they are not available yet. |
 | `midi_view` | desk | `Core::pad_view`. |
 | `speakers` | desk | Speaker level for this tab, saved in IndexedDB. |
 | `spectrum` | desk | The mixer's spectrum. |
@@ -66,23 +94,23 @@ Every command the desktop UI can send, and what the practice page does with it. 
 | `display` | page | The tab's size and pixel ratio. The browser applies its own text size. |
 | `privacy_page` | page | Opens the privacy page in a new tab. |
 | `caption` | page | Direct command. A tab has no window: the window buttons are hidden and dragging the title bar does nothing. |
-| `import` | later | Your own music is not available in the browser yet. Practice with the demo crate. |
-| `drop_files` | later | Your own music is not available in the browser yet. Practice with the demo crate. |
-| `prepare_local` | later | Your own music is not available in the browser yet. Practice with the demo crate. |
-| `previews` | later | Your own music is not available in the browser yet. Practice with the demo crate. |
-| `privacy` | later | Your own music is not available in the browser yet. Practice with the demo crate. |
-| `playlist` | later | Your own music is not available in the browser yet. Practice with the demo crate. |
-| `cover` | later | Your own music is not available in the browser yet. Practice with the demo crate. |
-| `analysis` | later | Your own music is not available in the browser yet. Practice with the demo crate. |
-| `cancel_grids` | later | Your own music is not available in the browser yet. Practice with the demo crate. |
-| `native_resolve` | later | Your own music is not available in the browser yet. Practice with the demo crate. |
-| `xml` | later | Your own music is not available in the browser yet. Practice with the demo crate. |
-| `cancel_xml` | later | Your own music is not available in the browser yet. Practice with the demo crate. |
-| `cancel_import` | later | Your own music is not available in the browser yet. Practice with the demo crate. |
-| `pick_native` | later | Your own music is not available in the browser yet. Practice with the demo crate. |
-| `library_index` | later | Your own music is not available in the browser yet. Practice with the demo crate. |
-| `cues` | later | Hot cues and saved cue lists are not available in the browser yet. |
-| `pads` | later | Changing beat jump sizes is not available in the browser yet. |
+| `import` | page | A folder you pick, remembered where the browser can (Chromium), or its files for this visit. Read on this computer on Workers, never uploaded or changed. |
+| `drop_files` | never | Drop files or folders anywhere on the page: the browser reads them itself. |
+| `prepare_local` | later | Reading ahead on hover is not in the browser yet: a track is read when you load it. |
+| `previews` | later | Previews and private tracks are for rooms, which the browser can't play in yet. |
+| `privacy` | later | Previews and private tracks are for rooms, which the browser can't play in yet. |
+| `playlist` | later | Playlists are not in the browser yet. |
+| `cover` | later | Cover art is not shown in the browser yet. |
+| `analysis` | desk | Tempo, grid and cue suggestions for a loaded track, measured by the Worker that decoded it. |
+| `cancel_grids` | desk | Stops filling in missing tempos. |
+| `native_resolve` | later | rekordbox, Serato and VirtualDJ libraries are not in the browser yet. |
+| `xml` | later | rekordbox, Serato and VirtualDJ libraries are not in the browser yet. |
+| `cancel_xml` | later | rekordbox, Serato and VirtualDJ libraries are not in the browser yet. |
+| `cancel_import` | page | Stops reading a folder before anything is added. |
+| `pick_native` | later | rekordbox, Serato and VirtualDJ libraries are not in the browser yet. |
+| `library_index` | later | rekordbox, Serato and VirtualDJ libraries are not in the browser yet. |
+| `cues` | desk | Memory cues, saved and hot cues, names and colours (the shared `catalog` module), saved in IndexedDB. |
+| `pads` | desk | Beat jump sizes, saved in IndexedDB. |
 | `link` | later | Saved deck pairs are not available in the browser yet. |
 | `recall` | later | Saved deck pairs are not available in the browser yet. |
 | `dual` | later | Four-deck dual control is not available in the browser yet. |
@@ -177,6 +205,37 @@ Every command the desktop UI can send, and what the practice page does with it. 
 | `qa_result` | never | Desktop test hook. |
 | `qa_exit` | never | Desktop test hook. |
 
+## Menu items
+
+Menu items that lead to a refused command. The menus show them disabled, with the command's reason as the tooltip (`src/menus.tsx` asks `selectaUnavailable`, which `web/src/tauri.ts` answers from these two tables; the desktop app defines no such function). An item is named by its `id`, or by its name up to " · ".
+
+| Menu item | Command |
+| --- | --- |
+| `Music folders…` | `beatport` |
+| `music-folders-open` | `beatport` |
+| `Open recording` | `takes` |
+| `Audio outputs` | `audio` |
+| `MIDI Learn…` | `midi` |
+| `midi-settings` | `midi` |
+| `Sampler…` | `sample_open` |
+| `Link marks` | `link` |
+| `xml` | `xml` |
+| `linked-libraries` | `xml` |
+| `beatport-open` | `beatport` |
+| `selecta-open` | `selecta` |
+| `Invite or join a friend` | `room` |
+| `Private session` | `room` |
+| `vrdex-open` | `vrdex` |
+| `Record` | `start` |
+| `Stop recording` | `start` |
+| `performance-mode` | `start` |
+| `recording-settings` | `start` |
+| `Recordings` | `takes` |
+| `Diagnostics…` | `diagnostics` |
+| `Open logs folder` | `diagnostics` |
+| `Version and updates…` | `updates` |
+| `Usage analytics…` | `usage_settings` |
+
 ## Commands by area
 
 | Area | Commands | What the browser needs |
@@ -204,9 +263,10 @@ The earlier report's table was not committed, so this one is rebuilt from the co
 | Accepted as a DJ | Takes a free deck | Told to use Windows | S3 |
 | Play two or four decks, mixer, FX | Yes | Yes, on the demo crate | Done (S1) |
 | Key lock, beat sync, loops, beat jump pads | Yes | Yes | Done (S1) |
-| Hot cues, sampler pads | Yes | No | S2 |
-| Own music: folders, analysis, library | Yes | No | S2 |
-| rekordbox, VirtualDJ, Serato, M3U import | Yes | No | S2 (picked files only) |
+| Hot cues and memory cues | Yes | Yes | Done (S2) |
+| Sampler pads | Yes | No | Later |
+| Own music: folders, analysis, library | Yes | Yes: WAV, FLAC, MP3 | Done (S2) |
+| rekordbox, VirtualDJ, Serato, M3U import | Yes | No | Later (picked files only) |
 | Record, replay review, export, tracklists | Yes | No | S4 |
 | Headphone cue on a second output | Yes | No | S5 (Chromium only) |
 | MIDI controllers, MIDI Learn | Yes | No | S5 (Web MIDI) |
@@ -221,7 +281,7 @@ The earlier report's table was not committed, so this one is rebuilt from the co
 Each slice ends in something a person can try on the website.
 
 1. **S1, a desk with the demo crate (done).** Move the platform-independent desk into a crate (below). Build it for wasm with the engine's mixer in an AudioWorklet, the desk on the worklet's side of the message port as the listener is, and a `web/src/tauri.ts` shim that answers `invoke("request", …)` and the five direct commands. Generate the demo crate in the browser (`engine::demo`). Alias `@tauri-apps/api/core` to the shim in a second Vite entry and hide desktop-only panels with the existing feature flags. *Try it:* open the site, choose **Practice**, play and mix the two demo tracks with the real deck UI.
-2. **S2, your own music (3 to 4 weeks).** Folder access, decoding and analysis in a Worker, catalog and analysis cache in OPFS, file re-grant on each visit. Needs: the catalogue (`src-tauri/src/desk/catalog.rs`, hot cues and playlists) moved into `selecta-desk` behind `Store`; library loads run off the audio thread (today `pump` decodes inline, which is fine only because the demo clips are cached); hot cues through `Platform::hot_cue`; the demo crate generated in Workers. *Try it:* pick a music folder, wait for analysis, mix your tracks; reload and find the library still there.
+2. **S2, your own music (done).** See the S2 section. *Try it:* import a music folder or drop files, mix your tracks; reload and find the library still there.
 3. **S3, take a deck in a room (4 to 6 weeks).** A sans-IO DJ client (`client.rs` the way `listen.rs` is) driven by the page's WebSockets, with the desk's `Session` on top. Supplying your own track means decoding it in the browser and serving its pages. *Try it:* ask to play from the website, be accepted, take the free deck and play a track from your folder.
 4. **S4, record and review (1 to 2 weeks).** *Try it:* record a set, review it, download the WAV and tracklist.
 5. **S5, controllers and headphones (2 to 3 weeks).** Web MIDI ports behind the MIDI layer, a second output with `setSinkId`. *Try it:* plug in a DDJ-FLX4 in Chrome and cue in headphones.
@@ -230,7 +290,7 @@ Each slice ends in something a person can try on the website.
 
 Goal: desk logic compiles for both targets; the desktop build and its tests do not change behaviour.
 
-Status after S1: `selecta-desk` exists with the pieces practice needs (see the S1 section). Still in `src-tauri` and needed next: the catalogue, folders and grids (S2), preload, cuts and clips (S2), the session and room glue (S3), the tracklist and recording glue (S4). The plan below stands for them.
+Status after S2: `selecta-desk` has the pieces practice needs (see the S1 and S2 sections). Still in `src-tauri`: the parts of the catalogue about other libraries, folder scanning on disk and M3U lists, preload, cuts and clips (the sampler), the session and room glue (S3), the tracklist and recording glue (S4). The plan below stands for them.
 
 - **New crate `selecta-desk`** (workspace member) with `Desk::command`, the catalog, folders, grids, cuts, preferences, preload, session, tracklist and clips. It depends on `selecta-engine` and `selecta-room`, never on Tauri, `cpal`, `midir`, `rfd`, `ort` or `windows-*`.
 - **One platform trait**, filled by `src-tauri` and by `web/wasm`: storage (profile directory or OPFS), audio output and devices, MIDI ports, file pickers, clipboard, open-in-browser, and a job runner. Beatport, rekordbox connection, OBS, headset, ASIO and stems stay in `src-tauri` behind the same command names, so `Desk::command` forwards them there.
@@ -243,7 +303,7 @@ Status after S1: `selecta-desk` exists with the pieces practice needs (see the S
 - **Threads and shared memory.** Running the desk in a Worker and the mixer in the AudioWorklet with shared memory needs `SharedArrayBuffer`, which needs cross-origin isolation: `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp` on every response. The site has no third-party resources, so its `_headers` can set both; the relay is reached by WebSocket and fetch, which COEP allows with CORS. Without isolation, everything that touches the mix runs in the worklet and talks by messages, as the listener does. S1 does this and measures it (above); isolation is not needed yet.
 - **Decoders.** The engine decodes with symphonia (MP3, AAC, ALAC, FLAC, WAV, Ogg) and `opus-decoder`, all pure Rust, and already compiles for wasm. WebCodecs would be faster but resamples differently from the desktop. Large files must be decoded in a Worker, never on the audio thread, and transferred, not copied.
 - **Time-stretch and key lock in wasm.** Measured in S1 with SIMD on: two decks with key lock at 2.4% of the audio callback on average, 34% in the worst quantum (see above). Without SIMD the worst quantum was 71%. Four decks are not measured.
-- **Memory.** Decoded audio is 23 MB per stereo minute at 32-bit float. Four six-minute decks and a few previews fit in wasm32's 4 GB, but a large library's analysis cannot all stay in memory.
+- **Memory.** Decoded audio is 23 MB per stereo minute at 32-bit float. The tab keeps only what its decks hold (S2, above); wasm memory never shrinks, so a session's high-water mark stays allocated (529 MB after two decks of real-length tracks).
 - **Storage and file access.** File System Access is Chromium-only; Firefox and Safari can only take picked files each visit. OPFS quota varies by browser.
 - **Latency and output.** An AudioWorklet renders 128 frames at a time; Windows browsers add tens of milliseconds of output latency. Fine for listening, noticeable for scratching. One output device per context; the headphone cue needs a second context that drifts.
 - **Stems.** ONNX Runtime is native. Treat stems as desktop-only.
