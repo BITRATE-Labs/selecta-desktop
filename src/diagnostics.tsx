@@ -29,7 +29,7 @@ export type Report = {
   midi: {
     inputs: number;
     learned: number;
-    flx10: number;
+    model: string | null;
     listening: boolean;
     messages: number;
     delayed_resets: number;
@@ -266,7 +266,7 @@ export function Diagnostics({ close }: { close: () => void }) {
                   <strong>Controller input</strong>
                   <small>
                     {m.inputs} MIDI {m.inputs === 1 ? "input" : "inputs"} ·{" "}
-                    {m.learned} learned{m.flx10 ? " · DDJ-FLX10" : ""}
+                    {m.learned} learned{m.model ? " · DDJ-" + m.model : ""}
                   </small>
                 </div>
                 {m.listening ? (

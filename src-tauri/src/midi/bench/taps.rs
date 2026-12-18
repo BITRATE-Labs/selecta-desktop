@@ -14,6 +14,7 @@ struct Tap {
 
 #[derive(Default)]
 pub(super) struct JumpCheck {
+    model: Model,
     offsets: [[i16; 8]; 2],
     // 4 decks × 2 shift states × 2 pages.
     cards: [[Tap; 8]; 16],
@@ -22,14 +23,15 @@ pub(super) struct JumpCheck {
 }
 
 impl JumpCheck {
-    pub(super) fn new(offsets: [[i16; 8]; 2]) -> Self {
+    pub(super) fn new(model: Model, offsets: [[i16; 8]; 2]) -> Self {
         Self {
+            model,
             offsets,
             ..Self::default()
         }
     }
     pub(super) fn reset(&mut self, count: u64) {
-        *self = Self::new(self.offsets);
+        *self = Self::new(self.model, self.offsets);
         self.since = count;
     }
     pub(super) fn disconnect(&mut self, deck: Option<usize>) {
@@ -45,10 +47,14 @@ impl JumpCheck {
         }
     }
     pub(super) fn read(&mut self, status: u8, n: u8, down: bool, accepted: bool) {
-        if (0x90..=0x93).contains(&status) && n == 60 && !down {
+        if self.model != Model::Flx4 && (0x90..=0x93).contains(&status) && n == 60 && !down {
             self.disconnect(Some((status - 0x90) as usize));
         }
-        if !(0x97..=0x9e).contains(&status) || !(32..48).contains(&n) {
+        if !(0x97..=0x9e).contains(&status)
+            || !(32..48).contains(&n)
+            || (self.model != Model::Flx10 && n >= 40)
+            || (self.model == Model::Flx4 && status > 0x9a)
+        {
             return;
         }
         let idx = usize::from((status - 0x97) * 2 + (n - 32) / 8);
@@ -92,8 +98,23 @@ impl JumpCheck {
 mod tests {
     use super::*;
     #[test]
+    fn counters_ignore_pads_outside_the_controller() {
+        for model in [Model::Flx4, Model::Flx6] {
+            let mut check = Check::new(model, [[1; 8]; 2]);
+            check.read(&[0x97, 40, 127]);
+            assert!(check.jumps.view().is_none());
+            check.read(&[0x9d, 32, 127]);
+            assert_eq!(check.jumps.view().is_none(), model == Model::Flx4);
+            check.read(&[0x99, 33, 127]);
+            check.read(&[0x89, 33, 70]);
+            let card = check.jumps.view().unwrap();
+            assert_eq!(card["deck"], 2);
+            assert_eq!(card["taps"][1]["releases"], 1);
+        }
+    }
+    #[test]
     fn held_repeated_unmatched_and_lost_pads_never_pass_as_complete_taps() {
-        let mut c = Check::new([[1, -2, 3, -4, 5, -6, 7, -8]; 2]);
+        let mut c = Check::new(Model::Flx10, [[1, -2, 3, -4, 5, -6, 7, -8]; 2]);
         c.read(&[0x9e, 47, 127]);
         c.read(&[0x9e, 47, 80]);
         let v = c.jumps.view().unwrap();

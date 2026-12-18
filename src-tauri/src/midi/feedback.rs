@@ -8,6 +8,7 @@ pub struct Panel {
     pub board: Board,
     pub phones: Phones,
     pub level: [f32; DECKS],
+    pub external: [bool; DECKS],
     pub key: [u8; DECKS],
     pub cue_bits: [u16; DECKS],
     pub modes: [u8; DECKS],
@@ -197,8 +198,15 @@ impl Driver {
             ] {
                 self.send(note, n, light(on))
             }
-            self.levels[i] = meter(p.level[i]).max(self.levels[i].saturating_sub(9));
-            self.send(0xb0 | idx, 2, self.levels[i]);
+            // M22 is for computer inputs only. Forget the previous reading so
+            // returning to USB refreshes even if the digital level is unchanged.
+            if p.external[i] {
+                self.levels[i] = 0;
+                self.seen[16 + i][2] = u16::MAX;
+            } else {
+                self.levels[i] = meter(p.level[i]).max(self.levels[i].saturating_sub(9));
+                self.send(0xb0 | idx, 2, self.levels[i]);
+            }
             self.send(0x9f, 93 + idx, light(!d.ready()));
             self.send(0xbf, 9 + idx, u8::from(d.playing));
             if d.ready() {

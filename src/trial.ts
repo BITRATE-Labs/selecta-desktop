@@ -276,7 +276,7 @@ export async function trial(name: string) {
     } else if (name.startsWith("circle-")) {
       const { circle } = await import("./session-test");
       await circle(name, notes, harness);
-    } else if (name.startsWith("flx10")) {
+    } else if (name.startsWith("flx10") || name.startsWith("flx-models")) {
       const { controllerTest } = await import("./controller-test");
       await controllerTest(name, notes, harness);
     } else if (["instruments", "importxml", "relink", "fx"].includes(name)) {

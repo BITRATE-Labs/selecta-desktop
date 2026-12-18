@@ -22,7 +22,7 @@ import {
   complain,
 } from "./api";
 import { Pop } from "./widgets";
-import { Flx10 } from "./controller";
+import { ControllerProfile } from "./controller";
 import { AsioSetup } from "./audio-routing";
 import { JumpTest } from "./jump-check";
 import { Icon } from "./icons";
@@ -344,14 +344,17 @@ function ControlCheck({
 }) {
   const [taps, testPads] = useState(false);
   const c = m.check!;
+  const matched = m.profile.model === c.model;
+  const running = c.meters.state === "running";
   const available =
-    m.profile.lights ||
-    (m.settings.feedback && m.profile.device?.includes("simulated"));
+    matched &&
+    (m.profile.lights ||
+      (m.settings.feedback && m.profile.device?.includes("simulated")));
   return (
     <section className="controlCheck" data-id="checking">
       <header>
         <Icon name="midi" size={21} />
-        <strong>DDJ-FLX10</strong>
+        <strong>DDJ-{c.model}</strong>
         <span>Test mode</span>
         <div role="group" aria-label="Control test" className="checkPattern">
           <button
@@ -371,7 +374,7 @@ function ControlCheck({
         </div>
       </header>
       <p>
-        {m.profile.device
+        {m.profile.device && matched
           ? taps
             ? "Select Beat Jump on the controller. Tap and release each pad once. The grid follows the last deck and page you touch. No deck moves."
             : "Move one control at a time. MIDI input stays out of the mix. This shows the factory messages before your MIDI Learn changes."
@@ -412,9 +415,10 @@ function ControlCheck({
       {available ? (
         <>
           <div className="checkPattern">
-            {sides.map((i) => (
+            {sides.slice(0, c.model === "FLX4" ? 2 : 4).map((i) => (
               <button
                 key={i}
+                disabled={running}
                 aria-pressed={c.lamp === i}
                 data-id={"lamp-" + i}
                 onClick={() => action("light", i)}
@@ -422,13 +426,27 @@ function ControlCheck({
                 Deck {letter(i)}
               </button>
             ))}
+            {c.model === "FLX10" && m.profile.lights && (
+              <button
+                data-id="test-meters"
+                disabled={running}
+                onClick={() => action("sweep")}
+              >
+                Sweep meters
+              </button>
+            )}
             <button data-id="lamp-clear" onClick={() => action("light")}>
-              Clear
+              {running ? "Stop sweep" : "Clear"}
             </button>
           </div>
-          <p>
-            Look for Play, headphone cue, pads and a steady meter on the chosen
-            deck. No audio plays.
+          <p role="status">
+            {running
+              ? "Watch channels 3, 1, 2 and 4 in order."
+              : c.meters.state === "sent"
+                ? "Sweep sent. Each meter should have risen and fallen once."
+                : c.meters.state === "interrupted"
+                  ? "Sweep interrupted. Check the USB inputs and light output."
+                  : "Look for Play, headphone cue, pads and a steady meter on the chosen deck. No audio plays."}
           </p>
         </>
       ) : (
@@ -530,7 +548,8 @@ export function Learn({
         <span>Pick a control on the decks, or search all bindings.</span>
       </div>
       {m && (
-        <Flx10
+        <ControllerProfile
+          onPorts={refresh}
           m={m}
           save={(settings) => {
             preferences.current = preferences.current.then(() =>

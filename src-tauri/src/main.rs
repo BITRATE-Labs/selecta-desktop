@@ -197,6 +197,8 @@ fn launch() -> anyhow::Result<()> {
                     | "flx10-resume"
                     | "flx10-plus"
                     | "flx10-restart"
+                    | "flx-models"
+                    | "flx-models-resume"
                     | "preview"
                     | "four"
                     | "restore"

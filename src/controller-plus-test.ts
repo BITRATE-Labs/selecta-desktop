@@ -760,6 +760,7 @@ export async function controllerPlus(
   (await wait(() => el("midi-ports"), "port picker")).click();
   await wait(() => el("midi-in"), "available ports");
   await change("midi-in", "1");
+  await change("midi-model", "FLX10");
   await change("midi-out", "0");
   await click("midi-save-ports");
   await wait(

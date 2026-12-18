@@ -1,14 +1,16 @@
 //! Optional, explicit endpoint selection. A pinned port never falls back to
 //! another device with the same name. Looking at the list opens no streams.
-use super::{Midi, Port, flx10};
+use super::{Midi, Model, Port};
 use crate::Desk;
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use midir::{MidiInput, MidiOutput};
 use serde::{Deserialize, Serialize};
 use std::fs;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Patch {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    model: Option<Model>,
     input: Option<Port>,
     output: Option<Port>,
 }
@@ -24,18 +26,37 @@ impl Patch {
     }
     pub(super) fn accepts(&self, input: bool, id: &str, label: &str) -> bool {
         if !self.manual() {
-            return flx10::matches_port(label);
+            return Model::detect(label).is_some();
         }
         let pin = if input { &self.input } else { &self.output };
         pin.as_ref().is_some_and(|p| p.id == id)
+    }
+    pub(super) fn input_model(&self, id: &str, label: &str) -> Option<Model> {
+        if !self.accepts(true, id, label) {
+            return None;
+        }
+        let detected = Model::detect(label);
+        if !self.manual() {
+            return detected;
+        }
+        // Pins made before model selection were for the FLX10. Do not
+        // silently change their profile if Windows recycles a port ID.
+        let model = self.model.unwrap_or_default();
+        detected
+            .is_none_or(|actual| actual == model)
+            .then_some(model)
+    }
+    pub(super) fn accepts_lights(&self, id: &str, label: &str, model: Model) -> bool {
+        self.accepts(false, id, label)
+            && Model::detect(label).map_or(self.manual(), |actual| actual == model)
     }
     pub(super) fn has_output(&self) -> bool {
         !self.manual() || self.output.is_some()
     }
     fn validate(&self, inventory: &Choices) -> Result<()> {
         ensure!(
-            self.input.is_some() || self.output.is_none(),
-            "Choose an FLX10 input before its lights"
+            self.input.is_some() || (self.output.is_none() && self.model.is_none()),
+            "Choose a controller input before its lights"
         );
         for (pin, available) in [
             (&self.input, &inventory.inputs),
@@ -48,10 +69,40 @@ impl Patch {
                 );
             }
         }
+        if let Some(input) = &self.input {
+            let model = self
+                .input_model(&input.id, &input.label)
+                .context("Choose the profile for this controller")?;
+            ensure!(
+                self.output
+                    .as_ref()
+                    .is_none_or(|output| self.accepts_lights(&output.id, &output.label, model)),
+                "Use a light output for the same controller model"
+            );
+        }
         Ok(())
     }
 }
 impl Midi {
+    pub fn port_report(&self, desk: &Desk) -> Result<serde_json::Value> {
+        let choices = self.port_choices(desk)?;
+        let mut report = serde_json::to_value(&choices)?;
+        report["models"] = serde_json::json!(
+            choices
+                .inputs
+                .iter()
+                .map(|p| Model::detect(&p.label))
+                .collect::<Vec<_>>()
+        );
+        report["lightModels"] = serde_json::json!(
+            choices
+                .outputs
+                .iter()
+                .map(|p| Model::detect(&p.label))
+                .collect::<Vec<_>>()
+        );
+        Ok(report)
+    }
     pub fn port_choices(&self, desk: &Desk) -> Result<Choices> {
         let selected = self.patch.lock().clone();
         if Self::isolated(desk) {
@@ -150,6 +201,47 @@ mod tests {
         }
     }
     #[test]
+    fn only_matching_profiles_drive_the_input_and_lights() {
+        let auto = Patch::default();
+        for (label, model) in [
+            ("DDJ-FLX4", Model::Flx4),
+            ("DDJ-FLX6-GT", Model::Flx6),
+            ("DDJ-FLX10", Model::Flx10),
+        ] {
+            assert_eq!(auto.input_model("in", label), Some(model));
+            assert!(auto.accepts_lights("out", label, model));
+            assert!(!auto.accepts_lights("out", "Generic", model));
+        }
+        assert!(auto.input_model("in", "DDJ-FLX40").is_none());
+        let inv = Choices {
+            inputs: vec![Port {
+                id: "in".into(),
+                label: "Generic".into(),
+            }],
+            outputs: vec![Port {
+                id: "led".into(),
+                label: "DDJ-FLX4".into(),
+            }],
+            selected: Patch::default(),
+        };
+        let mut patch = Patch {
+            model: Some(Model::Flx6),
+            input: Some(inv.inputs[0].clone()),
+            output: Some(inv.outputs[0].clone()),
+        };
+        assert!(patch.validate(&inv).is_err());
+        assert!(patch.input_model("in", "DDJ-FLX4").is_none());
+        assert!(!patch.accepts_lights("led", "DDJ-FLX4", Model::Flx6));
+        patch.model = Some(Model::Flx4);
+        patch.validate(&inv).unwrap();
+        assert_eq!(patch.input_model("in", "Generic"), Some(Model::Flx4));
+        let old: Patch =
+            serde_json::from_str(r#"{"input":{"id":"in","label":"Studio"},"output":null}"#)
+                .unwrap();
+        assert_eq!(old.input_model("in", "Studio"), Some(Model::Flx10));
+        assert!(old.input_model("in", "DDJ-FLX6").is_none());
+    }
+    #[test]
     fn pinned_device_does_not_fall_back_to_a_duplicate_or_other_lights() {
         let inv = Choices {
             inputs: vec![port("in1"), port("in2")],
@@ -157,6 +249,7 @@ mod tests {
             selected: Patch::default(),
         };
         let mut p = Patch {
+            model: None,
             input: Some(port("in2")),
             output: None,
         };

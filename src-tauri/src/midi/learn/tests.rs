@@ -51,8 +51,8 @@ fn pitch_bend_coalesces_both_bytes_and_accepts_legacy_bindings() {
 }
 #[test]
 fn controller_table_previews_both_bytes_and_blocks_silent_reassignment() {
-    assert_eq!(defaults().get("a.play"), Some(&(0x90, 11)));
-    assert_eq!(defaults().get("b.fader"), Some(&(0xb1, 19)));
+    assert_eq!(defaults(Model::Flx10).get("a.play"), Some(&(0x90, 11)));
+    assert_eq!(defaults(Model::Flx10).get("b.fader"), Some(&(0xb1, 19)));
     let mut m = pending("c.fader", "flx");
     m.flx.insert("flx".into(), Default::default());
     assert!(m.parse("flx", &[0xb1, 19, 33]).is_none());

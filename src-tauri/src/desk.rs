@@ -410,6 +410,7 @@ impl Desk {
         self.qa.starts_with("mapping-")
             || self.qa == "diagnostics-one"
             || self.qa.starts_with("flx10")
+            || self.qa.starts_with("flx-models")
             || self.qa.contains("-flx10-")
             || self.qa.starts_with("cuts-")
     }
@@ -1487,7 +1488,7 @@ impl Desk {
                 .connect(Arc::downgrade(self), field(&v, "enable")?)?,
             "dual" => self.dual(field(&v, "side")?)?,
             "midi" => return Ok(self.midi.report()),
-            "midi_ports" => return Ok(json!(self.midi.port_choices(self)?)),
+            "midi_ports" => return self.midi.port_report(self),
             "midi_patch" => self.midi.choose_ports(self, field(&v, "patch")?)?,
             "midi_check" => {
                 return self.midi.check_action(
@@ -1528,12 +1529,8 @@ impl Desk {
                 )?;
             }
             "qa_release" if self.qa.starts_with("flx10") => self.release_hardware(),
-            "qa_lights" if self.qa.starts_with("flx10") => {
-                let mut driver = crate::midi::feedback::Driver::default();
-                if let Some(p) = self.feedback_panel() {
-                    driver.draw(p, self.midi.prefs())
-                }
-                return Ok(json!(driver.packets));
+            "qa_lights" if self.flx_fixture() => {
+                return Ok(json!(self.midi.test_packets(self.feedback_panel())));
             }
             "binding" => return self.midi.binding(self, &v),
             "qa_workload" if self.qa == "motion-one" => {

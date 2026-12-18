@@ -35,7 +35,7 @@ if ($LASTEXITCODE -or !(Select-String -LiteralPath "$folder/jumps.log" -SimpleMa
 if ($LASTEXITCODE) { throw 'Part render failed' }
 node Tests/parts-reel.mjs "$folder/Parts" "$crate"
 if ($LASTEXITCODE) { throw 'Part comparison failed' }
-python -X utf8 Tests/layout.py "$folder" "$appRoot" flx10 flx10-resume flx10-plus flx10-restart
+python -X utf8 Tests/layout.py "$folder" "$appRoot" flx10 flx10-resume flx10-plus flx10-restart flx-models flx-models-resume
 if ($LASTEXITCODE) { throw "Controller UI or replay failure in $folder" }
 python -X utf8 Tests/controller-room.py "$folder-room" "$appRoot"
 if ($LASTEXITCODE) { throw "Reconnect failure in $folder-room" }

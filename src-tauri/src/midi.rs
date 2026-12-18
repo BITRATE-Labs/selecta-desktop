@@ -1,11 +1,18 @@
-//! Manual overrides take precedence over documented DDJ-FLX10 bindings.
+//! Manual overrides take precedence over documented controller bindings.
 mod bench;
 pub mod feedback;
 pub mod flx10;
+mod flx4;
+mod flx6;
+mod profile;
+use profile::Model;
 mod learn;
+#[cfg(test)]
+mod tests_flx6;
 pub(crate) use learn::shape;
 mod ports;
 mod runtime;
+mod sweep;
 mod trace;
 pub(crate) use runtime::Setting;
 pub use runtime::{Nav, Preferences};
@@ -46,7 +53,7 @@ pub struct Mapping {
     #[serde(skip)]
     down: HashSet<Key>,
     #[serde(skip)]
-    flx: HashMap<String, flx10::Decoder>,
+    flx: HashMap<String, profile::Decoder>,
 }
 impl Mapping {
     fn parse(&mut self, port: &str, msg: &[u8]) -> Option<Gesture> {
@@ -58,7 +65,7 @@ impl Mapping {
             0x90 | 0xb0 | 0xe0 => (msg[0], msg[2]),
             _ => return None,
         };
-        let profile = self.flx.contains_key(port);
+        let model = self.flx.get(port).map(profile::Decoder::model);
         let wire = if status & 0xf0 == 0xe0 {
             flx10::Wire {
                 number: 0,
@@ -71,7 +78,11 @@ impl Mapping {
         } else {
             flx10::Wire::plain(msg[1], value)
         };
-        if profile && (0x90..=0x93).contains(&status) && wire.number == 60 && value == 0 {
+        if matches!(model, Some(Model::Flx6 | Model::Flx10))
+            && (0x90..=0x93).contains(&status)
+            && wire.number == 60
+            && value == 0
+        {
             // A held key may never issue a release on the old layer.
             let pad = 0x97 + (status & 3) * 2;
             self.down.retain(|k| {
@@ -119,17 +130,25 @@ impl Mapping {
                 fine: wire.fine,
             });
         }
-        if !profile || (note && old == down && !flx10::continuous(&k)) {
+        let model = model?;
+        if note && old == down && !model.continuous(&k) {
             return None;
         }
-        let g = flx10::native(&k, &wire)?;
-        // A worn channel fader may also send its dedicated start messages.
-        // Replacing that fader must silence all three, even with Fader Start on.
-        if (matches!(k.status, 0x90..=0x93)
-            && matches!(k.number, 82 | 93 | 102)
-            && self
-                .controls
-                .contains_key(&format!("{}.fader", char::from(b'a' + (k.status & 3)))))
+        let g = self.flx.get(port)?.native(&k, &wire)?;
+        // Fader Start is a different message from the fader's position.
+        // The FLX4 doesn't distinguish channel and crossfader starts. On an
+        // FLX6 the same physical strip also controls the sampler level.
+        let fader_start = g.target.rsplit_once('.').is_some_and(|(deck, action)| {
+            matches!(action, "faderplay" | "fadercue" | "fadersync")
+                && (self.controls.contains_key(&format!("{deck}.fader"))
+                    || model == Model::Flx4 && self.controls.contains_key("mix.cross"))
+        });
+        let sample_fader = model == Model::Flx6
+            && (k.status, k.number) == (0xb3, 19)
+            && g.target == "mix.samplelevel"
+            && self.controls.contains_key("d.fader");
+        if fader_start
+            || sample_fader
             || self.controls.contains_key(&g.target)
             || g.target.split_once(".pad").is_some_and(|(side, slot)| {
                 self.controls.contains_key(&format!("{side}.padhold{slot}"))

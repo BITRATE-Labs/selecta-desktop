@@ -233,7 +233,7 @@ export function Strip({
             }
             data-hint={
               s.pads.layer[i] && !s.review
-                ? "FLX10 · " +
+                ? "Jog · " +
                   (s.pads.bend_only[i] ? "Pitch bend only" : "Vinyl touch")
                 : "Deck " + name
             }

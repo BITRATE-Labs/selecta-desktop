@@ -376,6 +376,9 @@
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 12px;
 }
+.portPair:has([data-id="midi-model"]) {
+  grid-template-columns: minmax(0, 1fr) minmax(145px, 0.8fr) minmax(0, 1fr);
+}
 .flx .portPair label {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

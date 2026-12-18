@@ -105,7 +105,7 @@ impl Patch {
 }
 pub fn simulated() -> Inventory {
     Inventory {
-        driver: "Virtual FLX10 • isolated".into(),
+        driver: "Virtual 8-channel interface • isolated".into(),
         version: 1,
         rate: 48000,
         preferred: 240,

@@ -48,7 +48,7 @@ if ($LASTEXITCODE -ne 0) {throw 'Metadata failed'}
 if ($Trial) {node Scripts/notices.mjs $Trial} else {node Scripts/notices.mjs}
 if ($LASTEXITCODE -ne 0) {throw 'Third-party notices failed'}
 Copy-Item -LiteralPath $readerLicenses -Destination "$out/Notices"
-$guides = @('Installation.md','Rekordbox.md','MIDI Learn.md','Performance.md','manual.md','Rooms.md','Local tool.md','DDJ-FLX10.md','Library-and-pads.md','Display.md','Versions.md','Connections.md','ORIGINS.md')
+$guides = @('Installation.md','Rekordbox.md','MIDI Learn.md','Performance.md','manual.md','Rooms.md','Local tool.md','Controllers.md','DDJ-FLX10.md','Library-and-pads.md','Display.md','Versions.md','Connections.md','ORIGINS.md')
 New-Item -ItemType Directory -Force -Path "$out/docs" | Out-Null
 foreach ($name in $guides) { Copy-Item -LiteralPath "docs/$name" -Destination "$out/docs" }
 Copy-Item -LiteralPath 'LICENSE','Scripts/Verify.ps1' -Destination $out

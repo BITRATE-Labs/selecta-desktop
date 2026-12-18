@@ -71,7 +71,7 @@ The first run checks the desktop, controller learning, library, sampler, graphic
 | --- | --- |
 | engine | Standalone Rust mixer, decoders, SHA-256 edit identity, synthesis, sample clock, transport, event history, WAV writer, part separation, paired transport, Color and Beat FX, source positions for continuing DSP state and isolated offline player |
 | room | Shared coordinator for offline and private sessions, WebSocket, a standalone private room clock, seek-prioritized transfer, exact edit checks, ownership, network and rehearsal executables, common playlist editor and the local SelectaTool command line |
-| src-tauri | Tauri 2 Windows desktop, WASAPI and selectable ASIO routing, DDJ-FLX10 input, feedback and diagnostics, device-specific MIDI Learn, local collection, optional XML import, recording and explicit isolated QA modes |
+| src-tauri | Tauri 2 Windows desktop, WASAPI and selectable ASIO routing, DDJ-FLX4, FLX6 and FLX10 input, feedback and diagnostics, device-specific MIDI Learn, local collection, optional XML import, recording and explicit isolated QA modes |
 | src | React and TypeScript decks, stacked waveform drawing, four-channel mixer, switchable pad banks, split library, saved layouts, replay and an isolated desktop test driver |
 | Tests | Independent Node signal, CSV and screen assertions plus Windows process launchers |
 | Scripts | Build, licenses, artwork, checks, set rehearsal and evidence extraction |

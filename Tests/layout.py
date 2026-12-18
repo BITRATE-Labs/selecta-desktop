@@ -67,6 +67,7 @@ def run(name):
     profile = root / {
         "restore": "four",
         "flx10-resume": "flx10",
+        "flx-models-resume": "flx-models",
         "flx10-restart": "flx10-plus",
         "importxml": "collection",
         "relink": "collection",

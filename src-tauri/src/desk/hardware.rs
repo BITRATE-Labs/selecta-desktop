@@ -136,11 +136,15 @@ impl Desk {
         );
         Ok(())
     }
+    pub(crate) fn external_channels(&self) -> [bool; 4] {
+        self.audio.local.lock().input.map(|v| v == 1)
+    }
     pub fn feedback_panel(&self) -> Option<Panel> {
+        let mut external = self.external_channels();
         let (b, h, level) = {
             let mode = self.mode.lock();
             let session = mode.session().ok()?;
-            if let Some(panel) = self.midi.test_lights() {
+            if let Some(panel) = self.midi.test_lights(&mut external) {
                 return Some(panel);
             }
             let mut live = session.live.lock();
@@ -192,6 +196,7 @@ impl Desk {
             board: b,
             phones: h,
             level,
+            external,
             key,
             cue_bits,
             modes: p.banks.map(Bank::code),
@@ -684,6 +689,20 @@ impl Desk {
             "master" => (Op::Master, x * 1.5),
             "samplelevel" => (Op::SampleLevel, x),
             "assign" => (Op::Assign, x),
+            "miclevel" => return self.audio.local_control(name, i, x * 1.5),
+            // The hardware switch is informational on Windows. The two
+            // Smart Fader keys are available for intentional MIDI Learn.
+            "mobilemono" | "smartfader" | "shiftsmartfader" => return Ok(()),
+            "beatcycle" => {
+                let count = selecta_engine::beat_fx::NAMES.len() as f64;
+                let next = (f64::from(board.beat_fx.effect) + x).rem_euclid(count);
+                (Op::BeatSelect, next)
+            }
+            "colorcycle" => {
+                let count = ColorFx::ALL.len() as f64;
+                let next = (f64::from(board.fx.index()) + x).rem_euclid(count);
+                (Op::SelectFx, next)
+            }
             "beatselect" => (Op::BeatSelect, x),
             "beattarget" => {
                 let blocked = x == 5. && !self.audio.mic_enabled();

@@ -2,10 +2,16 @@
 
 Open **Selecta** from Start or extract the Windows ZIP to a writable folder and open **Selecta.exe**. The separate Practice copy keeps its MIDI ports closed. This is a software-tested profile. Check actual switches, lights, displays and audio routing at low level before relying on them.
 
+## Channel meters
+
+The four strip meters receive independent pre-fader levels over MIDI (CC 02 on channels 1 to 4). Selecta stops sending a strip's level when it receives the external input selection. Each computer input restores that meter. USB audio output pairs and MIDI meters are set up independently.
+
+To check the lights, pause the decks offline, select USB for all four inputs and open **Check controls → Sweep meters**. Look for one rise and fall per channel in mixer order, 3, 1, 2, 4. **Stop sweep** clears the meters. Disconnecting or changing away from USB interrupts the check. A completed run submits 132 samples and four resets to the MIDI driver. Verify the response on the hardware.
+
 ## Connect and check the signal
 
 1. Connect the controller by USB and select your computer on the channel inputs. In **File → Controller settings**, leave **Auto-connect** on. **Input + lights** means the app opened the input and the feedback port. If a port is busy, close the application using it and choose **Connect / rescan MIDI**.
-2. For multiple devices or a different Windows name, expand **MIDI ports**. Pick the FLX10 input and its matching output, or choose **Input only**. Click **Apply ports**. The app remembers that selection and waits if the selected port is missing. **Find one DDJ-FLX10** restores automatic matching.
+2. For multiple devices or a different Windows name, expand **MIDI ports**. Pick the input, choose DDJ-FLX10 if prompted and select its matching output, or choose **Input only**. Click **Apply ports**. The app remembers that selection and waits if the selected port is missing. **Auto-detect** restores automatic matching.
 3. Pause all decks offline, finish any recording and clear live inputs. Click **Check controls**. Move one knob, try Play and change layers. **Messages** shows the incoming bytes and factory action before MIDI Learn. Try each **Deck lights** button and compare the selected deck's pads, cue, Play and meter with the controller. **Clear** restores ordinary feedback. These presses stay out of the mix.
 4. For a silent pad test select **Beat Jump** in the window and on the controller. Tap and release each pad once. The grid follows the latest deck, page and Shift state and uses your saved jump amounts. Check both pages and hold Shift for the reverse layout. The app distinguishes a complete tap, a held pad, an interrupted press, an extra release and a suppressed repeat. **Reset taps** clears the counters. **Save local log** writes the latest 4,096 messages and tap counts to **Data/Checks**. Only a manual save creates that log. Choose **Finish check** before playing.
 5. Expand **Controller setup and jog sensitivity**. Click **Measure a turn**, rotate one wheel exactly once in one direction and click **Use turn**. **Cancel** keeps the previous value. MIDI actions pause during measurement. The initial 3,600 counts are an estimate. A revolution represents 1.8 seconds at normal speed.

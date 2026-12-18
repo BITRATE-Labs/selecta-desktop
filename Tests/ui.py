@@ -44,6 +44,8 @@ assert scenario in (
     "flx10-resume",
     "flx10-plus",
     "flx10-restart",
+    "flx-models",
+    "flx-models-resume",
     "importxml",
     "relink",
 )

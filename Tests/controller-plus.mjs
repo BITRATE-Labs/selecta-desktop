@@ -2,9 +2,36 @@
 // the final master and the original 16-bit demo. It does not import a mixer.
 import { buildRoot } from "../Scripts/release-path.mjs";
 import fs from "node:fs";
+import process from "node:process";
+import console from "node:console";
 import path from "node:path";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
+// At normal speed a beat jump can leave the needle between PCM frames. The
+// v4 playback contract uses a 48-sample Blackman-windowed sinc at that point.
+// Evaluate it directly in double precision, with no phase table or DSP code.
+// Old recordings used the straight line between the two adjacent frames.
+function expectedSource(wav, start, at, channel, version) {
+  const left = Math.floor(at);
+  const fraction = at - left;
+  const last = (wav.length - start) / 4 - 1;
+  const readAt = (i) =>
+    wav.readInt16LE(start + Math.max(0, Math.min(last, i)) * 4 + channel * 2) /
+    32768;
+  if (!fraction) return readAt(left);
+  if (version < 4)
+    return readAt(left) * (1 - fraction) + readAt(left + 1) * fraction;
+  let total = 0,
+    value = 0;
+  for (let frame = left - 23; frame <= left + 24; frame++) {
+    const z = (at - frame) * Math.PI;
+    const window = 0.42 + 0.5 * Math.cos(z / 24) + 0.08 * Math.cos(z / 12);
+    const weight = (window * Math.sin(z)) / z;
+    total += weight;
+    value += weight * readAt(frame);
+  }
+  return value / total;
+}
 export function plusEvidence(root, crate) {
   const read = (name) =>
     fs
@@ -126,6 +153,11 @@ export function plusEvidence(root, crate) {
   const events = jsonl("moves"),
     blocks = jsonl("levels");
   const replay = report(sub + "replayed");
+  const version = report(sub + "take").version;
+  assert(
+    Number.isInteger(version) && version >= 1 && version <= 4,
+    "Unknown playback version",
+  );
   assert(
     replay.worst_absolute_sample_difference < 1e-6 &&
       replay.interior_effect_seeks > 0,
@@ -225,6 +257,7 @@ export function plusEvidence(root, crate) {
     [1, 2, 3],
   );
   let seen = 0,
+    fractional = 0,
     silent = 0,
     summed = 0,
     worst = 0;
@@ -260,14 +293,8 @@ export function plusEvidence(root, crate) {
         if (mute) assert.equal(Math.abs(actual), 0);
         if (joined) {
           const at = d[0].pos + seen - event.at;
-          // A beat at 174 BPM spans a fractional number of samples.
-          // Interpolate directly between the two PCM frames around the beat.
-          const left = Math.floor(at);
-          const fraction = at - left;
-          const readAt = (i) =>
-            original.readInt16LE(start + i * 4 + k * 2) / 32768;
-          const wanted =
-            (readAt(left) * (1 - fraction) + readAt(left + 1) * fraction) * 0.8;
+          if (k === 0 && !Number.isInteger(at)) fractional++;
+          const wanted = expectedSource(original, start, at, k, version) * 0.8;
           worst = Math.max(worst, Math.abs(wanted - actual));
         }
       }
@@ -294,6 +321,7 @@ export function plusEvidence(root, crate) {
     dualMoves: dual.length,
     partHistory: restart.partHistory,
     splitRecombinedFrames: summed,
+    betweenSourceFrames: fractional,
     peakErrorFromOriginal: worst,
     allMutedFrames: silent,
     masterFrames: seen,

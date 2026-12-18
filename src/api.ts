@@ -599,9 +599,11 @@ export type JumpCheck = {
   beats: number[];
   taps: Tap[];
 };
+export type MidiModel = "FLX4" | "FLX6" | "FLX10";
 export type Midi = {
   pinned: boolean;
   check: null | {
+    model: MidiModel;
     count: number;
     actions: number;
     unique: number;
@@ -610,9 +612,14 @@ export type Midi = {
     last: MidiRow | null;
     tail: MidiRow[];
     lamp: Side | null;
+    meters: {
+      state: "idle" | "running" | "sent" | "interrupted";
+      samples: number;
+    };
   };
   settings: ControllerSettings;
   profile: {
+    model: MidiModel | null;
     turn: { side: Side | null; ticks: number } | null;
     device: string | null;
     lights: boolean;

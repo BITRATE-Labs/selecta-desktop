@@ -1,5 +1,5 @@
 //! E1 input inspection. Collection is explicit, in memory and bounded.
-//! A separate decoder sees only the selected FLX10, before overrides. A
+//! A separate decoder sees only the selected controller, before overrides. A
 //! physical test cannot teach a binding or send a transport command.
 use super::*;
 mod taps;
@@ -19,6 +19,7 @@ struct Row {
     bank: Option<(u8, u8)>,
 }
 pub(super) struct Check {
+    pub(super) model: Model,
     since: Instant,
     decoder: Mapping,
     count: u64,
@@ -26,13 +27,15 @@ pub(super) struct Check {
     seen: HashSet<(u8, u8)>,
     rows: VecDeque<Row>,
     lamp: Option<usize>,
+    external: [bool; 4],
     jumps: JumpCheck,
 }
 impl Check {
-    fn new(offsets: [[i16; 8]; 2]) -> Self {
+    fn new(model: Model, offsets: [[i16; 8]; 2]) -> Self {
         let mut decoder = Mapping::default();
-        decoder.flx.insert("test".into(), Default::default());
+        decoder.flx.insert("test".into(), model.decoder());
         Self {
+            model,
             since: Instant::now(),
             decoder,
             count: 0,
@@ -40,19 +43,27 @@ impl Check {
             seen: HashSet::new(),
             rows: VecDeque::with_capacity(LIMIT),
             lamp: None,
-            jumps: JumpCheck::new(offsets),
+            external: [false; 4],
+            jumps: JumpCheck::new(model, offsets),
         }
     }
     pub(super) fn disconnected(&mut self) {
         self.lamp = None;
         self.jumps.disconnect(None);
         self.decoder.down.clear();
-        self.decoder.flx.insert("test".into(), Default::default());
+        self.decoder.flx.insert("test".into(), self.model.decoder());
     }
     pub(super) fn read(&mut self, msg: &[u8]) {
         let [status, n, value] = *msg else { return };
         if !matches!(status & 0xf0, 0x80 | 0x90 | 0xb0) || n >= 128 || value >= 128 {
             return;
+        }
+        if self.model == Model::Flx10
+            && (0x90..=0x93).contains(&status)
+            && (85..=87).contains(&n)
+            && value != 0
+        {
+            self.external[usize::from(status & 3)] = n == 86;
         }
         let g = self.decoder.parse("test", msg);
         self.count += 1;
@@ -75,7 +86,7 @@ impl Check {
         });
     }
     pub(super) fn view(&self) -> Value {
-        json!({"count":self.count,"actions":self.actions,"unique":self.seen.len(),"dropped":self.count-self.rows.len() as u64,
+        json!({"model":self.model,"count":self.count,"actions":self.actions,"unique":self.seen.len(),"dropped":self.count-self.rows.len() as u64,
             "jump": self.jumps.view(),
             "last":self.rows.iter().rev().find(|r|r.target.is_some()),
             "tail":self.rows.iter().rev().take(6).collect::<Vec<_>>(),"lamp":self.lamp})
@@ -86,7 +97,9 @@ impl Midi {
         self.check.lock().is_some() || self.trace.lock().active()
     }
     pub fn inspection(&self) -> Option<Value> {
-        self.check.lock().as_ref().map(Check::view)
+        let mut view = self.check.lock().as_ref().map(Check::view)?;
+        view["meters"] = json!(self.out.lock().sweep.report);
+        Some(view)
     }
     pub fn check_action(&self, desk: &Desk, action: &str, side: Option<usize>) -> Result<Value> {
         let mut serial = self.serial.lock();
@@ -94,29 +107,58 @@ impl Midi {
             "start" => {
                 desk.check_calibration()?;
                 ensure!(!self.measuring(), "Finish wheel calibration first");
-                {
+                let (model, sampler) = {
                     let state = self.state.lock();
-                    ensure!(state.flx.len() == 1, "Connect one DDJ-FLX10 input first");
+                    ensure!(
+                        state.flx.len() == 1,
+                        "Connect one supported controller first"
+                    );
                     ensure!(
                         state.learn.is_none(),
                         "End MIDI Learn before checking controls"
                     );
-                }
+                    let decoder = state.flx.values().next().unwrap();
+                    (decoder.model(), decoder.sampler())
+                };
                 ensure!(!self.checking(), "A control check is already running");
                 self.reset_input(desk);
                 let offsets = desk.jump_pages();
-                *self.check.lock() = Some(Check::new(offsets));
+                let mut c = Check::new(model, offsets);
+                if sampler {
+                    c.decoder
+                        .flx
+                        .get_mut("test")
+                        .unwrap()
+                        .layer(&[0x93, 13, 127]);
+                }
+                c.external = desk.external_channels();
+                self.out.lock().sweep.report = Default::default();
+                *self.check.lock() = Some(c);
                 *serial = Instant::now();
+            }
+            "sweep" => {
+                desk.check_calibration()?;
+                let mut check = self.check.lock();
+                let c = check.as_mut().context("Start the control check first")?;
+                ensure!(c.model == Model::Flx10, "Select the FLX10 profile first");
+                ensure!(
+                    !c.external.contains(&true),
+                    "Switch every channel to a USB input first"
+                );
+                self.out.lock().start_meters()?;
+                c.lamp = None;
             }
             "light" => {
                 desk.check_calibration()?;
-                ensure!(side.is_none_or(|i| i < 4), "Unknown deck");
-                self.check
-                    .lock()
-                    .as_mut()
-                    .context("Start the control check first")?
-                    .lamp = side;
-                self.out.lock().lights.invalidate();
+                {
+                    let mut state = self.check.lock();
+                    let check = state.as_mut().context("Start the control check first")?;
+                    ensure!(side.is_none_or(|i| i < check.model.decks()), "Unknown deck");
+                    check.lamp = side;
+                }
+                let mut out = self.out.lock();
+                out.cancel_meters();
+                out.lights.invalidate();
             }
             "reset_jumps" => {
                 let mut check = self.check.lock();
@@ -124,10 +166,11 @@ impl Midi {
                 c.jumps.reset(c.count);
             }
             "save" => {
-                let (count, actions, unique, rows, jumps) = {
+                let (model, count, actions, unique, rows, jumps) = {
                     let check = self.check.lock();
                     let c = check.as_ref().context("Start the control check first")?;
                     (
+                        c.model.name(),
                         c.count,
                         c.actions,
                         c.seen.len(),
@@ -135,15 +178,16 @@ impl Midi {
                         c.jumps.report(),
                     )
                 };
+                let meters = self.out.lock().sweep.report;
                 drop(serial);
                 let folder = desk.root.join("Checks");
                 fs::create_dir_all(&folder)?;
                 let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis();
-                let path = folder.join(format!("FLX10-{now}.json"));
+                let path = folder.join(format!("{model}-{now}.json"));
                 let file = fs::File::create_new(&path)?;
-                let report = json!({"source":"DDJ-FLX10 MIDI E1","simulated":!desk.qa.is_empty(),
+                let report = json!({"source":format!("DDJ-{model} MIDI E1"),"simulated":!desk.qa.is_empty(),
                     "version":env!("CARGO_PKG_VERSION"),"count":count,"actions":actions,"unique":unique,
-                    "dropped":count-rows.len() as u64,"rows":rows,"jumps":jumps});
+                    "dropped":count-rows.len() as u64,"rows":rows,"jumps":jumps,"meters":meters});
                 use std::io::Write;
                 let mut w = std::io::BufWriter::new(file);
                 serde_json::to_writer_pretty(&mut w, &report)?;
@@ -163,9 +207,15 @@ impl Midi {
         }
         Ok(Value::Null)
     }
-    pub fn test_lights(&self) -> Option<feedback::Panel> {
-        let i = self.check.lock().as_ref()?.lamp?;
-        let mut p = feedback::Panel::default();
+    pub fn test_lights(&self, external: &mut [bool; 4]) -> Option<feedback::Panel> {
+        let check = self.check.lock();
+        let c = check.as_ref()?;
+        *external = c.external;
+        let i = c.lamp?;
+        let mut p = feedback::Panel {
+            external: c.external,
+            ..Default::default()
+        };
         let deck = &mut p.board.decks[i];
         deck.length = 48000 * 180;
         deck.pos = 48000. * 30.;
@@ -187,7 +237,7 @@ mod tests {
     use super::*;
     #[test]
     fn bench_is_bounded_pairs_bytes_and_does_not_log_non_controller_data() {
-        let mut b = Check::new([[0; 8]; 2]);
+        let mut b = Check::new(Model::Flx10, [[0; 8]; 2]);
         b.read(&[0xf2, 1, 2]);
         b.read(&[0x90, 13, 250]);
         b.read(&[0x90, 13]);

@@ -123,14 +123,18 @@ impl Midi {
         let active = self.ports.lock().len();
         let (mapped, native, learn) = {
             let state = self.state.lock();
-            (state.controls.len(), state.flx.len(), state.learn.is_some())
+            (
+                state.controls.len(),
+                state.flx.values().next().map(|d| d.model()),
+                state.learn.is_some(),
+            )
         };
         let (feedback, notice, delays) = self.diagnostic_status();
         let (listening, count, events) = {
             let trace = self.trace.lock();
             (trace.active(), trace.count, trace.rows.clone())
         };
-        json!({"inputs":active,"learned":mapped,"flx10":native,"learning":learn,"lights":feedback,
+        json!({"inputs":active,"learned":mapped,"flx10":usize::from(native==Some(super::Model::Flx10)),"model":native,"learning":learn,"lights":feedback,
             "notice":notice,"delayed_resets":delays,"listening":listening,"messages":count,
             "dropped_from_report":count-events.len() as u64,"events":events})
     }

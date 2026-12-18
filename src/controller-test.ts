@@ -64,6 +64,149 @@ export async function controllerTest(
     initial.profile.device?.includes("simulated") && initial.ports.length === 2,
     "Missing isolated input",
   );
+  if (name.startsWith("flx-models")) {
+    const port = "lab-alt";
+    const openPorts = async () => {
+      await click("midi-settings");
+      (await wait(() => el("midi-ports"), "port picker")).click();
+      await wait(() => el("midi-in"), "controller picker");
+    };
+    if (name === "flx-models-resume") {
+      await openPorts();
+      check(
+        initial.profile.model === "FLX6" &&
+          initial.pinned &&
+          (el("midi-model") as HTMLSelectElement)?.value === "FLX6" &&
+          (el("midi-out") as HTMLSelectElement).value === "0",
+        "Controller choice lost on restart",
+      );
+      select("midi-in", "-1");
+      await click("midi-save-ports");
+      await wait(
+        async () => (await midi()).profile.model === "FLX10",
+        "auto-detect restored",
+      );
+      await wait(() => el("flx-time"), "jog screen options restored");
+      await click("check-start");
+      await wait(() => el("checking"), "restored controller check");
+      check(!el("test-meters"), "sweep available with no physical light port");
+      const denied = await send("midi_check", { action: "sweep" }).then(
+        () => false,
+        () => true,
+      );
+      check(denied, "sweep started without a light output");
+      await click("lamp-2");
+      const meter = async () =>
+        (await lights()).find(([s, n]) => s === 0xb2 && n === 2)?.[2];
+      check((await meter()) === 95, "missing FLX10 channel 3 meter");
+      await tx(hit(0x92, 86));
+      check(
+        (await meter()) === undefined,
+        "line input received a software meter",
+      );
+      await tx(hit(0x92, 87));
+      check((await meter()) === 95, "USB did not regain its meter");
+      await click("check-stop");
+      await wait(() => !el("checking"), "close controller check");
+      notes.restored = true;
+      await close();
+      return;
+    }
+    for (const model of ["FLX4", "FLX6"] as const) {
+      await openPorts();
+      if (model === "FLX4") {
+        select("midi-in", "1");
+        await wait(() => el("midi-model"), "generic input");
+        check(
+          el("midi-save-ports").matches(":disabled"),
+          "Unidentified input guessed a profile",
+        );
+      }
+      select("midi-model", model);
+      await wait(() => !el("midi-out").matches(":disabled"), "model selected");
+      select("midi-out", "0");
+      await click("midi-save-ports");
+      await wait(
+        async () => (await midi()).profile.model === model,
+        "apply " + model,
+      );
+      await wait(
+        () =>
+          el("flx-profile")?.querySelector("header strong")?.textContent ===
+          "DDJ-" + model,
+        "correct model shown",
+      );
+      check(!el("flx-time"), "Screen setting on a controller without screens");
+      await tag(model + "Ports");
+      await click("check-start");
+      await wait(() => el("checking"), "diagnostics");
+      const last = model === "FLX4" ? 1 : 3;
+      check(
+        !!el("lamp-3") === (last === 3),
+        "light controls for wrong number of decks",
+      );
+      await tx(hit(0x90 + last, 11), port);
+      const read = (await midi()).check!;
+      check(
+        read.model === model &&
+          read.last?.target === (last === 1 ? "b.play" : "d.play"),
+        "play address",
+      );
+      await tx(hit(0x97 + 2 * last, 32), port);
+      const card = (await midi()).check?.jump;
+      check(
+        card?.deck === last + 1 && card.taps[0].releases === 1,
+        "pad tap missed",
+      );
+      await click("lamp-" + last);
+      await wait(
+        async () => (await midi()).check?.lamp === last,
+        "lamp request",
+      );
+      const frame = await lights();
+      check(
+        frame.some(([s, n, v]) => s === 0x90 + last && n === 11 && v === 127) &&
+          frame.some(([s, n, v]) => s === 0xb0 + last && n === 2 && v > 0),
+        "wrong play or level feedback",
+      );
+      check(
+        !frame.some(([s, n]) => s === 0x9f && n > 3),
+        "FLX10 display traffic",
+      );
+      await tag(model + "Check");
+      if (model === "FLX6") {
+        await tx([[0x93, 13, 127], ...pair(0xb3, 19, 16200)], port);
+        check(
+          (await midi()).check?.last?.target === "mix.samplelevel",
+          "sampler switch in check",
+        );
+      }
+      await click("check-stop");
+      await wait(() => !el("checking"), "leave test mode");
+      await close();
+      const before = track(await snap(), last).fader;
+      await tx(pair(0xb0 + last, 19, 8127), "lab-flx");
+      check(
+        track(await snap(), last).fader === before,
+        "unselected controller still drove fader",
+      );
+      if (model === "FLX6") {
+        await tx(pair(0xb3, 19, 10100), port);
+        check(
+          (await midi()).profile.last === "mix.samplelevel" &&
+            track(await snap(), 3).fader === before,
+          "changed sampler fader moved deck 4",
+        );
+        await tx([[0x93, 13, 0]], port);
+      }
+      await tx(pair(0xb0 + last, 19, 4791), port);
+      await until("live deck fader", (s) =>
+        near(track(s, last).fader, 4791 / 16383),
+      );
+      notes[model] = { deck: last + 1, card, lights: frame.length };
+    }
+    return;
+  }
   if (name === "flx10-plus" || name === "flx10-restart") {
     const { controllerPlus } = await import("./controller-plus-test");
     await controllerPlus(name, notes, h, {

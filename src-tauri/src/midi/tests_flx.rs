@@ -615,3 +615,26 @@ fn separate_controller_edits_never_restore_a_stale_form() {
     let saved: Preferences = serde_json::from_slice(&stored).unwrap();
     assert!(saved.remaining && !saved.fader_start && saved.ticks == 2400);
 }
+
+#[test]
+fn an_external_strip_owns_its_meter_until_usb_returns() {
+    let mut p = feedback::Panel {
+        level: [0.25; 4],
+        ..Default::default()
+    };
+    let mut driver = feedback::Driver::default();
+    driver.draw(p, Preferences::default());
+    assert!(driver.packets.contains(&[0xb2, 2, 95]));
+    p.external[2] = true;
+    p.level[2] = 1.;
+    driver.draw(p, Preferences::default());
+    assert!(!driver.packets.iter().any(|row| row[..2] == [0xb2, 2]));
+    p.external[2] = false;
+    p.level[2] = 0.25;
+    driver.draw(p, Preferences::default());
+    assert!(driver.packets.contains(&[0xb2, 2, 95]));
+    p.external[2] = true;
+    driver.draw(p, Preferences::default());
+    driver.dark();
+    assert!(!driver.packets.iter().any(|row| row[..2] == [0xb2, 2]));
+}

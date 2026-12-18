@@ -224,7 +224,12 @@ type Props = {
   ) => void;
   calibrate: (action: string) => void;
 };
-export function Flx10({ m, save: change, calibrate }: Props) {
+export function ControllerProfile({
+  m,
+  save: change,
+  calibrate,
+  onPorts,
+}: Props & { onPorts: () => void }) {
   const { settings, profile } = m;
   const [ticks, type] = useState(String(settings.ticks));
   useEffect(() => type(String(settings.ticks)), [settings.ticks]);
@@ -235,7 +240,9 @@ export function Flx10({ m, save: change, calibrate }: Props) {
     <section className="flx" data-id="flx-profile">
       <header>
         <Icon name="midi" size={21} />
-        <strong>DDJ-FLX10</strong>
+        <strong>
+          {profile.model ? "DDJ-" + profile.model : "DDJ-FLX4 / 6 / 10"}
+        </strong>
         <span className={"hardwareStatus" + (online ? " present" : "")}>
           {online?.includes("simulated")
             ? "Simulated input"
@@ -268,30 +275,38 @@ export function Flx10({ m, save: change, calibrate }: Props) {
             checked={settings.feedback}
             onChange={(e) => change({ feedback: e.target.checked })}
           />
-          Lights & jog screens
+          {profile.model === "FLX10"
+            ? "Lights & jog screens"
+            : "Controller lights"}
         </label>
-        <label className="check">
-          <input
-            type="checkbox"
-            data-id="flx-time"
-            disabled={!settings.automatic || !settings.feedback}
-            checked={settings.remaining}
-            onChange={(e) => change({ remaining: e.target.checked })}
-          />
-          Time remaining
-        </label>
+        {profile.model === "FLX10" && (
+          <label className="check">
+            <input
+              type="checkbox"
+              data-id="flx-time"
+              disabled={!settings.automatic || !settings.feedback}
+              checked={settings.remaining}
+              onChange={(e) => change({ remaining: e.target.checked })}
+            />
+            Time remaining
+          </label>
+        )}
       </fieldset>
       {profile.notice && <p className="bad">{profile.notice}</p>}
       <details>
         <summary>Controller setup and jog sensitivity</summary>
         <p>
-          Use a USB computer input on the mixer. Choose your Windows output in
-          Audio. Separate cue needs an independent stereo pair.
+          Choose your Windows output in Audio. Separate cue needs an independent
+          stereo pair.
         </p>
-        <p>
-          Turn Browse to highlight a track. Press the encoder to load it on the
-          active deck. Back switches between playlists and tracks.
-        </p>
+        {profile.model === "FLX10" ? (
+          <p>
+            Turn Browse to highlight a track. Press the encoder to load it on
+            the active deck. Back switches between playlists and tracks.
+          </p>
+        ) : (
+          <p>Turn Browse to select a track, then press Load on a deck.</p>
+        )}
         <label className="check faderOption">
           <input
             type="checkbox"
@@ -299,17 +314,23 @@ export function Flx10({ m, save: change, calibrate }: Props) {
             checked={settings.fader_start}
             onChange={(e) => change({ fader_start: e.target.checked })}
           />
-          Enable FLX10 fader start
+          Enable fader start
         </label>
-        <small>
-          Allows the controller’s dedicated Shift + fader messages to start,
-          sync or return to cue. Ordinary fader movement only changes level.
-        </small>
-        <p>
-          Shift + Deck Select links the two layers. Shift + channel Cue switches
-          to part levels. Hold Shift and double-tap a part to move it to the
-          other layer. Shift + Browse copies the opposite track here, paused.
-        </p>
+        <small>Shift + fader can start a track or return to cue.</small>
+        {profile.model === "FLX10" && (
+          <p>
+            Shift + Deck Select links the two layers. Shift + channel Cue
+            switches to part levels. Hold Shift and double-tap a part to move it
+            to the other layer. Shift + Browse copies the opposite track here,
+            paused.
+          </p>
+        )}
+        {profile.model === "FLX6" && (
+          <p>
+            Switch channel 4 to Sampler to control sample volume with its fader.
+            Switch back to Deck 4 to mix that deck.
+          </p>
+        )}
         {turn ? (
           <div className="reading">
             <p role="status">
@@ -384,7 +405,7 @@ export function Flx10({ m, save: change, calibrate }: Props) {
           should move 1.8 seconds at normal speed.
         </small>
       </details>
-      {!turn && <MidiPorts m={m} />}
+      {!turn && <MidiPorts m={m} onApply={onPorts} />}
     </section>
   );
 }

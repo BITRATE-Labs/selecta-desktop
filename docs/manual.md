@@ -168,11 +168,11 @@ In **Audio > WASAPI**, the master uses channels 1 + 2. With one stereo pair, pra
 
 **Audio > ASIO** can open an installed Windows driver. Inspect its channels, select separate master, headphone and optional booth pairs, then open the outputs. Only assign isolated line and mic feeds in solo practice. The mic opens muted. Master WAV includes audible inputs. Clear inputs and reopen the outputs before using replay or joining a friend.
 
-**DDJ-FLX10** has a built-in test profile. Use **File → Controller settings → Check controls** with the decks paused for a silent test of pad presses, releases and lights. Choose **MIDI ports** if the device appears under a different name. Fader start is off by default. Read the [controller guide](DDJ-FLX10.md) before using the device. Hardware operation and latency still need to be checked on an actual unit. The profile leaves audio routing to you.
+**DDJ-FLX4, FLX6, FLX6-GT and FLX10** have built-in MIDI profiles. Use **File → Controller settings → Check controls** with the decks paused for a silent test of pad presses, releases and lights. Choose **MIDI ports** if the device appears under a different name. Fader start is off by default. Read the [controller guide](Controllers.md) before using the device. Hardware operation and latency still need to be checked on an actual unit. The profile leaves audio routing to you.
 
 **MIDI Learn** lets you replace one fader or build a mapping from scratch. Stop playback and finish any recording offline. Click **MIDI**. Pick a device under **Listen to**, or use the round arrow to connect and rescan. Select a dashed outline, then move a knob or press a button. Compare the previous and new inputs. Choose **Assign**, **Replace binding** or **Move binding** to save. To edit a connection, choose **Custom** in **Bindings**. Change the input, reverse a fader or remove the binding to restore the built-in control. **Done** returns to the decks.
 
-Inputs use MIDI notes, 7-bit control changes and 14-bit pitch bend. The FLX10 also supports its documented pairs of high and low bytes. A pad follows the mode and page on its deck. Try the eight beat jumps after leaving MIDI Learn. Bindings are saved by device in **Data/midi.json**.
+Inputs use MIDI notes, 7-bit control changes and 14-bit pitch bend. The built-in profiles also support their documented pairs of high and low bytes. A pad follows the mode and page on its deck. Try the eight beat jumps after leaving MIDI Learn. Bindings are saved by device in **Data/midi.json**.
 
 ## A private set with a friend
 

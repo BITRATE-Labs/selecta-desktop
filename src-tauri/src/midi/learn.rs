@@ -1,6 +1,6 @@
 //! Audition MIDI messages in isolation. A wire is identified by its input, channel,
 //! message family and control number. Only a reviewed assignment can reach disk.
-use super::{Desk, Key, Mapping, Midi, flx10};
+use super::{Desk, Key, Mapping, Midi, Model, flx10};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -94,9 +94,17 @@ impl Session {
 
 // Build the reference labels from the same decoder that runs the hardware.
 // Use one primary address per action. Pads can have extra addresses by bank.
-fn defaults() -> &'static BTreeMap<String, (u8, u8)> {
-    static FACTORY: OnceLock<BTreeMap<String, (u8, u8)>> = OnceLock::new();
-    FACTORY.get_or_init(|| {
+fn defaults(model: Model) -> &'static BTreeMap<String, (u8, u8)> {
+    type Controls = OnceLock<BTreeMap<String, (u8, u8)>>;
+    static FOUR: Controls = OnceLock::new();
+    static SIX: Controls = OnceLock::new();
+    static TEN: Controls = OnceLock::new();
+    let cache = match model {
+        Model::Flx4 => &FOUR,
+        Model::Flx6 => &SIX,
+        Model::Flx10 => &TEN,
+    };
+    cache.get_or_init(|| {
         let mut map = BTreeMap::new();
         for status in (0x90..=0x9f).chain(0xb0..=0xbf) {
             for number in 0..128 {
@@ -105,7 +113,7 @@ fn defaults() -> &'static BTreeMap<String, (u8, u8)> {
                     status,
                     number,
                 };
-                if let Some(g) = flx10::native(&key, &flx10::Wire::plain(number, 127)) {
+                if let Some(g) = model.native(&key, &flx10::Wire::plain(number, 127)) {
                     map.entry(g.target).or_insert((status, number));
                 }
             }
@@ -147,7 +155,7 @@ impl Mapping {
                 if !factory {
                     return None;
                 }
-                let target = flx10::native(&key, wire)?.target;
+                let target = self.flx.get(&key.port)?.native(&key, wire)?.target;
                 if self.controls.keys().any(|k| matches_action(k, &target)) {
                     return None;
                 }
@@ -228,7 +236,9 @@ impl Midi {
         if detail {
             result["bindings"] = json!(state.controls);
             result["flx"] = json!(state.flx.keys().collect::<Vec<_>>());
-            result["factory"] = json!(defaults());
+            let model = state.flx.values().next().map(|d| d.model());
+            result["model"] = json!(model);
+            result["factory"] = json!(model.map(defaults).cloned().unwrap_or_default());
         }
         result
     }
@@ -297,7 +307,7 @@ impl Midi {
                     let mut m = self.state.lock();
                     // A tap on another control also invalidates half a 14-bit message.
                     for decoder in m.flx.values_mut() {
-                        *decoder = Default::default();
+                        decoder.reset();
                     }
                     m.learn = Some(session);
                 }

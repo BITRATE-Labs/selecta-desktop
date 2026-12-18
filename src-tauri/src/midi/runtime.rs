@@ -1,6 +1,6 @@
 //! WinMM endpoints. Only the narrowly recognized, unambiguous model is
 //! automatic. All other controllers require Learn or a remembered binding.
-use super::{Desk, Midi, Port, feedback};
+use super::{Desk, Midi, Model, Port, feedback, profile, sweep};
 use anyhow::{Context, Result, ensure};
 use midir::{Ignore, MidiInput, MidiInputConnection, MidiOutput, MidiOutputConnection};
 use serde::{Deserialize, Serialize};
@@ -75,7 +75,7 @@ type Wire = (Instant, Arc<str>, u64, [u8; 3]);
 struct Input {
     _connection: MidiInputConnection<()>,
     generation: u64,
-    profile: bool,
+    profile: Option<Model>,
 }
 #[derive(Default)]
 pub(super) struct Links {
@@ -87,13 +87,42 @@ pub(super) struct Links {
 #[derive(Default)]
 pub(super) struct Output {
     connection: Option<(String, MidiOutputConnection)>,
-    pub(super) lights: feedback::Driver,
+    pub(super) lights: profile::Lights,
+    pub(super) sweep: sweep::Runner,
+    external: [bool; 4],
 }
 impl Output {
+    pub(super) fn start_meters(&mut self) -> Result<()> {
+        ensure!(
+            self.connection.is_some() && self.lights.model() == Model::Flx10,
+            "Connect the FLX10 light output first"
+        );
+        ensure!(!self.sweep.active(), "Meter check already running");
+        ensure!(
+            !self.external.contains(&true),
+            "Switch every channel to a USB input first"
+        );
+        self.sweep.start(Instant::now());
+        Ok(())
+    }
+    pub(super) fn cancel_meters(&mut self) {
+        if !self.sweep.active() {
+            return;
+        }
+        self.sweep.cancel(self.external, |p| {
+            if let Some((_, conn)) = self.connection.as_mut() {
+                conn.send(&p).map_err(|e| anyhow::anyhow!("{e}"))?;
+            }
+            Ok(())
+        });
+        self.lights.invalidate();
+    }
     fn close(&mut self) {
+        self.cancel_meters();
+        self.external = [false; 4];
         if let Some((_, mut conn)) = self.connection.take() {
             self.lights.dark();
-            for packet in &self.lights.packets {
+            for packet in self.lights.packets() {
                 if conn.send(packet).is_err() {
                     break;
                 }
@@ -101,19 +130,41 @@ impl Output {
         }
         self.lights.invalidate();
     }
-    fn paint(&mut self, panel: Option<feedback::Panel>, prefs: Preferences) -> Result<()> {
-        let Some((_, conn)) = self.connection.as_mut() else {
-            return Ok(());
-        };
+    fn paint(
+        &mut self,
+        panel: Option<feedback::Panel>,
+        prefs: Preferences,
+        sampler: bool,
+    ) -> Result<Duration> {
+        let normal = Duration::from_millis(32);
         if let Some(p) = panel {
-            self.lights.draw(p, prefs)
+            self.external = p.external;
+        }
+        if self.sweep.active() && (panel.is_none() || self.external.contains(&true)) {
+            self.cancel_meters();
+        }
+        let Some((_, conn)) = self.connection.as_mut() else {
+            return Ok(normal);
+        };
+        if self.sweep.active()
+            && let Some(delay) = self.sweep.tick(Instant::now(), |packet| {
+                conn.send(&packet).map_err(|e| anyhow::anyhow!("{e}"))
+            })?
+        {
+            if !self.sweep.active() {
+                self.lights.invalidate();
+            }
+            return Ok(delay);
+        }
+        if let Some(p) = panel {
+            self.lights.draw(p, prefs, sampler)
         } else {
             self.lights.dark()
         }
-        for packet in &self.lights.packets {
+        for packet in self.lights.packets() {
             conn.send(packet).map_err(|e| anyhow::anyhow!("{e}"))?;
         }
-        Ok(())
+        Ok(normal)
     }
 }
 #[derive(Default, Serialize, Clone, Copy)]
@@ -138,6 +189,7 @@ pub(super) struct Status {
     manual: bool,
     exiting: bool,
     device: Option<String>,
+    model: Option<Model>,
     lights: bool,
     notice: String,
     last: String,
@@ -184,7 +236,10 @@ impl Midi {
                 desk.check_calibration()?;
                 ensure!(!self.checking(), "Finish checking controls first");
                 let state = self.state.lock();
-                ensure!(!state.flx.is_empty(), "Connect a DDJ-FLX10 first");
+                ensure!(
+                    !state.flx.is_empty(),
+                    "Connect a supported controller first"
+                );
                 ensure!(
                     state.learn.is_none(),
                     "End MIDI Learn before measuring a turn"
@@ -257,11 +312,22 @@ impl Midi {
         self.received(desk, Instant::now(), port, msg)
     }
     fn received(&self, desk: &Desk, at: Instant, port: &str, msg: &[u8]) -> Result<()> {
+        if matches!(msg, [0x93 | 0x83, 13, _])
+            && let Some(d) = self.state.lock().flx.get_mut(port)
+        {
+            d.layer(msg);
+        }
         if self.trace.lock().read(at, port, msg) {
             return Ok(());
         }
         if let Some(check) = self.check.lock().as_mut() {
-            if self.state.lock().flx.contains_key(port) {
+            if self
+                .state
+                .lock()
+                .flx
+                .get(port)
+                .is_some_and(|d| d.model() == check.model)
+            {
                 check.read(msg)
             }
             return Ok(());
@@ -281,12 +347,34 @@ impl Midi {
         }
         Ok(())
     }
+    pub fn test_packets(&self, panel: Option<feedback::Panel>) -> Vec<[u8; 3]> {
+        let Some(panel) = panel else { return vec![] };
+        let (model, sampler) = {
+            let state = self.state.lock();
+            let Some(decoder) = state.flx.values().next() else {
+                return vec![];
+            };
+            (decoder.model(), decoder.sampler())
+        };
+        let mut lights = model.lights();
+        lights.draw(panel, self.prefs(), sampler);
+        lights.packets().to_vec()
+    }
     pub fn test_ports(&self) {
         let port = self.mock_input();
+        let model = self
+            .patch
+            .lock()
+            .input_model(&port.id, &port.label)
+            .unwrap_or_default();
         let mut state = self.state.lock();
         state.flx.clear();
-        state.flx.entry(port.id.clone()).or_default();
-        self.runtime.lock().device = Some(port.label.clone());
+        state.flx.insert(port.id.clone(), model.decoder());
+        drop(state);
+        let mut status = self.runtime.lock();
+        status.device = Some(port.label.clone());
+        status.model = Some(model);
+        drop(status);
         *self.ports.lock() = vec![
             port,
             Port {
@@ -383,18 +471,24 @@ impl Midi {
                     break;
                 }
                 m.tick(&desk);
+                let mut delay = Duration::from_millis(32);
                 if m.runtime.lock().lights {
                     let p = desk.feedback_panel();
+                    let sampler = m.state.lock().flx.values().any(profile::Decoder::sampler);
+                    let prefs = m.prefs();
                     let mut out = m.out.lock();
-                    if let Err(e) = out.paint(p, m.prefs()) {
-                        out.close();
-                        let mut s = m.runtime.lock();
-                        s.lights = false;
-                        s.notice = format!("FLX10 feedback paused. {e}");
+                    match out.paint(p, prefs, sampler) {
+                        Ok(next) => delay = next,
+                        Err(e) => {
+                            out.close();
+                            let mut s = m.runtime.lock();
+                            s.lights = false;
+                            s.notice = format!("Controller feedback paused. {e}");
+                        }
                     }
                 }
                 drop(desk);
-                thread::sleep(Duration::from_millis(32));
+                thread::sleep(delay);
             }
         });
     }
@@ -419,13 +513,14 @@ impl Midi {
             m.interrupted();
         }
         for f in s.flx.values_mut() {
-            *f = Default::default()
+            f.reset()
         }
         drop(s);
         self.navigation.lock().clear();
         if let Some(check) = self.check.lock().as_mut() {
             check.disconnected()
         }
+        self.out.lock().cancel_meters();
         desk.release_hardware();
     }
     pub fn shutdown(&self, desk: &Desk) {
@@ -473,11 +568,15 @@ impl Midi {
                 let Ok(name) = scan.port_name(&p) else {
                     continue;
                 };
-                let native = pref.automatic && patch.accepts(true, &p.id(), &name);
-                if native {
+                let native = if pref.automatic {
+                    patch.input_model(&p.id(), &name)
+                } else {
+                    None
+                };
+                if native.is_some() {
                     matches += 1;
                 }
-                if native || run.manual || remembered.contains(&p.id()) {
+                if native.is_some() || run.manual || remembered.contains(&p.id()) {
                     wanted.push((p, name, native))
                 }
             }
@@ -487,16 +586,15 @@ impl Midi {
             notice = "Waiting for the selected input. Use MIDI ports to change it.".into();
         }
         if matches > 1 {
-            notice =
-                "Multiple FLX10 inputs. Choose one in MIDI ports to enable control and lights."
-                    .into();
+            notice = "Multiple supported controllers. Choose one in MIDI ports.".into();
             for (_, _, profile) in &mut wanted {
-                *profile = false
+                *profile = None
             }
             wanted.retain(|(p, _, _)| run.manual || remembered.contains(&p.id()));
         }
         let mut ports = vec![];
         let mut device = None;
+        let mut active_model = None;
         {
             let mut since = self.serial.lock();
             let mut links = self.open.lock();
@@ -510,7 +608,7 @@ impl Midi {
                 let mut state = self.state.lock();
                 state
                     .flx
-                    .retain(|k, _| links.ins.get(k).is_some_and(|v| v.profile));
+                    .retain(|k, _| links.ins.get(k).is_some_and(|v| v.profile.is_some()));
                 drop(state);
                 self.reset_input(desk);
                 *since = Instant::now();
@@ -541,8 +639,8 @@ impl Midi {
                     );
                     match connection {
                         Ok(conn) => {
-                            if profile {
-                                self.state.lock().flx.insert(id.clone(), Default::default());
+                            if let Some(model) = profile {
+                                self.state.lock().flx.insert(id.clone(), model.decoder());
                             }
                             links.ins.insert(
                                 id.clone(),
@@ -561,7 +659,8 @@ impl Midi {
                         }
                     }
                 }
-                if profile {
+                if profile.is_some() {
+                    active_model = profile;
                     device = Some(label.clone())
                 }
                 ports.push(Port { id, label });
@@ -570,34 +669,41 @@ impl Midi {
         *self.ports.lock() = ports;
         let mut out = self.out.lock();
         let mut desired = None;
-        if device.is_some() && pref.feedback && patch.has_output() {
+        if let Some(model) = active_model
+            && pref.feedback
+            && patch.has_output()
+        {
             let scan = MidiOutput::new("Selecta lights")?;
             let mut endpoints = scan.ports().into_iter().filter(|p| {
                 scan.port_name(p)
-                    .is_ok_and(|n| patch.accepts(false, &p.id(), &n))
+                    .is_ok_and(|n| patch.accepts_lights(&p.id(), &n, model))
             });
             if let Some(p) = endpoints.next()
                 && endpoints.next().is_none()
             {
-                desired = Some((scan, p))
+                desired = Some((scan, p, model))
             } else {
-                notice =
-                    "FLX10 input active. Choose an available light output in MIDI ports.".into()
+                notice = "Controller active. Choose its light output in MIDI ports.".into()
             }
         }
-        if out.connection.as_ref().map(|(id, _)| id.clone())
-            != desired.as_ref().map(|(_, p)| p.id())
+        if out
+            .connection
+            .as_ref()
+            .map(|(id, _)| (id.clone(), out.lights.model()))
+            != desired.as_ref().map(|(_, p, model)| (p.id(), *model))
         {
             out.close();
-            if let Some((scan, port)) = desired {
+            if let Some((scan, port, model)) = desired {
+                out.lights = model.lights();
                 match scan.connect(&port, "Selecta lights") {
                     Ok(conn) => out.connection = Some((port.id(), conn)),
-                    Err(_) => notice = "FLX10 input active. Output port busy.".into(),
+                    Err(_) => notice = "Controller active. Light output busy.".into(),
                 }
             }
         }
         let mut status = self.runtime.lock();
         status.device = device;
+        status.model = active_model;
         status.lights = out.connection.is_some();
         status.notice = notice;
         Ok(())
