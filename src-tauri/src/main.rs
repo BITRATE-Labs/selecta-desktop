@@ -10,6 +10,7 @@ mod exchange;
 mod explorer;
 mod headset;
 mod https;
+mod logs;
 mod midi;
 mod protected;
 mod services;
@@ -82,6 +83,9 @@ async fn request(
     req: Value,
     app: tauri::AppHandle,
 ) -> Result<Value, String> {
+    if req["cmd"] == "log" {
+        return logs::command(&req);
+    }
     let desk = state.inner().clone();
     if req["cmd"] == "clip_copy" {
         let window = app
@@ -420,7 +424,9 @@ fn launch() -> anyhow::Result<()> {
             ending.cancel_grids();
             ending.headset.stop();
             ending.midi.shutdown(&ending);
-            let _ = ending.finish();
+            if let Err(e) = ending.finish() {
+                logs::line(&format!("Closing the session failed. {e:#}"));
+            }
             ending.flush_preferences();
             if let Some(w) = app.get_webview_window("main") {
                 let _ = w.hide();
@@ -444,8 +450,10 @@ fn main() {
         }
         return;
     }
+    logs::start();
     if let Err(e) = launch() {
         let msg = format!("Could not start Selecta. {e:#}");
+        logs::line(&msg);
         if let Some(folder) = env::args_os()
             .nth(2)
             .filter(|_| env::args_os().nth(1).is_some_and(|s| s == "--lab"))
