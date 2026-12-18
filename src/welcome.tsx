@@ -145,6 +145,9 @@ export function StartOptions({
   );
 }
 
+// Mounted only on the B2B dialog's second step, so the list loads when someone
+// asks for rooms: never at app start and never behind the name step. Keep the
+// request here when the relay call is wired in.
 export function PublicRooms({
   join,
   busy,
