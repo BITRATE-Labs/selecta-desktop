@@ -28,6 +28,7 @@ class Listen extends AudioWorkletProcessor {
   private peak = 0;
   private silentFrom = -1;
   private check: boolean;
+  private endpoint: Uint8Array = new Uint8Array();
   constructor(options: Options) {
     super();
     const { module, seed, code, name, check, replayAll } =
@@ -36,6 +37,7 @@ class Listen extends AudioWorkletProcessor {
     this.ear = new Ear(module, seed);
     const open = this.ear.open(code, name, sampleRate);
     if (replayAll) this.ear.replayAll();
+    if (open.ok) this.endpoint = open.text;
     this.post(
       open.ok
         ? { type: "endpoint", endpoint: open.text }
@@ -51,8 +53,22 @@ class Listen extends AudioWorkletProcessor {
         this.settle(
           this.ear.receive(m.lane, new Uint8Array(m.data), this.now()),
         );
+        // The room code changed: the next connection goes to the new room.
+        const e = this.ear.endpoint();
+        if (
+          e.length !== this.endpoint.length ||
+          e.some((b, i) => b !== this.endpoint[i])
+        ) {
+          this.endpoint = e;
+          this.post({ type: "endpoint", endpoint: e, moved: true });
+        }
       } else if (m.type === "rename") {
         this.ear.rename(m.name);
+      } else if (m.type === "promote") {
+        // The desk takes over this person's place in the room: stop
+        // answering the clock and play out what has arrived.
+        this.paused = true;
+        this.post({ type: "promotion", ticket: this.ear.promotion() });
       } else if (m.type === "react" || m.type === "request") {
         const r =
           m.type === "react"
@@ -93,7 +109,10 @@ class Listen extends AudioWorkletProcessor {
     this.flush();
     // The checks time every silent stretch, from the first callback on.
     if (this.check) {
-      if (!sound && this.silentFrom < 0) this.silentFrom = currentTime;
+      if (!sound && this.silentFrom < 0) {
+        this.silentFrom = currentTime;
+        this.post({ type: "quiet", at: currentTime });
+      }
       if (sound && this.silentFrom >= 0) {
         this.post({ type: "silence", from: this.silentFrom, to: currentTime });
         this.silentFrom = -1;

@@ -7,6 +7,7 @@ pub mod grids;
 pub mod input;
 pub mod motion;
 pub mod preferences;
+pub mod session;
 use anyhow::{Context, Result, bail, ensure};
 use parking_lot::Mutex;
 use preferences::Profile;
@@ -309,6 +310,22 @@ impl Core {
             demo_ids,
             practice_ids,
         }
+    }
+    /// Switch to a new practice or room session, with fresh pads and screens.
+    pub fn enter(&self, mode: &mut Mode, session: Session) {
+        session.live.lock().mix.phones.eq = self.preferences.get().monitor;
+        self.screens.lock().clear();
+        {
+            let mut p = self.pads.lock();
+            p.owners = [0; DECKS];
+            p.dual = [false; 2];
+            p.layer_key = [false; 2];
+            p.repeats = [None; DECKS];
+            p.shift = [false; DECKS];
+            p.quant = [false; DECKS];
+            p.beat_blocked = false;
+        }
+        *mode = Mode::Active(session);
     }
     pub fn warn(&self, s: String) {
         *self.error.lock() = s;

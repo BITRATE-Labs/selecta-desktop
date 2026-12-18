@@ -69,6 +69,7 @@ pub struct Session {
     cut: Arc<AtomicBool>,
     group: Option<Sender<stage::Local>>,
     polled: Option<Box<Mutex<Polled>>>,
+    room: Option<Box<Mutex<stage::PolledRoom>>>,
 }
 /// The coordinator and its loader queue, run by `pump` on the caller's thread.
 /// A load waits until its clip is in the library's cache: the browser
@@ -108,6 +109,10 @@ impl Session {
     }
     /// Commit everything requested so far. Only for a `polled` session.
     pub fn pump(&self) {
+        if let Some(mut room) = self.net() {
+            let now = room.now();
+            return room.tick(now);
+        }
         let Some(polled) = &self.polled else { return };
         let Polled {
             worker,
@@ -152,6 +157,9 @@ impl Session {
     }
     /// Edits a polled session is waiting for, once each.
     pub fn wanted(&self) -> Vec<Id> {
+        if let Some(room) = self.net() {
+            return room.wanted();
+        }
         let Some(polled) = &self.polled else {
             return vec![];
         };
@@ -166,6 +174,9 @@ impl Session {
     /// The clip for `id` cannot be supplied: its waiting loads fail with `why`
     /// at the next `pump`.
     pub fn refuse(&self, id: Id, why: String) {
+        if let Some(mut room) = self.net() {
+            return room.refuse(id, why);
+        }
         if let Some(polled) = &self.polled {
             polled.lock().refused.push((id, why));
         }
@@ -275,6 +286,7 @@ impl Session {
             cut,
             group: None,
             polled,
+            room: None,
         }
     }
     pub fn request(&self, m: Change) -> Result<()> {

@@ -31,6 +31,7 @@ import { doubles } from "./demo-library";
 import { CrateRows, type Sort, type Point } from "./crate";
 import { useSongOrder } from "./use-song-order";
 import { readingOrder } from "./read-ahead";
+import { back, fit, press as descend, turn, type Level } from "./browse-focus";
 import {
   Columns,
   ListEdit,
@@ -214,13 +215,14 @@ type PanelProps = {
   xml: () => void;
   music: () => void;
   bind: (n: number, a: PaneApi | null) => void;
+  // What the controller is driving in this pane; unset while the mouse is.
+  focus?: Level;
 };
 type PaneApi = {
   focus: () => void;
   move: (by: number) => void;
   track: () => Song | undefined;
-  folders: () => void;
-  encoder: (by: number) => void;
+  encoder: (by: number, tree: boolean) => void;
   press: () => Song | undefined;
 };
 const WindowPane = memo(function WindowPane({
@@ -248,6 +250,7 @@ const WindowPane = memo(function WindowPane({
   xml,
   music,
   bind,
+  focus,
 }: PanelProps) {
   const search = useRef<HTMLInputElement>(null);
   const update = useCallback(
@@ -355,12 +358,6 @@ const WindowPane = memo(function WindowPane({
   useReadAhead(local && active, lib, reading);
   const tree = useRef<HTMLDivElement>(null);
   const walk = useRef<WalkSources>(null);
-  const [inTree, setTree] = useState(false);
-  const inTreeRef = useRef(false);
-  const folderMode = useCallback((on: boolean) => {
-    inTreeRef.current = on;
-    setTree(on);
-  }, []);
   useLayoutEffect(() => {
     let cursor = index,
       pendingFolder = "";
@@ -376,9 +373,8 @@ const WindowPane = memo(function WindowPane({
       },
       move,
       track: () => rows[cursor],
-      folders: () => folderMode(!inTreeRef.current),
-      encoder: (by) => {
-        if (!inTreeRef.current) {
+      encoder: (by, tree) => {
+        if (!tree) {
           move(by);
           return;
         }
@@ -388,16 +384,10 @@ const WindowPane = memo(function WindowPane({
           pick(next);
         }
       },
-      press: () => {
-        if (inTreeRef.current) {
-          folderMode(false);
-          return;
-        }
-        if (!pendingFolder) return rows[cursor];
-      },
+      press: () => (pendingFolder ? undefined : rows[cursor]),
     });
     return () => bind(number, null);
-  }, [index, rows, select, bind, number, pick, source, folderMode]);
+  }, [index, rows, select, bind, number, pick, source]);
   const filterId = "filter-pane-" + number;
   const filterButton = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
@@ -442,7 +432,11 @@ const WindowPane = memo(function WindowPane({
   const currentKey = displayKey(p.key, camelot);
   return (
     <article
-      className={"shelf " + (active ? "current" : "")}
+      className={
+        "shelf " +
+        (active ? "current" : "") +
+        (focus === "panes" ? " controllerPane" : "")
+      }
       aria-busy={sorting}
       data-pane={number}
       aria-label={"Library pane " + (number + 1)}
@@ -638,10 +632,14 @@ const WindowPane = memo(function WindowPane({
         )}
       </div>
       <div
-        className={"paneBody" + (inTree ? " controllerTree" : "")}
-        onPointerDownCapture={() => {
-          if (inTree) folderMode(false);
-        }}
+        className={
+          "paneBody" +
+          (focus === "playlists"
+            ? " controllerTree"
+            : focus === "tracks"
+              ? " controllerTracks"
+              : "")
+        }
         ref={tree}
         style={
           {
@@ -787,7 +785,9 @@ const WindowPane = memo(function WindowPane({
   );
 });
 
-export type BrowserApi = PaneApi & {
+export type BrowserApi = Omit<PaneApi, "encoder"> & {
+  encoder: (by: number) => void;
+  folders: () => void;
   observeFocus: (field: Element | null) => void;
   split: (n: Split) => void;
   searchPane: (n: number) => void;
@@ -885,6 +885,13 @@ export const Browser = memo(function Browser({
   const grid = useRef<HTMLDivElement>(null),
     apis = useRef<(PaneApi | null)[]>([]);
   const active = useRef(state.active);
+  // The ref answers a burst of controller input before React commits.
+  const [level, showLevel] = useState<Level>();
+  const levelRef = useRef<Level>(undefined);
+  const go = useCallback((l: Level | undefined) => {
+    levelRef.current = l;
+    showLevel(l);
+  }, []);
   const [hover, point] = useState("");
   const local = !shared && layout.readAhead;
   const [held, hoverLocal] = useState("");
@@ -929,13 +936,17 @@ export const Browser = memo(function Browser({
       window.removeEventListener("pagehide", save);
     };
   }, [state]);
-  const resize = useCallback((mode: Split) => {
-    set((old) => ({
-      ...old,
-      mode,
-      active: Math.min(paneCount[mode] - 1, old.active),
-    }));
-  }, []);
+  const resize = useCallback(
+    (mode: Split) => {
+      set((old) => ({
+        ...old,
+        mode,
+        active: Math.min(paneCount[mode] - 1, old.active),
+      }));
+      if (levelRef.current) go(fit(levelRef.current, paneCount[mode]));
+    },
+    [go],
+  );
   // The event's pane wins immediately, including keyboard-initiated clicks in a
   // background WebView where focusing a field need not produce focusin.
   const activate = useCallback((i: number) => {
@@ -946,6 +957,11 @@ export const Browser = memo(function Browser({
   // Observe the transition from the existing snapshot poll, independently of
   // renders. A memoized browser can be idle for the entire focus interval.
   const lastFocus = useRef<Element | null>(null);
+  const leaveField = () => {
+    const field = document.activeElement;
+    if (field instanceof HTMLElement && field.closest("[data-pane]"))
+      field.blur();
+  };
   useImperativeHandle(
     bridge,
     () => ({
@@ -958,14 +974,28 @@ export const Browser = memo(function Browser({
       focus: () => apis.current[active.current]?.focus(),
       move: (v) => apis.current[active.current]?.move(v),
       track: () => apis.current[active.current]?.track(),
-      folders: () => apis.current[active.current]?.folders(),
-      encoder: (by) => apis.current[active.current]?.encoder(by),
-      press: () => apis.current[active.current]?.press(),
+      folders: () =>
+        go(back(levelRef.current ?? "tracks", paneCount[state.mode])),
+      encoder: (by) => {
+        const l = levelRef.current ?? "tracks";
+        go(l);
+        if (l !== "panes")
+          apis.current[active.current]?.encoder(by, l === "playlists");
+        else {
+          leaveField();
+          activate(turn(active.current, by, paneCount[state.mode]));
+        }
+      },
+      press: () => {
+        const l = levelRef.current ?? "tracks";
+        go(descend(l));
+        return l === "tracks"
+          ? apis.current[active.current]?.press()
+          : undefined;
+      },
       stepPane: (step) => {
         const size = paneCount[state.mode];
-        const field = document.activeElement;
-        if (field instanceof HTMLElement && field.closest("[data-pane]"))
-          field.blur();
+        leaveField();
         activate((active.current + size + step) % size);
       },
       searchPane: (n) => {
@@ -975,7 +1005,7 @@ export const Browser = memo(function Browser({
       },
       split: (n) => resize(n),
     }),
-    [resize, activate, state.mode],
+    [resize, activate, go, state.mode],
   );
   const change = useCallback(
     (i: number, patch: Partial<Shelf>) =>
@@ -1076,7 +1106,10 @@ export const Browser = memo(function Browser({
         }
         onPointerLeave={() => point("")}
         onScrollCapture={() => point("")}
-        onPointerDownCapture={() => point("")}
+        onPointerDownCapture={() => {
+          point("");
+          go(undefined);
+        }}
       >
         {sides.slice(0, count).map((n) => (
           <WindowPane
@@ -1149,6 +1182,7 @@ export const Browser = memo(function Browser({
             dense={layout.dense}
             showFilters={layout.filters}
             bind={bind}
+            focus={n === state.active ? level : undefined}
           />
         ))}
         {wide && grip(0)}

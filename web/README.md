@@ -1,6 +1,6 @@
 # Selecta on the web
 
-A static site for listening to a Selecta room in a desktop browser. Type a room code or pick a public room, press **Start listening**, and hear the room's mix with who is on which deck. Listening is anonymous. Reacting or asking to play asks for a name, rejoins with it (a gap of a quarter second measured) and then does it. When the host accepts, the page says to use Selecta on Windows: browsers can't take a deck yet.
+A static site for listening to a Selecta room in a desktop browser, and for playing in one. Type a room code or pick a public room, press **Start listening**, and hear the room's mix with who is on which deck. Listening is anonymous. Reacting or asking to play asks for a name, rejoins with it (a gap of a quarter second measured) and then does it. When the host accepts, the same page becomes Selecta's desk, in the room, without a reload: take a free deck and play your own track or a demo. From **Practice**, **B2B** opens the desktop's own room dialog: join with a code or from the public list. Starting a room needs Selecta for Windows (see `PARITY.md`, Hosting).
 
 ## Practice
 
@@ -11,7 +11,10 @@ npm run web:build
 node web/check-practice.mjs      # plays the reference mix through the UI in headless Edge
 node web/check-music.mjs         # your own music: 31 generated tracks through the page (needs ffmpeg)
 node web/bench-practice.mjs      # audio-thread cost of two key-locked decks, in Node
+node web/check-room.mjs 5        # a browser DJ in a room, against a local relay
 ```
+
+`check-room.mjs` runs a local relay (`wrangler dev`), the desktop's room code in a native process (`wasm/examples/web-host.rs`: the clock and a desktop DJ with a paced output, its master recorded) and muted headless Edge. A practice page joins by code through the B2B dialog, takes deck B with its own generated 174 BPM track and plays it synced over the host's deck A; a listener page joins by code; the two play the reference double on the beat; the room code changes and the clock moves to another desktop DJ; the page's sockets drop; and a listener asks to play, is accepted and becomes the desk in the same page. The host's master is rendered again natively from its events and compared, B's beats are timed against A's in it, and each page's output is timed against the host's. Results and 1440×900 screenshots go to `work/room-check/<run>/`; the numbers are in `PARITY.md`.
 
 `check-music.mjs` generates test tracks once (`make-music.mjs`, into `work/music-test/`), compares the browser's decoders with the desktop's, adds the tracks through the page's file input, checks tags, search and filters, loads tracks while another plays, records a two-deck mix and renders it again natively, loads every track to measure memory, reloads, and saves screenshots under `work/music-check/<run>/`. The numbers are in `PARITY.md`.
 
@@ -85,9 +88,8 @@ The site has no server code, analytics or third-party scripts. Practice keeps de
 
 ## Known limits
 
-- A browser can listen, react and ask to play, not take a deck. See `PARITY.md` for the plan.
+- A browser can join a room as a DJ, not start one or keep its time (`PARITY.md`, Hosting). A clock offered to a browser DJ is declined with that reason.
 - Your own music: WAV, FLAC and MP3. A remembered folder (Chromium) needs **Reconnect your music folder** once per visit; in other browsers, and for files dropped one by one, tracks are for that visit only. No playlists, sampler, cover art or rekordbox, Serato or VirtualDJ libraries yet.
-- A browser accepted as a DJ answers a clock handoff by reconnecting to the old room, which has gone. Listeners are sent away before a handoff, so this only affects accepted browsers.
-- A page that joined with a room code loses the room when the code changes (a DJ is removed), and says the room has ended. Pick it from the public list or ask for the new code.
+- Listeners are sent away before a clock handoff, as on the desktop (the next clock has a new code); a browser DJ follows the room to the next clock. A listener that joined with the room code follows it when the code changes.
 - The browser's mix is not bit-identical to the desktop's (different maths library, and joining skips ahead). The envelopes agree to a few parts in a million.
 - Desktop browsers only. Safari is untested.

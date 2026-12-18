@@ -149,9 +149,9 @@ pub fn native(k: &Key, w: &Wire) -> Option<Gesture> {
     let name = match k.status {
         0x90..=0x93 => match n {
             11 => "play",
-            71 => "start",
+            71 => "return",
             12 => "hold",
-            72 => "return",
+            72 => "start",
             63 => "shift",
             54 | 103 => "touch",
             60 if down => "layer",
@@ -267,8 +267,8 @@ pub fn native(k: &Key, w: &Wire) -> Option<Gesture> {
                     65..=127 => i16::from(w.raw) - 128,
                     _ => return None,
                 };
-                value = f64::from(delta * if n == 100 { 5 } else { 1 });
-                "browse"
+                value = f64::from(delta);
+                if n == 100 { "zoom" } else { "browse" }
             }
             _ => return None,
         },

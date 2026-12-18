@@ -9,10 +9,10 @@ pub(super) struct Transfer {
     pub barrier: bool,
 }
 pub(super) struct Next {
-    route: Route,
-    cookie: Cookie,
-    link: SessionLink,
-    net: Receiver<Input>,
+    pub route: Route,
+    pub cookie: Cookie,
+    pub link: SessionLink,
+    pub net: Receiver<Input>,
 }
 pub(super) enum PreparedLink {
     Host(clock::Standby),
@@ -36,6 +36,9 @@ fn send(link: &SessionLink, m: Bridge) -> Result<()> {
     link.control.send(&Msg::Bridge(Box::new(m)))
 }
 impl Client {
+    pub(super) fn transfer_id(&self) -> Option<Epoch> {
+        self.transfer.id
+    }
     fn worker(
         &mut self,
         id: Epoch,
@@ -82,6 +85,16 @@ impl Client {
         event: Bridge,
     ) -> Result<()> {
         match event {
+            Bridge::Prepare(seed) if self.polled => {
+                // A web page has no listening socket, and closing its tab
+                // would end the room. The clock stays where it is.
+                self.transfer.id = Some(seed.ticket);
+                self.staged(
+                    link,
+                    seed.ticket,
+                    Err(anyhow!("Keeping time needs Selecta for Windows")),
+                )?;
+            }
             Bridge::Prepare(seed) => {
                 let ip = link.control.local;
                 let coded = self.route.coded;
@@ -104,6 +117,12 @@ impl Client {
                     route.remote() == self.route.coded && (route.remote() || !route.coded),
                     "Room type changed during handoff"
                 );
+                if self.polled {
+                    // The caller opens the sockets and answers `staged`.
+                    self.transfer.id = Some(id);
+                    self.dialing = Some((id, route, cookie));
+                    return Ok(());
+                }
                 let route = self
                     .transfer
                     .host
@@ -139,6 +158,7 @@ impl Client {
                 }
             }
             Bridge::Cut { id, at, seq, state } => {
+                let now = self.now();
                 let hand = &mut self.transfer;
                 ensure!(
                     hand.id == Some(id) && hand.barrier && at >= self.buffer_at,
@@ -172,7 +192,7 @@ impl Client {
                         - self.playout.transit(next.link.control.handshake_ms);
                 }
                 self.buffer_at = at;
-                self.last_pulse = Instant::now();
+                self.last_pulse = now;
                 self.route = next.route;
                 self.cookie = next.cookie;
                 *link = next.link;

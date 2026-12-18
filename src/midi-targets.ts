@@ -83,6 +83,7 @@ export const midiNames: Record<string, string> = {
   michigh: "Mic high",
   page: "Pad page",
   browse: "Browse",
+  zoom: "Waveform zoom",
   backview: "Back",
   view: "View",
   fullview: "Expand library",

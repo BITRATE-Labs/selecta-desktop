@@ -375,3 +375,19 @@ fn listeners_never_inherit_the_room() {
     c.depart(OWNER);
     assert_eq!(c.access(LISTENER), Access::Listener);
 }
+
+// A connected listener used to cancel the move it was sent away for, and the
+// clock then stopped: the room ended for everyone.
+#[test]
+fn passing_the_clock_sends_listeners_away_and_keeps_the_room() -> Result<()> {
+    let mut c = setup(2);
+    c.turn.timing.leader = Some(OWNER);
+    listen(&mut c, 9, "Sam");
+    c.lead(OWNER, Lead::Offer { target: DJ })?;
+    let id = c.turn.timing.proposal.context("offered")?.id;
+    c.lead(DJ, Lead::Accept { id })?;
+    assert!(!c.participants.contains_key(&LISTENER));
+    let p = c.turn.timing.proposal.context("still moving")?;
+    assert_eq!(p.step, Step::Connecting);
+    Ok(())
+}

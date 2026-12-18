@@ -21,7 +21,7 @@ const TABLE: [(&str, &str, bool, bool); 5] = [
     (
         "flx",
         "Pioneer DDJ-FLX4, FLX6 and FLX10 profiles",
-        false,
+        true,
         true,
     ),
     ("asio", "ASIO output", false, true),
@@ -132,7 +132,11 @@ mod tests {
             assert_eq!(TABLE[flag as usize].0, name);
             for overrides in [&Overrides::new(), &all_on, &all_off] {
                 let release = resolve(true, overrides)[flag as usize];
-                assert_eq!(release, name == "stems", "{name} in a release build");
+                assert_eq!(
+                    release,
+                    matches!(name, "flx" | "stems"),
+                    "{name} in a release build"
+                );
             }
         }
         assert!(resolve(false, &Overrides::new()).iter().all(|v| *v));

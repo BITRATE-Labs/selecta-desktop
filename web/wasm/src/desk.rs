@@ -12,15 +12,25 @@ use selecta_desk::{
     edited, field,
     grids::{Queue, missing},
     preferences::{Profile, Settings, Store},
+    session,
 };
 use selecta_engine::{demo, rhythm, spectrum, *};
-use selecta_room::{Faults, Library, Session, stage::listen::Witness};
+use selecta_room::{
+    Faults, Library, Session,
+    stage::{
+        Action, PublicRoom,
+        listen::{Device, Witness},
+    },
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use std::collections::{HashSet, VecDeque};
 use std::{cell::Cell, sync::Arc};
 
 pub const LATER: &str = "Not available in the browser yet";
+/// Why a tab never keeps a room's time (web/PARITY.md, Hosting).
+pub const HOSTING: &str = "Keeping the room's time needs Selecta for Windows.";
 
 /// Changed settings wait here until the page saves them in IndexedDB.
 #[derive(Clone, Default)]
@@ -40,6 +50,9 @@ struct Shelf {
     local: Local,
     jumps: [i16; 8],
     jumps2: [i16; 8],
+    /// Tracks never sent to a room without asking, as on the desktop.
+    private: HashSet<Id>,
+    previews_off: bool,
 }
 impl Default for Shelf {
     fn default() -> Self {
@@ -48,7 +61,15 @@ impl Default for Shelf {
             local: Local::new(),
             jumps: JUMPS[0],
             jumps2: JUMPS[1],
+            private: HashSet::new(),
+            previews_off: false,
         }
+    }
+}
+impl Shelf {
+    /// May the room preview this edit without asking?
+    fn automatic(&self, id: Id) -> bool {
+        !self.previews_off && !self.private.contains(&id)
     }
 }
 
@@ -82,12 +103,21 @@ pub struct Desk {
     audio: Vec<f32>,
     device: u64,
     capture: Option<Capture>,
+    /// A room's output follows its clock, as the desktop's renderer does.
+    output: Device,
+    /// The attempt a join is waiting on, until the room welcomes this DJ.
+    joining: Option<u64>,
+    /// Socket work of a room already left: its last frames and closes.
+    outbox: VecDeque<Action>,
 }
 
 /// One stereo output and the browser's catalogue.
 impl Platform for Desk {
     fn running(&self) -> bool {
         true
+    }
+    fn private(&self, id: Id) -> bool {
+        self.shelf.lock().private.contains(&id)
     }
     fn sample(&self, _: &Session, _: &mut Change) -> Result<()> {
         bail!("Samples are not available in the browser yet")
@@ -202,6 +232,9 @@ impl Desk {
             audio: Vec::new(),
             device: 0,
             capture: None,
+            output: Device::new(RATE),
+            joining: None,
+            outbox: VecDeque::new(),
         };
         desk.demos(demo_rows);
         Ok(desk)
@@ -229,11 +262,15 @@ impl Desk {
         Ok(f(self.core.mode.lock().session()?))
     }
 
-    /// Commit queued changes. A check run records each committed event.
-    fn pump(&mut self) {
+    /// Commit queued changes (a room also steps at `now`). A check run
+    /// records each committed event.
+    fn pump(&mut self, now: Option<f64>) {
         let mode = self.core.mode.lock();
         let Ok(s) = mode.session() else { return };
-        s.pump();
+        match now {
+            Some(now) if let Some(mut room) = s.net() => room.tick(now),
+            _ => s.pump(),
+        }
         if let Some(c) = &mut self.capture {
             for e in s.live.lock().mix.pending() {
                 if e.seq > c.seq {
@@ -259,7 +296,7 @@ impl Desk {
         if cmd == "edit" && result.is_ok() {
             self.edited = true;
         }
-        self.pump();
+        self.pump(None);
         result
     }
 
@@ -386,12 +423,188 @@ impl Desk {
                 Value::Null
             }
             "wanted" => json!(self.session(Session::wanted)?),
+            // A check run's per-second digests so far (see `capture`).
+            "proofs" => json!(
+                self.capture
+                    .as_mut()
+                    .map(|c| std::mem::take(&mut c.witness.proofs))
+                    .unwrap_or_default()
+            ),
             "refuse" => {
                 let (id, why) = (field::<Id>(v, "id")?, field::<String>(v, "error")?);
                 self.session(|s| s.refuse(id, why))?;
                 Value::Null
             }
+            "join" => {
+                self.join(v)?;
+                Value::Null
+            }
+            "admitted" => self.admitted()?,
+            "cancel_room" => {
+                if self.joining.is_some() && self.joining == field(v, "attempt").ok() {
+                    self.leave();
+                }
+                Value::Null
+            }
+            "offline" => {
+                {
+                    let mode = core.mode.lock();
+                    if v["endShared"] == true {
+                        let s = mode.session()?;
+                        ensure!(s.status.lock().role != Actor::Solo, "No shared set");
+                    } else {
+                        mode.replaceable()?;
+                    }
+                }
+                self.leave();
+                Value::Null
+            }
+            "preview" | "manage" | "lead" | "react" => {
+                // A tab never takes the clock: no listening socket, and
+                // closing it would end the room for everyone.
+                if cmd == "lead"
+                    && matches!(v["change"]["action"].as_str(), Some("accept" | "host_here"))
+                {
+                    bail!(HOSTING)
+                }
+                let shelf = self.shelf.lock();
+                self.session(|s| session::request(s, cmd, v, |id| shelf.automatic(id)))??;
+                Value::Null
+            }
+            "pointer" => {
+                if let Ok(point) = field(v, "point") {
+                    self.session(|s| s.pointer(point))?;
+                }
+                Value::Null
+            }
+            // The page fetched the relay's list; the room crate says which
+            // this build can join, as the desktop does.
+            "public_rooms" => {
+                let rooms: Vec<PublicRoom> = field(v, "rooms")?;
+                let rooms: Vec<Value> = rooms
+                    .iter()
+                    .map(|r| {
+                        let mut x = json!(r);
+                        x["invite"] = json!(r.invite());
+                        x["problem"] = json!(r.problem());
+                        x
+                    })
+                    .collect();
+                json!(rooms)
+            }
+            "privacy" => {
+                let id: Id = field(v, "id").context("Playlists are not in the browser yet")?;
+                core.lib.lookup(id)?;
+                let private: bool = field(v, "private")?;
+                let mut shelf = self.shelf.lock();
+                if private {
+                    shelf.private.insert(id);
+                } else {
+                    shelf.private.remove(&id);
+                }
+                drop(shelf);
+                self.changed();
+                self.clear_previews();
+                Value::Null
+            }
+            "previews" => {
+                self.shelf.lock().previews_off = !field::<bool>(v, "enabled")?;
+                self.changed();
+                self.clear_previews();
+                Value::Null
+            }
             _ => bail!(LATER),
+        })
+    }
+
+    /// Join a room by code, from the public list, or as a listener the host
+    /// accepted (`promoted/…`). The room session starts at once; the page
+    /// opens its sockets and asks `admitted` until the clock welcomes it.
+    fn join(&mut self, v: &Value) -> Result<()> {
+        let invite: String = field(v, "invite")?;
+        let invite = invite.trim();
+        ensure!(
+            !invite.contains('/')
+                || invite.starts_with("listen/")
+                || invite.starts_with("promoted/"),
+            "Ask for a room code from the latest version of Selecta."
+        );
+        {
+            let mode = self.core.mode.lock();
+            mode.replaceable()?;
+            ensure!(
+                mode.session()?.status.lock().role == Actor::Solo,
+                "Leave the current room first"
+            );
+        }
+        let s = Session::polled_room(
+            self.core.lib.clone(),
+            invite,
+            v["name"].as_str().unwrap_or(""),
+        )?;
+        session::previews(&s, !self.shelf.lock().previews_off);
+        // Device frames count on from the page's first quantum, so a check
+        // can tell when each mixer second reached the speakers.
+        self.output = Device::new(RATE);
+        self.output.frame = self.device;
+        let mut mode = self.core.mode.lock();
+        self.core.enter(&mut mode, s);
+        drop(mode);
+        self.joining = Some(field(v, "attempt").unwrap_or(1));
+        Ok(())
+    }
+
+    fn admitted(&mut self) -> Result<Value> {
+        ensure!(self.joining.is_some(), "Cancelled");
+        match self.session(session::admitted)? {
+            Ok(true) => {
+                self.joining = None;
+                Ok(json!(true))
+            }
+            Ok(false) => Ok(json!(false)),
+            Err(e) => {
+                self.leave();
+                Err(e)
+            }
+        }
+    }
+
+    /// Leave a room (its goodbye and closes wait in `outbox`) for practice.
+    fn leave(&mut self) {
+        let mut mode = self.core.mode.lock();
+        if let Ok(s) = mode.session()
+            && let Some(mut room) = s.net()
+        {
+            room.leave();
+            while let Some(a) = room.action() {
+                self.outbox.push_back(a);
+            }
+        }
+        let offline = self.core.preferences.get().offline();
+        let solo = Session::polled(self.core.lib.clone(), offline, Faults::default());
+        self.core.enter(&mut mode, solo);
+        self.joining = None;
+    }
+
+    fn clear_previews(&self) {
+        let enabled = !self.shelf.lock().previews_off;
+        let _ = self.session(|s| session::clear_previews(s, enabled));
+    }
+
+    /// One frame from a room socket of pair `conn`.
+    pub fn net_receive(&mut self, conn: u32, lane: usize, data: &[u8], now: f64) {
+        let _ = self.session(|s| s.net().map(|mut r| r.receive(conn, lane, data, now)));
+    }
+    /// That pair's socket closed with this code.
+    pub fn net_closed(&mut self, conn: u32, code: u16) {
+        let _ = self.session(|s| s.net().map(|mut r| r.closed(conn, code)));
+    }
+    /// The next thing the room asks of the page's sockets.
+    pub fn net_action(&mut self) -> Option<Action> {
+        self.outbox.pop_front().or_else(|| {
+            self.session(|s| s.net().and_then(|mut r| r.action()))
+                .ok()
+                .flatten()
         })
     }
 
@@ -562,7 +775,8 @@ impl Desk {
             "qa": "",
             "generation": self.generation,
             "totals": {},
-            "catalog": {"local": shelf.local, "playlists": [], "jumps": shelf.jumps, "jumps2": shelf.jumps2},
+            "catalog": {"local": shelf.local, "playlists": [], "jumps": shelf.jumps, "jumps2": shelf.jumps2,
+                "private_tracks": shelf.private, "previews_off": shelf.previews_off},
             "discovery": {"installed": false, "files": [], "personal": false},
         })
     }
@@ -610,7 +824,7 @@ impl Desk {
         lib.release();
         lib.measured(id, serde_json::from_slice(analysis)?);
         lib.remember(Arc::new(clip));
-        self.pump();
+        self.pump(None);
         Ok(())
     }
 
@@ -650,13 +864,29 @@ impl Desk {
     }
 
     /// Interleaved stereo for the speakers, 48 kHz.
-    pub fn render(&mut self, frames: usize) -> &[f32] {
-        self.pump();
+    pub fn render(&mut self, frames: usize, now: f64) -> &[f32] {
+        self.pump(Some(now));
         self.block.resize(frames, Output::default());
         self.audio.resize(frames * 2, 0.);
         let start = {
             let mode = self.core.mode.lock();
             match mode.session() {
+                // In a room the output follows the room's clock.
+                Ok(s) if s.net().is_some() => {
+                    let mut live = s.live.lock();
+                    let mut scratch = Witness::default();
+                    let witness = match &mut self.capture {
+                        Some(c) => &mut c.witness,
+                        None => &mut scratch,
+                    };
+                    self.output.render(&mut live, &mut self.audio, witness);
+                    drop(live);
+                    for out in self.audio.as_chunks_mut::<2>().0 {
+                        *out = self.speakers.output(*out);
+                    }
+                    self.device += frames as u64;
+                    return &self.audio;
+                }
                 Ok(s) => {
                     let mut live = s.live.lock();
                     let start = live.mix.frame;
@@ -758,7 +988,7 @@ mod tests {
         desk.clip_end(id, clip.peaks.as_flattened(), b"null")
             .unwrap();
         for _ in 0..200 {
-            desk.render(128);
+            desk.render(128, 0.);
         }
         let d = desk.core.mode.lock().session().unwrap().planned().decks[0];
         assert!(d.ready() && d.id == id);

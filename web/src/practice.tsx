@@ -4,7 +4,17 @@
 import { StrictMode, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { unsupported } from "./room";
-import { start, capture, captured, invoke, timings, type Load } from "./tauri";
+import {
+  start,
+  capture,
+  captured,
+  drop,
+  invoke,
+  proofs,
+  sounds,
+  timings,
+  type Load,
+} from "./tauri";
 import "./practice.css";
 
 // web/check-practice.mjs reads the desk and the audio-thread load, and
@@ -16,12 +26,18 @@ const hook = window as {
   selectaCaptured?: typeof captured;
   selectaTimings?: typeof timings;
   selectaContext?: AudioContext;
+  selectaSounds?: typeof sounds;
+  selectaRoomDrop?: typeof drop;
+  selectaProofs?: typeof proofs;
 };
 hook.selectaLoad = [];
 hook.selectaRead = invoke;
 hook.selectaCapture = capture;
 hook.selectaCaptured = captured;
 hook.selectaTimings = timings;
+hook.selectaSounds = sounds;
+hook.selectaRoomDrop = drop;
+hook.selectaProofs = proofs;
 
 function Start() {
   const [state, set] = useState<"idle" | "preparing" | string>("idle");
