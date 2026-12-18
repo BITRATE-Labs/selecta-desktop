@@ -18,6 +18,8 @@ Off means unreachable and idle, not deleted. Settings saved by a testing build (
 
 The kind is fixed at compile time. `Scripts/stable.ps1 -Action Build` sets `SELECTA_BUILD=release` for its build. Every other build, including `npm run tauri dev` and a plain `Scripts/package.ps1`, is a testing build.
 
+The Sign step refuses an app that reports itself as a testing build. A release package also leaves out the FLX guides: `docs/DDJ-FLX10.md` and `docs/Controllers.md` stay out, and `Scripts/package.ps1` drops every passage in the shipped guides between `<!-- testing -->` and `<!-- /testing -->`. Packaging fails if a release guide still links to either file. The updater only limits guide file names to a fixed list. It does not require any guide, so older copies accept a package without `DDJ-FLX10.md`.
+
 ## Trying the release configuration
 
 A testing build has a **Development** menu with a checkbox per flag. Choices are saved to `features.json` in the current profile and apply at the next start. A release build has no Development menu and ignores `features.json`; there is no environment variable or profile key that changes its flags.
@@ -25,7 +27,7 @@ A testing build has a **Development** menu with a checkbox per flag. Choices are
 ## Graduating a feature
 
 1. Change the release default in the table in `flags.rs` from `false` to `true`.
-2. Update the row above and the release notes.
+2. Update the row above and the release notes. For `flx`, also remove `docs/DDJ-FLX10.md` from `$testingOnly` in `Scripts/Verify.ps1` and the `<!-- testing -->` markers around FLX passages in the guides.
 3. Run `npm run check`. The test in `flags.rs` lists what a release build must hide, so update it in the same change.
 
 Once a flag has been on in releases for a version or two, delete its row, its `Flag` variant and its guards.
