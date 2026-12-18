@@ -33,6 +33,7 @@ await Promise.all([
     "level-scale",
     "envelope",
     "visible-audio",
+    "browse-focus",
     "key-names",
     "start-lines-check",
     "room-service",

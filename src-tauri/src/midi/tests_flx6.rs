@@ -55,8 +55,8 @@ fn transport_releases_and_layer_edges_cannot_start_a_deck() {
         let letter = char::from(b'a' + i);
         for (n, action) in [
             (11, "play"),
-            (71, "start"),
-            (72, "return"),
+            (71, "return"),
+            (72, "start"),
             (17, "loopout"),
             (119, "double"),
             (77, "loop"),
@@ -261,9 +261,14 @@ fn wheel_and_browse_have_different_relative_encodings() {
             assert_eq!(g.value, f64::from(raw) - 64.);
         }
     }
-    for (n, v, expected) in [(64, 127, -1.), (64, 2, 2.), (100, 126, -10.), (100, 1, 5.)] {
+    for (n, v, target, expected) in [
+        (64, 127, "mix.browse", -1.),
+        (64, 2, "mix.browse", 2.),
+        (100, 126, "mix.zoom", -2.),
+        (100, 1, "mix.zoom", 1.),
+    ] {
         let g = one(0xb6, n, v).unwrap();
-        assert_eq!(g.target, "mix.browse");
+        assert_eq!(g.target, target);
         assert_eq!(g.value, expected);
     }
     assert!(one(0xb6, 64, 0).is_none());

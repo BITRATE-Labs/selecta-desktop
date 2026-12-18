@@ -496,7 +496,7 @@ impl Desk {
                 return Ok(());
             }
             "touch" if self.pads.lock().bend_only[i] => return Ok(()),
-            "browse" | "view" | "backview" | "fullview" | "load" | "link" | "prevpane"
+            "browse" | "zoom" | "view" | "backview" | "fullview" | "load" | "link" | "prevpane"
             | "nextpane" | "guidance" => {
                 self.midi.navigate(name, i, x as i32);
                 return Ok(());

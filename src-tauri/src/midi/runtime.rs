@@ -607,6 +607,7 @@ impl Midi {
         let mut ports = vec![];
         let mut device = None;
         let mut active_model = None;
+        let mut fresh = false;
         {
             let mut since = self.serial.lock();
             let mut links = self.open.lock();
@@ -653,6 +654,7 @@ impl Midi {
                         Ok(conn) => {
                             if let Some(model) = profile {
                                 self.state.lock().flx.insert(id.clone(), model.decoder());
+                                fresh = true;
                             }
                             links.ins.insert(
                                 id.clone(),
@@ -681,8 +683,8 @@ impl Midi {
         *self.ports.lock() = ports;
         let mut out = self.out.lock();
         let mut desired = None;
+        // The output is also needed with lights off, to ask for positions.
         if let Some(model) = active_model
-            && pref.feedback
             && patch.has_output()
         {
             let scan = MidiOutput::new("Selecta lights")?;
@@ -694,23 +696,45 @@ impl Midi {
                 && endpoints.next().is_none()
             {
                 desired = Some((scan, p, model))
-            } else {
+            } else if pref.feedback {
                 notice = "Controller active. Choose its light output in MIDI ports.".into()
             }
         }
+        let lights = desired.as_ref().filter(|_| pref.feedback);
         if out
             .connection
             .as_ref()
             .map(|(id, _)| (id.clone(), out.lights.model()))
-            != desired.as_ref().map(|(_, p, model)| (p.id(), *model))
+            != lights.map(|(_, p, model)| (p.id(), *model))
         {
             out.close();
-            if let Some((scan, port, model)) = desired {
+            if pref.feedback
+                && let Some((scan, port, model)) = desired.take()
+            {
                 out.lights = model.lights();
                 match scan.connect(&port, "Selecta lights") {
-                    Ok(conn) => out.connection = Some((port.id(), conn)),
+                    Ok(conn) => {
+                        out.connection = Some((port.id(), conn));
+                        fresh = true;
+                    }
                     Err(_) => notice = "Controller active. Light output busy.".into(),
                 }
+            }
+        }
+        // A new input or output: adopt the hardware's switch and fader positions.
+        // The reply is ordinary input and goes through the usual mapping.
+        if fresh && let Some(request) = active_model.and_then(Model::state_request) {
+            let sent = if let Some((_, conn)) = out.connection.as_mut() {
+                conn.send(request).is_ok()
+            } else if let Some((scan, port, _)) = desired
+                && let Ok(mut conn) = scan.connect(&port, "Selecta positions")
+            {
+                conn.send(request).is_ok()
+            } else {
+                false
+            };
+            if sent {
+                crate::logs::line("midi: asked the controller for its control positions");
             }
         }
         let mut status = self.runtime.lock();

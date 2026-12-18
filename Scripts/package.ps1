@@ -54,14 +54,14 @@ if (Compare-Object -CaseSensitive @($files -clike 'StemEngine/*') $stemFiles) { 
 New-Item -ItemType Directory -Force -Path "$out/docs" | Out-Null
 # Existing updaters accept fixed guide filenames. Include new controller
 # instructions in the MIDI guide so old installations can take the update.
-# Release builds hide the FLX profiles, so they leave out the controller guides
-# and every passage between <!-- testing --> and <!-- /testing -->.
+# Release builds leave out every passage between <!-- testing --> and <!-- /testing -->.
 foreach ($name in ($files -clike "docs/*")) {
     $guide = Get-Content -LiteralPath $name -Raw -Encoding utf8
     if ($releaseKind) {
         $guide = $guide -replace '(?s)<!-- testing -->.*?<!-- /testing -->', ''
-        if ($guide -match 'Controllers\.md|DDJ-FLX10\.md|<!-- /?testing -->') { throw "$name still points release users to a testing guide" }
-    } elseif ($name -eq 'docs/MIDI Learn.md') {
+        if ($guide -match '<!-- /?testing -->') { throw "$name still contains a testing passage" }
+    }
+    if ($name -eq 'docs/MIDI Learn.md') {
         $guide = $guide.TrimEnd() + "`n`n" + (Get-Content -LiteralPath 'docs/Controllers.md' -Raw -Encoding utf8)
     }
     $guide = $guide.Replace('](Controllers.md)', '](MIDI%20Learn.md#controller-profiles)')

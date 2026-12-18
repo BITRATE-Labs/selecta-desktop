@@ -35,6 +35,21 @@ impl Model {
             Self::Flx10 => "FLX10",
         }
     }
+    /// Asks the controller to send every fader, knob and switch position, so
+    /// the desk starts where the hardware is. FLX10: answered on a real unit
+    /// (about 120 messages within 10 ms). FLX4: Mixxx's DDJ-FLX4 mapping.
+    /// No documented request for the FLX6.
+    pub fn state_request(self) -> Option<&'static [u8]> {
+        match self {
+            Self::Flx4 => Some(&[
+                0xf0, 0x00, 0x40, 0x05, 0x00, 0x00, 0x04, 0x05, 0x00, 0x50, 0x02, 0xf7,
+            ]),
+            Self::Flx6 => None,
+            Self::Flx10 => Some(&[
+                0xf0, 0x00, 0x40, 0x05, 0x00, 0x00, 0x04, 0x01, 0x00, 0x03, 0x01, 0xf7,
+            ]),
+        }
+    }
     pub fn decks(self) -> usize {
         if self == Self::Flx4 { 2 } else { 4 }
     }
