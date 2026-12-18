@@ -1,15 +1,19 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import relay, { Room } from "../Rooms/worker.mjs";
+import relay, { Room, Directory } from "../Rooms/worker.mjs";
+const { LANES, LISTED, EXPIRY } = Room.limits;
+const watch = Directory.watch;
 
 // The Worker runtime supplies these globals. Model open/closed and attachment
 // state separately from object instances to exercise hibernation and restart.
 class Socket {
   readyState = 1;
   sent = [];
-  close() {
+  close(code) {
     this.readyState = 3;
+    this.code = code;
   }
+  accept() {}
   send(data) {
     this.sent.push(data);
   }
@@ -25,19 +29,55 @@ globalThis.WebSocketPair = class {
   1 = new Socket();
 };
 globalThis.WebSocketRequestResponsePair = class {};
-globalThis.Response = class {
-  constructor(_, options) {
-    Object.assign(this, options);
+const Real = globalThis.Response;
+globalThis.Response = class extends Real {
+  constructor(body, options = {}) {
+    if (options.status !== 101) return new Real(body, options);
+    super(null);
+    Object.defineProperty(this, "status", { value: 101 });
+    this.webSocket = options.webSocket;
   }
 };
+let now = 1e12;
+const settle = () => new Promise((r) => setTimeout(r, 5));
+Date.now = () => now;
+
+function storage() {
+  const map = new Map();
+  return {
+    map,
+    async get(k) {
+      return map.get(k);
+    },
+    async put(k, v) {
+      map.set(k, structuredClone(v));
+    },
+    async delete(k) {
+      map.delete(k);
+    },
+  };
+}
 
 function service() {
   const names = new Map();
   const sockets = [];
   const alarms = [];
-  let allowed = true;
+  const allowed = { OPENS: true, LEADS: true, LISTS: true };
+  const limiter = (name) => ({
+    limit: async () => ({ success: allowed[name] }),
+  });
+  const dir = new Directory({ storage: storage() });
+  const mail = [];
   const env = {
-    OPENS: { limit: () => ({ success: allowed }) },
+    ADMIN_TOKEN: "secret",
+    OPENS: limiter("OPENS"),
+    LEADS: limiter("LEADS"),
+    LISTS: limiter("LISTS"),
+    ALERTS: { send: async (m) => mail.push(m) },
+    DIRECTORY: {
+      idFromName: (n) => n,
+      get: () => ({ fetch: (url, init) => dir.fetch(new Request(url, init)) }),
+    },
     ROOMS: {
       idFromName: (n) => n,
       get(name) {
@@ -62,32 +102,79 @@ function service() {
             },
           });
         }
-        return new Room(names.get(name));
+        const room = new Room(names.get(name), env);
+        const inner = Room.prototype.fetch.bind(room);
+        room.fetch = (url, init) =>
+          inner(typeof url === "string" ? { url, ...init } : url);
+        return room;
       },
     },
   };
   const id = "1".repeat(64);
-  async function open(role, lane, owner = "2".repeat(64), room = id) {
-    const headers = new Headers({
+  async function request(path, headers = {}, method = "GET", body) {
+    return relay.fetch(
+      new Request("https://example.org" + path, {
+        method,
+        headers: { "cf-connecting-ip": "1.2.3.4", ...headers },
+        body,
+      }),
+      env,
+    );
+  }
+  async function open(
+    role,
+    lane,
+    owner = "2".repeat(64),
+    room = id,
+    extra = {},
+  ) {
+    const headers = {
       upgrade: "websocket",
       "x-selecta-role": role,
       "x-selecta-room": room,
-    });
-    if (role !== "guest") headers.set("x-selecta-owner", owner);
-    if (lane) headers.set("x-selecta-ticket", lane);
-    const result = await relay.fetch(
-      { method: "GET", url: "https://example.org/v1", headers },
-      env,
-    );
+      ...extra,
+    };
+    if (role !== "guest") headers["x-selecta-owner"] = owner;
+    if (lane) headers["x-selecta-ticket"] = lane;
+    const result = await request("/v1", headers);
     return result.status === 101 ? sockets.at(-1) : result.status;
   }
+  const list = async (headers) =>
+    (await (await request("/v1/rooms", headers)).json()).rooms;
+  const admin = (body, token = "secret") =>
+    request(
+      "/v1/admin",
+      { authorization: "Bearer " + token },
+      "POST",
+      JSON.stringify(body),
+    );
   return {
     open,
+    request,
+    list,
+    admin,
     alarms,
-    room: () => env.ROOMS.get(id),
-    busy: () => (allowed = false),
+    mail,
+    env,
+    allowed,
+    room: (name = id) => env.ROOMS.get(name),
   };
 }
+
+const entry = (over = {}) => ({
+  name: "Friday warmup",
+  dj: "BASIC",
+  listeners: 2,
+  app: "0.7.0",
+  network: "2.9-9",
+  key: "a".repeat(64),
+  requests: true,
+  ...over,
+});
+const announce = (s, lead, over, room) =>
+  s
+    .room(room)
+    .webSocketMessage(lead, "announce " + JSON.stringify(entry(over)));
 
 test("guest cleanup never gates the live clock or postpones an earlier deadline", async () => {
   const s = service();
@@ -95,16 +182,17 @@ test("guest cleanup never gates the live clock or postpones an earlier deadline"
   const first = await s.open("guest");
   const next = await s.open("guest");
   const options = { allowConcurrency: true, allowUnconfirmed: true };
-  assert.deepEqual(s.alarms, [{ at: first.state.deadline, options }]);
+  assert.deepEqual(s.alarms.slice(1), [{ at: first.state.deadline, options }]);
   first.state.deadline = 0;
   await s.room().alarm();
   assert.equal(first.readyState, 3);
   assert.equal(next.readyState, 1);
-  assert.deepEqual(s.alarms[1], { at: next.state.deadline, options });
+  assert.equal(s.alarms[2].at, next.state.deadline);
   next.state.deadline = 0;
   await s.room().alarm();
   assert.equal(next.readyState, 3);
-  assert.equal(s.alarms.length, 2);
+  // Only the abandoned-room check remains.
+  assert.equal(s.alarms.at(-1).at, now + 30 * 60000);
 });
 
 test("unknown codes, invalid headers, duplicate leaders and wrong return tickets fail closed", async () => {
@@ -127,7 +215,7 @@ test("unknown codes, invalid headers, duplicate leaders and wrong return tickets
   assert.equal(b.readyState, 1);
   s.room().webSocketClose(a);
   assert.equal(b.readyState, 3);
-  s.busy();
+  s.allowed.OPENS = false;
   assert.equal(await s.open("guest"), 429);
 });
 test("independent encrypted lanes survive control reconnect, handle bad frames, and never cross", async () => {
@@ -171,4 +259,181 @@ test("expire unanswered dials, reject traffic before pairing and close malformed
   const p = await s.open("peer", owner.sent.at(-1));
   s.room().webSocketMessage(p, new ArrayBuffer(31));
   assert.equal(c.readyState, 3);
+});
+
+test("a listing appears, refreshes, expires without heartbeats and leaves with its leader", async () => {
+  const s = service();
+  const lead = await s.open("lead");
+  await announce(s, lead);
+  assert.equal(lead.sent.at(-1), "listed");
+  const [first] = await s.list();
+  assert.deepEqual(first, { room: "1".repeat(64), ...entry(), started: now });
+  now += EXPIRY - 1000;
+  await announce(s, lead, { listeners: 5 });
+  now += EXPIRY - 1000;
+  const [later] = await s.list();
+  assert.equal(later.listeners, 5);
+  assert.equal(later.started, first.started);
+  now += 2000;
+  assert.deepEqual(await s.list(), []);
+  await announce(s, lead);
+  await s.room().webSocketMessage(lead, "unlist");
+  assert.equal(lead.sent.at(-1), "unlisted");
+  assert.deepEqual(await s.list(), []);
+  await announce(s, lead);
+  s.room().webSocketClose(lead);
+  await settle();
+  assert.deepEqual(await s.list(), []);
+  // The desktop also reads the list over a WebSocket.
+  const ws = await s.request("/v1/rooms", { upgrade: "websocket" });
+  assert.equal(ws.status, 101);
+});
+
+test("listings are validated and rate limited, and a guest cannot announce", async () => {
+  const s = service();
+  const lead = await s.open("lead");
+  for (const bad of [
+    { name: "" },
+    { name: " padded" },
+    { name: "x".repeat(41) },
+    { name: "bidi\u202e" },
+    { dj: "line\nbreak" },
+    { listeners: -1 },
+    { app: "<script>" },
+    { key: "nope" },
+    { requests: "yes" },
+  ]) {
+    await announce(s, lead, bad);
+    assert.equal(lead.sent.at(-1), "refused Invalid listing");
+  }
+  await announce(s, lead, { name: "Ñandú 🎧 b2b" });
+  assert.equal(lead.sent.at(-1), "listed");
+  s.allowed.LISTS = false;
+  await announce(s, lead);
+  assert.match(lead.sent.at(-1), /^refused Too many/);
+  const guest = await s.open("guest");
+  s.room().webSocketMessage(guest, "announce " + JSON.stringify(entry()));
+  assert.equal(guest.readyState, 3);
+});
+
+test("caps bound lanes per room, leaders per address and listed rooms", async () => {
+  const s = service();
+  const lead = await s.open("lead");
+  for (let i = 0; i < LANES; i++) {
+    await s.open("guest");
+    assert.notEqual(await s.open("peer", lead.sent.at(-1)), 410);
+  }
+  assert.equal(await s.open("guest"), 503);
+  s.allowed.LEADS = false;
+  assert.equal(
+    await s.open("lead", undefined, "2".repeat(64), "5".repeat(64)),
+    429,
+  );
+  s.allowed.LEADS = true;
+  for (let i = 0; i < LISTED; i++) {
+    const room = i.toString(16).padStart(64, "0");
+    const l = await s.open("lead", undefined, "2".repeat(64), room);
+    await announce(s, l, {}, room);
+    assert.equal(l.sent.at(-1), "listed");
+  }
+  const extra = await s.open("lead", undefined, "2".repeat(64), "e".repeat(64));
+  await announce(s, extra, {}, "e".repeat(64));
+  assert.equal(extra.sent.at(-1), "refused The public room list is full");
+});
+
+test("an abandoned leader closes after half an hour without lanes", async () => {
+  const s = service();
+  const lead = await s.open("lead");
+  await announce(s, lead);
+  now += 20 * 60000;
+  await s.room().alarm();
+  assert.equal(lead.readyState, 1);
+  now += 11 * 60000;
+  await s.room().alarm();
+  assert.equal(lead.code, 4000);
+  await settle();
+  assert.deepEqual(await s.list(), []);
+});
+
+test("browsers connect only from allowed pages and only as guests", async () => {
+  const s = service();
+  await s.open("lead");
+  const good = { origin: "https://selecta.basicbit.net" };
+  const evil = { origin: "https://evil.example" };
+  assert.equal((await s.request("/v1/rooms", evil)).status, 403);
+  const listed = await s.request("/v1/rooms", good);
+  assert.equal(listed.headers.get("access-control-allow-origin"), good.origin);
+  const room = "/v1?room=" + "1".repeat(64);
+  assert.equal(
+    (await s.request(room, { upgrade: "websocket", ...evil })).status,
+    403,
+  );
+  assert.equal(
+    (await s.request(room, { upgrade: "websocket", ...good })).status,
+    101,
+  );
+  assert.equal(
+    (await s.request(room + "&x=1", { upgrade: "websocket", ...good })).status,
+    404,
+  );
+  assert.equal(
+    await s.open("lead", undefined, "2".repeat(64), "1".repeat(64), good),
+    400,
+  );
+  assert.equal(
+    typeof (await s.open("guest", undefined, undefined, "1".repeat(64), good)),
+    "object",
+  );
+  assert.equal((await s.request("/health", evil)).status, 403);
+});
+
+test("the operator can delist a room and pause the directory", async () => {
+  const s = service();
+  const lead = await s.open("lead");
+  await announce(s, lead);
+  assert.equal(
+    (await s.admin({ delist: "1".repeat(64) }, "wrong")).status,
+    404,
+  );
+  assert.equal((await s.admin({ delist: "1".repeat(64) })).status, 200);
+  assert.deepEqual(await s.list(), []);
+  await announce(s, lead);
+  assert.equal(lead.sent.at(-1), "refused This room cannot be listed");
+  await s.admin({ allow: "1".repeat(64) });
+  await announce(s, lead);
+  assert.equal((await s.list()).length, 1);
+  await s.admin({ directory: false });
+  assert.deepEqual(await s.list(), []);
+  await announce(s, lead);
+  assert.equal(lead.sent.at(-1), "refused The public room list is paused");
+  await s.admin({ directory: true });
+  await announce(s, lead);
+  assert.equal(lead.sent.at(-1), "listed");
+  await s.admin({ alert: "test" });
+  assert.equal(s.mail.at(-1).subject, "Selecta rooms: test alert");
+  delete s.env.ADMIN_TOKEN;
+  assert.equal((await s.admin({ directory: false }, "undefined")).status, 404);
+});
+
+test("the relay alarm emails once per incident, repeats after six hours and reports recovery", async () => {
+  const s = service();
+  const fail = async () => {
+    throw Error("guest lane timed out");
+  };
+  const pass = async () => {};
+  await watch(s.env, pass);
+  assert.equal(s.mail.length, 0);
+  await watch(s.env, fail);
+  await watch(s.env, fail);
+  assert.equal(s.mail.length, 1);
+  assert.equal(s.mail[0].to, "basic@basicbit.net");
+  assert.match(s.mail[0].text, /guest lane timed out/);
+  now += 6 * 3600000;
+  await watch(s.env, fail);
+  assert.equal(s.mail.length, 2);
+  assert.match(s.mail[1].subject, /still failing/);
+  await watch(s.env, pass);
+  await watch(s.env, pass);
+  assert.equal(s.mail.length, 3);
+  assert.match(s.mail[2].subject, /recovered/);
 });

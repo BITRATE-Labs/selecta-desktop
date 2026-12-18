@@ -54,6 +54,7 @@ impl Relay {
         let listener = TcpListener::bind((ip, port))?;
         let route = Route {
             coded: false,
+            room: None,
             network: ROOM,
             addr: SocketAddrV4::new(ip, listener.local_addr()?.port()),
             key: random(),
@@ -125,6 +126,7 @@ impl Channel {
     }
 }
 struct Pending {
+    listener: bool,
     cookie: Cookie,
     admission: Cookie,
     name: String,
@@ -147,6 +149,7 @@ struct Peer {
     hints: [Option<Key>; 2],
     rtt_seen: u64,
     transfer: Option<(Key, usize, Instant)>,
+    reacted: Option<u64>,
 }
 impl Peer {
     fn active(&self) -> bool {
@@ -200,7 +203,14 @@ struct Clock {
     last_roster: u64,
     background: u64,
     rotation: usize,
+    settings: Settings,
+    asks: Vec<Actor>,
+    cooldown: HashMap<Actor, u64>,
+    reactions: (u64, u32),
 }
+/// Each listener costs the leader's upload and relay messages. See
+/// docs/Rooms.md before raising this.
+const MAX_LISTENERS: usize = 8;
 impl Clock {
     fn new() -> Self {
         Self {
@@ -384,13 +394,17 @@ impl Clock {
             return;
         }
         let pending = self.pending.entry(pair).or_insert_with(|| Pending {
+            listener: port.listener,
             cookie,
             admission,
             name: label(&name, 28),
             ports: Channel::default(),
             since: Instant::now(),
         });
-        if pending.cookie != cookie || pending.admission != admission {
+        if pending.cookie != cookie
+            || pending.admission != admission
+            || pending.listener != port.listener
+        {
             return;
         }
         if port.bulk {
@@ -401,7 +415,12 @@ impl Clock {
         if pending.ports.control.is_none() || pending.ports.bulk.is_none() {
             return;
         }
-        let Pending { name, ports, .. } = self.pending.remove(&pair).unwrap();
+        let Pending {
+            name,
+            ports,
+            listener,
+            ..
+        } = self.pending.remove(&pair).unwrap();
         let a = ports.control.as_ref().unwrap();
         let b = ports.bulk.as_ref().unwrap();
         if a.peer != b.peer || a.profile != b.profile {
@@ -412,7 +431,25 @@ impl Clock {
         if self.turn.standby.is_some() && !self.identities.contains_key(&cookie) {
             return;
         }
-        if let Some(reason) = self.deny(cookie, admission) {
+        let returning = self.identities.contains_key(&cookie);
+        let reason = self.deny(cookie, admission, listener).or_else(|| {
+            let listeners = self
+                .participants
+                .values()
+                .filter(|p| p.person.access == Access::Listener && p.person.connected)
+                .count();
+            let djs = self
+                .participants
+                .values()
+                .any(|p| p.person.access != Access::Listener);
+            // A listener never opens or owns a room.
+            (listener && !returning && (listeners >= MAX_LISTENERS || !djs)).then_some(if djs {
+                Exit::Full
+            } else {
+                Exit::Expired
+            })
+        });
+        if let Some(reason) = reason {
             self.members.finish(ports, reason);
             return;
         }
@@ -425,6 +462,7 @@ impl Clock {
             self.disconnect(old, false)
         }
         let first = self.participants.is_empty();
+        let fresh = !self.participants.contains_key(&who);
         let peer = self.participants.entry(who).or_default();
         peer.person = Person {
             build,
@@ -432,6 +470,8 @@ impl Clock {
             role: who,
             access: if first {
                 Access::Owner
+            } else if fresh && listener {
+                Access::Listener
             } else {
                 peer.person.access
             },
@@ -456,7 +496,8 @@ impl Clock {
             self.cache.keys().copied().collect(),
             self.playout,
         ));
-        if admission != self.members.admission {
+        // The code admits DJs. Listeners never receive it.
+        if admission != self.members.admission && !listener {
             peer.send(&Msg::Admission(self.members.admission));
         }
         for slot in self.cache.values() {
@@ -474,16 +515,66 @@ impl Clock {
             .values()
             .map(|p| p.person.clone())
             .collect();
+        let mut settings = self.settings.clone();
+        if let Some(door) = &self.registration {
+            settings.listed = door.status.lock().clone();
+            door.list(settings.listing.as_ref().map(|name| {
+                edge::Listing {
+                    name: name.clone(),
+                    dj: self
+                        .participants
+                        .values()
+                        .find(|p| p.person.access == Access::Owner)
+                        .map_or_else(String::new, |p| p.person.name.clone()),
+                    listeners: self
+                        .participants
+                        .values()
+                        .filter(|p| p.person.access == Access::Listener && p.person.connected)
+                        .count(),
+                    requests: settings.requests,
+                }
+            }));
+        }
         self.broadcast(
             &Msg::Roster {
                 people,
                 voting: self.members.poll.is_some(),
                 timing: self.turn.timing,
                 first_seq: self.journal.front().map_or(0, |item| item.event.seq),
+                settings,
+                requests: self.asks.clone(),
             },
             false,
         );
         self.ballots()
+    }
+    /// Reactions are decoration. Drop any above one per second per person
+    /// or eight per second in the room, and never queue them behind music.
+    fn react(&mut self, who: Actor, kind: Reaction) {
+        let second = self.now / u64::from(RATE);
+        if self.reactions.0 != second {
+            self.reactions = (second, 0);
+        }
+        let Some(p) = self.participants.get_mut(&who) else {
+            return;
+        };
+        if !self.settings.reactions
+            || !p.person.live
+            || (p.person.access == Access::Listener && p.person.name.is_empty())
+            || p.reacted.is_some_and(|t| t + u64::from(RATE) > self.now)
+            || self.reactions.1 >= 8
+        {
+            return;
+        }
+        p.reacted = Some(self.now);
+        self.reactions.1 += 1;
+        if let Ok(bytes) = socket::pack(&Msg::Reacted(who, kind)) {
+            for peer in self.participants.values().filter(|p| p.person.connected) {
+                if let Some(port) = &peer.ports.control {
+                    port.pointer(&bytes);
+                }
+            }
+        }
     }
     fn disconnect(&mut self, pair: u64, leave: bool) {
         self.pending.remove(&pair);
@@ -536,6 +627,7 @@ impl Clock {
     }
     fn depart(&mut self, who: Actor) {
         self.pointers.forget(who);
+        self.asks.retain(|a| *a != who);
         let Some(peer) = self.participants.remove(&who) else {
             return;
         };

@@ -439,6 +439,7 @@ impl Client {
                 reason,
             }),
             Local::Lead(m) => link.control.send(&Msg::Lead(m)),
+            Local::React(kind) => link.control.send(&Msg::React(kind)),
             Local::Manage(m) => link.control.send(&Msg::Manage(m)),
             Local::Change(mut m, retry) => {
                 let label = if m.op == Op::Select {
@@ -608,6 +609,8 @@ impl Client {
                 voting,
                 timing,
                 first_seq,
+                settings,
+                requests,
             } => {
                 self.transfer.prune(first_seq);
                 let mut s = self.status.lock();
@@ -626,6 +629,8 @@ impl Client {
                 });
                 g.people = people;
                 g.timing = timing;
+                g.settings = settings;
+                g.requests = requests;
                 if !voting {
                     g.ballot = None;
                 }
@@ -658,6 +663,15 @@ impl Client {
                 v.transfers = transfers;
                 drop(s);
                 self.note_mix();
+            }
+            Msg::Reacted(role, kind) => {
+                let mut s = self.status.lock();
+                let g = s.group.as_mut().unwrap();
+                let id = g.reactions.back().map_or(1, |r| r.id + 1);
+                g.reactions.push_back(Reacted { id, role, kind });
+                if g.reactions.len() > 32 {
+                    g.reactions.pop_front();
+                }
             }
             Msg::Pointers(frame) => {
                 if let Some(group) = self.status.lock().group.as_mut() {

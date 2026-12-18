@@ -7,9 +7,10 @@ use std::fmt;
 pub const APP: &str = env!("CARGO_PKG_VERSION");
 pub const ROOM: Network = Network {
     major: 2,
-    // Every DJ must use the same Key Lock model, including after a handoff.
-    minor: 8,
-    min_minor: 8,
+    // 2.9 adds listeners from the public room list. Their access role,
+    // requests and reactions would fail to parse in a 2.8 roster.
+    minor: 9,
+    min_minor: 9,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

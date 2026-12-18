@@ -24,7 +24,21 @@ const names: Record<string, string> = {
   friend: "Friend",
   system: "System",
 };
-export type Access = "owner" | "moderator" | "member";
+export type Access = "owner" | "moderator" | "member" | "listener";
+export type Reaction = "fire" | "hands" | "heart" | "wow" | "laugh" | "wave";
+/** One entry of {cmd: "public_rooms"}. Join with {cmd: "join", invite}. */
+export type PublicRoom = {
+  room: string;
+  key: string;
+  name: string;
+  dj: string;
+  listeners: number;
+  started: number;
+  app: string;
+  network: string;
+  requests: boolean;
+  invite: string;
+};
 export type NetworkVersion = {
   major: number;
   minor: number;
@@ -100,13 +114,22 @@ export type RoomGroup = {
     yes: number;
     needed: number;
   };
+  settings?: {
+    listing: string | null;
+    listed: string;
+    requests: boolean;
+    reactions: boolean;
+  };
+  requests?: Role[];
+  reactions?: { id: number; role: Role; kind: Reaction }[];
   ended:
     | null
     | "removed"
     | "expired"
     | "incompatible"
     | "update_app"
-    | "update_room";
+    | "update_room"
+    | "full";
   decks: Four<Loading | null>;
   transfers: {
     title: string;
