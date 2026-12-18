@@ -43,40 +43,82 @@ pub(super) fn bind(mix: &mut Mixer, sampler: &Sampler, clips: &Clips) -> Result<
 }
 
 pub(super) fn warm(history: Vec<Move>, clips: Clips, target: u64) -> Result<Mixer> {
-    let mut mix = Mixer::default();
-    mix.lockstep = true;
-    mix.frame = history.first().map_or(target, |m| m.event.at);
-    for item in history {
-        ensure!(
-            item.event.seq > mix.seq && (mix.frame..=target).contains(&item.event.at),
-            "Room history is out of order"
-        );
-        let p = prepare(&item, &clips);
-        ensure!(
-            p.event
-                .board
-                .decks
-                .iter()
-                .all(|d| d.leader < DECKS && d.length <= MAX_FRAMES)
-                && p.event.board.beat_fx.valid()
-                && p.event.board.sampler.valid(),
-            "Invalid deck history"
-        );
-        forward(&mut mix, item.event.at);
-        // A historical, stopped pad may have been replaced before the DJ joined.
-        bind(&mut mix, &p.event.board.sampler, &clips)?;
-        mix.install(p);
+    let mut w = Warm::new(history, clips, target);
+    w.step(u64::MAX)?;
+    ensure!(w.history.is_empty(), "Room history is out of order");
+    Ok(w.mix)
+}
+
+/// `warm` in bounded steps, so a caller without a worker thread can keep
+/// reading its socket between steps. Moves and the target may be extended;
+/// moves after the target stay queued.
+pub(super) struct Warm {
+    pub mix: Mixer,
+    pub history: VecDeque<Move>,
+    pub target: u64,
+    clips: Clips,
+}
+impl Warm {
+    pub(super) fn new(history: Vec<Move>, clips: Clips, target: u64) -> Self {
+        let mut mix = Mixer::default();
+        mix.lockstep = true;
+        mix.frame = history.first().map_or(target, |m| m.event.at);
+        Self {
+            mix,
+            history: history.into(),
+            target,
+            clips,
+        }
     }
-    forward(&mut mix, target);
-    ensure!(
-        mix.board
-            .sampler
-            .cuts
-            .iter()
-            .flatten()
-            .all(|c| mix.sample_ready(c)),
-        "Active sample is still loading"
-    );
-    mix.levels = Levels::default();
-    Ok(mix)
+    /// Render at most about `budget` frames. True once at the target.
+    pub(super) fn step(&mut self, budget: u64) -> Result<bool> {
+        let stop = self.mix.frame.saturating_add(budget);
+        let mix = &mut self.mix;
+        loop {
+            let next = self
+                .history
+                .front()
+                .map(|m| m.event.at)
+                .filter(|at| *at <= self.target);
+            if next.unwrap_or(self.target) > stop {
+                forward(mix, stop);
+                return Ok(false);
+            }
+            if next.is_none() {
+                break;
+            }
+            let item = self.history.pop_front().unwrap();
+            ensure!(
+                item.event.seq > mix.seq && (mix.frame..=self.target).contains(&item.event.at),
+                "Room history is out of order"
+            );
+            let p = prepare(&item, &self.clips);
+            ensure!(
+                p.event
+                    .board
+                    .decks
+                    .iter()
+                    .all(|d| d.leader < DECKS && d.length <= MAX_FRAMES)
+                    && p.event.board.beat_fx.valid()
+                    && p.event.board.sampler.valid(),
+                "Invalid deck history"
+            );
+            forward(mix, item.event.at);
+            // A historical, stopped pad may have been replaced before the DJ joined.
+            bind(mix, &p.event.board.sampler, &self.clips)?;
+            mix.install(p);
+        }
+        forward(mix, self.target);
+        ensure!(
+            mix.board
+                .sampler
+                .cuts
+                .iter()
+                .flatten()
+                .all(|c| mix.sample_ready(c)),
+            "Active sample is still loading"
+        );
+        mix.levels = Levels::default();
+        Ok(true)
+    }
 }

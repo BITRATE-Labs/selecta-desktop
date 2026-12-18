@@ -3516,6 +3516,7 @@ dependencies = [
  "anyhow",
  "chacha20poly1305",
  "crossbeam-channel",
+ "getrandom 0.2.17",
  "hex",
  "hound",
  "parking_lot",
@@ -3529,6 +3530,19 @@ dependencies = [
  "tempfile",
  "tungstenite",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "selecta-web"
+version = "0.6.6"
+dependencies = [
+ "anyhow",
+ "getrandom 0.2.17",
+ "getrandom 0.3.4",
+ "rand 0.8.8",
+ "selecta-engine",
+ "selecta-room",
+ "serde_json",
 ]
 
 [[package]]

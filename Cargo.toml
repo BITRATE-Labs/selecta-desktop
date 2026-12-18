@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["engine", "room", "src-tauri"]
+members = ["engine", "room", "src-tauri", "web/wasm"]
 default-members = ["engine", "room"]
 
 [workspace.package]

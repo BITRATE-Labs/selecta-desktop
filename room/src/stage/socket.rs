@@ -10,14 +10,14 @@ use tungstenite::{Error, Message, WebSocket};
 
 pub(super) type Bytes = Arc<[u8]>;
 #[derive(Serialize, Deserialize)]
-struct Hello {
+pub(super) struct Hello {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    profile: Option<Profile>,
-    cookie: Cookie,
-    admission: Cookie,
-    pair: u64,
-    bulk: bool,
-    name: String,
+    pub profile: Option<Profile>,
+    pub cookie: Cookie,
+    pub admission: Cookie,
+    pub pair: u64,
+    pub bulk: bool,
+    pub name: String,
 }
 
 pub(super) enum Input {
@@ -110,6 +110,7 @@ impl Transport for tungstenite::stream::MaybeTlsStream<TcpStream> {
     }
     fn tcp(&self) -> &TcpStream {
         match self {
+            #[cfg(not(target_arch = "wasm32"))]
             Self::Rustls(tls) => &tls.sock,
             _ => unreachable!("The relay requires TLS"),
         }

@@ -1,0 +1,23 @@
+[package]
+name = "selecta-web"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+# Loaded by the page's AudioWorklet. A plain C ABI keeps the build to
+# `cargo build --target wasm32-unknown-unknown`, with no bindgen step.
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+selecta-room.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+rand.workspace = true
+
+[dev-dependencies]
+selecta-engine.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom = { version = "0.2", features = ["custom"] }
+getrandom3 = { package = "getrandom", version = "0.3" }
