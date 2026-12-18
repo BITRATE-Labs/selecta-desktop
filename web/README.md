@@ -55,5 +55,6 @@ The site has no server code, analytics or third-party scripts and stores nothing
 
 - A browser can listen, react and ask to play, not take a deck. See `PARITY.md` for the plan.
 - A browser accepted as a DJ answers a clock handoff by reconnecting to the old room, which has gone. Listeners are sent away before a handoff, so this only affects accepted browsers.
+- A page that joined with a room code loses the room when the code changes (a DJ is removed), and says the room has ended. Pick it from the public list or ask for the new code.
 - The browser's mix is not bit-identical to the desktop's (different maths library, and joining skips ahead). The envelopes agree to a few parts in a million.
 - Desktop browsers only. Safari is untested.
