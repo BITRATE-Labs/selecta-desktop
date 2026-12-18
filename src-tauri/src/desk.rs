@@ -1300,6 +1300,14 @@ impl Desk {
                         .collect::<Vec<_>>()
                 ));
             }
+            // Help → Privacy. A fixed page; the guide isn't shipped because
+            // older updaters accept only the existing guide names.
+            "privacy_page" => {
+                crate::https::open_in_browser(&url::Url::parse(
+                    "https://github.com/BITRATE-Labs/selecta-desktop/blob/main/docs/Privacy.md",
+                )?)?;
+                return Ok(Value::Null);
+            }
             "beatport" => return self.beatport_request(&v),
             "privacy" | "previews" | "xml" | "cancel_xml" | "cancel_import" | "playlist"
             | "cues" | "pads" | "bank" | "pad" => {

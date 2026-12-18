@@ -1264,6 +1264,11 @@ function App() {
                     icon: "shield",
                     run: () => show("usage"),
                   },
+                  {
+                    name: "Privacy",
+                    icon: "shield",
+                    run: () => void send("privacy_page").catch(complain),
+                  },
                 ],
                 ...developmentMenu(),
               }}

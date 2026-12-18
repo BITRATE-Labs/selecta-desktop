@@ -10,15 +10,15 @@ Use **Library → Music folders** to keep checking local folders. New tracks sta
 
 ## Start or join
 
-1. Open **B2B → Create room**, enter a DJ name if you want one, then choose **Create room**.
-2. Choose **Copy code**. Send it privately to a friend. They choose **B2B → Join with code**, paste the code and choose **Join room**. A code gives access to the decks and shared audio. Anyone who has it can join.
+1. Open **B2B**. The first time, enter the DJ name others will see and choose **Continue**. Then choose **Start a room → Start room**.
+2. Choose **Copy code**. Send it privately to a friend. They open **B2B → Join with a code**, paste the code and choose **Join room**. A code gives access to the decks and shared audio. Anyone who has it can join.
 3. Everyone starts at the same four empty decks. A person joining later catches up to whatever is playing. Wait for **In sync**. The roster lists the DJs who can play. More people can join than there are decks.
 4. Press **Record** to save this computer’s stereo mix and replay. Press **Stop** to finish. To keep just one format, choose **Session → Recording settings** before you start. Anyone can record independently.
 
 ~~~mermaid
 flowchart TD
   A[My music] --> B{Join a set}
-  B -->|Create room| C[Copy code]
+  B -->|Start a room| C[Copy code]
   B -->|Join| D[Paste code]
   C --> E[Shared decks]
   D --> E
@@ -56,18 +56,25 @@ A shared selection can send the full decoded audio. Participants can record the 
 
 ## Public rooms
 
-A room is private unless its owner lists it. To list it, open the room settings, turn on **List publicly** and give it a name of up to 40 characters. The public list shows that name, the owner's DJ name, how many listeners are in, when it started and which app version runs it. Turn it off to remove it. A listing disappears within 30 seconds of the leader's computer going offline.
+A room is private unless its owner lists it. When starting a room, check **List publicly** and optionally give it a **Room name** of up to 40 characters. Without a name the list shows your DJ name. During the room, the owner can change both in the **B2B** panel. Under them, the panel shows the relay's answer: **Listed**, or the reason it refused. Uncheck **List publicly** to remove the room. A listing also disappears within 30 seconds of the leader's computer going offline. Only rooms started with a code can be listed.
 
-Anyone can join a listed room from the list without a code. They enter as a **listener**:
+The public list shows the room name, the owner's DJ name and how many people are listening. It loads when you open **B2B** past the name step, and refreshes every 10 seconds while it is on screen. A room that needs a newer app, or uses an older format, says so and can't be joined.
 
-- A listener hears the mix and sees the decks and roster. They don't need a DJ name. Anonymous listeners only add to the audience count.
-- A listener can't load, play, move a fader, manage people, vote or take the clock. Their computer sends no track previews.
-- A listener with a name can **ask to play** and send a **reaction** (fire, hands, heart, wow, laugh or wave). Reactions are limited to one per second per person and eight per second per room. They travel like shared pointers, so a busy connection drops them instead of delaying the music.
-- The owner or a moderator sees each request and accepts or declines it. Accepting makes the listener a DJ who can take a free deck like anyone else. Declining changes nothing on the decks and stops that person from asking again for a minute. At most eight requests wait at once.
-- Even without a request, a DJ can pass a deck straight to a named listener with **Pass deck**. The listener plays only that deck.
-- **Allow requests to play** and **Reactions** are room settings for the owner and moderators. Both start on. Turning requests off clears the waiting requests. The public list says whether requests are on.
-- The owner and moderators can remove a listener. Unlike removing a DJ, this keeps the room code, since a listener never had it. A removed listener can still rejoin from the list with a new identity. For persistent trouble, unlist the room.
-- A room holds at most eight listeners. Passing leadership disconnects listeners and unlists the room. The new leader can list it again.
+Choose **Join** to enter as a **listener**. No code is needed:
+
+- You don't need a DJ name. Choose **Just listen** at the name step. Without a name you only add to the audience count.
+- The title bar shows **Listening**. You hear the mix and see the decks, but deck and mixer controls stay off and **Take deck** is hidden. Your computer sends no track previews.
+- To react or ask to play you need a name. The first time you try, Selecta asks for one and joins the room again with it. That takes a moment and doesn't change the music.
+- **Reactions** are fire, hands, heart, wow, laugh and wave. They float briefly in the title bar of everyone in the room. They never cover the decks. Anyone in the room can turn off **Show reactions on this computer**. Reactions are limited to one per second per person and eight per second per room, and a busy connection drops them rather than delay the music.
+- **Request to play** sends your name to the owner and moderators. The panel shows **Waiting for the host**. If they decline, you see **The host said not now** and can ask again after a minute.
+- The owner or a moderator sees **Name asks to play · Accept · Decline** in the title bar. It never opens a dialog. **Accept** makes the listener a DJ who can take a free deck like anyone else. At most eight requests wait at once.
+- Even without a request, a DJ can give a deck to a named listener with **Pass deck**. The listener plays only that deck.
+
+The owner and moderators control **Allow requests to play** and **Allow reactions**, both on by default. They can set them when starting a room and change them in the **B2B** panel. Turning requests off clears the waiting requests.
+
+The **B2B** panel counts everyone listening and lists the named listeners. Named listeners also appear under **People** with a **Listener** badge. Open the menu beside one and choose **Remove from room**. This keeps the room code, since a listener never had it. A removed listener can rejoin from the list as someone new. For persistent trouble, unlist the room. Anonymous listeners are only counted.
+
+A room holds eight listeners. When it is full, joining says **Room is full**. Passing leadership disconnects listeners and unlists the room. The new leader can list it again.
 
 **What a listing makes public.** A private room keeps the property described below: the relay cannot read its traffic. A listing publishes a separate listener key with the room. Anyone who reads the list can use it, and that includes whoever runs the relay. With it they can join as a listener, or decrypt the traffic sent to listeners: the mix moves, the roster with names, track titles and the decoded audio. Traffic to and from DJs who joined with the code still uses the code's key. A listener promoted to DJ keeps their listener connection, so their traffic stays readable the same way. The code itself never reaches a listener.
 

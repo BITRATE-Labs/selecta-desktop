@@ -36,7 +36,7 @@ pub(crate) fn open_in_browser(url: &Url) -> Result<()> {
             && url.password().is_none()
             && matches!(
                 url.host_str(),
-                Some("www.beatport.com" | "api.beatport.com" | "sandbox.vrdex.net")
+                Some("www.beatport.com" | "api.beatport.com" | "sandbox.vrdex.net" | "github.com")
             ),
         "Unknown browser destination"
     );

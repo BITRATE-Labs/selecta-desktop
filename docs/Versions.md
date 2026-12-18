@@ -9,6 +9,7 @@ Open **Help → Version and updates**. The app number tells you which fixes you 
 - Selecta keeps a log file and saves a crash report in **Data/Logs**. **Help → Open logs folder** shows them, and the next launch tells you when a report was saved.
 - Release builds hide features that are not yet confirmed: the Pioneer DDJ-FLX4, FLX6 and FLX10 profiles, ASIO output, the SteamVR headset display and Beatport sign-in. MIDI Learn and WASAPI output work as before.
 - **B2B** opens a welcome page. Enter your DJ name once, then start a set or join a friend's.
+- **Public rooms.** A room owner can list a room. Anyone can join it from **B2B** to listen, with or without a name. A listener with a name can send reactions and ask to play, and the host accepts or declines in the title bar. Everyone needs room 2.9. See [B2B rooms](Rooms.md#public-rooms).
 
 ## Can I join this room?
 

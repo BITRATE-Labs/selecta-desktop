@@ -34,7 +34,7 @@ Top-level deck numbers are 1 to 4. In the raw inspection data, arrays and intern
 
 ## Whose track came in?
 
-For a recording from **Create room** or **Join**, the `overlaps`, `moves` and `inspect` responses include the saved `room` details. Look up a move's `who` in `room.people` to see the DJ's name. Add `room.origin` to a local frame to compare the same instant across different recordings of the set.
+For a recording from **Start room** or **Join**, the `overlaps`, `moves` and `inspect` responses include the saved `room` details. Look up a move's `who` in `room.people` to see the DJ's name. Add `room.origin` to a local frame to compare the same instant across different recordings of the set.
 
 `overlaps` uses the title and artist saved at the time, including edits you heard from a friend. An edit can appear in the history even when you have no local copy. Use `tracks` to check which exact edits are available for a playlist. Hearing an edit in a room does not add it to your collection.
 
