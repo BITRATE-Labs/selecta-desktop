@@ -2,6 +2,8 @@
 //! before it reaches the coordinator. Selecta for Windows (src-tauri) and the
 //! browser (web/wasm) share it. Nothing here starts a thread, opens a file or
 //! touches a device; the host answers those questions through `Platform`.
+pub mod catalog;
+pub mod grids;
 pub mod input;
 pub mod motion;
 pub mod preferences;

@@ -3460,6 +3460,7 @@ version = "0.7.0"
 dependencies = [
  "anyhow",
  "parking_lot",
+ "rand 0.8.8",
  "selecta-engine",
  "selecta-room",
  "serde",

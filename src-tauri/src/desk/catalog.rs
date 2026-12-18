@@ -11,154 +11,15 @@ mod tests;
 use super::*;
 use crate::exchange::{self, Cue, Linked, List, Prepared};
 use crossbeam_channel::{Sender, bounded};
+use selecta_desk::catalog::{self as shared, Local, cue_basis};
+#[cfg(test)]
+use selecta_desk::catalog::{CueBasis, CueStyle, Ink, Notes, Symbol, nearest_memory_beat};
 use std::{
     collections::BTreeSet,
     io::{BufRead, BufReader, Write},
     path::Path,
     thread,
 };
-
-#[derive(Clone, Copy, Ord, PartialOrd, Eq, PartialEq, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum Field {
-    Title,
-    Artist,
-    Key,
-    Grid,
-    Phrases,
-    Cue,
-    Drop,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-enum Ink {
-    Red,
-    Orange,
-    Gold,
-    Mint,
-    Sky,
-    Violet,
-    Pink,
-    Light,
-}
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-enum Symbol {
-    Mark,
-    Drop,
-    Drums,
-    Vocal,
-    Loop,
-    Leave,
-    Star,
-    Rise,
-}
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
-struct CueStyle {
-    ink: Ink,
-    icon: Symbol,
-}
-#[derive(Default, Serialize, Deserialize)]
-pub(super) struct Notes {
-    // Older profiles only recorded that an edit was made. In this case
-    // keep their complete row until we can distinguish the original fields.
-    pub manual: bool,
-    #[serde(default)]
-    pinned: BTreeSet<Field>,
-    cues: Vec<Cue>,
-    hidden: BTreeSet<String>,
-    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
-    styles: HashMap<String, CueStyle>,
-}
-impl Notes {
-    pub(super) fn remember(&mut self, before: &Entry, after: &Entry) {
-        if self.manual && self.pinned.is_empty() {
-            return;
-        }
-        for (key, changed) in [
-            (Field::Title, before.title != after.title),
-            (Field::Artist, before.artist != after.artist),
-            (Field::Key, before.key != after.key),
-            // The downbeat and tempo form one straight grid.
-            (
-                Field::Grid,
-                !before.tagged
-                    || before.marks.bpm != after.marks.bpm
-                    || before.marks.grid != after.marks.grid,
-            ),
-            (
-                Field::Phrases,
-                before.marks.bar_offset != after.marks.bar_offset
-                    || before.marks.phrase_offset != after.marks.phrase_offset,
-            ),
-            (Field::Cue, before.marks.cue != after.marks.cue),
-            (Field::Drop, before.marks.drop != after.marks.drop),
-        ] {
-            if changed {
-                self.pinned.insert(key);
-            }
-        }
-        self.manual = !self.pinned.is_empty();
-    }
-    fn keeps(&self, field: Field) -> bool {
-        self.manual && (self.pinned.is_empty() || self.pinned.contains(&field))
-    }
-    fn apply(&self, old: &Entry, refreshed: &mut Entry) {
-        let keep = |field| self.keeps(field);
-        if keep(Field::Title) {
-            refreshed.title.clone_from(&old.title);
-        }
-        if keep(Field::Artist) {
-            refreshed.artist.clone_from(&old.artist);
-        }
-        if keep(Field::Key) {
-            refreshed.key.clone_from(&old.key);
-        }
-        if keep(Field::Grid) {
-            refreshed.tagged = old.tagged;
-            refreshed.has_grid = old.has_grid;
-            refreshed.marks.bpm = old.marks.bpm;
-            refreshed.marks.grid = old.marks.grid;
-        }
-        if keep(Field::Phrases) {
-            refreshed.marks.bar_offset = old.marks.bar_offset;
-            refreshed.marks.phrase_offset = old.marks.phrase_offset;
-        }
-        if keep(Field::Cue) {
-            refreshed.marks.cue = old.marks.cue;
-        }
-        if keep(Field::Drop) {
-            refreshed.marks.drop = old.marks.drop;
-        }
-    }
-}
-/// The same track can be on two decks with different saved or recalled
-/// grids. Only borrow grid provenance from the row if it still matches.
-#[derive(Clone, Copy, PartialEq, Debug)]
-enum CueBasis {
-    Detected,
-    Grid,
-    Phrases,
-}
-fn cue_basis(marks: Marks, entry: &Entry, notes: Option<&Notes>, linked_grid: bool) -> CueBasis {
-    let same = entry.marks.bpm == marks.bpm && entry.marks.grid == marks.grid;
-    if marks.bar_offset != 0
-        || marks.phrase_offset != 0
-        || (same
-            && entry.marks.bar_offset == marks.bar_offset
-            && entry.marks.phrase_offset == marks.phrase_offset
-            && notes.is_some_and(|n| n.keeps(Field::Phrases)))
-    {
-        CueBasis::Phrases
-    } else if marks.grid != 0.
-        || (same && (entry.has_grid || linked_grid || notes.is_some_and(|n| n.keeps(Field::Grid))))
-    {
-        CueBasis::Grid
-    } else {
-        CueBasis::Detected
-    }
-}
 
 #[derive(Serialize, Deserialize)]
 #[serde(default)]
@@ -172,7 +33,7 @@ pub(super) struct Catalog {
     // A subsequent explicit folder import makes it independent of the source.
     linked_only: BTreeSet<String>,
     pub source_paused: bool,
-    pub local: HashMap<Id, Notes>,
+    pub local: Local,
     playlists: Vec<List>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     additions: Vec<additions::Layer>,
@@ -234,75 +95,25 @@ impl Catalog {
             .flat_map(|i| &i.cues)
     }
     pub(super) fn point(&self, id: Id, slot: usize) -> Option<&Cue> {
-        let notes = self.local.get(&id);
-        if let Some(c) = notes.and_then(|n| n.cues.iter().find(|c| c.slot == Some(slot))) {
-            return Some(c);
-        }
-        self.imported(id)
-            .find(|c| c.slot == Some(slot) && !notes.is_some_and(|n| n.hidden.contains(&c.key)))
+        shared::point(&self.local, self.imported(id), id, slot)
     }
+    #[cfg(test)]
     fn local_cue(&mut self, id: Id, at: u64, slot: Option<usize>, name: String) -> Result<()> {
-        ensure!(slot.is_none_or(|p| p < 16), "Unknown pad");
-        let notes = self.local.entry(id).or_default();
-        ensure!(
-            !notes.cues.iter().any(|c| if let Some(i) = slot {
-                c.slot == Some(i)
-            } else {
-                c.slot.is_none() && c.at == at
-            }),
-            "Cue already exists"
-        );
-        notes.cues.push(Cue {
-            key: format!("mine-{:016x}", rand::random::<u64>()),
-            name: name.trim().chars().take(128).collect(),
-            at,
-            end: None,
-            slot,
-            kind: "cue".into(),
-        });
-        notes.cues.sort_by_key(|c| c.at);
-        Ok(())
+        shared::add_cue(&mut self.local, id, at, slot, name)
     }
+    #[cfg(test)]
     fn style_cue(&mut self, id: Id, key: &str, style: Option<CueStyle>) -> Result<()> {
         let external = self.imported(id).any(|c| c.key == key);
-        let notes = self.local.entry(id).or_default();
-        ensure!(
-            external || notes.cues.iter().any(|c| c.key == key),
-            "Cue not found"
-        );
-        if let Some(art) = style {
-            notes.styles.insert(key.into(), art);
-        } else {
-            notes.styles.remove(key);
-        }
-        Ok(())
+        shared::style_cue(&mut self.local, external, id, key, style)
     }
+    #[cfg(test)]
     fn change_cue(&mut self, id: Id, key: &str, action: &str, name: &str) -> Result<()> {
         let external = self.imported(id).any(|c| c.key == key);
-        let notes = self.local.entry(id).or_default();
-        match action {
-            "hide" if external => {
-                notes.hidden.insert(key.to_string());
-            }
-            "restore" if external => {
-                notes.hidden.remove(key);
-            }
-            "remove" if !external => {
-                ensure!(notes.cues.iter().any(|p| p.key == key), "Cue not found");
-                notes.cues.retain(|c| c.key != key);
-                notes.styles.remove(key);
-            }
-            "rename" if !external => {
-                notes
-                    .cues
-                    .iter_mut()
-                    .find(|c| c.key == key)
-                    .context("Cue not found")?
-                    .name = name.trim().chars().take(128).collect();
-            }
-            _ => bail!("Imported cues can only be hidden or restored"),
-        }
-        Ok(())
+        shared::change_cue(&mut self.local, external, id, key, action, name)
+    }
+    /// Imported cues for one edit, apart from the notes they sit under.
+    fn imported_cues(&self, id: Id) -> Vec<Cue> {
+        self.imported(id).cloned().collect()
     }
     fn merge(&mut self, library: &Library, mut import: Prepared) {
         // An XML playlist can consist entirely of provider references. Files
@@ -463,41 +274,6 @@ impl Plays {
     }
 }
 
-fn nearest_memory_beat(d: &Deck) -> u64 {
-    // Keep the cue on a real beat even where the closest grid line lies
-    // just before the start or beyond the end of this edit.
-    let last = d.length.saturating_sub(1) as f64;
-    let mut at = d.marks.snap(d.pos.clamp(0., last));
-    if at.round() < 0. {
-        at += beat(d.marks.bpm);
-    } else if at.round() > last {
-        at -= beat(d.marks.bpm);
-    }
-    at.round().clamp(0., last) as u64
-}
-
-fn select_point(i: usize, d: &Deck, point: &Cue) -> Result<Change> {
-    ensure!(
-        point.at < d.length as u64
-            && point
-                .end
-                .is_none_or(|f| f > point.at && f <= d.length as u64),
-        "Cue is outside this exact edit"
-    );
-    let mut change = Change::new(
-        i,
-        if point.end.is_some() {
-            Op::CueLoop
-        } else {
-            Op::Seek
-        },
-        point.at as f64,
-    )
-    .on(d);
-    change.loop_end = point.end;
-    Ok(change)
-}
-
 impl Desk {
     pub(super) fn panel(&self, v: &mut Value) {
         v["pads"] = json!(*self.pads.lock());
@@ -588,8 +364,7 @@ impl Desk {
         let draft = self.lib.measure(&clip);
         // The estimate belongs to the file. Two decks may use different
         // downbeats or phrase offsets on that very same edit.
-        let mut changed = false;
-        let basis = {
+        let (changed, basis) = {
             let mode = self.mode.lock();
             let s = mode.session()?;
             let d = s.planned().decks[side];
@@ -606,45 +381,20 @@ impl Desk {
             let Some(e) = entries.get_mut(&id) else {
                 return Ok(Value::Null);
             };
-            // Persist only the grid accepted at load time. An edited
-            // row, even on the other deck, always wins.
-            if let Some(a) = &draft
-                && a.recommended
-                && d.marks == marks
-                && marks == a.grid_for(Marks::default())
-                && !local.is_some_and(|n| n.manual)
-                && linked.is_none()
-                && !e.tagged
-                && e.marks == Marks::default()
-            {
-                e.marks = marks;
-                e.tagged = true;
-                e.has_grid = true;
-                changed = true;
-            }
-            cue_basis(
-                marks,
-                e,
-                local,
-                linked.is_some_and(|l| !l.tempos.is_empty()),
+            (
+                shared::adopt(draft.as_deref(), d.marks, marks, e, local, linked.is_some()),
+                cue_basis(
+                    marks,
+                    e,
+                    local,
+                    linked.is_some_and(|l| !l.tempos.is_empty()),
+                ),
             )
         };
         if changed {
             self.persist_library()?;
         }
-        let cues = if basis != CueBasis::Detected {
-            rhythm::cues_for_grid(
-                &clip.peaks,
-                Clip::peak_stride(clip.data.len()),
-                clip.data.len(),
-                marks,
-                basis == CueBasis::Phrases,
-            )
-            .unwrap_or_default()
-        } else {
-            draft.as_ref().map_or_else(Vec::new, |a| a.cues.clone())
-        };
-        Ok(json!({"analysis":draft,"suggestions":cues, "onGrid":basis!=CueBasis::Detected}))
+        Ok(shared::suggestions(&clip, marks, basis, draft))
     }
     fn persist_library(&self) -> Result<()> {
         self.save()?;
@@ -750,68 +500,21 @@ impl Desk {
         pad: usize,
         shift: bool,
     ) -> Result<Option<Change>> {
-        {
+        let jump = {
             let mut data = self.data.lock();
-            if let Some(p) = data.catalog.point(d.id, pad) {
-                return Ok(Some(select_point(i, d, p)?));
-            }
-            ensure!(!shift, "No cue saved here");
-            ensure!(
-                d.pos.round() < d.length as f64,
-                "Choose a point inside the track"
-            );
-            data.catalog.local_cue(
-                d.id,
-                d.pos.round() as u64,
-                Some(pad),
-                format!("Hot cue {}", pad + 1),
-            )?;
+            let imported = data.catalog.imported_cues(d.id);
+            shared::hot_pad(&mut data.catalog.local, &imported, i, d, pad, shift)?
+        };
+        if jump.is_none() {
+            self.persist_library()?;
         }
-        self.persist_library()?;
-        Ok(None)
+        Ok(jump)
     }
     pub(super) fn adjacent_cue(&self, i: usize, forward: bool, hot_only: bool) -> Result<()> {
         let d = self.prepared(i)?;
         let data = self.data.lock();
         let cat = &data.catalog;
-        let notes = cat.local.get(&d.id);
-        let valid = |at: f64| {
-            at >= 0.
-                && at < d.length as f64
-                && if forward {
-                    at > d.pos + 1.
-                } else {
-                    at < d.pos - 1.
-                }
-        };
-        let cue = cat
-            .imported(d.id)
-            .filter(|c| {
-                !notes.is_some_and(|n| {
-                    n.hidden.contains(&c.key)
-                        || (c.slot.is_some() && n.cues.iter().any(|other| other.slot == c.slot))
-                })
-            })
-            .chain(notes.into_iter().flat_map(|n| n.cues.iter()))
-            .filter(|c| hot_only == c.slot.is_some() && valid(c.at as f64))
-            .min_by_key(|c| c.at.abs_diff(d.pos.round() as u64));
-        let legacy = [
-            Some(d.marks.cue),
-            (d.marks.drop > 0.).then_some(d.marks.drop),
-        ]
-        .into_iter()
-        .flatten()
-        .filter(|at| !hot_only && valid(*at))
-        .min_by(|a, b| (a - d.pos).abs().total_cmp(&(b - d.pos).abs()));
-        let m = match (cue, legacy) {
-            (Some(point), Some(at)) if (point.at as f64 - d.pos).abs() > (at - d.pos).abs() => {
-                Change::new(i, Op::Seek, at).on(&d)
-            }
-            (Some(point), _) => select_point(i, &d, point)?,
-            (None, Some(at)) => Change::new(i, Op::Seek, at).on(&d),
-            (None, None) if hot_only => bail!("No further hot cue in that direction"),
-            _ => bail!("No further memory cue in that direction"),
-        };
+        let m = shared::adjacent(&cat.local, cat.imported(d.id), i, &d, forward, hot_only)?;
         drop(data);
         self.control(m)
     }
@@ -820,20 +523,11 @@ impl Desk {
         // press on this beat preserves the cue, including its name and color.
         let d = self.prepared(i)?;
         ensure!(d.id == id && d.rev == rev, "Track changed. Press again.");
-        let at = nearest_memory_beat(&d);
-        {
-            let mut data = self.data.lock();
-            if data
-                .catalog
-                .local
-                .get(&id)
-                .is_some_and(|notes| notes.cues.iter().any(|c| c.slot.is_none() && c.at == at))
-            {
-                return Ok(());
-            }
-            data.catalog.local_cue(id, at, None, String::new())?;
+        if shared::memory_cue(&mut self.data.lock().catalog.local, &d)? {
+            self.persist_library()
+        } else {
+            Ok(())
         }
-        self.persist_library()
     }
     fn cue_action(&self, v: &Value) -> Result<()> {
         let i = field::<usize>(v, "side")?;
@@ -845,42 +539,15 @@ impl Desk {
             d.id == field::<Id>(v, "id")? && d.rev == field::<u64>(v, "rev")?,
             "The track changed. Reopen its cues"
         );
-        let key = v["key"].as_str().unwrap_or_default();
-        let name = v["name"].as_str().unwrap_or_default();
-        let action = v["action"].as_str().unwrap_or_default();
         let mut data = self.data.lock();
         let cat = &mut data.catalog;
-        match action {
-            "go" => {
-                let p = cat
-                    .local
-                    .get(&d.id)
-                    .and_then(|n| n.cues.iter().find(|c| c.key == key))
-                    .or_else(|| cat.imported(d.id).find(|c| c.key == key))
-                    .context("Cue not found")?;
-                let m = select_point(i, &d, p)?;
-                drop(data);
-                return self.control(m);
-            }
-            "store" => {
-                let at = if v.get("at").is_some() {
-                    field::<u64>(v, "at")?
-                } else {
-                    d.pos.round() as u64
-                };
-                ensure!(at < d.length as u64, "Choose a point inside the track");
-                let slot = if v["slot"].is_null() {
-                    None
-                } else {
-                    Some(field(v, "slot")?)
-                };
-                cat.local_cue(d.id, at, slot, name.to_owned())?
-            }
-            "style" => cat.style_cue(d.id, key, field(v, "style")?)?,
-            _ => cat.change_cue(d.id, key, action, name)?,
-        }
+        let imported = cat.imported_cues(d.id);
+        let jump = shared::cue_edit(&mut cat.local, &imported, i, &d, v)?;
         drop(data);
-        self.persist_library()
+        match jump {
+            Some(m) => self.control(m),
+            None => self.persist_library(),
+        }
     }
     pub(super) fn library_request(&self, cmd: &str, v: &Value) -> Result<Value> {
         self.mode.lock().session()?;
@@ -918,27 +585,10 @@ impl Desk {
             }
             "cues" => self.cue_action(v)?,
             "pads" => {
-                let jumps = field::<[i16; 8]>(v, "jumps")?;
-                ensure!(
-                    jumps.iter().all(|x| (-512..=512).contains(x) && *x != 0),
-                    "Use non-zero jumps from -512 to 512 beats"
-                );
-                let other: Option<[i16; 8]> =
-                    v.get("jumps2").map(|_| field(v, "jumps2")).transpose()?;
-                ensure!(
-                    other.is_none_or(|j| j.iter().all(|x| (-512..=512).contains(x) && *x != 0)),
-                    "Check the second page of jumps"
-                );
-                match v["page"].as_u64().unwrap_or(0) {
-                    0 => {
-                        let mut data = self.data.lock();
-                        data.catalog.jumps = jumps;
-                        if let Some(j) = other {
-                            data.catalog.jumps2 = j
-                        }
-                    }
-                    1 => self.data.lock().catalog.jumps2 = jumps,
-                    _ => bail!("Unknown jump page"),
+                {
+                    let mut data = self.data.lock();
+                    [data.catalog.jumps, data.catalog.jumps2] =
+                        shared::jumps(v, data.catalog.jumps())?;
                 }
                 self.persist_library()?;
             }

@@ -21,15 +21,7 @@ use url::Url;
 
 pub type Fields = BTreeMap<String, String>;
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
-pub struct Cue {
-    pub key: String,
-    pub name: String,
-    pub at: u64,
-    pub end: Option<u64>,
-    pub slot: Option<usize>,
-    pub kind: String,
-}
+pub use selecta_desk::catalog::Cue;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
