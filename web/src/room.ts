@@ -67,7 +67,7 @@ export function unsupported(): string | null {
 type Proofs = { proofs: unknown[]; first: number; rate: number };
 // The worklet sends text as UTF-8 bytes; it has no TextDecoder.
 type FromWorklet =
-  | { type: "endpoint"; endpoint: Uint8Array }
+  | { type: "endpoint"; endpoint: Uint8Array; moved?: boolean }
   | { type: "send"; lane: number; data: ArrayBuffer }
   | { type: "view"; view: Uint8Array; peak: number }
   | { type: "retry"; reason: Uint8Array }
@@ -151,7 +151,7 @@ export class Listening {
   private message(m: FromWorklet) {
     if (m.type === "endpoint") {
       this.endpoint = read(m.endpoint);
-      this.dial();
+      if (!m.moved) this.dial();
     } else if (m.type === "send") {
       const s = this.sockets[m.lane];
       if (s?.readyState === WebSocket.OPEN) s.send(m.data);

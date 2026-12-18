@@ -379,9 +379,11 @@ impl Clock {
         } else {
             random()
         };
+        // Listeners who joined with the code already held it; they follow
+        // the room to the new one. Those from the public list find it there.
         if let Ok(bytes) = socket::pack(&Msg::Admission(self.members.admission)) {
             for p in self.participants.values() {
-                if p.person.connected && p.person.access != Access::Listener {
+                if p.person.connected && (p.person.access != Access::Listener || p.coded) {
                     p.ports.bytes(&bytes)
                 }
             }

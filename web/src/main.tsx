@@ -147,7 +147,9 @@ function Footer() {
         is stored after you close the tab.
       </p>
       <p>
-        To play in a room, use <a href={DOWNLOAD}>Selecta for Windows</a>.
+        To play, ask to play in a room, or join one with its code from{" "}
+        <a href="practice.html">Practice</a>. To start a room, use{" "}
+        <a href={DOWNLOAD}>Selecta for Windows</a>.
       </p>
     </footer>
   );

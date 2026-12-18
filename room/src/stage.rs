@@ -384,6 +384,11 @@ impl Route {
     }
     fn refresh(&mut self, admission: Cookie) {
         if self.room.is_some() {
+            // A listener from the public list, accepted as a DJ: the room
+            // now gives them its code, the way back after it changes.
+            if let Ok(coded) = edge::route(&edge::code(admission)) {
+                *self = coded;
+            }
             return;
         }
         self.admission = admission;
@@ -427,6 +432,15 @@ fn promoted(ticket: &str) -> Result<(Route, Option<Cookie>)> {
     let [room, key, admission, cookie, addr] = parts[..] else {
         bail!("Join the room again")
     };
+    let mut c = [0; 16];
+    hex::decode_to_slice(cookie, &mut c)?;
+    let mut code = [0; 16];
+    hex::decode_to_slice(admission, &mut code)?;
+    // A listener who joined with the code comes back as a DJ with it, so it
+    // can follow the room when the code changes.
+    if addr.is_empty() && code != [0; 16] {
+        return Ok((edge::route(&edge::code(code))?, Some(c)));
+    }
     let mut route = if addr.is_empty() {
         let mut r = edge::route(&edge::code([0; 16]))?;
         let mut id = [0; 32];
@@ -444,9 +458,7 @@ fn promoted(ticket: &str) -> Result<(Route, Option<Cookie>)> {
         }
     };
     hex::decode_to_slice(key, &mut route.key)?;
-    hex::decode_to_slice(admission, &mut route.admission)?;
-    let mut c = [0; 16];
-    hex::decode_to_slice(cookie, &mut c)?;
+    route.admission = code;
     Ok((route, Some(c)))
 }
 /// Rehearsal only: the listener invitation for a loopback room.

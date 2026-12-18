@@ -36,6 +36,7 @@ const SLICE = 1 << 19;
 type Net =
   | { type: "net"; conn: number; lane: number; data: ArrayBuffer }
   | { type: "net-closed"; conn: number; code: number };
+type Port = { type: "net-port"; port: MessagePort };
 type Call = {
   type: "call";
   id: number;
@@ -60,6 +61,7 @@ class Practice extends AudioWorkletProcessor {
   private late = 0;
   private clips: Clip[] = [];
   private sounding = false;
+  private sockets?: MessagePort;
   private first = -1;
   constructor(options: Options) {
     super();
@@ -74,26 +76,16 @@ class Practice extends AudioWorkletProcessor {
       error: opened.data,
       rate: sampleRate,
     });
-    this.port.onmessage = ({ data }: { data: Call | Clip | Net }) => {
+    this.port.onmessage = ({ data }: { data: Call | Clip | Port }) => {
+      if (data.type === "net-port") {
+        // The room's sockets, on their own Worker (room-sockets.ts).
+        this.sockets = data.port;
+        this.sockets.onmessage = ({ data }: { data: Net }) => this.packet(data);
+        return;
+      }
       if (data.type === "clip") {
         data.done = -1;
         this.clips.push(data);
-        return;
-      }
-      if (data.type === "net" || data.type === "net-closed") {
-        try {
-          if (data.type === "net")
-            this.desk?.netReceive(
-              data.conn,
-              data.lane,
-              new Uint8Array(data.data),
-              currentTime * 1000,
-            );
-          else this.desk?.netClosed(data.conn, data.code);
-          this.net();
-        } catch (e) {
-          this.stop(e);
-        }
         return;
       }
       const began = clock();
@@ -106,11 +98,26 @@ class Practice extends AudioWorkletProcessor {
       this.commands += clock() - began;
     };
   }
-  // The room's socket work for the page: dial, send, hang up.
+  private packet(data: Net) {
+    try {
+      if (data.type === "net")
+        this.desk?.netReceive(
+          data.conn,
+          data.lane,
+          new Uint8Array(data.data),
+          currentTime * 1000,
+        );
+      else this.desk?.netClosed(data.conn, data.code);
+      this.net();
+    } catch (e) {
+      this.stop(e);
+    }
+  }
+  // The room's socket work: dial, send, hang up.
   private net() {
     for (const m of this.desk?.net() ?? []) {
       const transfer = m.type === "send" ? [m.data.buffer] : [];
-      this.port.postMessage(m, transfer as Transferable[]);
+      this.sockets?.postMessage(m, transfer as Transferable[]);
     }
   }
   // The next slice of the first arriving clip; the page hears when it is in.

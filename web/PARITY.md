@@ -1,6 +1,6 @@
 # Browser parity plan
 
-What it would take for the website to do what Selecta for Windows does. The listener (milestone 1), room interaction (milestone 2), slice 1 (practice on the demo crate) and slice 2 (your own music) are done; see `README.md`.
+What it would take for the website to do what Selecta for Windows does. The listener (milestone 1), room interaction (milestone 2), slice 1 (practice on the demo crate), slice 2 (your own music) and slice 3 (taking a deck in a room) are done; see `README.md`.
 
 ## Slice 1: practice in the browser (done)
 
@@ -49,7 +49,41 @@ Measured (`web/check-music.mjs`, headless Edge on this machine, 31 generated tra
 - After a reload: 35 rows, both cues and the grid edit kept.
 - Practice opening (`check-practice.mjs`): the decks are usable 0.24 s after **Start practice** (slice 1: about 8 s); on a first visit the demo crate is listed after 3.3 s, while four Workers make its rows; on the next visit both take 0.17 s. The slice 1 reference mix still passes: envelopes within 2.3e-7, samples within 6e-8.
 
-What slice 3 needs (taking a deck in a room): a sans-IO DJ client (`room/src/stage/client.rs` as `listen.rs` is) driven by the page's WebSockets, with the desk's polled `Session` on top. The browser now has what a deck in a room asks for: the exact edit IDs, the same frame counts, and decoded clips it can serve as room pages (`Clip::page`). Still needed: the session and room glue from `src-tauri/src/desk/session.rs`, private tracks and previews (`privacy`, `previews`), and a way to keep a deck's clip while the room needs its pages.
+## Slice 3: taking a deck in a room (done, hosting stays on Windows)
+
+From the browser a person can now be a DJ in a room. In **Practice**, **B2B** opens the desktop's own dialog (name step, then join): **Join with a code** or a public room. **Start a room** is disabled with "Start a room needs Selecta for Windows" (see Hosting). On the listening page, a listener who asks to play and is accepted becomes the desk in the same page, without a reload: the practice desk opens beside the listener, joins as the same person (the clock keeps their place and their new access) and the desktop UI replaces the listening view. In the room they take a free deck, load their own WAV, FLAC or MP3 or a demo, and play it with the room's rules: sync, tempo, cues, loops, EQ, faders and crossfader, quantized presses, the deliberate handoff of a live deck, owner and moderator controls, votes, reactions, requests, previews and private tracks, through the same Rust as the desktop. A clock offered to a browser DJ is declined with "Keeping the room's time needs Selecta for Windows."
+
+How it is built:
+
+- **One room member, two drivers** (`room/src/stage/client.rs`). The desktop's member was split into steps (`linked`, `local`, `input`, `periodic`, `closed`) that its thread runs as before, and that `client/polled.rs` (`PolledRoom`) runs without threads: the page owns the WebSockets (`Action::Dial`/`Send`/`Close` out, `receive`/`closed` in), `tick` steps the keepalives, loads, the join's warm-up and the room's own checks, and every message is handled by the same `Client`. Time is milliseconds from the caller (the desktop reads its clock as before). The guest handshake of both lanes moved from the listener into `stage/guest.rs`, shared by the listener and the polled member.
+- **Handoffs.** A clock handoff asks every DJ to open a second pair of sockets to the next clock: the polled member opens it through the page, waits for the next clock to confirm it, and moves at the cut, as the desktop does. Asked to become the clock itself, it says it can't, so the handoff is aborted and the room stays where it is.
+- **Supplying a deck.** As on the desktop, the DJ who loads a track supplies its audio pages; the others play from those pages. The page decodes the track on a Worker when the room asks for it (`wanted`), the member publishes it and serves pages from it, paced as the desktop's pump paces them (one page every 36 ms on a relayed link). The member holds the decoded clip while the room uses it, so the tab's memory rule (drop clips no deck holds) never drops a clip the room still needs. Previews (next and hovered track) and private tracks work as on the desktop; private tracks are kept in the browser's catalogue.
+- **Session glue moved, not copied** (`desk/src/session.rs`, `Core::enter`): what joining waits for (`admitted`), the room's own requests (`preview`, `lead`, `manage`, `react`) with the privacy check, previews on and off, and switching to a new session. `src-tauri/src/desk/session.rs` keeps only what is about Windows: starting `SelectaClock.exe` and the QA hooks.
+- **The browser desk** (`web/wasm/src/desk.rs`) runs a polled room session in the AudioWorklet; in a room its output follows the room clock with the desktop renderer's rate follower (`listen::Device`, shared with the listener). The room's sockets live on a dedicated Worker (`web/src/room-sockets.ts`) wired to the worklet by a `MessageChannel`, so work on the page's main thread (the desk UI, a second tab of the same site) never holds up the room's timing reports: with the sockets on the main thread a 5-minute check reconnected five times.
+- **Joining at "now".** Like the listener, the browser DJ joins with `Hello::skip`: the clock admits it with the audio around each playhead, and it warms its mixer from the last move before then, a bounded step per audio callback.
+
+Timing. A DJ's presses are committed by the clock at a mixer frame and every member mixes the same frames, so a browser deck lands on the room's timeline exactly as a desktop deck does; the double below landed every step on its bar to the frame. What differs is when each computer's speakers play a mixer frame: every member plays them a fixed buffer after the clock (96 ms on the internet), plus its own output latency. The desktop does not compensate its device latency, so the browser doesn't either; it reports `AudioContext.outputLatency` (48 ms in headless Edge here) and `baseLatency` (10 ms). What a browser cannot know: the latency after the operating system's mixer (Bluetooth, a USB interface's buffer, an HDMI receiver) and whether `outputLatency` includes it; Chromium's value is an estimate.
+
+Fixed on the way (same machinery):
+
+- A listener that joined with the room code follows the room when the code changes (a DJ is removed): the clock sends the new code to listeners who proved the old one, and the page reconnects to the new room. Listeners from the public list still return through the list.
+- A listener from the public list who is accepted as a DJ now learns the code like any DJ, so a code change or a handoff no longer loses them (desktop too).
+- Passing the clock while a listener was connected stopped the old clock (sending the listener away cancelled the move, then the move went on with no proposal and panicked): the room ended for everyone. The listener is now sent away as part of the move (`room/src/stage/clock/handoff.rs`, with a test). Desktop rooms had this too.
+
+### Hosting
+
+Not shipped. A tab can't be a room's clock reliably, so **Start a room** says it needs Selecta for Windows:
+
+- **The clock must never stall.** It sends the timing report every member's output waits for; 500 ms without one pauses everybody and they rejoin. In a tab only the AudioWorklet is free of throttling. Sockets, timers and Workers are not: Chromium freezes hidden pages after five minutes, its Memory Saver discards inactive tabs, laptops sleep, and main-thread work delays socket events (measured above: five reconnects in five minutes before the member's sockets moved to a Worker). A stalled DJ rejoins alone; a stalled clock stops the room.
+- **Closing the tab ends the room.** The desktop keeps the clock in `SelectaClock.exe`, separate from the decks, so a DJ can quit and the room goes on, and moving the clock takes a planned handoff of about half a second in which every DJ reconnects. A closing tab can't run that (`beforeunload` can't wait for sockets), and a crashed or discarded tab gives no warning.
+- **The relay has no browser clock lane.** A clock registers as the room's leader and accepts each guest on a socket the relay asks it to open (`edge.rs`); the browser lane (`v=1`) is guest-only. A leader lane for pages is a relay change and a deploy.
+- **The clock is threaded.** `clock.rs`, members, transfer and handoff (about 3,000 lines) run a loop on `Instant`, one thread per accepted socket and a registration thread. Making it polled is a slice of its own, and would still meet the three points above.
+
+### Measured
+
+`web/check-room.mjs` (headless Edge on this machine, a local relay, the desktop's room code in a native process as host):
+
+MEASURED_PLACEHOLDER
 
 ## The claim, checked
 
@@ -239,7 +273,7 @@ Menu items that lead to a refused command. The menus show them disabled, with th
 
 | Area | Commands | What the browser needs |
 | --- | --- | --- |
-| Rooms | `host` `room` `join` `offline` `cancel_room` `manage` `lead` `react` `preview` `pointer` `public_rooms` | Listening, reactions and requests to play: **done** (sans-IO `listen.rs` in an AudioWorklet). Taking a deck: the DJ client (`room/src/stage/client.rs`, threads and blocking sockets) as a sans-IO state machine like `listen.rs`, so the page owns the WebSockets. Hosting a clock in a tab: not planned (a background tab is throttled; the clock must not stall). |
+| Rooms | `host` `room` `join` `offline` `cancel_room` `manage` `lead` `react` `preview` `pointer` `public_rooms` | Listening, reactions and requests to play: **done** (sans-IO `listen.rs`). Taking a deck: **done** (S3: the desktop's member run by `PolledRoom`, sockets on a Worker). Hosting a clock in a tab: not planned (see Hosting). |
 | Decks and mixer | `control` `phones` `edit` `link` `recall` `dual` `pad` `pads` `bank` `shown` `snapshot` `speakers` `deck_setting` `spectrum`, direct `transport_view` `waveform` `part_window` | wasm desk logic plus the engine's mixer in an AudioWorklet. `snapshot` and `transport_view` become messages from the worklet, as the listener's view is. `phones` needs a second output: `AudioContext.setSinkId` (Chromium only) and a second context, which drifts from the first. |
 | Library | `library` `import` `drop_files` `prepare_local` `previews` `privacy` `playlist` `cues` `cover` `analysis` `cancel_grids` `native_resolve` `xml` `cancel_xml` `cancel_import`, direct `library_index` | Decoding (symphonia, already in the engine) and analysis in a Web Worker. Files through the File System Access API (`showDirectoryPicker`, Chromium) or `<input type=file>` elsewhere, re-granted each visit. Catalog and analysis cache in OPFS or IndexedDB instead of the profile folder. rekordbox and VirtualDJ/Serato imports read files the person picks; their database readers are platform-independent. |
 | Clips, samples, cues | `clip_open` `clip_close` `clip_preview` `clip_stop` `clip_wave` `clip_save` `clip_copy` `sample_open` `sample_wave` `sample_edit` `sample_listen` `sample_stop` `cue_listen` `cue_stop` | wasm desk logic and the worklet. `clip_copy` uses the Windows clipboard; the browser can copy a WAV blob with the async Clipboard API only where `ClipboardItem` accepts audio, so offer a download instead. |
@@ -259,7 +293,8 @@ The earlier report's table was not committed, so this one is rebuilt from the co
 | Listen to a room (code or public list) | Yes | Yes, as a listener, through the relay | Done |
 | Join gap on a long set | Replays the set on a worker | Joins at "now": 1.1 s join, 0.9 s rejoin on a 229 s set | Done |
 | Audience, reactions, request to play | Yes | Yes, with the desktop's rules and name field | Done |
-| Accepted as a DJ | Takes a free deck | Told to use Windows | S3 |
+| Accepted as a DJ | Takes a free deck | Becomes the desk in the same page and takes a free deck | Done (S3) |
+| Join a room as a DJ by code or public list | Yes | Yes, through the desktop's B2B dialog | Done (S3) |
 | Play two or four decks, mixer, FX | Yes | Yes, on the demo crate | Done (S1) |
 | Key lock, beat sync, loops, beat jump pads | Yes | Yes | Done (S1) |
 | Hot cues and memory cues | Yes | Yes | Done (S2) |
@@ -269,7 +304,7 @@ The earlier report's table was not committed, so this one is rebuilt from the co
 | Record, replay review, export, tracklists | Yes | No | S4 |
 | Headphone cue on a second output | Yes | No | S5 (Chromium only) |
 | MIDI controllers, MIDI Learn | Yes | No | S5 (Web MIDI) |
-| Host a room | Yes | No | Not planned |
+| Host a room | Yes | No: "Start a room needs Selecta for Windows" | Not planned (see Hosting) |
 | Stems | Yes | No | Blocked |
 | ASIO, line and mic inputs, OBS, VR headset | Yes | No | Not planned |
 | Beatport account and downloads | Yes | No | Not planned |
@@ -281,7 +316,7 @@ Each slice ends in something a person can try on the website.
 
 1. **S1, a desk with the demo crate (done).** Move the platform-independent desk into a crate (below). Build it for wasm with the engine's mixer in an AudioWorklet, the desk on the worklet's side of the message port as the listener is, and a `web/src/tauri.ts` shim that answers `invoke("request", …)` and the five direct commands. Generate the demo crate in the browser (`engine::demo`). Alias `@tauri-apps/api/core` to the shim in a second Vite entry and hide desktop-only panels with the existing feature flags. *Try it:* open the site, choose **Practice**, play and mix the two demo tracks with the real deck UI.
 2. **S2, your own music (done).** See the S2 section. *Try it:* import a music folder or drop files, mix your tracks; reload and find the library still there.
-3. **S3, take a deck in a room (4 to 6 weeks).** A sans-IO DJ client (`client.rs` the way `listen.rs` is) driven by the page's WebSockets, with the desk's `Session` on top. Supplying your own track means decoding it in the browser and serving its pages. *Try it:* ask to play from the website, be accepted, take the free deck and play a track from your folder.
+3. **S3, take a deck in a room (done).** A sans-IO DJ client (`client.rs` the way `listen.rs` is) driven by the page's WebSockets, with the desk's `Session` on top. Supplying your own track means decoding it in the browser and serving its pages. *Try it:* ask to play from the website, be accepted, take the free deck and play a track from your folder.
 4. **S4, record and review (1 to 2 weeks).** *Try it:* record a set, review it, download the WAV and tracklist.
 5. **S5, controllers and headphones (2 to 3 weeks).** Web MIDI ports behind the MIDI layer, a second output with `setSinkId`. *Try it:* plug in a DDJ-FLX4 in Chrome and cue in headphones.
 
@@ -289,7 +324,7 @@ Each slice ends in something a person can try on the website.
 
 Goal: desk logic compiles for both targets; the desktop build and its tests do not change behaviour.
 
-Status after S2: `selecta-desk` has the pieces practice needs (see the S1 and S2 sections). Still in `src-tauri`: the parts of the catalogue about other libraries, folder scanning on disk and M3U lists, preload, cuts and clips (the sampler), the session and room glue (S3), the tracklist and recording glue (S4). The plan below stands for them.
+Status after S3: `selecta-desk` has the pieces practice and rooms need (see the S1 to S3 sections). Still in `src-tauri`: the parts of the catalogue about other libraries, folder scanning on disk and M3U lists, preload, cuts and clips (the sampler), starting `SelectaClock.exe`, the tracklist and recording glue (S4). The plan below stands for them.
 
 - **New crate `selecta-desk`** (workspace member) with `Desk::command`, the catalog, folders, grids, cuts, preferences, preload, session, tracklist and clips. It depends on `selecta-engine` and `selecta-room`, never on Tauri, `cpal`, `midir`, `rfd`, `ort` or `windows-*`.
 - **One platform trait**, filled by `src-tauri` and by `web/wasm`: storage (profile directory or OPFS), audio output and devices, MIDI ports, file pickers, clipboard, open-in-browser, and a job runner. Beatport, rekordbox connection, OBS, headset, ASIO and stems stay in `src-tauri` behind the same command names, so `Desk::command` forwards them there.

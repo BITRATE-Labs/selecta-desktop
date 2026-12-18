@@ -66,8 +66,11 @@ fn main() -> Result<()> {
         drop(live);
         if frame >= start {
             witness.note(from, to, &block, frame);
-            master.extend(block.iter().flat_map(|o| o.master));
         }
+        // From exactly `start`, which need not begin a quantum (a room's
+        // recording starts where its output was).
+        let skip = start.saturating_sub(frame).min(128) as usize;
+        master.extend(block[skip..].iter().flat_map(|o| o.master));
         frame += 128;
     }
     let status = s.status.lock().clone();

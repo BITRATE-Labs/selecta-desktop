@@ -49,21 +49,22 @@ fn main() -> Result<()> {
         _ => None,
     };
     let lib = Library::default();
-    let host = if let Some(path) = &own {
-        let mut a = selecta_engine::scan(path)?;
-        a.marks.bpm = 174.;
-        a.marks.grid = 0.;
-        a.marks.cue = 0.;
-        a.tagged = true;
+    let own = match own {
+        Some(path) => {
+            let mut a = selecta_engine::scan(&path)?;
+            a.marks.bpm = 174.;
+            a.marks.grid = 0.;
+            a.marks.cue = 0.;
+            a.tagged = true;
+            Some(a)
+        }
+        None => None,
+    };
+    let host = if let Some(a) = &own {
         lib.entries.write().insert(a.id, a.clone());
         let host = Host::start(lib, Playout::Internet, listing.is_some())?;
-        host.press(|_| Change::select(0, a.id, a.marks, 0))?;
-        host.wait("deck A ready", 60., |s| {
-            let v = s.status.lock().group.clone().unwrap_or_default();
-            s.planned().decks[0].ready() && v.decks[0].as_ref().is_some_and(|x| !x.waiting)
-        })?;
-        host.press(|s| s.change(0, Op::Fader, 1.))?;
-        host.press(|s| s.change(0, Op::Play, 0.))?;
+        // Recorded from before deck A loads, so its events render it again.
+        *host.master.lock() = Some((0, vec![]));
         host
     } else {
         let crate_dir = dir.join("crate");
@@ -102,6 +103,16 @@ fn main() -> Result<()> {
                 thread::sleep(Duration::from_millis(2));
             }
         });
+    }
+    if let Some(a) = &own {
+        *events.lock().unwrap() = (true, vec![]);
+        host.press(|_| Change::select(0, a.id, a.marks, 0))?;
+        host.wait("deck A ready", 60., |s| {
+            let v = s.status.lock().group.clone().unwrap_or_default();
+            s.planned().decks[0].ready() && v.decks[0].as_ref().is_some_and(|x| !x.waiting)
+        })?;
+        host.press(|s| s.change(0, Op::Fader, 1.))?;
+        host.press(|s| s.change(0, Op::Play, 0.))?;
     }
     let mut friend: Option<Host> = None;
     let mut notices = 0;
@@ -242,7 +253,7 @@ fn main() -> Result<()> {
                 })(),
                 ["friend"] => {
                     let code = s.status.lock().invite.clone();
-                    Host::join(Library::default(), &code, "Friend").map(|f| friend = Some(f))
+                    Host::join(Library::default(), &code, "Friend", 300.).map(|f| friend = Some(f))
                 }
                 ["handoff"] => (|| {
                     let f = friend.as_ref().context("No friend")?;

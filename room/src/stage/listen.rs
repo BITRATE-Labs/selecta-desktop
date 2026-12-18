@@ -75,6 +75,8 @@ pub struct Listener {
     route: Route,
     name: String,
     cookie: Cookie,
+    /// Joined with the room code (not from the public list).
+    coded: bool,
     guest: Guest,
     role: Actor,
     playout: Playout,
@@ -165,6 +167,7 @@ impl Listener {
         let mut live = Live::default();
         live.clock = Some(RoomClock::waiting());
         let mut route = Route::parse(code)?;
+        let coded = route.room.is_none() && route.remote();
         if route.room.is_none() {
             if route.remote() {
                 let mut id = [0; 32];
@@ -177,6 +180,7 @@ impl Listener {
             route,
             name: label(name, 28),
             cookie: random(),
+            coded,
             guest: Guest::new(0.),
             role: Actor::Dj(0),
             playout: Playout::default(),
@@ -434,7 +438,15 @@ impl Listener {
                 self.notices += 1;
             }
             Msg::Update(_) => {}
-            Msg::Admission(ticket) => self.route.refresh(ticket),
+            // The code changed (a DJ was removed). A listener who joined
+            // with the code follows the room to the new one.
+            Msg::Admission(ticket) if self.coded => {
+                let mut id = [0; 32];
+                hex::decode_to_slice(edge::lookup(ticket), &mut id)?;
+                self.route.room = Some(id);
+                self.route.admission = ticket;
+                self.route.key = edge::listen_key(ticket);
+            }
             Msg::Ended(reason) => {
                 self.ended = Some(reason);
                 bail!("{}", reason.text());
@@ -669,11 +681,19 @@ mod tests {
             let ticket = ear.promotion();
             let (route, cookie) = promoted(ticket.strip_prefix("promoted/").unwrap()).unwrap();
             assert_eq!(cookie, Some(ear.cookie));
-            assert_eq!(
-                (route.key, route.admission, route.room),
-                (ear.route.key, ear.route.admission, ear.route.room)
-            );
-            assert!(route.remote() && route.invite().is_empty());
+            assert!(route.remote());
+            if ear.coded {
+                // By code: back as a DJ with the code, to follow it.
+                assert_eq!(route.invite(), code);
+            } else {
+                assert_eq!((route.key, route.room), (ear.route.key, ear.route.room));
+                assert!(route.invite().is_empty());
+                // Once a DJ, the room's code is the way back.
+                let mut next = route;
+                let ticket = edge::ticket();
+                next.refresh(ticket);
+                assert_eq!(next.invite(), edge::code(ticket));
+            }
         }
     }
 }

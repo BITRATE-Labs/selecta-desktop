@@ -148,6 +148,7 @@ const stopRelay = () =>
 const results = { minutes, steps: [] };
 let host;
 let edge;
+let other;
 const failed = [];
 const step = async (name, f) => {
   if (
@@ -245,7 +246,6 @@ try {
     return { frame: Number(line.slice(6)), at: (t + Date.now()) / 2 };
   };
   let code = (await hostLine(/^INVITE /, 90000)).slice(7);
-  await say("record");
   // Deck A's first beat: the host's play on deck A.
   const aPlay = () =>
     events.find((e) => e.side === 0 && e.op === "play" && e.who !== "system");
@@ -253,6 +253,8 @@ try {
   const aStart = aPlay().at;
 
   edge = await browser(join(run, "browser"), run, ["--mute-audio"]);
+  // The listeners are other people: another browser, its own processes.
+  other = await browser(join(run, "browser-2"), run, ["--mute-audio"]);
   const D = edge.page;
   const d = controls(D);
   await D.call("Page.enable");
@@ -405,7 +407,7 @@ try {
   await step(
     "c. a browser listener joins by code and hears the browser DJ",
     async () => {
-      L = await edge.open();
+      L = other.page;
       await L.call("Page.navigate", { url: `${origin}/?${Date.now()}#check` });
       await waitFor("listener page", () =>
         L.evaluate(
@@ -448,6 +450,10 @@ try {
       held_ms: room(s).group.held / 48,
       clock_correction_ppm: room(s).group.correction,
       buffer_ms: room(s).group.buffer_ms,
+      audio_thread: await D.evaluate(
+        `(() => { const l = selectaLoad; return { seconds: l.length, late_quanta: l.reduce((a, x) => a + x.late, 0), worst_ms: Math.max(...l.map((x) => x.worstMs)), busy_percent_max: Math.max(...l.map((x) => (100 * (x.renderMs + x.commandMs)) / 1000)), per_second: l.map((x) => [x.late, Math.round(x.worstMs)]) }; })()`,
+      ),
+      room_waits: room(s).group.waits,
       output_latency_ms: await D.evaluate(
         "selectaContext.outputLatency * 1000",
       ),
@@ -574,6 +580,11 @@ try {
   await step(
     "d. a new room code, then a host handoff, with the browser DJ in",
     async () => {
+      // Deck B plays through it all.
+      if (!deck(await d.read("snapshot"), 1).playing) {
+        check(!(await press(D, 1, "play", 0, false)), "play refused");
+        await d.until("B playing", (s) => deck(s, 1).playing, 10000);
+      }
       const before = await d.read("snapshot");
       const people = async (n) =>
         waitFor(
@@ -586,7 +597,9 @@ try {
         );
       const count = room(before).group.people.filter((p) => p.connected).length;
       // The host removes a second desktop DJ: the room code changes.
-      await say("friend", 90000);
+      let t = Date.now();
+      await say("friend", 330000);
+      results.friend_join_ms = [Date.now() - t];
       await people(count + 1);
       await say("remove");
       const next = await waitFor("new code", async () => {
@@ -601,12 +614,29 @@ try {
         60000,
       );
       await D.shot("d1-after-code-change");
+      // The listener that joined by code follows too, even across a drop.
+      let listener = null;
+      if (L) {
+        await L.evaluate("window.selectaDrop(); true");
+        await waitFor(
+          "listener back",
+          () =>
+            L.evaluate(
+              "document.querySelector('.state')?.textContent === 'Live'",
+            ),
+          30000,
+        );
+        await L.shot("d1b-listener-after-code-change");
+        listener = "live after the code change and a drop";
+      }
       code = next;
       // The relay opens the new code's room a moment later.
       await delay(5000);
       // A new desktop DJ joins with it, and the host passes it the clock. As
       // a person would, try again when the room says to.
-      await say("friend", 90000);
+      t = Date.now();
+      await say("friend", 330000);
+      results.friend_join_ms.push(Date.now() - t);
       await people(count + 1);
       const tries = [];
       for (let i = 0; i < 4; i++) {
@@ -624,6 +654,13 @@ try {
         await delay(3000);
       }
       results.handoff_tries = tries;
+      // The next clock has a new code.
+      code = await waitFor("code after the handoff", async () => {
+        const f = hostLog.length;
+        host.stdin.write("invite\n");
+        const c = (await hostLine(/^INVITE /, 5000, f)).slice(7);
+        return c !== code && c;
+      });
       check(
         tries.at(-1)?.startsWith("done"),
         "the handoff never completed: " + tries.join(" | "),
@@ -661,6 +698,7 @@ try {
           room(s2).reconnects,
         ],
         b_playing: deck(audio, 1).playing,
+        listener,
       };
     },
   );
@@ -696,7 +734,7 @@ try {
   );
 
   await step(
-    "record the host's master and render it again natively",
+    "a. record the host's master and render it again natively",
     async () => {
       await say("save " + join(run, "host-take"), 120000);
       const capture = JSON.parse(
@@ -715,27 +753,52 @@ try {
       const b = new Float32Array(
         readFileSync(join(run, "native.f32")).buffer.slice(0),
       );
+      // Where the host's output skipped frames to catch up, its recording
+      // holds silence (zeros) the mix did have: leave those stretches out.
+      const skipped = new Uint8Array(a.length / 2);
+      for (let f = 0; f < a.length / 2;) {
+        let n = 0;
+        while (
+          f + n < a.length / 2 &&
+          a[2 * (f + n)] === 0 &&
+          a[2 * (f + n) + 1] === 0
+        )
+          n++;
+        if (n >= 128) skipped.fill(1, f, f + n);
+        f += Math.max(n, 1);
+      }
       let worst = 0;
       let envWorst = 0;
-      const seg = 480 * 2;
-      for (let i = 0; i < Math.min(a.length, b.length); i += seg) {
+      let identical = 0;
+      let compared = 0;
+      const seg = 480;
+      for (let f = 0; f + seg <= Math.min(a.length, b.length) / 2; f += seg) {
+        if (skipped[f] || skipped[f + seg - 1]) continue;
         let ea = 0,
-          eb = 0;
-        for (let j = i; j < Math.min(i + seg, a.length, b.length); j++) {
+          eb = 0,
+          same = true;
+        for (let j = 2 * f; j < 2 * (f + seg); j++) {
           worst = Math.max(worst, Math.abs(a[j] - b[j]));
+          same &&= a[j] === b[j];
           ea += Math.abs(a[j]);
           eb += Math.abs(b[j]);
         }
-        envWorst = Math.max(envWorst, Math.abs(ea - eb) / seg);
+        compared++;
+        if (same) identical++;
+        envWorst = Math.max(envWorst, Math.abs(ea - eb) / (2 * seg));
       }
+      const skippedFrames = skipped.reduce((x, y) => x + y, 0);
       // B's beats against A's in the host's master: onsets on each channel.
       const onsets = (ch) => {
+        // The first audible sample at least half a beat after the last one:
+        // both tracks start each click on a whole frame.
         const out = [];
-        let quiet = 0;
+        let last = -BEAT;
         for (let f = 0; f < a.length / 2; f++) {
-          const v = Math.abs(a[2 * f + ch]);
-          if (v > 0.02 && quiet > BEAT / 2) out.push(f + capture.start);
-          quiet = v > 0.002 ? 0 : quiet + 1;
+          if (Math.abs(a[2 * f + ch]) > 0.005 && f - last > BEAT / 2) {
+            out.push(f + capture.start);
+            last = f;
+          }
         }
         return out;
       };
@@ -757,6 +820,8 @@ try {
         master_seconds: frames / RATE,
         worst_sample_difference: worst,
         worst_10ms_envelope_difference: envWorst,
+        bit_identical_10ms_blocks: identical + " of " + compared,
+        host_output_skipped_seconds: skippedFrames / RATE,
         b_beats_timed: n,
         b_beat_error_ms: { median: ms[n >> 1], min: ms[0], max: ms[n - 1] },
         b_drift_ms_per_minute: slope * RATE * 60,
@@ -767,7 +832,7 @@ try {
   await step(
     "b. a listener asks to play, is accepted, and becomes the desk",
     async () => {
-      const P = await edge.open();
+      const P = await other.open();
       const p = controls(P);
       await P.call("Page.navigate", { url: `${origin}/?${Date.now()}#check` });
       await waitFor("listener page", () =>
@@ -877,6 +942,7 @@ try {
   writeFileSync(join(run, "page-proofs.json"), JSON.stringify(collected));
   results.events = events.length;
   results.console = edge.logs.slice(0, 60);
+  results.console_listeners = other.logs.slice(0, 60);
   results.host_log = hostLog.slice(-60);
   // The host writes its per-second digests (wall time) when it ends.
   host.stdin.end();
@@ -884,6 +950,7 @@ try {
   await delay(500);
 } finally {
   edge?.close();
+  other?.close();
   host?.kill();
   server.close();
   stopRelay();

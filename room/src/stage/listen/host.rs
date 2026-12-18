@@ -48,13 +48,14 @@ impl Host {
                 eprintln!("The host's clock stopped: {e:#}");
             }
         });
-        let mut host = Self::join(lib, &home, "Host")?;
+        let mut host = Self::join(lib, &home, "Host", LIVE)?;
         host.invite = host.session.status.lock().invite.clone();
         Ok(host)
     }
 
-    /// Another desktop DJ joining a room, with its own paced output.
-    pub fn join(lib: Library, invite: &str, name: &str) -> Result<Self> {
+    /// Another desktop DJ joining a room, with its own paced output. A
+    /// desktop DJ replays the set, so a long one takes a while (`seconds`).
+    pub fn join(lib: Library, invite: &str, name: &str, seconds: f64) -> Result<Self> {
         let session = Arc::new(Session::room(lib, invite, name, Faults::default())?);
         let stop = Arc::new(AtomicBool::new(false));
         let witness = Arc::new(Mutex::new(Witness::default()));
@@ -101,7 +102,7 @@ impl Host {
             master,
             stop,
         };
-        host.wait("online", LIVE, |s| s.status.lock().online)?;
+        host.wait("online", seconds, |s| s.status.lock().online)?;
         Ok(host)
     }
 
@@ -351,7 +352,8 @@ mod tests {
                 // A second desktop DJ joins and the host passes it the clock:
                 // the DJ follows the room to the next clock.
                 4 => {
-                    friend = Some(Host::join(Library::default(), &host.invite, "Friend").unwrap());
+                    friend =
+                        Some(Host::join(Library::default(), &host.invite, "Friend", LIVE).unwrap());
                     let target = friend.as_ref().unwrap().session.status.lock().role;
                     host.session.lead(Lead::Offer { target }).unwrap();
                     step = 5

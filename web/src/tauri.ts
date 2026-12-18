@@ -15,7 +15,8 @@ import {
   timings,
 } from "./music";
 import workletUrl from "./practice-worklet.ts?worker&url";
-import { publicRooms, socketUrl } from "./relay";
+import { publicRooms } from "./relay";
+import socketsUrl from "./room-sockets.ts?worker&url";
 import { keep, load } from "./saved";
 
 const table = readTable(parity);
@@ -108,38 +109,12 @@ async function admitted() {
   return null;
 }
 
-// The room's sockets: two per pair, opened and closed when the desk asks.
-// Frames pass through unread; the desk seals and opens them.
-const sockets = new Map<number, WebSocket[]>();
-function dial(conn: number, endpoint: string) {
-  const pair = [0, 1].map((lane) => {
-    const ws = new WebSocket(socketUrl(endpoint));
-    ws.binaryType = "arraybuffer";
-    ws.onmessage = (e: MessageEvent<ArrayBuffer>) =>
-      node?.port.postMessage({ type: "net", conn, lane, data: e.data }, [
-        e.data,
-      ]);
-    ws.onclose = (e) => {
-      if (sockets.get(conn) !== pair) return;
-      hangup(conn);
-      node?.port.postMessage({ type: "net-closed", conn, code: e.code });
-    };
-    return ws;
-  });
-  sockets.set(conn, pair);
-}
-function hangup(conn: number) {
-  const pair = sockets.get(conn);
-  sockets.delete(conn);
-  pair?.forEach((s) => s.close());
-}
+// The room's sockets live on a Worker (room-sockets.ts), wired straight to
+// the worklet, so the UI's work on this thread never holds up the room.
+let sockets: Worker | undefined;
 /** For web/check-room.mjs: lose every room socket, as a network drop does. */
 export function drop() {
-  for (const [conn, pair] of [...sockets]) {
-    sockets.delete(conn);
-    pair.forEach((s) => s.close());
-    node?.port.postMessage({ type: "net-closed", conn, code: 1006 });
-  }
+  sockets?.postMessage({ type: "drop" });
 }
 
 /** A decoded track goes to the worklet, which copies it in between quanta. */
@@ -209,6 +184,10 @@ export async function start(onLoad?: (l: Load) => void) {
     },
   });
   worklet.connect(ctx.destination);
+  sockets = new Worker(socketsUrl, { type: "module" });
+  const net = new MessageChannel();
+  sockets.postMessage({ type: "port", port: net.port1 }, [net.port1]);
+  worklet.port.postMessage({ type: "net-port", port: net.port2 }, [net.port2]);
   const keys = ["", "settings", "edits", "catalog"];
   await new Promise<void>((ok, fail) => {
     worklet.port.onmessage = ({ data: m }) => {
@@ -241,13 +220,6 @@ export async function start(onLoad?: (l: Load) => void) {
         waiting.clear();
       } else if (m.type === "master") {
         master = m.data;
-      } else if (m.type === "dial") {
-        dial(m.conn, utf8.decode(m.endpoint));
-      } else if (m.type === "send") {
-        const s = sockets.get(m.conn)?.[m.lane];
-        if (s?.readyState === WebSocket.OPEN) s.send(m.data);
-      } else if (m.type === "hangup") {
-        hangup(m.conn);
       } else if (m.type === "first") {
         first = m.frame;
       } else if (m.type === "sound") {
