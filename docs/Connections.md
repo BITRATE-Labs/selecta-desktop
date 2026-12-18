@@ -60,7 +60,7 @@ Changes affect future loads. A playing deck stays on its original audio. New fil
 
 When Rekordbox is on this computer, your Beatport streaming playlists appear under **Beatport → From Rekordbox** in the playlist list, without signing in. Selecta reads the copy Rekordbox keeps for its Beatport browser (`%APPDATA%\Pioneer\rekordbox6\.cache\.beatport`, or the `rekordbox7` folder). It reads it again whenever it reads your Rekordbox library, and **Refresh** in the Rekordbox source does the same. Nothing is written there, and nothing is sent anywhere.
 
-This is Rekordbox's cache, so it can be out of date. Each list says when Rekordbox last cached it. A list marked "84 of 120 tracks cached" has rows missing: open it in Rekordbox's Beatport browser and Selecta picks up the change. Playlists Rekordbox has never opened are listed under **Not cached yet**. A list disappears only when Rekordbox no longer lists the playlist. Saving the same playlist through a Beatport account replaces the cached copy.
+This is Rekordbox's cache, so it can be out of date. Each list says when Rekordbox last cached it. A list marked "84 of 120 tracks cached" has rows missing: open it in Rekordbox's Beatport browser and Selecta picks up the change. Playlists Rekordbox has never opened are listed under **Not cached yet**. A list disappears only when Rekordbox no longer lists the playlist. When a signed-in Beatport account has the same playlist, the account copy replaces the cached one.
 
 Tracks without a local file show as missing rows, as in any Beatport list.
 
@@ -86,8 +86,21 @@ On an installed copy, **Stay signed in on this computer** lets Windows protect a
 
 Account features were checked with an offline service. Live sign-in, provider responses and download access remain unverified. This build does not stream subscription tracks.
 
-1. Use **Catalog** to search or paste a track, playlist, release or chart link. **Playlists → Online playlists** shows the connected account’s lists.
-2. **Save playlist** keeps the order, including repeats, on this computer. Use **Sync playlist** to refresh it. Neither action downloads audio or writes to the provider.
+#### Your playlists
+
+Once you sign in, every playlist in your Beatport account appears under **Beatport** in the playlist list with all its tracks, in order and with repeats. Selecta reads them in the background after sign-in, at each start while you stay signed in, every 30 minutes, and when you choose **Refresh** under **Playlists** or **Settings**. While it runs you see "Reading playlists 37 of 152", then when the last sync finished. Mixing and playback carry on as usual. A playlist that can’t be read is listed with the reason, and the others continue.
+
+- **What is read:** the list of your playlists (name, track count, last change) and each playlist’s tracks (Beatport number, title, mix, artists, label, key, BPM, length, ISRC).
+- **What is stored:** that playlist information, in your profile’s library file. Sign-in is kept as described above. Syncing never downloads or streams audio and never changes anything on Beatport.
+- **Pacing:** one request at a time with a short pause between requests. If Beatport asks Selecta to slow down, it waits as long as Beatport says, or longer each time, and continues later. Only playlists whose last change or track count differ are read again. Each finished playlist is kept at once, so an interrupted sync continues where it stopped. **Disconnect** stops it straight away.
+- **Unusual playlists:** an entry Beatport no longer offers is left out and counted on the list. A playlist over 5,000 tracks keeps its first 5,000. A playlist you delete on Beatport goes away here after the next complete sync.
+
+One entry per playlist: an account playlist replaces Rekordbox’s cached copy when the playlist number and the name or track count agree, or when exactly one account playlist has the same name and track count. Otherwise both stay, and the cached copy stays under **From Rekordbox**. A cached list has **Sync playlist** to read it from your account.
+
+**Beatport connection check** in **Settings** renews the sign-in, then reads the first page of your playlists and the first page of one playlist. It writes what came back to the log and to **Help → Diagnostics**: status codes, field names and value types, paging fields and which expected fields were missing. It records no token, password, cookie, e-mail address, playlist name or track title.
+
+1. Use **Catalog** to search or paste a track, playlist, release or chart link. A public playlist link (`beatport.com/playlist/…`) opens from the catalog; if Beatport doesn’t share that playlist with apps, the panel says so. **Playlists → Online playlists** shows the connected account’s lists.
+2. **Save playlist** keeps a release, chart or public playlist on this computer, in order and with repeats. **Sync playlist** reads one list again now. Neither action downloads audio or writes to the provider.
 3. Select a track for download or confirm the number of missing files in a batch. A batch skips repeats, linked tracks and review cases. **Downloads** shows progress, problems and retry options.
 4. The player checks the format, embedded credits and decoded length before saving any file. Completed copies survive a stop or disconnect. An unavailable download still has the local file options above.
 
