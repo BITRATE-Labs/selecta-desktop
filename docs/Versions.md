@@ -2,6 +2,14 @@
 
 Open **Help → Version and updates**. The app number tells you which fixes you have. The room number tells you whether you can play together. The 0.6.0 installer and 0.6.1 previews require a one-time manual upgrade. Every Windows build checks the public [GitHub releases](https://github.com/BITRATE-Labs/selecta-desktop/releases) and accepts only a release signed with the key built into it.
 
+## What's new in 0.7.0
+
+- Download Selecta and its updates from the public [GitHub releases](https://github.com/BITRATE-Labs/selecta-desktop/releases). Each release is signed, and the app checks that signature before it installs anything.
+- When an update is ready, a button in the title bar shows it. **Restart to update** closes Selecta and opens the new version. If the new version fails to start, opening Selecta again returns to the previous one.
+- Selecta keeps a log file and saves a crash report in **Data/Logs**. **Help → Open logs folder** shows them, and the next launch tells you when a report was saved.
+- Release builds hide features that are not yet confirmed: the Pioneer DDJ-FLX4, FLX6 and FLX10 profiles, ASIO output, the SteamVR headset display and Beatport sign-in. MIDI Learn and WASAPI output work as before.
+- **B2B** opens a welcome page. Enter your DJ name once, then start a set or join a friend's.
+
 ## Can I join this room?
 
 ```mermaid
