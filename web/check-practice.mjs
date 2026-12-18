@@ -18,6 +18,9 @@
 //
 //   node web/check-practice.mjs
 //
+// With SELECTA_SITE=https://selecta.basicbit.net it plays the deployed page
+// instead of building and serving the site.
+//
 // Writes work/practice-check/<run>/result.json. Exits non-zero on failure.
 import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -37,13 +40,20 @@ mkdirSync(run, { recursive: true });
 const target = process.env.CARGO_TARGET_DIR || join(root, "target");
 const site = join(run, "site");
 const must = (r) => r.status === 0 || process.exit(r.status ?? 1);
-must(
-  spawnSync(
-    process.execPath,
-    [join(import.meta.dirname, "build.mjs"), "--outDir", site, "--emptyOutDir"],
-    { stdio: "inherit" },
-  ),
-);
+const deployed = process.env.SELECTA_SITE?.replace(/\/$/, "");
+if (!deployed)
+  must(
+    spawnSync(
+      process.execPath,
+      [
+        join(import.meta.dirname, "build.mjs"),
+        "--outDir",
+        site,
+        "--emptyOutDir",
+      ],
+      { stdio: "inherit" },
+    ),
+  );
 must(
   spawnSync(
     "cargo",
@@ -62,9 +72,15 @@ must(
 
 const BEAT = (48000 * 60) / 174;
 const bars = (n) => Math.round((n * 4 * 48000 * 60) / 174);
-const server = await serve(site);
-const url = `http://127.0.0.1:${server.address().port}/practice.html`;
-const edge = await browser(join(run, "browser"), run);
+const server = deployed ? null : await serve(site);
+const url = deployed
+  ? deployed + "/practice"
+  : `http://127.0.0.1:${server.address().port}/practice.html`;
+const edge = await browser(
+  join(run, "browser"),
+  run,
+  deployed ? ["--mute-audio"] : [],
+);
 const { call, evaluate, shot } = edge.page;
 const result = { run };
 const timeline = [];
@@ -77,7 +93,7 @@ const note = (what) => {
 const watchdog = setTimeout(() => {
   console.error("Practice check timed out", JSON.stringify(edge.logs));
   edge.close();
-  server.close();
+  server?.close();
   process.exit(1);
 }, 8 * 60000);
 
@@ -315,7 +331,7 @@ try {
 } finally {
   clearTimeout(watchdog);
   edge.close();
-  server.close();
+  server?.close();
 }
 
 // The native engine renders the same events.

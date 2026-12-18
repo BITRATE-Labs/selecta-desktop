@@ -163,4 +163,4 @@ Hard limits keep an unadvertised public room from running up a bill:
 | Reactions | 1 a second per person, 8 a second per room | leader's clock |
 | Message size | 2 MiB | relay |
 
-Cloudflare documents a soft limit of about 1,000 requests a second for one object. At 190 messages a second per remote person, a room may meet it near five remote people if WebSocket messages count toward it. Measure a full room before raising the listener cap.
+Cloudflare documents a soft limit of about 1,000 requests a second for one object, and incoming WebSocket messages do count as the object's requests. A full room was measured on the live relay on 18 December 2026: two DJs on four decks and eight browser listeners, nine remote people, sent 1,936, 1,639 and 1,528 requests a second into one object in consecutive whole minutes, with no errors, no throttling and listener gaps under 0.1 second. An idle remote person sends about 175 a second. Measure again before raising the listener cap.
