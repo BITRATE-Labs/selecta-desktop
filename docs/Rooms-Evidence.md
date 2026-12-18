@@ -1,8 +1,10 @@
 # Verify a Selecta room
 
+Run the [Windows checks](BUILD.md) to produce local evidence. Paths under `outputs/` refer to files generated for the named build. The source download omits those local results.
+
 ## 0.6.1 practice build
 
-See the [local report](../outputs/v0.6.1/Check.md) and [mix comparison](../outputs/v0.6.1/Checks/Room.json). Two copies on one computer play different files. Both record at 48 kHz. The test swaps the virtual 44.1 and 48 kHz outputs, then compares the common frames of both recordings. Use a fresh output directory for each run.
+See the local report (`outputs/v0.6.1/Check.md`) and mix comparison (`outputs/v0.6.1/Checks/Room.json`). Two copies on one computer play different files. Both record at 48 kHz. The test swaps the virtual 44.1 and 48 kHz outputs, then compares the common frames of both recordings. Use a fresh output directory for each run.
 
 ~~~powershell
 $stage = 'outputs/v0.6.2/Selecta'
@@ -15,7 +17,7 @@ The compressor changes the shape of a kick. The test counts kick envelopes, chec
 
 ## Earlier 0.5 evidence
 
-Start with [the test build](../outputs/v0.5.7/RESULTS.md) and [the room guide](Rooms.md). The recordings use original music and generated signals. Personal library checks retain only aggregate counts, including the [format summary](../outputs/v0.5.4/Evidence/Formats/PROFILE.md).
+Start with the test build (`outputs/v0.5.7/RESULTS.md`) and [the room guide](Rooms.md). The recordings use original music and generated signals. Personal library checks retain only aggregate counts, including the format summary (`outputs/v0.5.4/Evidence/Formats/PROFILE.md`).
 
 ## What counts as a match?
 
@@ -38,7 +40,7 @@ node Tests/room.mjs group busy membership membershipExtra crowd presses shortPre
 
 **Verify-archive** compares the ZIP to the unpacked inventory and rejects an unexpected profile. **Verify-v5** uses Python 3.12 and Node 24. It checks the separate practice copy, original edits, examples, measured controls, recorded windows, replay, local commands and room tests. Full recordings are directly accessible in **outputs/v0.5.4/Evidence**. Large immutable evidence files can be hard-linked to the matching capture in **work**. The ZIP and Practice files are independent copies.
 
-To rebuild the [illustrated guide](../outputs/v0.5.7/Guide.html) from the staged player, sampler, room, folder and Beatport screenshots, run `node Scripts/guide.mjs`. It checks every image and local link before writing the page.
+To rebuild the illustrated guide (`outputs/v0.5.7/Guide.html`) from the staged player, sampler, room, folder and Beatport screenshots, run `node Scripts/guide.mjs`. It checks every image and local link before writing the page.
 
 ## Run fresh tests
 
@@ -124,7 +126,7 @@ python -B Tests/long-set.py work/room-beat $stage --room --beats
 - **Sampler** puts the edges on a known grid, compares the resulting cut with source PCM, records and restarts, exercises preview in headphones and shares one cut with a friend who lacks the edit. It moves the clock with an active sampler and empty decks. **Usage** saves opt-in and opt-out settings with network delivery disabled.
 - **Display** drives real isolated Windows clients at the pixel sizes, WebView2 scale factors and app text sizes in [the test matrix](../Tests/display-cases.json). It checks visible song rows, control bounds and hit tests, and samples the shared mixer legend in the captured image. It leaves the OS settings unchanged. **Headset** loads the included OpenVR DLL without starting SteamVR, exercises the software D3D11 renderer and checks the texture bytes. It checks native redraw and master audio across a stalled interface. Physical screens and headsets remain separate checks.
 - **Room response** tests all three room buffers. Each setting measures 100 warm starts for each of 0, 13 and 47 ms of added outbound delay. Each run uses two clients, separate libraries, 5 ms and 4 ms virtual buffers and five private headphone checks before opening the fader. The timer starts immediately before a Play request enters the Rust room code and stops when the first audible block returns. The sample position of the attack must agree exactly on both masters and the supplier’s headphones. This isolates the room from the additional time it takes a test window to notice a target and dispatch a click. It excludes the physical driver, controller and headphones.
-- **Doubles** starts two copies with disjoint demo folders. The 13 and 47 ms delays affect the senders independently. Each process presses its own controls by observing its deck clock. Manual moves are checked against the nearest intended beat. Beat-timed moves must land on the indicated sample. The four independent room captures of that timed exercise must also match the 48-bar offline mix. See [development faults](../outputs/v0.5.4/Evidence/Faults/DETAILS.md) for failed beats and reruns.
+- **Doubles** starts two copies with disjoint demo folders. The 13 and 47 ms delays affect the senders independently. Each process presses its own controls by observing its deck clock. Manual moves are checked against the nearest intended beat. Beat-timed moves must land on the indicated sample. The four independent room captures of that timed exercise must also match the 48-bar offline mix. See development faults (`outputs/v0.5.4/Evidence/Faults/DETAILS.md`) for failed beats and reruns.
 - **Full sets** uses 870 bars at 174 BPM. The shared set assigns decks 1 and 3 to the first DJ, 2 and 4 to a friend. The next pair comes in before the previous pair goes out. Each deck has six starts and five changes of edit. **rotation.mjs** checks every recorded stereo sample, control side, edit identity, start, passage, local cue and meter against the original crate. At bar 754 the test holds the recording worker for 15 seconds while two channel moves continue. The GUI must warn, the queue must drain and the stored WAV must still match. Each **writer.json** contains the maximum pending frame count and queue limits. The short pilot holds the writer at bar 18. **Manual20** uses direct Play. **Short20** and **Extra20** repeat the shared run with 12 and 40 ms room buffers respectively. Each window logs the frame it saw, the time its state read took, and time from that observation to the actual button click. **Desktop20** uses Quantize for the 23 subsequent starts and leaves the faders and pauses manual. The test driver presses each button using only its own local view of the running set. **start-lines.mjs** checks the expected tempo master at each start. During an overlap the previous pair’s lead stays in charge until it stops. The test reconstructs its position using its starting cue and elapsed frames, and requires every beat-timed start to land exactly on that grid. The new pair’s starts should be two bars apart. Separately rounded source cues can move that interval by one frame. [The regression test](../Tests/start-lines-check.mjs) includes a one-frame miss where a different playing deck would appear exactly on time. **worstActionMs** includes setting up a silent fader after loading a replacement track. It measures time from the planned bar and cannot establish button latency. **replay-check** reconstructs from the moves and source files. **aligned-masters.mjs** checks the two master recordings. Use **--pilot** for 54 bars or **--analyze-only** on a completed capture to repeat analysis.
 
 ### Check an offline playlist
@@ -193,7 +195,7 @@ python -B Tests/phrase-audio.py work/phrase-examples --check
 
 Open **work/phrase-examples/Phrases.html**. In each trio the melody and drums stay fixed while the first bass entrance moves by zero, four or eight beats. The second drop always lands on the phrase. **scores.json** compares both drops to their original timing at 48 kHz. **pickups.json** also shifts the leading silence in whole waveform bins with 23 variations per example. Each position must fall within 30 ms and each tempo within 0.01 BPM. The **--check** switch fails on any miss after producing the files.
 
-When an authorized local evaluation cache is available, **python -B Tests/cue-coverage.py work/name-of-cache** compares audio-only suggestions with the same edits on an existing straight grid. Only the second pass sees the BPM and downbeat. Neither pass receives saved cue labels. The output contains group totals. [How to read the results](../outputs/v0.5.4/Evidence/Analysis/READING.md)
+When an authorized local evaluation cache is available, **python -B Tests/cue-coverage.py work/name-of-cache** compares audio-only suggestions with the same edits on an existing straight grid. Only the second pass sees the BPM and downbeat. Neither pass receives saved cue labels. The output contains group totals. How to read the results (`outputs/v0.5.4/Evidence/Analysis/READING.md`)
 
 ## Check the player under load
 
@@ -241,4 +243,4 @@ The playlist check creates 23,047 synthetic records, exercises title and exact e
 
 Each desktop review trial checks a known return, closes and reopens the desktop, verifies the favorite, compares the exported entry with the first measured frame and retries at the saved cues. The new recording must be offline, separate and paused. Older recordings must keep their original hashes. The practice trial also checks all three annotations for the return and three controller notes.
 
-The release stores the verified overlap data and a [CSV of pairs](../outputs/v0.5.4/Evidence/LocalTool/overlaps.csv). Run **./Scripts/plot.ps1 -Plot Set** or **-Plot Double** to render the charts from that local evidence using a disposable browser profile.
+The release stores the verified overlap data and a CSV of pairs (`outputs/v0.5.4/Evidence/LocalTool/overlaps.csv`). Run **./Scripts/plot.ps1 -Plot Set** or **-Plot Double** to render the charts from that local evidence using a disposable browser profile.

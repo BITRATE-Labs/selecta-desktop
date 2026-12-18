@@ -117,7 +117,7 @@ flowchart TD
     G --> H[Browse the next playlist]
 ```
 
-For a larger library, drag either divider in the stacked view. The waveform area gives up height first. The channel and tempo rails keep their travel. Lock the layout to hide the handles. [The measured layouts](../outputs/v0.5.4/Evidence/Player/faders/travel.json) include the number of visible tracks, hit-test misses and the height of each rail.
+For a larger library, drag either divider in the stacked view. The waveform area gives up height first. The channel and tempo rails keep their travel. Lock the layout to hide the handles. The measured layouts (`outputs/v0.5.4/Evidence/Player/faders/travel.json`) include the number of visible tracks, hit-test misses and the height of each rail.
 
 ## Finding a Beatport copy from a playlist
 

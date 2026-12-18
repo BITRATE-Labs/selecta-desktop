@@ -35,6 +35,18 @@ Use `$app = ./Scripts/lab-app.ps1` for desktop tests that need music. This copie
 
 [Recording comparisons](../Tests/recording-variants.py) use eight-second clips from three practice tracks and a single isolated desktop launch. Run this when the decoder or timing changes. Pass a fresh directory under **work** and the folder containing the development executable and its crate.
 
+## Check Explorer drops and channel meters
+
+Use an unpacked build with the files under its `Selecta` directory. Both checks create fresh test profiles and generate their own audio. Run each check in a new directory.
+
+~~~powershell
+$app = Join-Path (& ./Scripts/release-path.ps1) 'Selecta'
+python -B -X utf8 Tests/drops.py work/check-drops $app
+python -B -X utf8 Tests/meters.py work/check-meters $app
+~~~
+
+The drop check sends drag events with local files through the test window’s WebView2 debugging port. It checks the visible order after a linked playlist refresh, the playing deck, and the original XML and audio hashes. The meter check plays the same signal on two channels with both faders closed. Only the boosted peak should turn red. The master should stay silent.
+
 ## Optional release rehearsals
 
 From the project root after building, use a new name for each trial.
