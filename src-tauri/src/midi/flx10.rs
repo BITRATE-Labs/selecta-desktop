@@ -98,8 +98,10 @@ pub fn native(k: &Key, w: &Wire) -> Option<Gesture> {
             // Deck. The two layer messages must never act as two presses.
             11 => "play",
             12 => "hold",
-            71 => "start",
-            72 => "return",
+            // Pioneer convention: Shift + Cue returns to the track start,
+            // Shift + Play to the saved cue.
+            71 => "return",
+            72 => "start",
             54 | 103 => "touch",
             // D25 is a display modifier. Physical pads still carry their own
             // shifted channel, so their operation does not depend on timing here.
@@ -247,10 +249,8 @@ pub fn native(k: &Key, w: &Wire) -> Option<Gesture> {
                     98..=127 => w.raw as f64 - 128.,
                     _ => return None,
                 };
-                if n == 100 {
-                    value *= 5.
-                }
-                "browse"
+                // Shift + turn zooms the waveforms, as on the hardware.
+                if n == 100 { "zoom" } else { "browse" }
             }
             _ => return None,
         },

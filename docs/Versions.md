@@ -4,6 +4,7 @@ Open **Help → Version and updates**. The app number tells you which fixes you 
 
 ## Next version
 
+- Release builds now include the Pioneer DDJ-FLX4, FLX6 and FLX10 profiles. The FLX10 profile was confirmed on a real unit; FLX4 and FLX6 follow the manufacturer's message lists. When the controller connects, Selecta asks it for the current position of every fader, knob and switch, so the crossfader assign switches and input selectors match the hardware without moving them first.
 - Your Beatport streaming playlists from Rekordbox appear under **Beatport** without signing in, with the tracks you already have on disk. Selecta reads Rekordbox's own cache, so a list can be out of date; each one says when it was cached. See [Beatport playlists from Rekordbox](Connections.md#beatport-playlists-from-rekordbox).
 - Testing builds: once you sign in to Beatport, every playlist in your account appears under **Beatport** with all its tracks and stays current in the background. **Beatport connection check** in the Beatport settings records what Beatport's service returns, without names, for Help → Diagnostics. Sign-in stays off in release builds until that check passes.
 

@@ -103,7 +103,7 @@ import "./midi-learn.css";
 import { Caption } from "./caption";
 import { Reactions } from "./audience";
 import { roomSnapshot } from "./public-rooms";
-import { waveLimit } from "./visible-audio";
+import { changeScale, waveLimit } from "./visible-audio";
 import { useWaveZoom } from "./wave-gesture";
 import { ClipEditor } from "./clip-editor";
 
@@ -501,6 +501,7 @@ function App() {
   };
   useLayoutEffect(() => {
     navigate.current = (state) => {
+      let zoom = layout.zoom;
       for (const { op, side, value } of state.navigation ?? []) {
         if (
           state.review ||
@@ -537,6 +538,12 @@ function App() {
           case "browse":
             if (api) api.encoder(value);
             else patch({ library: true });
+            break;
+          case "zoom":
+            // Shift + browse: one detent is one Zoom button press, clockwise in.
+            for (let i = 0; i < Math.abs(value); i++)
+              zoom = changeScale(zoom, value < 0, maximumZoom);
+            patch({ zoom });
             break;
           case "load": {
             const track = api?.press();

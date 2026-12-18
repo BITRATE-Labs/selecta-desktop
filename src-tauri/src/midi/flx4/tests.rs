@@ -49,9 +49,9 @@ fn deck_notes_cannot_turn_into_layer_or_part_commands() {
     for (s, deck) in [(0x90, "a"), (0x91, "b")] {
         for (n, action) in [
             (0x0b, "play"),
-            (0x0e, "start"),
+            (0x0e, "return"),
             (0x0c, "hold"),
-            (0x48, "return"),
+            (0x48, "start"),
             (0x3f, "shift"),
             (0x36, "touch"),
             (0x67, "touch"),
@@ -186,14 +186,15 @@ fn jog_and_browser_use_different_signed_counts() {
             assert!(message(&mut decoder, [s, n, 64], now).is_none());
         }
     }
-    for (n, v, expected) in [
-        (0x40, 1, 1.),
-        (0x40, 127, -1.),
-        (0x64, 2, 10.),
-        (0x64, 126, -10.),
+    // Shift + turn zooms the waveforms one step per detent.
+    for (n, v, target, expected) in [
+        (0x40, 1, "mix.browse", 1.),
+        (0x40, 127, "mix.browse", -1.),
+        (0x64, 2, "mix.zoom", 2.),
+        (0x64, 126, "mix.zoom", -2.),
     ] {
         let g = message(&mut decoder, [0xb6, n, v], now).unwrap();
-        assert_eq!(g.target, "mix.browse");
+        assert_eq!(g.target, target);
         assert_eq!(g.value, expected);
     }
     for v in [0, 64] {

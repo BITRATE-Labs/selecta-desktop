@@ -6,7 +6,7 @@ The only list is the table in [flags.rs](../src-tauri/src/flags.rs). The fronten
 
 | Flag | Release | Testing | When off |
 | --- | --- | --- | --- |
-| `flx` | off | on | No DDJ-FLX4, FLX6 or FLX10 profile: no auto-detection or port claim, no lights, jog screens or meter routing, no Check controls, jog calibration or MIDI ports picker. Generic MIDI Learn still works. |
+| `flx` | on | on | No DDJ-FLX4, FLX6 or FLX10 profile: no auto-detection or port claim, no lights, jog screens or meter routing, no Check controls, jog calibration or MIDI ports picker. Generic MIDI Learn still works. |
 | `asio` | off | on | The Audio outputs driver picker is hidden. ASIO drivers are not listed, inspected or opened. WASAPI is unchanged. |
 | `steamvr` | off | on | View → Headset display is hidden and OpenVR is never started. |
 | `beatport_signin` | off | on | No sign-in, saved grant, account playlist sync, connection check, catalog search or downloads. The Catalog tab is hidden. Local purchases, playlists on disk, Rekordbox's cached Beatport playlists and file matching still work. |
@@ -18,7 +18,7 @@ Off means unreachable and idle, not deleted. Settings saved by a testing build (
 
 The kind is fixed at compile time. `Scripts/stable.ps1 -Action Build` sets `SELECTA_BUILD=release` for its build. Every other build, including `npm run tauri dev` and a plain `Scripts/package.ps1`, is a testing build.
 
-The Sign step refuses an app that reports itself as a testing build. A release package also leaves out the FLX guides: `docs/DDJ-FLX10.md` and `docs/Controllers.md` stay out, and `Scripts/package.ps1` drops every passage in the shipped guides between `<!-- testing -->` and `<!-- /testing -->`. Packaging fails if a release guide still links to either file. The updater only limits guide file names to a fixed list. It does not require any guide, so older copies accept a package without `DDJ-FLX10.md`.
+The Sign step refuses an app that reports itself as a testing build. A release package drops every passage in the shipped guides between `<!-- testing -->` and `<!-- /testing -->` (`Scripts/package.ps1`), and leaves out any guide listed in `$testingOnly` in `Scripts/Verify.ps1` (none at present). Packaging fails if a release guide still contains a marker. The updater only limits guide file names to a fixed list. It does not require any guide, so older copies accept a package without `DDJ-FLX10.md`.
 
 ## Trying the release configuration
 
@@ -27,7 +27,7 @@ A testing build has a **Development** menu with a checkbox per flag. Choices are
 ## Graduating a feature
 
 1. Change the release default in the table in `flags.rs` from `false` to `true`.
-2. Update the row above and the release notes. For `flx`, also remove `docs/DDJ-FLX10.md` from `$testingOnly` in `Scripts/Verify.ps1` and the `<!-- testing -->` markers around FLX passages in the guides.
+2. Update the row above and the release notes. Remove the feature's guides from `$testingOnly` in `Scripts/Verify.ps1` and the `<!-- testing -->` markers around its passages in the guides.
 3. Run `npm run check`. The test in `flags.rs` lists what a release build must hide, so update it in the same change.
 
 Once a flag has been on in releases for a version or two, delete its row, its `Flag` variant and its guards.

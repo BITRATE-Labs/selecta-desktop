@@ -33,7 +33,7 @@ Enter a tempo to see the range menu. A search for **174** starts at **±6%**. Tu
 
 ## Where do the beats and cues go?
 
-The top row of Beat Jump page 1 jumps back or forward one beat and four beats. The second row does the same for 16 and 64. The unit is a **beat**. A jump of 16 moves four bars in 4/4. Page 2 starts at ±2, ±8, ±32 and ±128. The editor saves both sets separately. Eight modes and two pages share these pads.<!-- testing --> The [DDJ-FLX10 guide](DDJ-FLX10.md) covers the physical shortcuts and on-screen equivalents.<!-- /testing --> Switching banks changes the labels without starting a track.
+The top row of Beat Jump page 1 jumps back or forward one beat and four beats. The second row does the same for 16 and 64. The unit is a **beat**. A jump of 16 moves four bars in 4/4. Page 2 starts at ±2, ±8, ±32 and ±128. The editor saves both sets separately. Eight modes and two pages share these pads. The [DDJ-FLX10 guide](DDJ-FLX10.md) covers the physical shortcuts and on-screen equivalents. Switching banks changes the labels without starting a track.
 
 The first press on an empty hot cue stores the current position. Pressing a saved pad jumps to that position. A paused deck stays paused. Use the cue list for named marks, imported loops, hidden marks and changes. The deck clock uses whole seconds for mixing. The review cursor and exports still show precise times.
 
@@ -73,7 +73,7 @@ Each channel has a **Color** knob under Low. Select the effect beside the crossf
 | Pitch | Shift down, up to an octave | Shift up, up to an octave |
 | Noise | Dark noise sweep | Bright noise sweep |
 
-<!-- testing -->The FLX10 uses a built-in mapping. <!-- /testing -->In MIDI Learn, select the button and knob targets for your controller. Pressing the active effect’s learned button bypasses the effect. The channel fader closes the effect along with the music. You can preview the result on headphone cue and the master stays clean.
+The FLX10 uses a built-in mapping. In MIDI Learn, select the button and knob targets for your controller. Pressing the active effect’s learned button bypasses the effect. The channel fader closes the effect along with the music. You can preview the result on headphone cue and the master stays clean.
 
 The names come from the manufacturer’s [DDJ-FLX10 hardware control table](https://downloads.support.alphatheta.com/software_info/dj-controllers/DDJ-FLX10/DDJ-FLX10_HardwareDiagram_rekordbox_E1.pdf#page=2). Selecta implements its own sound for each effect.
 
