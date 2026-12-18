@@ -30,8 +30,6 @@ const IDLE = 30 * 60000;
 // every 10 seconds.
 const EXPIRY = 30000;
 const LISTED = 100;
-const ALERT = "basic@basicbit.net";
-const SENDER = "selecta-rooms@basicbit.net";
 function close(ws, code = 1000) {
   try {
     if (ws && ws.readyState < 2) ws.close(code);
@@ -158,9 +156,6 @@ export default {
       headers,
     });
   },
-  async scheduled(_event, env, ctx) {
-    ctx.waitUntil(watch(env));
-  },
 };
 
 async function admin(request, env) {
@@ -176,105 +171,7 @@ async function admin(request, env) {
   } catch {
     return reject(400);
   }
-  // Proves the email path after setup. Sends one message per request.
-  if (body.alert === "test") {
-    await env.ALERTS.send({
-      to: ALERT,
-      from: SENDER,
-      subject: "Selecta rooms: test alert",
-      text: "The relay alarm can reach you.",
-    });
-    return json({ ok: true });
-  }
   return json(await call(env, "admin", body));
-}
-
-// Exercise the real pairing and forwarding code inside a room object.
-// This does not cover DNS or TLS at the edge. See docs/BUILD.md.
-const size = (m) => m?.byteLength ?? m?.size;
-async function probe(env, timeout = 5000) {
-  const stub = env.ROOMS.get(env.ROOMS.idFromName("f".repeat(64)));
-  const owner = [...crypto.getRandomValues(new Uint8Array(32))]
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
-  const sockets = [];
-  const open = async (role, extra = {}) => {
-    const r = await stub.fetch("https://probe/v1", {
-      headers: {
-        upgrade: "websocket",
-        "x-selecta-room": "f".repeat(64),
-        "x-selecta-role": role,
-        ...extra,
-      },
-    });
-    if (r.status !== 101) throw Error(role + " lane returned " + r.status);
-    const ws = r.webSocket;
-    ws.accept();
-    sockets.push(ws);
-    const inbox = [];
-    let wake = null;
-    ws.addEventListener("message", (e) => {
-      inbox.push(e.data);
-      wake?.();
-    });
-    ws.next = () =>
-      inbox.length
-        ? Promise.resolve(inbox.shift())
-        : new Promise((res, rej) => {
-            const t = setTimeout(
-              () => rej(Error(role + " lane timed out")),
-              timeout,
-            );
-            wake = () => {
-              clearTimeout(t);
-              wake = null;
-              res(inbox.shift());
-            };
-          });
-    return ws;
-  };
-  try {
-    const lead = await open("lead", { "x-selecta-owner": owner });
-    if ((await lead.next()) !== "ready") throw Error("Leader not ready");
-    const guest = await open("guest");
-    const id = await lead.next();
-    const peer = await open("peer", {
-      "x-selecta-owner": owner,
-      "x-selecta-ticket": id,
-    });
-    peer.send(new Uint8Array(32));
-    // A socket returned by fetch() receives binary frames as a Blob.
-    if (size(await guest.next()) !== 32) throw Error("Challenge lost");
-    guest.send(new Uint8Array(72));
-    if (size(await peer.next()) !== 72) throw Error("Reply lost");
-  } finally {
-    sockets.forEach((ws) => close(ws));
-  }
-}
-
-// One email when the relay starts failing, a reminder every six hours while
-// it stays down and one when it recovers.
-async function watch(env, check = probe) {
-  let problem = "";
-  try {
-    await check(env);
-    const listed = await (
-      await directory(env).fetch("https://directory/list")
-    ).json();
-    if (listed.rooms.length >= LISTED)
-      problem = "The public room directory is full. Check for abuse.";
-  } catch (e) {
-    problem = "Relay check failed: " + (e?.message ?? e);
-  }
-  const verdict = await call(env, "watch", { problem });
-  if (verdict.send)
-    await env.ALERTS.send({
-      to: ALERT,
-      from: SENDER,
-      subject: verdict.subject,
-      text: verdict.text,
-    });
-  return verdict;
 }
 
 const text = /^[\p{L}\p{M}\p{N}\p{P}\p{S} ]*$/u;
@@ -305,7 +202,7 @@ function listing(v) {
 }
 
 // The runtime accepts only handlers as module exports. Tests reach the
-// limits and the alarm through these.
+// limits through these.
 export class Room {
   static limits = { LANES, LISTED, EXPIRY };
   constructor(ctx, env) {
@@ -485,9 +382,8 @@ export class Room {
 
 // One object holds the public listings. They live in memory: after an
 // eviction the next heartbeats restore them within 10 seconds. Operator
-// blocks and the alert state persist.
+// blocks persist.
 export class Directory {
-  static watch = watch;
   constructor(ctx) {
     this.ctx = ctx;
     this.rooms = new Map();
@@ -546,31 +442,6 @@ export class Directory {
         ok: true,
         directory: !(await store.get("off")),
         listed: this.rooms.size,
-      });
-    }
-    if (path === "watch") {
-      const last = (await store.get("alert")) ?? { problem: "", sent: 0 };
-      const repeat = last.problem && now - last.sent >= 6 * 3600000;
-      let send = false;
-      let subject = "";
-      if (body.problem && (!last.problem || repeat)) {
-        send = true;
-        subject = "Selecta rooms: " + (repeat ? "still failing" : "failing");
-      } else if (!body.problem && last.problem) {
-        send = true;
-        subject = "Selecta rooms: recovered";
-      }
-      if (send || body.problem !== last.problem)
-        await store.put("alert", {
-          problem: body.problem,
-          sent: send ? now : last.sent,
-        });
-      return json({
-        send,
-        subject,
-        text:
-          (body.problem || "The relay check passed again.") +
-          "\n\nSee docs/BUILD.md in the Selecta repository.",
       });
     }
     return reject(404);
