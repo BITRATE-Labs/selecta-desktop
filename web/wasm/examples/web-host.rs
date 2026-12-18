@@ -80,7 +80,7 @@ fn main() -> Result<()> {
         if started.elapsed() >= Duration::from_secs(60 * minute) {
             minute += 1;
             for side in 0..2 {
-                s.request(s.change(side, Op::Seek, 4. * 48_000.))?;
+                host.press(|s| s.change(side, Op::Seek, 4. * 48_000.))?;
             }
             eprintln!("Both decks back to 0:04");
         }
