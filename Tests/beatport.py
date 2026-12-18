@@ -136,6 +136,140 @@ def prepare(profile):
     return expected
 
 
+def account(profile, playlists, slots):
+    """Account playlists for the background sync, every name generated.
+
+    Cases by playlist index: 0 answers 429 with Retry-After once, 1 has two
+    malformed entries, 2 has bare rows without optional fields, 3 uses
+    `items` and cursors, 4 has no tracks page (one problem, the rest go on),
+    5 has 5,100 rows in pages of 500, 6 has no update date, 7 neither an
+    update date nor a count (read on every sync), 11 changes and 12 is
+    deleted before the second sync. Rekordbox's cache: 8 has the same ID
+    and name, 9 the same ID but another name and count (IDs do not
+    correspond, so both stay), 10 another ID with the same name and count,
+    and one playlist exists only in the cache."""
+    assert playlists >= 14
+    dest = profile / "Fixtures" / "Beatport"
+    page = 50
+
+    def tone(n):
+        n %= 6000
+        return {"id": 7100000 + n, "name": f"Tone {n}", "mix_name": "Original Mix", "artists": [{"name": "Lab"}],
+                "length_ms": 200000 + n % 90 * 1000, "bpm": 124 + n % 30, "key": {"camelot_number": n % 12 + 1, "camelot_letter": "A"}}
+
+    sizes = [slots // playlists + int(p < slots % playlists) for p in range(playlists)]
+    sizes[5] = 5100
+    meta = [{"id": 9300000 + p, "name": f"Generated set {p + 1:03d}", "track_count": sizes[p], "updated_date": "2026-12-01T10:00:00Z"}
+            for p in range(playlists)]
+    del meta[6]["updated_date"]
+    del meta[7]["updated_date"], meta[7]["track_count"]
+    requests = {}
+
+    def tracks(p, size, extra=0):
+        """Write one playlist's pages and return how many requests read it."""
+        pid = meta[p]["id"]
+        rows = [{"position": i + 1, "track": tone(p * 37 + i * 11 + extra)} for i in range(size)]
+        if p == 1:
+            rows[1]["track"] = {"id": 7199999, "name": ""}
+            rows[3]["track"] = {"id": "0042", "name": "Bad number"}
+        if p == 2:
+            rows = [{"id": 7100000 + i, "name": f"Bare {i}"} for i in range(size)]
+        per = 500 if p == 5 else page
+        chunks = [rows[i:i + per] for i in range(0, len(rows), per)] or [[]]
+        for n, chunk in enumerate(chunks, 1):
+            last = n == len(chunks)
+            if p == 3:
+                body = {"items": chunk, "total": size, **({} if last else {"next_cursor": f"k{n + 1}"})}
+                name = f"playlist-{pid}" + ("" if n == 1 else f"-ck{n}")
+            else:
+                body = {"count": size, "results": chunk,
+                        "next": None if last else f"https://api.beatport.com/v4/my/playlists/{pid}/tracks/?page={n + 1}"}
+                name = f"playlist-{pid}" + ("" if n == 1 else f"-p{n}")
+            if p == 0 and n == 1:
+                body["test_busy"] = 2
+            write(dest, name, body)
+        read = min(len(chunks), 5000 // per + 1)
+        return read + (1 if p == 0 else 0)
+
+    def listing(rows):
+        pages = [rows[i:i + page] for i in range(0, len(rows), page)]
+        for n, chunk in enumerate(pages, 1):
+            write(dest, "playlists" + ("" if n == 1 else f"-p{n}"), {
+                "count": len(rows), "results": chunk,
+                "next": None if n == len(pages) else f"https://api.beatport.com/v4/my/playlists/?page={n + 1}"})
+        return len(pages)
+
+    first = listing(meta)
+    for p in range(playlists):
+        if p != 4:
+            requests[p] = tracks(p, sizes[p])
+    requests[4] = 1
+    cache = profile / "Imports" / "rekordbox-beatport"
+    cache.mkdir(parents=True)
+    other = [(meta[8]["id"], meta[8]["name"], sizes[8], False),
+             (meta[9]["id"], "Generated older name", sizes[9] + 3, True),
+             (8800010, meta[10]["name"], sizes[10], False),
+             (8800099, "Generated cache only", 3, True)]
+    (cache / "upl").write_text("<rekordbox>" + "".join(
+        f'<Playlist playlist_id="{i}" track_count="{n}" title="{t}"/>' for i, t, n, _ in other) + "</rekordbox>", encoding="utf-8")
+    for i, _, n, rows in other:
+        if rows:
+            (cache / f"plt{i}").write_text("<rekordbox>" + "".join(
+                f'<Tracks track_id="{7100000 + k}" title="Tone {k}" artist="Lab" duration="200000" key="F Minor" bpm="140"/>'
+                for k in range(n)) + "</rekordbox>", encoding="utf-8")
+    expected = {f"bp-playlist-{m['id']}": min(s, 5000) - (2 if p == 1 else 0)
+                for p, (m, s) in enumerate(zip(meta, sizes)) if p != 4}
+    expected[f"bp-rekordbox-{meta[9]['id']}"] = sizes[9] + 3
+    expected["bp-rekordbox-8800099"] = 3
+
+    def change():
+        """Before the second sync: 11 gains a row, 12 is deleted."""
+        sizes[11] += 1
+        meta[11]["track_count"] = sizes[11]
+        meta[11]["updated_date"] = "2026-12-02T10:00:00Z"
+        rest = meta[:12] + meta[13:]
+        pages = listing(rest)
+        again = pages + tracks(11, sizes[11], extra=1) + 1 + tracks(7, sizes[7])
+        after = dict(expected)
+        after[f"bp-playlist-{meta[11]['id']}"] = sizes[11]
+        del after[f"bp-playlist-{meta[12]['id']}"]
+        return again, after
+
+    problems = [meta[1]["name"], meta[4]["name"]]
+    return dict(requests=first + sum(requests.values()), lists=expected, problems=problems, skipped=2,
+                total=playlists, change=change, oversized=f"bp-playlist-{meta[5]['id']}", malformed=f"bp-playlist-{meta[1]['id']}")
+
+
+def verify_sync(root, app, playlists=14, slots=700):
+    """Sign in, let the account's playlists arrive, change the account, sync again."""
+    profile = root / "sync"
+    prepare(profile)
+    plan = account(profile, playlists, slots)
+    shots = {k: "sync" for k in ("bp-sync-progress", "bp-sync-lists", "bp-sync-sidebar")}
+    first = run_desktops(root, app, ["sync"], "beatport", shots, timeout=400)["sync"]
+    s = first["sync"]
+    assert s["requests"] == plan["requests"], (s["requests"], plan["requests"])
+    assert (s["done"], s["total"], s["skipped"]) == (plan["total"], plan["total"], plan["skipped"]), s
+    assert s["problems"] == plan["problems"], s["problems"]
+    assert s["lists"] == plan["lists"], (s["lists"], plan["lists"])
+    assert s["notCached"] == 0
+    assert plan["oversized"] in s["warnings"] and plan["malformed"] in s["warnings"]
+    assert s["late"] == 0 and s["misses"] == 0 and s["duringPlay"] == 0, s
+    assert [c["step"] for c in first["check"]] == ["sign-in", "playlists", "playlist tracks"]
+    assert first["check"][1]["status"] == 200 and first["check"][2]["status"] == 200, first["check"]
+    again_requests, after = plan["change"]()
+    (profile / "beatport-sync.json").unlink()
+    again = run_desktops(root, app, ["sync"], "beatport", {}, timeout=400)["sync"]["again"]
+    assert again["requests"] == again_requests, (again["requests"], again_requests)
+    assert again["lists"] == after, again["lists"]
+    assert again["skipped"] == 0 and again["problems"] == [plan["problems"][1]], again
+    for f in profile.glob("*.json"):
+        text = f.read_text(encoding="utf-8")
+        assert "generated-test-only" not in text, f
+    assert not (profile / "Beatport.signin").exists()
+    return {"playlists": playlists, "slots": slots, "first": s, "again": again, "check": first["check"]}
+
+
 def verify(root, app):
     expected = prepare(root / "one")
     prepare(root / "fault")
@@ -169,12 +303,13 @@ def verify(root, app):
             text = f.read_text(encoding="utf-8")
             assert not any(fragment in text for fragment in ("synthetic-private", "generated-test-only", "media.beatport.com")), f
     assert all(digest(f.read_bytes()) == sha for f, sha in original.items())
+    sync = verify_sync(root, app)
     result = {"desktop": digest((app / "Selecta.exe").read_bytes()), "offline_fixture": True,
               "source_files_unchanged": len(original), "audio_verified": again["played"], "audition": first["audition"],
               "saved_occurrences": len(ids), "downloads": 2, "errors": fault["errors"], "cancelled": True,
               "direct_load": again["direct"], "offline_lists": first["offlineLists"], "offline_links": first["links"], "browser_purchase": first["purchase"], "watch_stopped": again["stoppedWatching"],
               "manual_recovery": fault["recovered"], "retried": fault["retried"],
-              "paused": fault["paused"], "resumed_only": fault["continued"], "suggested": first["suggested"],
+              "paused": fault["paused"], "resumed_only": fault["continued"], "suggested": first["suggested"], "account_sync": sync,
               "reproduce": f"python -B Tests/beatport.py work/fresh-beatport {app_argument(app)}"}
     write(root, "beatport-results", result)
     print(json.dumps(result))

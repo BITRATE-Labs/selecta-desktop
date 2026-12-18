@@ -180,7 +180,11 @@ assert sorted(
     lab.digest(f.read_bytes()) for f in (profile / "Music" / "Beatport").iterdir()
 ) == sorted(first["playlist"][1:3])
 assert not (profile / "Beatport.signin").exists()
+# About 150 account playlists and 11,000 slots through the background sync.
+(root / "sync-scale").mkdir()
+account_sync = lab.verify_sync(root / "sync-scale", app, 152, 11000)
 summary = dict(
+    account_sync=account_sync,
     exe_sha256=lab.digest((app / "Selecta.exe").read_bytes()),
     rerun=f"python -X utf8 -B Tests/beatport-scale.py work/another-large-library {app_argument(app)}",
     generated=counts,

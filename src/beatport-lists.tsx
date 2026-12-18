@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { songMap, type Library } from "./api";
-import { localBeatportLists } from "./beatport";
+import { localBeatportLists, type Sync } from "./beatport";
+import { AccountSync, type Work } from "./beatport-account";
 import { Icon } from "./icons";
 
 export function BeatportLists({
@@ -10,6 +11,9 @@ export function BeatportLists({
   configured,
   open,
   account,
+  sync,
+  work,
+  update,
 }: {
   lib: Library;
   busy: boolean;
@@ -17,6 +21,9 @@ export function BeatportLists({
   configured: boolean;
   open: (key: string) => void;
   account: () => void;
+  sync?: Sync;
+  work: Work;
+  update: () => Promise<void>;
 }) {
   const [text, search] = useState("");
   const [need, filter] = useState(false);
@@ -70,6 +77,9 @@ export function BeatportLists({
               : "Connection settings"}
         </button>
       </div>
+      {sync && (
+        <AccountSync sync={sync} work={work} update={update} busy={busy} />
+      )}
       <div className="bpLists bpSaved" key={text + "/" + need}>
         <div className="bpSavedHead">
           <h3>On this computer</h3>

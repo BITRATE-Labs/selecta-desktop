@@ -76,6 +76,27 @@ pub fn bytes(
     let status = request(target, body, token, max, &mut output)?;
     Ok((status, output))
 }
+/// A GET that also returns a 429's Retry-After in seconds, when the
+/// service sends one as a number.
+pub fn paced_get(
+    target: &Url,
+    token: Option<&str>,
+    max: usize,
+) -> Result<(u32, Vec<u8>, Option<u64>)> {
+    validate(target, token)?;
+    #[cfg(windows)]
+    {
+        let mut output = Vec::new();
+        let mut retry = None;
+        let status = windows::send_paced(target, token, max, &mut output, &mut retry)?;
+        Ok((status, output, retry))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = max;
+        anyhow::bail!("HTTPS is available on Windows")
+    }
+}
 pub fn request(
     target: &Url,
     body: Option<&[u8]>,
@@ -338,6 +359,15 @@ mod windows {
         }
     }
 
+    pub(super) fn send_paced(
+        target: &Url,
+        token: Option<&str>,
+        max: usize,
+        sink: &mut dyn Write,
+        retry: &mut Option<u64>,
+    ) -> Result<u32> {
+        transfer(target, None, token, max, sink, false, false, Some(retry))
+    }
     pub(super) fn send(
         target: &Url,
         body: Option<&[u8]>,
@@ -347,6 +377,19 @@ mod windows {
         form: bool,
         follow: bool,
     ) -> Result<u32> {
+        transfer(target, body, token, max, sink, form, follow, None)
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn transfer(
+        target: &Url,
+        body: Option<&[u8]>,
+        token: Option<&str>,
+        max: usize,
+        sink: &mut dyn Write,
+        form: bool,
+        follow: bool,
+        retry: Option<&mut Option<u64>>,
+    ) -> Result<u32> {
         let start = Instant::now();
         let large = max >= 16 * 1024 * 1024;
         let limit = Duration::from_secs(if large { 900 } else { 18 });
@@ -354,6 +397,24 @@ mod windows {
         let conn = Connection::open(target.host_str().context("Missing service host")?, large)?;
         let path = &target[url::Position::BeforePath..url::Position::AfterQuery];
         let (request, status) = conn.start(path, body, token, form, follow)?;
+        if status == 429
+            && let Some(out) = retry
+        {
+            let mut seconds = 0_u32;
+            let mut n = size_of_val(&seconds) as u32;
+            // SAFETY: The request is live; the buffer is a u32 of exact size.
+            let ok = unsafe {
+                WinHttpQueryHeaders(
+                    request.0,
+                    WINHTTP_QUERY_RETRY_AFTER | WINHTTP_QUERY_FLAG_NUMBER,
+                    null(),
+                    (&raw mut seconds).cast(),
+                    &raw mut n,
+                    null_mut(),
+                )
+            };
+            *out = (ok != 0).then_some(u64::from(seconds));
+        }
         if !(200..300).contains(&status) {
             return Ok(status);
         }

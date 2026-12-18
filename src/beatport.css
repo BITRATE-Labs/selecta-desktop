@@ -702,3 +702,32 @@ dialog .bpFault button {
     display: none;
   }
 }
+.bpSync {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 1rem;
+  padding: 0.8rem 1.7rem;
+  border-bottom: 1px solid #303a48;
+  color: var(--muted);
+  font-size: 1.26rem;
+}
+.bpPreferences .bpSync {
+  padding: 0 0 1.2rem;
+  border: 0;
+}
+.bpSync progress {
+  flex: 1 1 8rem;
+  max-width: 16rem;
+  height: 0.6rem;
+  accent-color: var(--accent);
+}
+.bpSync ul {
+  flex-basis: 100%;
+  margin: 0;
+  padding-left: 1.2rem;
+}
+.bpSync li b {
+  color: var(--ink);
+  font-weight: 500;
+}
