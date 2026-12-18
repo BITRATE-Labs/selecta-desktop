@@ -19,8 +19,21 @@ export type Account = {
   lab: boolean;
   native: boolean;
 };
+// The background read of the account's playlists.
+export type Sync = {
+  running: boolean;
+  done: number;
+  total: number;
+  waiting: number | null;
+  problems: { name: string; message: string }[];
+  skipped: number;
+  requests: number;
+  stopped: string | null;
+  synced: number | null;
+};
 export type Activity = {
   account: Account;
+  sync: Sync;
   scan: Progress | null;
   folder: string;
   purchases?: string | null;
@@ -40,7 +53,7 @@ export type Activity = {
 };
 export type Quality = "lossless" | "high" | "medium";
 export type Batch = {
-  kind: "playlist" | "release" | "chart";
+  kind: "playlist" | "curated" | "release" | "chart";
   id: string;
   name: string;
 };

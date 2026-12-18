@@ -86,12 +86,14 @@ impl Link {
             ["library", "playlists" | "playlist", id] => ("library/playlists", "", *id),
             ["track", id] => return Self::track(id),
             [
-                kind @ ("track" | "playlist" | "release" | "chart"),
+                kind @ ("track" | "playlist" | "playlists" | "release" | "chart"),
                 slug,
                 id,
             ] if !slug.is_empty() => {
+                // A public playlist page, read from the catalog rather than
+                // the account. The account's own lists use library/playlists.
                 let kind = match *kind {
-                    "playlist" => "playlist",
+                    "playlist" | "playlists" => "curated",
                     "release" => "release",
                     "chart" => "chart",
                     _ => "track",
@@ -113,7 +115,10 @@ impl Link {
         let page = if slug.is_empty() {
             kind.to_owned()
         } else {
-            format!("{kind}/{slug}")
+            format!(
+                "{}/{slug}",
+                if kind == "curated" { "playlist" } else { kind }
+            )
         };
         Some(Self {
             kind: if kind == "library/playlists" {

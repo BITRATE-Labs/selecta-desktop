@@ -1,10 +1,12 @@
 //! Beatport references stay in the local library. Only files selected by
 //! the DJ or completed by a download job can be added to the engine.
 mod account;
+mod check;
 mod comparison;
 pub(in crate::desk) mod music;
 mod purchases;
 mod store;
+mod sync;
 #[cfg(test)]
 mod tests;
 mod transfer;
@@ -29,6 +31,15 @@ pub(crate) struct Runtime {
     task: Mutex<transfer::Status>,
     stop: AtomicU64,
     account: account::Account,
+    // File stamps of Rekordbox's Beatport cache at the last read.
+    cache: Mutex<Option<Vec<(String, String)>>>,
+    sync: Mutex<sync::Sync>,
+    // One reader or writer of an account playlist at a time.
+    lists: Mutex<()>,
+    // Offline fixtures that already answered 429 once.
+    lab_busy: Mutex<std::collections::HashSet<String>>,
+    // The last connection check, for Diagnostics.
+    check: Mutex<Option<Value>>,
 }
 fn track_id(v: &Value) -> Result<&str> {
     v["track"]
@@ -65,6 +76,15 @@ impl Desk {
                 self.transfer(op, v)
             }
             "signin" | "cancel_signin" | "disconnect" => self.connect_beatport(op, v),
+            "sync_now" => {
+                ensure!(
+                    self.bp_account()["signed"] == true,
+                    "Sign in to Beatport first."
+                );
+                self.wake_bp_sync(true);
+                Ok(Value::Null)
+            }
+            "check" => self.bp_check(),
             "search" | "playlists" | "tracks" | "track" => self.browse_beatport(op, v),
             "parse" => Ok(json!(
                 StoreLink::parse(v["text"].as_str().unwrap_or_default())

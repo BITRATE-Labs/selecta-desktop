@@ -115,6 +115,243 @@ fn native_account_keeps_order_downloads_once_and_never_triggers_a_deck() -> Resu
     Ok(())
 }
 #[test]
+fn rekordbox_cache_lists_follow_rekordbox_without_sign_in() -> Result<()> {
+    let (dir, desk) = fresh()?;
+    let cache = desk.root.join("Imports/rekordbox-beatport");
+    fs::create_dir_all(&cache)?;
+    let upl = |ids: &[u32]| {
+        let rows: String = ids
+            .iter()
+            .map(|id| {
+                format!(r#"<Playlist playlist_id="{id}" track_count="3" title="Cached {id}"/>"#)
+            })
+            .collect();
+        fs::write(cache.join("upl"), format!("<rekordbox>{rows}</rekordbox>"))
+    };
+    upl(&[92, 93])?;
+    fs::write(
+        cache.join("plt92"),
+        r#"<rekordbox><Tracks track_id="100001" title="Bright" artist="River" duration="2000" bpm="174" key="Ab Minor"/></rekordbox>"#,
+    )?;
+    let connect = || desk.import_source(&json!({"method":"connect"}));
+    let sets = |desk: &Desk| desk.collection()["catalog"]["beatport"]["sets"].clone();
+    assert_eq!(desk.bp_account()["signed"], false);
+    connect()?;
+    let view = sets(&desk);
+    assert_eq!(view["bp-rekordbox-92"]["items"][0]["key"], "1A");
+    assert_eq!(view["bp-rekordbox-92"]["listed"], 3);
+    assert!(view["bp-rekordbox-92"]["cached"].as_u64().is_some());
+    assert_eq!(view["bp-rekordbox-93"]["items"], json!([]));
+    assert!(view["bp-rekordbox-93"].get("cached").is_none());
+    // Paused sources are left alone.
+    desk.data.lock().catalog.source_paused = true;
+    upl(&[92])?;
+    connect()?;
+    assert!(sets(&desk).get("bp-rekordbox-93").is_some());
+    desk.data.lock().catalog.source_paused = false;
+    connect()?;
+    assert!(sets(&desk).get("bp-rekordbox-93").is_none());
+    // Saving the playlist through the account replaces the cached copy.
+    desk.beatport_request(&json!({"op":"signin"}))?;
+    let save = json!({"op":"save_playlist","track":"92","kind":"playlist","name":"Rim"});
+    desk.beatport_request(&save)?;
+    connect()?;
+    let view = sets(&desk);
+    assert!(view.get("bp-rekordbox-92").is_none());
+    assert_eq!(view["bp-playlist-92"]["items"].as_array().unwrap().len(), 3);
+    desk.beatport_request(&json!({"op":"forget_playlist","track":"92","kind":"playlist"}))?;
+    connect()?;
+    assert!(sets(&desk).get("bp-rekordbox-92").is_some());
+    // Saved with the profile, and Rekordbox's folder is never written.
+    let names = || -> Result<Vec<_>> {
+        Ok(fs::read_dir(&cache)?
+            .map(|e| e.map(|e| e.file_name()))
+            .collect::<Result<_, _>>()?)
+    };
+    let before = names()?;
+    let root = desk.root.clone();
+    drop(desk);
+    let again = Desk::new(root, dir.path().to_owned(), "beatport-review".into())?;
+    assert_eq!(sets(&again)["bp-rekordbox-92"]["items"][0]["id"], "100001");
+    assert_eq!(names()?, before);
+    Ok(())
+}
+#[test]
+fn account_playlists_sync_in_the_background_incrementally() -> Result<()> {
+    let (_dir, desk) = fresh()?;
+    let folder = desk.root.join("Fixtures/Beatport");
+    let put = |name: &str, v: Value| fs::write(folder.join(name), serde_json::to_vec(&v).unwrap());
+    let list = |id: u32, name: &str, count: u32, updated: &str| json!({"id":id,"name":name,"track_count":count,"updated_date":updated});
+    let row =
+        |n: u32| json!({"id":n,"name":"Bright","artists":[{"name":"River"}],"length_ms":2000});
+    let listing = |ids: &[Value]| {
+        let (a, b) = ids.split_at(2);
+        put(
+            "playlists.json",
+            json!({"count":ids.len(),"next":"page 2","results":a}),
+        )?;
+        put(
+            "playlists-p2.json",
+            json!({"count":ids.len(),"next":null,"results":b}),
+        )
+    };
+    let first = [
+        list(92, "Rim", 3, "2026-12-01"),
+        list(301, "Busy one", 3, "2026-12-01"),
+        list(302, "Cached too", 2, "2026-12-01"),
+        list(303, "Gone missing", 1, "2026-12-01"),
+    ];
+    listing(&first)?;
+    // A 429 with Retry-After once, then rows with one malformed entry.
+    put(
+        "playlist-301.json",
+        json!({"test_busy":1,"count":3,"results":[{"position":1,"track":row(100001)},{"position":2,"track":{"name":""}},{"position":3,"track":row(100002)}]}),
+    )?;
+    put(
+        "playlist-302.json",
+        json!({"count":2,"results":[row(100001),row(100002)]}),
+    )?;
+    // 303 has no tracks page: one problem, the others continue.
+    let cache = desk.root.join("Imports/rekordbox-beatport");
+    fs::create_dir_all(&cache)?;
+    fs::write(
+        cache.join("upl"),
+        r#"<rekordbox><Playlist playlist_id="302" track_count="2" title="Cached too"/><Playlist playlist_id="777" track_count="4" title="Cache only"/></rekordbox>"#,
+    )?;
+    desk.import_source(&json!({"method":"connect"}))?;
+    let sets = || desk.collection()["catalog"]["beatport"]["sets"].clone();
+    assert!(sets().get("bp-rekordbox-302").is_some());
+    desk.start_bp_sync()?;
+    let status = || desk.beatport_request(&json!({"op":"status"})).unwrap()["sync"].clone();
+    let finished = |after: Option<u64>| -> Result<Value> {
+        let since = Instant::now();
+        loop {
+            let s = status();
+            if s["running"] == false
+                && s["synced"].as_u64().is_some()
+                && s["synced"].as_u64() != after
+            {
+                return Ok(s);
+            }
+            ensure!(
+                since.elapsed() < Duration::from_secs(30),
+                "sync timed out: {s}"
+            );
+            thread::sleep(Duration::from_millis(50));
+        }
+    };
+    desk.beatport_request(&json!({"op":"signin"}))?;
+    let started = Instant::now();
+    let s = finished(None)?;
+    assert!(
+        started.elapsed() >= Duration::from_secs(1),
+        "Retry-After honoured"
+    );
+    assert_eq!(
+        (s["done"].as_u64(), s["total"].as_u64()),
+        (Some(4), Some(4))
+    );
+    // 2 listing pages, 4 playlists and one retry after the 429.
+    assert_eq!(s["requests"], 7, "{s}");
+    assert_eq!(s["skipped"], 1);
+    let problems: Vec<_> = s["problems"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["name"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(problems, ["Busy one", "Gone missing"]);
+    let view = sets();
+    assert_eq!(
+        view["bp-playlist-301"]["items"].as_array().unwrap().len(),
+        2
+    );
+    assert_eq!(view["bp-playlist-301"]["listed"], 3);
+    assert_eq!(view["bp-playlist-92"]["items"].as_array().unwrap().len(), 3);
+    assert!(view.get("bp-playlist-303").is_none());
+    // One entry per playlist: the cached copy of 302 went, 777 stays.
+    assert!(view.get("bp-rekordbox-302").is_none());
+    assert!(view.get("bp-rekordbox-777").is_some());
+    // Next sync: 301 was deleted, 302 changed, 92 is unchanged.
+    listing(&[
+        list(92, "Rim", 3, "2026-12-01"),
+        list(302, "Cached too", 3, "2026-12-02"),
+        list(303, "Gone missing", 1, "2026-12-01"),
+        list(304, "New", 1, "2026-12-02"),
+    ])?;
+    put(
+        "playlist-302.json",
+        json!({"count":3,"results":[row(100001),row(100002),row(100001)]}),
+    )?;
+    put("playlist-304.json", json!([row(100002)]))?;
+    let synced = s["synced"].as_u64();
+    thread::sleep(Duration::from_millis(1100));
+    desk.beatport_request(&json!({"op":"sync_now"}))?;
+    let s = finished(synced)?;
+    // 2 listing pages, 302, 303 (still failing) and 304. Not 92.
+    assert_eq!(s["requests"], 5, "{s}");
+    let view = sets();
+    assert!(view.get("bp-playlist-301").is_none());
+    assert_eq!(
+        view["bp-playlist-302"]["items"].as_array().unwrap().len(),
+        3
+    );
+    assert_eq!(
+        view["bp-playlist-304"]["items"].as_array().unwrap().len(),
+        1
+    );
+    // Disconnect stops the sync; the saved lists stay.
+    desk.beatport_request(&json!({"op":"sync_now"}))?;
+    desk.beatport_request(&json!({"op":"disconnect"}))?;
+    thread::sleep(Duration::from_millis(400));
+    assert_eq!(status()["running"], false);
+    assert!(sets().get("bp-playlist-92").is_some());
+    // Counts only in Diagnostics.
+    let diagnostic = desk.beatport_diagnostic().to_string();
+    assert!(!diagnostic.contains("Gone missing") && !diagnostic.contains("Bright"));
+    Ok(())
+}
+#[test]
+fn connection_check_reports_shapes_without_values() -> Result<()> {
+    let (_dir, desk) = fresh()?;
+    let folder = desk.root.join("Fixtures/Beatport");
+    fs::write(
+        folder.join("playlists.json"),
+        serde_json::to_vec(
+            &json!({"items":[{"id":92,"title":"Secret list name","tracks_count":3,"Owner Email":"dj@example.invalid"}],"page":1,"per_page":50}),
+        )?,
+    )?;
+    assert!(desk.beatport_request(&json!({"op":"check"})).is_err());
+    desk.beatport_request(&json!({"op":"signin"}))?;
+    let report = desk.beatport_request(&json!({"op":"check"}))?;
+    let text = report.to_string();
+    for secret in [
+        "Secret list name",
+        "dj@example.invalid",
+        "Bright",
+        "River",
+        "generated-test-only",
+    ] {
+        assert!(!text.contains(secret), "{secret} in {text}");
+    }
+    let steps = report["steps"].as_array().unwrap();
+    assert_eq!(steps[0]["ok"], true);
+    assert_eq!(steps[1]["status"], 200);
+    assert_eq!(steps[1]["shape"]["items"]["(first)"]["title"], "string");
+    assert_eq!(steps[1]["shape"]["items"]["(first)"]["(other keys)"], 1);
+    assert_eq!(steps[1]["paging"], json!(["page", "per_page"]));
+    assert_eq!(steps[1]["parsed_rows"], 1);
+    let missing = steps[1]["missing"].to_string();
+    assert!(
+        missing.contains("page count") && missing.contains("playlist updated"),
+        "{missing}"
+    );
+    assert_eq!(steps[2]["rows"], 3);
+    assert!(steps[2]["missing"].to_string().contains("entry position"));
+    assert!(desk.beatport_diagnostic()["check"]["steps"].is_array());
+    Ok(())
+}
+#[test]
 fn download_reads_the_current_index_even_if_the_window_still_shows_missing() -> Result<()> {
     let (_dir, desk) = fresh()?;
     desk.beatport_request(&json!({"op":"signin"}))?;

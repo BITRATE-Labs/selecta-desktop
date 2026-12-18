@@ -51,11 +51,14 @@ function quality(): Quality {
   const q = localStorage.getItem("bpQuality");
   return q === "high" || q === "medium" ? q : "lossless";
 }
+// A list read from Rekordbox's cache syncs as the account playlist with the
+// same ID. The backend keeps both if the account's list is another one.
 function toBatch(key: string, name: string): Batch | undefined {
-  const match = /^bp-(playlist|chart|release)-([1-9]\d{0,9})$/.exec(key);
-  return match
-    ? { kind: match[1] as Batch["kind"], id: match[2], name }
-    : undefined;
+  const match =
+    /^bp-(playlist|curated|chart|release|rekordbox)-([1-9]\d{0,9})$/.exec(key);
+  if (!match) return undefined;
+  const kind = match[1] === "rekordbox" ? "playlist" : match[1];
+  return { kind: kind as Batch["kind"], id: match[2], name };
 }
 export const Beatport = memo(function Beatport({
   initial,
@@ -118,13 +121,23 @@ export const Beatport = memo(function Beatport({
         if (alive) warn(String(e));
       }
     }
-    const active = activity?.task.active || activity?.scan?.active || busy;
+    const active =
+      activity?.task.active ||
+      activity?.scan?.active ||
+      activity?.sync.running ||
+      busy;
     void poll();
     return () => {
       alive = false;
       clearTimeout(handle);
     };
-  }, [update, activity?.task.active, activity?.scan?.active, busy]);
+  }, [
+    update,
+    activity?.task.active,
+    activity?.scan?.active,
+    activity?.sync.running,
+    busy,
+  ]);
   const work: Work = (fn) => {
     if (pending.current) return;
     pending.current = true;
@@ -350,11 +363,17 @@ export const Beatport = memo(function Beatport({
       if (generation.current !== index) return;
       const { kind, id } = link;
       if (kind !== "track") {
-        const key = "bp-" + kind + "-" + id;
-        if (!lib.beatport?.lists.some((list) => list.key === key))
+        const has = (k: string) =>
+          !!lib.beatport?.lists.some((list) => list.key === k);
+        // A public link to one of the account's own playlists opens it.
+        const key =
+          kind === "curated" && has("bp-playlist-" + id)
+            ? "bp-playlist-" + id
+            : "bp-" + kind + "-" + id;
+        if (!has(key))
           throw Error(
             "This " +
-              kind +
+              (kind === "curated" ? "playlist" : kind) +
               " hasn’t been saved here yet. Use Catalog to open it online.",
           );
         choose(key);
@@ -403,7 +422,12 @@ export const Beatport = memo(function Beatport({
         const group = {
           id: t,
           kind: link.kind,
-          name: link.kind[0].toUpperCase() + link.kind.slice(1) + " #" + t,
+          name:
+            (link.kind === "curated"
+              ? "Playlist"
+              : link.kind[0].toUpperCase() + link.kind.slice(1)) +
+            " #" +
+            t,
         };
         const result = await callBP<Page<SourceTrack>>("tracks", {
           track: t,
@@ -438,18 +462,21 @@ export const Beatport = memo(function Beatport({
     });
   const save = (g: Batch) =>
     work(async () => {
-      const r = await callBP<{ count: number }>("save_playlist", {
-        kind: g.kind,
-        track: g.id,
-        name: g.name,
-      });
+      const r = await callBP<{ count: number; skipped: number }>(
+        "save_playlist",
+        { kind: g.kind, track: g.id, name: g.name },
+      );
       await ready();
       choose("bp-" + g.kind + "-" + g.id);
       go("local");
       report(
         "Saved " +
           r.count.toLocaleString() +
-          " playlist entries. Music downloads are separate.",
+          " playlist entries" +
+          (r.skipped
+            ? ", left out " + r.skipped.toLocaleString() + " unavailable"
+            : "") +
+          ". Music downloads are separate.",
       );
     });
   const account = activity?.account,
@@ -631,6 +658,9 @@ export const Beatport = memo(function Beatport({
               go("local");
             }}
             account={account?.signed ? openLists : viewSettings}
+            sync={account?.signed ? activity?.sync : undefined}
+            work={work}
+            update={update}
           />
         ) : offline ? (
           <div className="bpEmpty">
@@ -666,6 +696,18 @@ export const Beatport = memo(function Beatport({
                   <Icon name="arrow" reverse />
                 </button>
                 <h3>{current?.name ?? activeSource?.name}</h3>
+                {tab === "local" &&
+                  (activeSource?.note || activeSource?.warning) && (
+                    <small
+                      className={
+                        "bpGroupNote" + (activeSource.warning ? " bpWarn" : "")
+                      }
+                    >
+                      {[activeSource.note, activeSource.warning]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </small>
+                  )}
                 {current && account?.signed && (
                   <button
                     data-id="bp-save"
@@ -676,15 +718,20 @@ export const Beatport = memo(function Beatport({
                     {tab === "local" ? "Sync playlist" : "Save playlist"}
                   </button>
                 )}
-                {tab === "local" && saved && (
-                  <button
-                    className="bare"
-                    data-id="bp-forget"
-                    onClick={() => ask("forget")}
-                  >
-                    Remove…
-                  </button>
-                )}
+                {tab === "local" &&
+                  saved &&
+                  // Rekordbox owns its cached lists, and a signed-in sync
+                  // would bring an account list back.
+                  !activeSource?.key.startsWith("bp-rekordbox-") &&
+                  !(account?.signed && saved.kind === "playlist") && (
+                    <button
+                      className="bare"
+                      data-id="bp-forget"
+                      onClick={() => ask("forget")}
+                    >
+                      Remove…
+                    </button>
+                  )}
               </div>
             )}
             {tab === "local" && (

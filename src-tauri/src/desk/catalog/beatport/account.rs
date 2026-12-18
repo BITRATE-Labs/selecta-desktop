@@ -92,7 +92,7 @@ impl Desk {
     pub(super) fn bp_lab(&self) -> bool {
         matches!(
             self.qa.as_str(),
-            "beatport-one" | "beatport-review" | "beatport-fault"
+            "beatport-one" | "beatport-review" | "beatport-fault" | "beatport-sync"
         )
     }
     fn bp_grant(&self) -> PathBuf {
@@ -140,6 +140,11 @@ impl Desk {
         json!({"configured":!state.client.is_empty(),"signed":state.token.is_some()||state.remember,
           "signing":state.logging_in,"canRemember":self.discovery.personal && self.bp_available(),
           "remember":state.remember,"lab":self.bp_lab(),"native":state.client==native::PUBLIC_CLIENT})
+    }
+    /// A new access token can be asked for without the password.
+    pub(super) fn bp_can_refresh(&self) -> bool {
+        let s = self.beatport.account.state.lock();
+        s.remember || s.token.as_ref().is_some_and(|t| t.refresh.is_some())
     }
     pub(super) fn bp_epoch(&self) -> u64 {
         self.beatport.account.state.lock().epoch
@@ -228,6 +233,9 @@ impl Desk {
         }
         s.remember = remember;
         s.token = Some(token);
+        drop(s);
+        // Read the account's playlists in the background.
+        self.wake_bp_sync(false);
         Ok(Value::Null)
     }
     fn exchange_code(&self, form: &str) -> Result<Token> {

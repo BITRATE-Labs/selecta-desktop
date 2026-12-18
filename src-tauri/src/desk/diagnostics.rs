@@ -73,6 +73,7 @@ impl Desk {
             "headset_active":self.headset.status().active,
             "usage_enabled":self.usage.settings()["enabled"],
             "controls":self.activity.snapshot(),
+            "beatport":self.beatport_diagnostic(),
         })
     }
     pub fn diagnostics(&self, v: &Value, display: Option<Value>) -> Result<Value> {

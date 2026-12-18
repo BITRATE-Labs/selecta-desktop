@@ -203,6 +203,7 @@ fn launch() -> anyhow::Result<()> {
                     | "beatport-index-review"
                     | "beatport-index-variants"
                     | "beatport-fault"
+                    | "beatport-sync"
                     | "flx10"
                     | "flx10-resume"
                     | "flx10-plus"
@@ -365,6 +366,7 @@ fn launch() -> anyhow::Result<()> {
     );
     let desk = Desk::new(root, app_dir.clone(), qa)?;
     desk.start_music_index()?;
+    desk.start_bp_sync()?;
     midi::Midi::start(&desk);
     let ending = desk.clone();
     let builder=tauri::Builder::default()

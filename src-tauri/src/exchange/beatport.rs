@@ -1,5 +1,6 @@
 //! Match a provider reference with a file the DJ can actually open. Never use
 //! the catalogue ID as the engine identity. Both imports use the same rules.
+pub(crate) mod cache;
 pub(crate) mod links;
 pub(crate) mod matching;
 #[cfg(test)]
@@ -31,12 +32,24 @@ pub struct Choices {
     // Keep prior exact identities through a conflict. Removing a match
     // alone would allow the basic filename fallback to undo the decision.
     pub review: HashSet<String>,
+    // When the account's playlists were last read in full (Unix seconds).
+    pub synced: Option<u64>,
 }
 #[derive(Clone, Serialize, Deserialize, PartialEq, Debug)]
 pub struct SavedList {
     pub key: String,
     pub name: String,
     pub items: Vec<TrackInfo>,
+    // Only for lists read from Rekordbox's cache: the playlist's own track
+    // count and when Rekordbox last wrote its rows (Unix seconds).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub listed: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cached: Option<u64>,
+    // Only for lists read through the account: the playlist's update date
+    // and track count when it was read. A sync skips it while they match.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct TrackInfo {

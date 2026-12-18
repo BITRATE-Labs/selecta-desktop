@@ -18,7 +18,7 @@ import {
   type Four,
   type Side,
 } from "./api";
-import { OpenBeatport } from "./beatport";
+import { notCached, OpenBeatport } from "./beatport";
 import { here, type Point } from "./crate";
 import {
   acceptsPlaylist,
@@ -544,7 +544,11 @@ export const SourceTree = memo(function SourceTree({
       <div
         key={list.key}
         data-list={list.key}
-        className={"playlistItem " + (source === list.key ? "chosen" : "")}
+        className={
+          "playlistItem " +
+          (source === list.key ? "chosen" : "") +
+          (notCached(list) ? " notCached" : "")
+        }
         onContextMenu={kind === "list" ? (e) => actions(here(e)) : undefined}
         onDragOver={(e) => {
           if (acceptsPlaylist(e.dataTransfer, list)) {
@@ -570,12 +574,19 @@ export const SourceTree = memo(function SourceTree({
           list.key,
           list.name,
           locked ? "lock" : "playlist",
-          locked
-            ? "Private · Excluded from automatic room sharing"
-            : local
-              ? "Drop here to add at the end"
-              : "Drop to add at the end in Selecta only",
+          [
+            list.note,
+            list.warning,
+            locked
+              ? "Private · Excluded from automatic room sharing"
+              : local
+                ? "Drop here to add at the end"
+                : "Drop to add at the end in Selecta only",
+          ]
+            .filter(Boolean)
+            .join(" · "),
           !!list.overlay?.placed.size,
+          !!list.warning && !notCached(list),
         )}
 
         {(kind === "list" || (kind === "bpSet" && openBeatport)) && (
@@ -599,6 +610,7 @@ export const SourceTree = memo(function SourceTree({
     icon: Glyph | "BP" | "RB",
     hint?: string,
     additions = false,
+    partial = false,
   ) {
     return (
       <button
@@ -627,6 +639,11 @@ export const SourceTree = memo(function SourceTree({
         {additions && (
           <span className="listLocal" aria-label="Includes local additions">
             +
+          </span>
+        )}
+        {partial && (
+          <span className="listPartial" aria-label="Partly cached">
+            <Icon name="warning" size={12} />
           </span>
         )}
       </button>

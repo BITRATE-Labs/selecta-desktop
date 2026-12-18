@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { songMap, type Library } from "./api";
-import { localBeatportLists } from "./beatport";
+import { localBeatportLists, type Sync } from "./beatport";
+import { AccountSync, type Work } from "./beatport-account";
 import { Icon } from "./icons";
 
 export function BeatportLists({
@@ -10,6 +11,9 @@ export function BeatportLists({
   configured,
   open,
   account,
+  sync,
+  work,
+  update,
 }: {
   lib: Library;
   busy: boolean;
@@ -17,6 +21,9 @@ export function BeatportLists({
   configured: boolean;
   open: (key: string) => void;
   account: () => void;
+  sync?: Sync;
+  work: Work;
+  update: () => Promise<void>;
 }) {
   const [text, search] = useState("");
   const [need, filter] = useState(false);
@@ -70,6 +77,9 @@ export function BeatportLists({
               : "Connection settings"}
         </button>
       </div>
+      {sync && (
+        <AccountSync sync={sync} work={work} update={update} busy={busy} />
+      )}
       <div className="bpLists bpSaved" key={text + "/" + need}>
         <div className="bpSavedHead">
           <h3>On this computer</h3>
@@ -88,12 +98,18 @@ export function BeatportLists({
               <Icon name="playlist" />
               <span className="bpListName">
                 <b>{list.name}</b>
-                <small>{list.path}</small>
+                <small>{list.note ?? list.path}</small>
+                {list.warning && (
+                  <small className="bpWarn">{list.warning}</small>
+                )}
               </span>
-              <span className={complete ? "bpGreen" : "bpCount"}>
-                {complete && <Icon name="check" size={14} />}
-                {list.ready.toLocaleString()} of {list.entries.toLocaleString()}
-              </span>
+              {list.entries > 0 && (
+                <span className={complete ? "bpGreen" : "bpCount"}>
+                  {complete && <Icon name="check" size={14} />}
+                  {list.ready.toLocaleString()} of{" "}
+                  {list.entries.toLocaleString()}
+                </span>
+              )}
               <Icon name="arrow" size={15} />
             </button>
           );

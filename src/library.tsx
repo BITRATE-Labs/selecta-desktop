@@ -705,6 +705,11 @@ const WindowPane = memo(function WindowPane({
               <div className="emptyLibrary" role="status">
                 <span className="libraryBusy" /> Sorting tracks…
               </div>
+            ) : catalog.byList.get(source)?.warning &&
+              !catalog.byList.get(source)?.ids.length ? (
+              <div className="emptyLibrary" role="status">
+                {catalog.byList.get(source)?.warning}
+              </div>
             ) : lib.songs.length === 0 && lib.discovery?.personal ? (
               <div className="emptyLibrary" role="status">
                 {checking ? (
