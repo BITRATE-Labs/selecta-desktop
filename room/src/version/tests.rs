@@ -28,13 +28,19 @@ fn invites_state_minimum_and_preserve_compatibility_on_handoff() {
         "invite/2.1-1",
         "invite/2.2-2",
         "invite/2.3-3",
+        "invite/2.4-4",
+        "invite/2.5-4",
     ] {
         assert_eq!(Network::invitation(version), Err(Mismatch::RoomTooOld));
     }
-    let prev = Network { minor: 4, ..ROOM };
-    assert_eq!(Network::invitation("invite/2.4-4"), Ok(("invite", prev)));
-    assert_eq!(Network::invitation("invite/2.5-4"), Ok(("invite", ROOM)));
-    assert_eq!(prev.negotiate(ROOM), Ok(4));
+    let prev = Network {
+        minor: 5,
+        min_minor: 4,
+        ..ROOM
+    };
+    assert_eq!(Network::invitation("invite/2.6-6"), Ok(("invite", ROOM)));
+    assert_eq!(prev.negotiate(ROOM), Err(Mismatch::GuestTooOld));
+    assert_eq!(ROOM.negotiate(prev), Err(Mismatch::RoomTooOld));
     for invalid in [
         "1",
         "1.0",
@@ -54,14 +60,14 @@ fn invites_state_minimum_and_preserve_compatibility_on_handoff() {
         Err(Mismatch::GuestTooOld)
     );
     assert_eq!(
-        Network::invitation("invite/2.9-6"),
+        Network::invitation("invite/2.9-7"),
         Err(Mismatch::GuestTooOld)
     );
     assert_eq!(
         Network::invitation("invite/1.1-0"),
         Err(Mismatch::RoomTooOld)
     );
-    let newer = Network { minor: 6, ..ROOM };
+    let newer = Network { minor: 7, ..ROOM };
     assert_eq!(newer.negotiate(ROOM), Ok(ROOM.minor));
     assert_eq!(newer.negotiate(prior), Err(Mismatch::RoomTooOld));
     assert_eq!(prior.negotiate(newer), Err(Mismatch::GuestTooOld));

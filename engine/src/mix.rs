@@ -171,6 +171,10 @@ pub enum Op {
     ResetOutput,
     Retry,
     Resume,
+    LiftRatio,
+    LiftAttack,
+    LiftRelease,
+    LiftMakeup,
 }
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct Alignment {

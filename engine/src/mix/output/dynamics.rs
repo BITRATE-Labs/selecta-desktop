@@ -7,13 +7,17 @@ use super::*;
 pub(super) struct Upward {
     energy: f32,
     boost: f32,
+    #[serde(default)]
+    trim: f32,
 }
 impl Upward {
     pub(super) fn valid(&self) -> bool {
-        (0. ..=1e15).contains(&self.energy) && (0. ..=12.001).contains(&self.boost)
+        (0. ..=1e15).contains(&self.energy)
+            && (0. ..=12.001).contains(&self.boost)
+            && (-12.001..=12.001).contains(&self.trim)
     }
     pub(super) fn silent(&self) -> bool {
-        self.boost == 0. && self.energy == 0.
+        self.boost == 0. && self.energy == 0. && self.trim == 0.
     }
     #[inline]
     fn gain(&mut self, s: Stereo, strip: &mut Block) -> f32 {
@@ -31,7 +35,7 @@ impl Upward {
         let target = if p.upward && self.energy > 1e-8 {
             let db = 10. * self.energy.log10();
             let gate = ((db + 76.) / 16.).clamp(0., 1.);
-            ((p.lift_threshold - db) * 0.5).clamp(0., p.lift_max) * gate
+            ((p.lift_threshold - db) * strip.lift_slope).clamp(0., p.lift_max) * gate
         } else {
             0.
         };
@@ -48,11 +52,15 @@ impl Upward {
             self.energy = 0.;
         }
         strip.boost = strip.boost.max(self.boost);
-        if self.boost > 0. {
-            linear(self.boost)
-        } else {
-            1.
+        // The meter and maximum describe only the dynamic gain. Slew the
+        // independent output trim so enabling or bypassing it cannot click.
+        let trim = if p.upward { p.lift_makeup } else { 0. };
+        self.trim += strip.lift_trim_rate * (trim - self.trim);
+        if (self.trim - trim).abs() < 0.0002 {
+            self.trim = trim;
         }
+        let db = self.boost + self.trim;
+        if db != 0. { linear(db) } else { 1. }
     }
 }
 

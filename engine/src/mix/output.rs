@@ -63,6 +63,10 @@ pub struct MasterBus {
     pub upward: bool,
     pub lift_threshold: f32,
     pub lift_max: f32,
+    pub lift_ratio: f32,
+    pub lift_attack_ms: f32,
+    pub lift_release_ms: f32,
+    pub lift_makeup: f32,
     pub multiband: bool,
     pub threshold: f32,
     pub ratio: f32,
@@ -84,6 +88,11 @@ impl Default for MasterBus {
             upward: false,
             lift_threshold: -30.,
             lift_max: 4.,
+            // Original response for saved profiles and old recordings.
+            lift_ratio: 2.,
+            lift_attack_ms: 150.,
+            lift_release_ms: 4.,
+            lift_makeup: 0.,
             multiband: false,
             threshold: -12.,
             ratio: 2.,
@@ -115,7 +124,11 @@ impl MasterBus {
     }
     pub fn valid(&self) -> bool {
         self.eq.valid()
-            && (-54. ..=-12.).contains(&self.lift_threshold)
+            && (-54. ..=0.).contains(&self.lift_threshold)
+            && (1. ..=12.).contains(&self.lift_ratio)
+            && (0.5..=1000.).contains(&self.lift_attack_ms)
+            && (0.5..=500.).contains(&self.lift_release_ms)
+            && (-12. ..=12.).contains(&self.lift_makeup)
             && (0. ..=12.).contains(&self.lift_max)
             && (-42.0..=-3.).contains(&self.threshold)
             && (1.0..=12.).contains(&self.ratio)
@@ -134,7 +147,11 @@ impl MasterBus {
             Op::MasterHigh => self.eq.set(2, v)?,
             Op::Graphic => self.eq.graphic = v != 0.,
             Op::Upward => self.upward = v != 0.,
-            Op::LiftThreshold => self.lift_threshold = v.clamp(-54., -12.),
+            Op::LiftThreshold => self.lift_threshold = v.clamp(-54., 0.),
+            Op::LiftRatio => self.lift_ratio = v.clamp(1., 12.),
+            Op::LiftAttack => self.lift_attack_ms = v.clamp(0.5, 1000.),
+            Op::LiftRelease => self.lift_release_ms = v.clamp(0.5, 500.),
+            Op::LiftMakeup => self.lift_makeup = v.clamp(-12., 12.),
             Op::LiftMax => self.lift_max = v.clamp(0., 12.),
             Op::Multiband => self.multiband = v != 0.,
             Op::Limiter => self.limiter = v != 0.,
@@ -165,6 +182,10 @@ impl Op {
                 | Self::Upward
                 | Self::LiftThreshold
                 | Self::LiftMax
+                | Self::LiftRatio
+                | Self::LiftAttack
+                | Self::LiftRelease
+                | Self::LiftMakeup
                 | Self::Multiband
                 | Self::Limiter
                 | Self::Compressor
@@ -375,6 +396,8 @@ impl Processors {
 pub(super) struct Block {
     params: MasterBus,
     phone_curve: bool,
+    lift_slope: f32,
+    lift_trim_rate: f32,
     raise: f32,
     back_off: f32,
     detector: f32,
@@ -398,8 +421,10 @@ impl Block {
         Self {
             params: p,
             phone_curve: h.eq.graphic,
-            raise: time(150.),
-            back_off: time(4.),
+            lift_slope: 1. - p.lift_ratio.recip(),
+            lift_trim_rate: time(5.),
+            raise: time(p.lift_attack_ms),
+            back_off: time(p.lift_release_ms),
             detector: time(28.),
             boost: 0.,
             bands: [[0.; 3]; 3],

@@ -278,6 +278,11 @@ mod tests {
             threshold: -22.,
             compressor: true,
             upward: true,
+            lift_threshold: -4.5,
+            lift_ratio: 3.5,
+            lift_attack_ms: 120.,
+            lift_release_ms: 8.5,
+            lift_makeup: -1.5,
             multiband: true,
             limiter: false,
             ..MasterBus::default()

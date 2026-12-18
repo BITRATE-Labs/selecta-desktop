@@ -15,6 +15,8 @@ flowchart TD
     E --> A
 ```
 
+**Room 2.6** adds adjustable upward compression. Everyone in a room needs 2.6 or a compatible later mixer. Earlier versions cap the threshold at −12 dBFS and cannot reproduce the new gain settings. Update both computers and start a new room. Offline recordings and saved profiles keep their previous sound.
+
 Selecta 0.6.4 uses room **2.5** and can still play with 0.6.3 on **2.4**. Shared cursors need a 2.5 leader and two or more DJs using 2.5. A 2.4 client can still mix and record. It skips cursors and may omit input types in recordings.
 
 Rooms older than 2.4 lack the current master EQ and dynamics. A friend using a 2.3 room needs a compatible copy and a fresh invite.

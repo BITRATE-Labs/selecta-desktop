@@ -7,9 +7,9 @@ use std::fmt;
 pub const APP: &str = env!("CARGO_PKG_VERSION");
 pub const ROOM: Network = Network {
     major: 2,
-    // 2.5 adds optional room pointers. Audio and controls still work with 2.4.
-    minor: 5,
-    min_minor: 4,
+    // Older mixers clamp the upward threshold and cannot render its envelope.
+    minor: 6,
+    min_minor: 6,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

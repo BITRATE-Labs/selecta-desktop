@@ -1,6 +1,13 @@
 import { useState } from "react";
 import { createPortal } from "react-dom";
-import { act, issue, slide, type Snapshot, type Tone } from "./api";
+import {
+  act,
+  issue,
+  slide,
+  type MasterBus,
+  type Snapshot,
+  type Tone,
+} from "./api";
 import { Icon } from "./icons";
 import { basePoints, Graphic, Spectrum } from "./sound-curve";
 import "./output.css";
@@ -33,6 +40,8 @@ type Range = {
   id: string;
   v: number;
   unit?: string;
+  hint?: string;
+  group?: string;
   min: number;
   max: number;
   inc?: number;
@@ -44,6 +53,8 @@ function Strip({
   id,
   v,
   unit = " dB",
+  hint,
+  group,
   min,
   max,
   inc = 0.5,
@@ -52,20 +63,41 @@ function Strip({
 }: Range) {
   const text =
     (unit === " dB" && v > 0 ? "+" : "") + Number(v.toFixed(1)) + unit;
+  // A few milliseconds matter at the fast end. Reserve equal travel per
+  // octave, while keeping arrow keys in the same units as the readout.
+  const logTime = unit === " ms" && min > 0 && max / min >= 50;
+  const position = logTime ? Math.log(v / min) / Math.log(max / min) : v;
+  const clamp = (n: number) => Math.max(min, Math.min(max, n));
+  const readValue = (position: number) =>
+    logTime
+      ? clamp(Math.round((min * (max / min) ** position) / inc) * inc)
+      : position;
   return (
-    <label className="stripControl">
+    <label className="stripControl" data-hint={hint}>
       <span>{label}</span>
       <input
         type="range"
         data-id={id}
-        min={min}
-        max={max}
-        step={inc}
-        value={v}
-        aria-label={label}
+        min={logTime ? 0 : min}
+        max={logTime ? 1 : max}
+        step={logTime ? "any" : inc}
+        value={position}
+        onKeyDown={(e) => {
+          if (!logTime) return;
+          const delta = ["ArrowUp", "ArrowRight"].includes(e.key)
+            ? 1
+            : ["ArrowDown", "ArrowLeft"].includes(e.key)
+              ? -1
+              : 0;
+          if (!delta) return;
+          e.preventDefault();
+          e.stopPropagation();
+          set(clamp(v + delta * inc * (e.shiftKey ? 10 : 1)));
+        }}
+        aria-label={group ? group + " " + label.toLowerCase() : label}
         aria-valuetext={text}
         onDoubleClick={() => set(home)}
-        onChange={(e) => set(e.currentTarget.valueAsNumber)}
+        onChange={(e) => set(readValue(e.currentTarget.valueAsNumber))}
       />
       <output>{text}</output>
     </label>
@@ -83,6 +115,102 @@ function Amount({ label, value }: { label: string; value: number }) {
   );
 }
 
+function CompressorControls({
+  m,
+  send,
+  lift = false,
+}: {
+  m: MasterBus;
+  send: (op: string) => (value: number) => void;
+  lift?: boolean;
+}) {
+  const group = lift ? "Upward compression" : "Compressor";
+  const range = (name: string) => ({
+    id: "bus-" + (lift ? "lift-" : "") + name,
+    group,
+  });
+  return (
+    <>
+      <Strip
+        {...range("threshold")}
+        label={lift ? "Below" : "Threshold"}
+        min={lift ? -54 : -42}
+        max={lift ? 0 : -3}
+        unit=" dBFS"
+        home={lift ? -30 : -12}
+        hint={lift ? "Lift the mix below this average level" : undefined}
+        v={lift ? m.lift_threshold : m.threshold}
+        set={send(lift ? "lift_threshold" : "threshold")}
+      />
+      <Strip
+        {...range("ratio")}
+        label="Ratio"
+        min={1}
+        max={12}
+        home={2}
+        unit="∶1"
+        hint={
+          lift ? "At 2∶1, lift half the distance to the threshold" : undefined
+        }
+        v={lift ? m.lift_ratio : m.ratio}
+        set={send(lift ? "lift_ratio" : "ratio")}
+      />
+      <Strip
+        {...range("attack")}
+        label="Attack"
+        min={0.5}
+        max={lift ? 1000 : 100}
+        home={lift ? 150 : 12}
+        unit=" ms"
+        hint={
+          lift ? "How fast boost builds when the mix gets quieter" : undefined
+        }
+        v={lift ? m.lift_attack_ms : m.attack_ms}
+        set={send(lift ? "lift_attack" : "attack")}
+      />
+      <Strip
+        {...range("release")}
+        label="Release"
+        min={lift ? 0.5 : 25}
+        max={lift ? 500 : 1500}
+        inc={lift ? 0.5 : 5}
+        home={lift ? 4 : 160}
+        unit=" ms"
+        hint={
+          lift ? "How fast boost falls when the mix gets loud again" : undefined
+        }
+        v={lift ? m.lift_release_ms : m.release_ms}
+        set={send(lift ? "lift_release" : "comp_release")}
+      />
+      {lift && (
+        <Strip
+          {...range("max")}
+          label="Max boost"
+          min={0}
+          max={12}
+          home={4}
+          v={m.lift_max}
+          hint="Cap the automatic boost before makeup"
+          set={send("lift_max")}
+        />
+      )}
+      <Strip
+        {...range("makeup")}
+        label="Makeup"
+        min={lift ? -12 : 0}
+        max={12}
+        home={0}
+        hint={
+          lift
+            ? "Adjust the whole signal after lift, before compression"
+            : undefined
+        }
+        v={lift ? m.lift_makeup : m.makeup}
+        set={send(lift ? "lift_makeup" : "makeup")}
+      />
+    </>
+  );
+}
 export function OutputPanel({
   s,
   tab,
@@ -247,63 +375,69 @@ export function OutputPanel({
                       />
                     ))
                   )}
+                  {master && m && (
+                    <div className="dynamicsRouting">
+                      <div className="eqHeader">
+                        <h3>Dynamics</h3>
+                        <div
+                          className="busChoices"
+                          role="group"
+                          aria-label="Dynamics routing"
+                        >
+                          {[false, true].map((split) => (
+                            <button
+                              key={String(split)}
+                              data-id={split ? "bus-split" : "bus-full"}
+                              aria-pressed={!!m.multiband === split}
+                              onClick={() =>
+                                act(0, board.decks[0], "multiband", +split)
+                              }
+                            >
+                              {split ? "3 bands" : "Full mix"}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      {m.multiband && (
+                        <div className="splitReadings">
+                          <span>Band</span>
+                          <span>Lift</span>
+                          <span>Comp</span>
+                          <span>Limit</span>
+                          {["Lows", "Mids", "Highs"].map((band, i) => (
+                            <div key={band}>
+                              <b>{band}</b>
+                              {[0, 1, 2].map((n) => {
+                                const v = levels.bands?.[i]?.[n] ?? 0;
+                                return (
+                                  <output
+                                    key={n}
+                                    className={
+                                      v < 0.05 ? "" : n ? "cut" : "lift"
+                                    }
+                                  >
+                                    {v < 0.05
+                                      ? "0"
+                                      : (n ? "−" : "+") + v.toFixed(1)}{" "}
+                                    dB
+                                  </output>
+                                );
+                              })}
+                            </div>
+                          ))}
+                          <small>
+                            Each band runs independently.{" "}
+                            {m.limiter !== false
+                              ? "The final limiter also checks the sum."
+                              : "All limiters on the master are off."}
+                          </small>
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
                 {master && m && (
                   <div className="dynamicsColumn">
-                    <div className="eqHeader">
-                      <h3>Dynamics</h3>
-                      <div
-                        className="busChoices"
-                        role="group"
-                        aria-label="Dynamics routing"
-                      >
-                        {[false, true].map((split) => (
-                          <button
-                            key={String(split)}
-                            data-id={split ? "bus-split" : "bus-full"}
-                            aria-pressed={!!m.multiband === split}
-                            onClick={() =>
-                              act(0, board.decks[0], "multiband", +split)
-                            }
-                          >
-                            {split ? "3 bands" : "Full mix"}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                    {m.multiband && (
-                      <div className="splitReadings">
-                        <span>Band</span>
-                        <span>Lift</span>
-                        <span>Comp</span>
-                        <span>Limit</span>
-                        {["Lows", "Mids", "Highs"].map((band, i) => (
-                          <div key={band}>
-                            <b>{band}</b>
-                            {[0, 1, 2].map((n) => {
-                              const v = levels.bands?.[i]?.[n] ?? 0;
-                              return (
-                                <output
-                                  key={n}
-                                  className={v < 0.05 ? "" : n ? "cut" : "lift"}
-                                >
-                                  {v < 0.05
-                                    ? "0"
-                                    : (n ? "−" : "+") + v.toFixed(1)}{" "}
-                                  dB
-                                </output>
-                              );
-                            })}
-                          </div>
-                        ))}
-                        <small>
-                          Each band uses the settings below.{" "}
-                          {m.limiter !== false
-                            ? "The final limiter also checks the sum."
-                            : "All limiters on the master are off."}
-                        </small>
-                      </div>
-                    )}
                     <div className="processingHead">
                       <h3>Upward compression</h3>
                       <button
@@ -335,25 +469,7 @@ export function OutputPanel({
                           </i>
                           <output>+{(levels.boost ?? 0).toFixed(1)} dB</output>
                         </div>
-                        <Strip
-                          label="Below"
-                          id="bus-lift-threshold"
-                          min={-54}
-                          max={-12}
-                          unit=" dBFS"
-                          home={-30}
-                          v={m.lift_threshold}
-                          set={send("lift_threshold")}
-                        />
-                        <Strip
-                          label="Max boost"
-                          id="bus-lift-max"
-                          min={0}
-                          max={12}
-                          home={4}
-                          v={m.lift_max}
-                          set={send("lift_max")}
-                        />
+                        <CompressorControls m={m} send={send} lift />
                       </>
                     )}
                     <div className="processingHead">
@@ -377,55 +493,7 @@ export function OutputPanel({
                           label="Reduction"
                           value={levels.compression ?? 0}
                         />
-                        <Strip
-                          label="Threshold"
-                          id="bus-threshold"
-                          min={-42}
-                          max={-3}
-                          home={-12}
-                          v={m.threshold}
-                          set={send("threshold")}
-                        />
-                        <Strip
-                          label="Ratio"
-                          id="bus-ratio"
-                          min={1}
-                          max={12}
-                          home={2}
-                          v={m.ratio}
-                          unit="∶1"
-                          set={send("ratio")}
-                        />
-                        <Strip
-                          label="Attack"
-                          id="bus-attack"
-                          min={0.5}
-                          max={100}
-                          home={12}
-                          v={m.attack_ms}
-                          unit=" ms"
-                          set={send("attack")}
-                        />
-                        <Strip
-                          label="Release"
-                          id="bus-release"
-                          min={25}
-                          max={1500}
-                          inc={5}
-                          home={160}
-                          v={m.release_ms}
-                          unit=" ms"
-                          set={send("comp_release")}
-                        />
-                        <Strip
-                          label="Makeup"
-                          id="bus-makeup"
-                          min={0}
-                          max={12}
-                          home={0}
-                          v={m.makeup}
-                          set={send("makeup")}
-                        />
+                        <CompressorControls m={m} send={send} />
                       </>
                     )}
                     <div className="processingHead">

@@ -34,7 +34,11 @@ Each deck meter shows its signal after trim and EQ, before the channel fader and
 
 The spectrum combines energy from both channels into bands spaced by a third of an octave. Compare the bass, middle and treble against the same source at the same level. Use the separate RMS and peak readings for overall signal level. These are digital levels, not a measurement of the sound pressure in the room.
 
-Upward compression raises quieter material by a bounded amount. Leave it at zero to preserve the original contrast. With three-band dynamics a bass hit can trigger compression in the lows independently of the highs. The final stereo limiter still catches the combined peaks when enabled. Bypassing it requires confirmation. Peaks above full scale can survive in the floating-point master WAV and clip at the audio device. Turn the limiter back on before raising the output.
+**Upward compression** measures the stereo signal before the master fader. **Below** sets an RMS threshold from −54 to 0 dBFS. A 2:1 ratio lifts a passage 6 dB below that threshold by 3 dB once it settles. **Max boost** caps this lift. The boost meter shows only the changing part. A 1:1 ratio leaves that part at zero.
+
+**Attack** sets how quickly lift builds as the music gets quieter. **Release** sets how quickly it backs off as the level returns. The detector smooths the signal over 28 ms. Defaults are 150 ms attack and 4 ms release. **Makeup** adds or subtracts up to 12 dB across this stage before the regular compressor, including during loud passages. Negative values help compare the two settings at a similar loudness. Bypassing upward compression also bypasses its makeup.
+
+With three-band dynamics a bass hit can trigger compression in the lows independently of the highs. The final stereo limiter still catches the combined peaks when enabled. Bypassing it requires confirmation. Peaks above full scale can survive in the floating-point master WAV and clip at the audio device. Turn the limiter back on before raising the output.
 
 New profiles start with a 2:1 compressor at −12 dBFS, 8 ms attack, 160 ms release and 2.5 dB of makeup gain. A −1.5 dBFS ceiling leaves room above the mix. The aim is to control overlapping tracks while leaving quieter sections quieter.
 

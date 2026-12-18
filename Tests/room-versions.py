@@ -1,7 +1,7 @@
 """Exercise both clock directions between two local Windows packages.
 
-Use two builds supporting the same audio generation (now 2.4). The 2.0 through 2.3
-exercise is historical. Those builds cannot render the current Key Lock.
+Use two builds sharing a mixer generation. Room 2.6 adds configurable upward
+compression. Earlier builds cannot reproduce its gain or timing.
 Only generated files and new profiles under the selected run directory.
 """
 

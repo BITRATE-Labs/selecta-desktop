@@ -306,6 +306,10 @@ export type MasterBus = {
   limiter: boolean;
   lift_threshold: number;
   lift_max: number;
+  lift_ratio: number;
+  lift_attack_ms: number;
+  lift_release_ms: number;
+  lift_makeup: number;
   threshold: number;
   ratio: number;
   attack_ms: number;

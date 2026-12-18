@@ -450,6 +450,32 @@ export async function deckTools(
       ),
     "live spectrum",
   );
+  for (const [control, value] of Object.entries({
+    threshold: -4.5,
+    ratio: 3,
+    attack: 65,
+    release: 8.5,
+    makeup: -2,
+    max: 5,
+  })) {
+    const max = control === "attack" ? 1000 : control === "release" ? 500 : 0;
+    const position = max ? Math.log(value / 0.5) / Math.log(max / 0.5) : value;
+    rangeInput("bus-lift-" + control, String(position));
+  }
+  await until("independent lift settings", (s) => {
+    const bus = s.view.board.output;
+    return (
+      !!bus &&
+      bus.lift_threshold === -4.5 &&
+      bus.lift_ratio === 3 &&
+      bus.lift_attack_ms === 65 &&
+      bus.lift_release_ms === 8.5 &&
+      bus.lift_makeup === -2 &&
+      bus.lift_max === 5 &&
+      bus.ratio !== 3 &&
+      bus.makeup !== -2
+    );
+  });
   await sleep(260);
   await photo("sound");
   await click("bus-limiter");
@@ -502,6 +528,7 @@ export async function deckTools(
   notes.sound = {
     masterDb: 3,
     phoneDb: -4,
+    independentLift: true,
     confirmedBypass: true,
     split: 3,
     limiterRestored: true,

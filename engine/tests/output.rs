@@ -53,6 +53,157 @@ fn upward_lifts_quiet_music_without_lifting_silence_or_a_loud_chorus() {
 }
 
 #[test]
+fn upward_controls_match_the_transfer_curve_and_trim_is_separate() {
+    for (under, ratio, cap, makeup, expected) in [
+        (6., 2., 12., 0., 3.),
+        (6., 3., 12., -2., 4.),
+        (6., 1., 12., 2., 0.),
+        (6., 8., 2., 0., 2.),
+        (-1., 8., 8., -1., 0.),
+        (12., 4., 12., 0., 9.),
+    ] {
+        let amp = 10_f32.powf((-3. - under) / 20.);
+        let mut m = playing(100_000, |_| [amp, -amp]);
+        // Isolate this stage. A separate ceiling test below includes all three.
+        m.board.output.limiter = false;
+        for (op, value) in [
+            (Op::Upward, 1.),
+            (Op::LiftThreshold, -3.),
+            (Op::LiftMax, cap),
+            (Op::LiftRatio, ratio),
+            (Op::LiftAttack, 10.),
+            (Op::LiftRelease, 10.),
+            (Op::LiftMakeup, makeup),
+        ] {
+            m.board
+                .apply(Actor::Solo, Change::new(0, op, value))
+                .unwrap();
+        }
+        assert!(m.board.output.valid());
+        let mut warm = vec![Output::default(); 48_000];
+        m.render(&mut warm);
+        let mut tail = [Output::default(); BLOCK];
+        let level = m.render(&mut tail);
+        assert!(
+            (level.boost - expected).abs() < 0.01,
+            "{ratio} {under} -> {}",
+            level.boost
+        );
+        let direct = amp * 10f32.powf((expected + makeup as f32) / 20.);
+        assert!((tail[BLOCK - 1].master[0] - direct).abs() < 0.0003);
+        close(tail[BLOCK - 1].master[1], -tail[BLOCK - 1].master[0]);
+        m.board
+            .apply(Actor::Solo, Change::new(0, Op::Upward, 0.))
+            .unwrap();
+        m.render(&mut warm);
+        close(warm.last().unwrap().master[0], amp);
+    }
+}
+
+#[test]
+fn hot_double_stays_under_the_sample_ceiling_with_full_and_split_lift() {
+    for split in [false, true] {
+        let mut m = playing(100_000, |n| {
+            let a = if n < 24_000 { 0.02 } else { 0.9 };
+            let wave = a * (n as f32 * std::f32::consts::TAU * 80. / 48000.).sin();
+            [wave, -wave]
+        });
+        m.board.decks[1] = m.board.decks[0];
+        m.clips[1] = m.clips[0].clone();
+        let opt = &mut m.board.output;
+        opt.upward = true;
+        opt.multiband = split;
+        opt.lift_threshold = 0.;
+        opt.lift_max = 12.;
+        opt.lift_ratio = 12.;
+        opt.lift_attack_ms = 10.;
+        opt.lift_release_ms = 500.;
+        opt.lift_makeup = 6.;
+        opt.compressor = true;
+        opt.ceiling = -1.5;
+        let limit = 10f32.powf(opt.ceiling / 20.);
+        let mut block = vec![Output::default(); 80_000];
+        let levels = m.render(&mut block);
+        assert!(levels.boost > 1. && levels.compression > 1. && levels.limiting > 1.);
+        assert!(
+            block
+                .iter()
+                .any(|o| o.a[0].abs() > 0.8 && o.b[0].abs() > 0.8)
+        );
+        assert!(block.iter().all(|o| {
+            o.master
+                .iter()
+                .all(|v| v.is_finite() && v.abs() <= limit + 1e-6)
+        }));
+        assert!(block.iter().any(|o| o.master[0].abs() >= limit - 1e-5));
+    }
+}
+
+#[test]
+fn lift_envelope_builds_and_releases_at_independent_rates() {
+    fn response(attack: f32, release: f32) -> (f32, f32) {
+        let mut m = playing(100_000, |i| if i < 72_000 { [0.02; 2] } else { [0.45; 2] });
+        let p = &mut m.board.output;
+        p.upward = true;
+        p.lift_threshold = -15.;
+        p.lift_max = 6.;
+        p.lift_attack_ms = attack;
+        p.lift_release_ms = release;
+        let mut block = vec![Output::default(); BLOCK];
+        m.render(&mut vec![Output::default(); 4_800]);
+        let start = m.render(&mut block).boost;
+        m.render(&mut vec![Output::default(); 72_000 - 4_800 - BLOCK + 4_800]);
+        (start, m.render(&mut block).boost)
+    }
+    let fast = response(5., 3.);
+    let slow_attack = response(350., 3.);
+    let slow_release = response(5., 220.);
+    assert!(fast.0 > 5.9 && slow_attack.0 < 2. && fast.1 < 0.01 && slow_release.1 > 3.);
+    close(fast.0, slow_release.0);
+    close(fast.1, slow_attack.1);
+}
+
+#[test]
+fn lift_defaults_and_range_preserve_old_profiles_and_reject_bad_values() {
+    let mut opt: MasterBus =
+        serde_json::from_str(r#"{"upward":true,"lift_threshold":-22.0,"lift_max":7.0}"#).unwrap();
+    assert_eq!(
+        (
+            opt.lift_ratio,
+            opt.lift_attack_ms,
+            opt.lift_release_ms,
+            opt.lift_makeup
+        ),
+        (2., 150., 4., 0.)
+    );
+    for (op, value) in [
+        (Op::LiftThreshold, 5.),
+        (Op::LiftAttack, -1.),
+        (Op::LiftRelease, 5000.),
+        (Op::LiftRatio, 0.),
+        (Op::LiftMakeup, -20.),
+    ] {
+        assert!(opt.set(op, f64::NAN).is_err());
+        opt.set(op, value).unwrap();
+    }
+    assert!(opt.valid());
+    assert_eq!(
+        (
+            opt.lift_threshold,
+            opt.lift_ratio,
+            opt.lift_attack_ms,
+            opt.lift_release_ms,
+            opt.lift_makeup
+        ),
+        (0., 1., 0.5, 500., -12.)
+    );
+    opt.lift_threshold = 0.1;
+    assert!(!opt.valid());
+    opt.set(Op::ResetOutput, 0.).unwrap();
+    assert_eq!(opt, MasterBus::performance());
+}
+
+#[test]
 fn split_recombines_at_unity_and_bass_reduction_leaves_highs_alone() {
     for split in [false, true] {
         let mut m = playing(96000, |n| {
@@ -182,6 +333,11 @@ fn advanced_strip_restores_each_history_in_a_random_seek() {
     });
     let opt = &mut l.mix.board.output;
     opt.upward = true;
+    opt.lift_threshold = -6.;
+    opt.lift_ratio = 3.;
+    opt.lift_attack_ms = 35.;
+    opt.lift_release_ms = 8.;
+    opt.lift_makeup = -1.5;
     opt.compressor = true;
     opt.multiband = true;
     opt.eq.graphic = true;
