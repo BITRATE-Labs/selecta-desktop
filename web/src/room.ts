@@ -67,13 +67,15 @@ export function unsupported(): string | null {
 type Proofs = { proofs: unknown[]; first: number; rate: number };
 // The worklet sends text as UTF-8 bytes; it has no TextDecoder.
 type FromWorklet =
-  | { type: "endpoint"; endpoint: Uint8Array }
+  | { type: "endpoint"; endpoint: Uint8Array; moved?: boolean }
   | { type: "send"; lane: number; data: ArrayBuffer }
   | { type: "view"; view: Uint8Array; peak: number }
   | { type: "retry"; reason: Uint8Array }
   | { type: "ended"; reason: Uint8Array }
   | { type: "acted"; reason: Uint8Array | null }
   | { type: "silence"; from: number; to: number }
+  | { type: "quiet"; at: number }
+  | { type: "promotion"; ticket: Uint8Array }
   | { type: "proofs"; proofs: Uint8Array; first: number; rate: number };
 const utf8 = new TextDecoder();
 const read = (b: Uint8Array) => utf8.decode(b);
@@ -90,8 +92,10 @@ export type Options = {
   name?: string;
   // web/check-audio.mjs and web/check-relay.mjs collect mixer digests.
   proofs?: (m: Proofs) => void;
-  // Silent stretches of output, in AudioContext seconds.
+  // Silent stretches of output, in AudioContext seconds, and when the
+  // output last fell silent.
   silence?: (from: number, to: number) => void;
+  quiet?: (at: number) => void;
   replayAll?: boolean;
   // The answer to react() or request(): null, or why it failed.
   acted?: (problem: string | null) => void;
@@ -105,6 +109,7 @@ export class Listening {
   private renaming = false;
   private retry?: number;
   private closed = false;
+  private handing?: (ticket: string) => void;
   readonly ctx = new AudioContext({
     sampleRate: 48000,
     latencyHint: "playback",
@@ -146,7 +151,7 @@ export class Listening {
   private message(m: FromWorklet) {
     if (m.type === "endpoint") {
       this.endpoint = read(m.endpoint);
-      this.dial();
+      if (!m.moved) this.dial();
     } else if (m.type === "send") {
       const s = this.sockets[m.lane];
       if (s?.readyState === WebSocket.OPEN) s.send(m.data);
@@ -184,6 +189,10 @@ export class Listening {
       this.options.acted?.(m.reason && read(m.reason));
     } else if (m.type === "silence") {
       this.options.silence?.(m.from, m.to);
+    } else if (m.type === "quiet") {
+      this.options.quiet?.(m.at);
+    } else if (m.type === "promotion") {
+      this.handing?.(read(m.ticket));
     } else if (m.type === "proofs") {
       this.options.proofs?.({ ...m, proofs: JSON.parse(read(m.proofs)) });
     }
@@ -209,7 +218,7 @@ export class Listening {
           e.data,
         ]);
       ws.onclose = (e) => {
-        if (this.sockets[lane] !== ws) return;
+        if (this.sockets[lane] !== ws || this.handing) return;
         const why = refusal(e.code);
         // A room that was playing and is gone has ended.
         if (why === "missing" && this.everLive)
@@ -250,6 +259,19 @@ export class Listening {
     clearTimeout(this.retry);
     this.drop();
     this.dial();
+  }
+
+  /**
+   * The host accepted this listener. The worklet stops answering the room
+   * and plays out what it has; the ticket joins the desk in its place
+   * (`promote.ts`). The clock closes these sockets when the desk arrives.
+   */
+  handOver(): Promise<string> {
+    return new Promise((ok) => {
+      this.handing = ok;
+      clearTimeout(this.retry);
+      this.node?.port.postMessage({ type: "promote" });
+    });
   }
 
   react(kind: string) {

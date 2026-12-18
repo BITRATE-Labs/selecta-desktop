@@ -124,6 +124,8 @@ impl Clock {
             .filter(|(_, p)| p.person.access == Access::Listener)
             .map(|(&a, p)| (a, p.pair))
             .collect();
+        // Sending them away is part of this move, not a change that cancels it.
+        let proposal = self.turn.timing.proposal.take();
         for (who, pair) in listeners {
             let p = self.participants.get_mut(&who).unwrap();
             self.members
@@ -133,6 +135,7 @@ impl Clock {
                 None => self.depart(who),
             }
         }
+        self.turn.timing.proposal = proposal;
         self.settings.listing = None;
         ensure!(
             self.participants

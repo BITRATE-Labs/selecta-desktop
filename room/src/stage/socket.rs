@@ -9,7 +9,7 @@ use std::{
 use tungstenite::{Error, Message, WebSocket};
 
 pub(super) type Bytes = Arc<[u8]>;
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub(super) struct Hello {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<Profile>,
@@ -88,6 +88,31 @@ impl Port {
         }
         self.outbound.wake();
         Ok(())
+    }
+}
+impl Port {
+    /// A lane whose frames a caller seals and sends itself (a web page):
+    /// what the client writes waits in the returned queue.
+    pub(super) fn queued(
+        bulk: bool,
+        peer: Build,
+        handshake_ms: u64,
+    ) -> Result<(Port, Receiver<Bytes>)> {
+        let (tx, rx) = bounded(if bulk { 16 } else { 512 });
+        let port = Port {
+            handshake_ms,
+            peer,
+            profile: None,
+            bulk,
+            listener: false,
+            skip: true,
+            local: Ipv4Addr::LOCALHOST,
+            remote: Ipv4Addr::LOCALHOST,
+            tx,
+            outbound: Arc::new(Event::new()?),
+            close: Default::default(),
+        };
+        Ok((port, rx))
     }
 }
 pub(super) fn pack(m: &Msg) -> Result<Bytes> {

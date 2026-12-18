@@ -25,6 +25,8 @@ type Exports = {
   request(now: number): number;
   rename(p: number, n: number): void;
   replay_all(): void;
+  endpoint(): void;
+  promotion(): void;
   problem(p: number, n: number): void;
 };
 
@@ -98,6 +100,16 @@ export class Ear {
   /** The name used at the next `restart`. */
   rename(name: Uint8Array) {
     this.call(name, (p, n) => this.x.rename(p, n));
+  }
+  /** The ticket that joins as the DJ the host accepted (UTF-8 bytes). */
+  promotion(): Uint8Array {
+    this.x.promotion();
+    return this.out();
+  }
+  /** Where the sockets go now (UTF-8): it moves when the code changes. */
+  endpoint(): Uint8Array {
+    this.x.endpoint();
+    return this.out();
   }
   /** Replay the whole history on join, as before join skipped ahead. */
   replayAll() {

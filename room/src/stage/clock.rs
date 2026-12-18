@@ -150,6 +150,8 @@ struct Peer {
     rtt_seen: u64,
     transfer: Option<(Key, usize, Instant)>,
     reacted: Option<u64>,
+    /// A listener who joined with the room code, not from the public list.
+    coded: bool,
 }
 impl Peer {
     fn active(&self) -> bool {
@@ -482,6 +484,7 @@ impl Clock {
         peer.left = None;
         peer.ports = ports;
         peer.pair = Some(pair);
+        peer.coded = listener && admission == self.members.admission;
         self.links.insert(pair, who);
         if let Some(id) = self.turn.standby {
             peer.person.live = true;
