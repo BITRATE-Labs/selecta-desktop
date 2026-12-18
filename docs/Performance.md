@@ -9,6 +9,12 @@ You and a friend can use different sample rates. A song recorded at 44.1 kHz has
 - **Record** saves a stereo WAV by default. It captures the local mix before the device conversion. It cannot tell you what made it out of someone else’s speakers. Headphone-only playback stays out of that file.
 - If a computer runs out of confirmed audio, its output may briefly wait. Check **B2B → Connection details** for interruptions before playing a set. [Room timing](Rooms.md#how-alignment-works) includes the path to the leader.
 
+## What happens when I raise the tempo?
+
+With **Key lock** off, raising the tempo raises the pitch. Turn it on for each deck you want to hold in key. **Sync** follows the master tempo. The **0%** lock centers a tempo fader. Neither switch enables Key lock. A deliberate key change still applies, and dragging the waveform still sounds like scratching.
+
+Selecta tracks sustained notes together across both channels. For the sound between those notes, it matches overlapping pieces at the original playback rate. Sharp attacks stay on the beat. Listen for changes in texture on very close bass notes or fast transitions, especially at extreme speeds.
+
 ## Why might the screen pause while the music continues?
 
 The Windows audio callback runs the Rust mixer. Library reads, network transfers and saving the replay have separate work queues. The moving waveforms use a small stream of positions and a separate drawing worker when the display supports it. New tracks send four bytes per waveform point, one each for the peak, lows, mids and highs. The deck labels update on changes such as a beat or a second rolling over.

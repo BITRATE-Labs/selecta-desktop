@@ -2,9 +2,30 @@
 
 from array import array
 import json
+import math
 from pathlib import Path
+import subprocess
 import sys
 from room_lab import digest, pcm, read, run_desktops, same_audio, source
+
+
+def chord_levels(samples):
+    # Let the channel settle, then measure one full second of the live passage.
+    assert len(samples) >= 72000
+    segment = samples[12000:60000]
+
+    def amplitude(hz):
+        omega = math.tau * hz / 48000
+        x = sum(s * math.cos(omega * i) for i, s in enumerate(segment))
+        y = sum(s * math.sin(omega * i) for i, s in enumerate(segment))
+        return 2 * math.hypot(x, y) / len(segment)
+
+    notes = [1002, 1028, 1056]
+    held = [amplitude(hz) for hz in notes]
+    shifted = [amplitude(hz * 174 / 164) for hz in notes]
+    assert 0.27 < min(held) / max(held) < 0.55, held
+    assert max(shifted) < 0.15 * min(held), (held, shifted)
+    return {"hz": notes, "held": held, "shifted": shifted}
 
 
 def inspect(profile, r, side):
@@ -40,13 +61,16 @@ def inspect(profile, r, side):
         hz = [498, 1002][i]
         crossings = sum(channel[j] <= 0 < channel[j + 1] for j in range(start, stop-1))
         assert abs(crossings - (stop - start) * hz / 48000) < 2, (hz, crossings)
-    return (origin, master), [n + origin for n in (a, b, opened)]
+    deck = next(m for m in moves if m["at"] == b and m["change"]["op"] == "play")["board"]["decks"][1]
+    assert deck["lock"] and abs(1 + deck["pitch"] / 100 - 174 / 164) < 1e-6
+    levels = chord_levels(raw[1::2][opened:event(1, "pause")])
+    return (origin, master), [n + origin for n in (a, b, opened)], levels
 
 
 def run(root, app):
     root.mkdir(parents=True, exist_ok=False)
     roles = ["one", "two"]
-    ids = [source(root / who, i) for i, who in enumerate(roles)]
+    ids = [source(root / who, i, chord=i == 1) for i, who in enumerate(roles)]
     images = {"create": "one", "join": "two", "together": "one", "handoff": "two"}
     try:
         results = run_desktops(root, app, roles, "internet", images, timeout=85)
@@ -57,12 +81,12 @@ def run(root, app):
 
 
 def verify(root, app, roles, results, ids):
-    waves, moves = {}, {}
+    waves, moves, levels = {}, {}, {}
     for side, who in enumerate(roles):
         report = results[who]
         assert report["edits"] == [results[k]["edit"] for k in roles]
         assert ids[side] == digest((root / who / "Input/Calibrate.wav").read_bytes())
-        waves[who], moves[who] = inspect(root / who, report, side)
+        waves[who], moves[who], levels[who] = inspect(root / who, report, side)
     assert ids[0] != ids[1] and moves["one"] == moves["two"]
     assert results["one"]["switch"] == results["two"]["switch"]
     apps = app if isinstance(app, dict) else dict.fromkeys(roles, app)
@@ -75,6 +99,7 @@ def verify(root, app, roles, results, ids):
         "synthetic_sources": ids,
         "sample_rates": [44100, 48000],
         "actions": moves["one"],
+        "key_lock": levels,
         "handoff": results["one"]["switch"],
         "rejoins": results["two"]["reconnects"],
         "connection_history": [results[k].get("connectionHistory") for k in roles],
@@ -82,6 +107,20 @@ def verify(root, app, roles, results, ids):
         "received": [results[k]["received"] for k in roles],
         "holds_during_play": [results[k]["duringPlay"] for k in roles],
     }
+    if "--replay" in sys.argv[3:]:
+        # Put only these two generated local originals beside the offline verifier.
+        # The replay engine never receives the WAV used for comparison.
+        edits = [read(root / who / "collection.json")["entries"][0] for who in roles]
+        assert [item["id"] for item in edits] == ids
+        (root / "crate.json").write_text(json.dumps(edits), encoding="utf8")
+        proof["replay"] = {}
+        for who in roles:
+            target = root / f"replay-{who}.json"
+            recording = root / who / "Takes" / results[who]["take"]
+            subprocess.run(["target/release/replay-check.exe", root, recording, target], check=True)
+            checked = read(target)
+            assert checked["interior_effect_seeks"] > 0
+            proof["replay"][who] = checked
     print(json.dumps(proof))
     returns = [results[k]["reconnects"] for k in roles]
     if returns != [0, 1]:

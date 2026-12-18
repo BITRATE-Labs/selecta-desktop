@@ -88,9 +88,12 @@ The default check runs the relay pairing tests in memory. The following optional
 cargo run --release --locked -p selecta-room --bin room-check -- work/relay-check hosted
 # Withhold 24 consecutive timing messages while both decks are playing.
 cargo run --release --locked -p selecta-room --bin room-check -- work/relay-gap hosted --timing-gap
-python -B Tests/hosted.py work/desktop-code-check $app
+cargo build --release --locked --bin replay-check
+python -B Tests/hosted.py work/desktop-code-check $app --replay
 # To check a compatible earlier build, append --friend-app followed by its app folder.
 ~~~
+
+The desktop test turns on Key Lock for deck 2 and raises its speed by the ratio 174/164. It checks the recorded level of each of three nearby tones against the frequencies the faster deck would play with Key Lock off. With `--replay`, it also rebuilds each recording from the original files and saved moves. To recheck those files without connecting, append `--inspect` to the same command.
 
 The first checks reconnect, a change of leader, removal, code rotation and a late arrival. The second starts two isolated desktop processes with different source rates and compares their WAV files at the same room frames. Add `--inspect` to the second command to repeat the comparison without another network session. The deployed relay is separate from the updater. Changing its source does not publish the service.
 

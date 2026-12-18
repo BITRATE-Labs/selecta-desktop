@@ -17,15 +17,17 @@ flowchart TD
 
 **Room codes** need the new desktop on each computer. A code replaces the old address-based invitation. Relay version 1 handles pairing. Both encrypted connections then check the mixer protocol before any music moves.
 
-**Room 2.7** adds a backup timing message on the audio connection. It works when the leader and the receiving DJ both use 2.7. A DJ using 2.6 can still join, play and lead with the original timing messages.
+**Room 2.8** is the first version with the revised Key Lock. Everyone needs 2.8 or a compatible later mixer. An older mixer can play the same notes at a different pitch, so the version check runs before either computer shares audio.
 
-**Room 2.6** adds adjustable upward compression. Everyone in a room needs 2.6 or a compatible later mixer. Earlier versions cap the threshold at −12 dBFS and cannot reproduce the new gain settings. Update both computers and start a new room. Offline recordings and saved profiles keep their previous sound.
+**Rooms 2.6 and 2.7** work together. A 2.7 leader can send a backup timing message to another 2.7 client on the audio connection. A DJ using 2.6 can still join, play and lead with the original timing messages.
+
+**Room 2.6** adds adjustable upward compression. Earlier versions cap the threshold at −12 dBFS and cannot reproduce the new gain settings. Update both computers and start a new room. Offline recordings and saved profiles keep their previous sound.
 
 Selecta 0.6.4 uses room **2.5** and can still play with 0.6.3 on **2.4**. Shared cursors need a 2.5 leader and two or more DJs using 2.5. A 2.4 client can still mix and record. It skips cursors and may omit input types in recordings.
 
 Rooms older than 2.4 lack the current master EQ and dynamics. A friend using a 2.3 room needs a compatible copy and a fresh invite.
 
-New recordings use replay format 4. This build reads formats 2 and 3 using the mixer behavior saved for those versions. Your existing recordings stay as they are.
+New recordings use replay format 5. Selecta keeps the earlier Key Lock algorithms for formats 2, 3 and 4. Opening a recording leaves the original files untouched.
 
 The app checks the code, both connections, reconnects and leadership changes. A room declares its minimum compatible version. Newer software can speak an older minor version only when both sides support every required feature. App patches and room versions move independently.
 

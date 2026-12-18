@@ -2,6 +2,12 @@
 
 Run the [Windows checks](BUILD.md) to produce local evidence. Paths under `outputs/` refer to files generated for the named build. The source download omits those local results.
 
+## 0.6.6 Key Lock
+
+Two Windows processes on one computer joined the hosted relay with separate generated tracks. Deck 2 played three close notes with Key Lock on at the speed change from 164 to 174 BPM. Both master recordings kept the 1,002, 1,028 and 1,056 Hz notes. In the one-second measurement, the corresponding faster pitches were 47.6, 51.7 and 51.4 dB below them.
+
+After one guest reconnect and a change of leader, the overlapping recordings matched over 261,120 stereo frames. Neither client reported a hold during playback. Rebuilding each set from its controls and original files matched its WAV sample for sample, including both channel entries and nine jumps into the mix per recording. See the [hosted test commands](BUILD.md) and [signal checks](../engine/tests/key_lock.rs). This run did not test separate computers, controllers or speakers.
+
 ## 0.6.5 room codes
 
 Run the [hosted checks](BUILD.md) in fresh output folders. The relay is live. Both checks generate their own test signals. They do not use your library.

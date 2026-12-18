@@ -15,6 +15,8 @@ use std::{
     sync::Arc,
 };
 
+const REPLAY_VERSION: u32 = 5;
+
 #[derive(Debug, Copy, Clone, Serialize, Deserialize)]
 pub struct Screen {
     pub at: u64,
@@ -122,7 +124,7 @@ impl History {
     pub fn open(root: &Path) -> Result<Self> {
         let info: Info = serde_json::from_slice(&fs::read(root.join("take.json"))?)?;
         ensure!(
-            info.replay && matches!(info.version, 2..=4),
+            info.replay && matches!(info.version, 2..=REPLAY_VERSION),
             "No compatible replay"
         );
         let events: Vec<Event> = lines(&root.join("moves.jsonl"))?;
@@ -878,7 +880,11 @@ impl Player {
             .iter()
             .any(|d| d.playing && (d.lock || d.key_pad != 0 || d.key_shift != 0))
         {
-            14400
+            if self.history.info.version >= 5 {
+                crate::mix::continuation::LOCK_WARM_FRAMES as u64
+            } else {
+                14400
+            }
         } else {
             4800
         };

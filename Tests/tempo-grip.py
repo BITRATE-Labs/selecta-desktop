@@ -15,7 +15,7 @@ def main(root, app):
     assert len(result["drags"]) == 8
     recording, = (root / "grip" / "Takes").iterdir()
     info = read(recording / "take.json")
-    assert info["version"] == 4 and info["wav"] and info["replay"]
+    assert info["version"] == 5 and info["wav"] and info["replay"]
     moves = [json.loads(line) for line in (recording / "moves.jsonl").read_text().splitlines()]
     # Check the recorded control state independently from the UI snapshots.
     # A dragged master must land exactly where the pointer was released.

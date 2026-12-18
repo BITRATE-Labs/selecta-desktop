@@ -10,6 +10,10 @@ use anyhow::Result;
 const MAX_SPANS: usize = 4096;
 const WET_HISTORY: u64 = WARM_FRAMES + beat_fx::HISTORY_FRAMES;
 const STRIDE: usize = 4800;
+// Start from a checkpoint, rebuild the full input overlap, then pass
+// another saved grain address before the audible seek. One more interval
+// lets the filters settle. Only offsets and controls enter the recording.
+pub(crate) const LOCK_WARM_FRAMES: usize = 4 * STRIDE;
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 struct Stretch {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -53,7 +57,12 @@ impl Heads {
         fx: ColorFx,
     ) {
         if let Some(head) = self.lock {
-            if !v.active || v.spectral != head.spectral || v.id != d.id || v.rev != d.rev {
+            let phases_match = match (v.spectral, head.spectral) {
+                (Some(a), Some(b)) => a.same_phase(b),
+                (None, None) => true,
+                _ => false,
+            };
+            if !v.active || !phases_match || v.id != d.id || v.rev != d.rev {
                 bank.synth.invalidate();
             }
             v.spectral = head.spectral;
@@ -205,6 +214,8 @@ impl Tail {
             WET_HISTORY as usize
         } else if fx.active(d) {
             WARM_FRAMES as usize
+        } else if d.lock || d.key_pad != 0 || d.key_shift != 0 {
+            LOCK_WARM_FRAMES
         } else {
             STRIDE * 2
         };

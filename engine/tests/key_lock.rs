@@ -167,7 +167,8 @@ fn bringing_a_running_second_deck_up_to_174_keeps_the_bass_in_tune() {
                 if i == 0 {
                     [0.22 * tone(n, 82.); 2]
                 } else {
-                    break_and_bass(n, &mut seed)
+                    let chord = 0.087 * tone(n, 221.) + 0.075 * tone(n, 279.);
+                    break_and_bass(n, &mut seed).map(|x| x + chord)
                 }
             })
             .collect::<Vec<_>>();
@@ -216,6 +217,14 @@ fn bringing_a_running_second_deck_up_to_174_keeps_the_bass_in_tune() {
     eprintln!(
         "164 to 174 in motion: 46 Hz level {low:.4}, weakest 250ms {weakest:.4}, shifted {shifted:.4}"
     );
+    for (hz, level) in [(221., 0.087), (248., 0.12), (279., 0.075)] {
+        let on = amplitude(after, hz, 0);
+        let fast = amplitude(after, hz * 174. / 164., 0);
+        assert!(
+            on > level * 0.8 && fast < level * 0.15,
+            "{hz} Hz {on} vs {fast}"
+        );
+    }
     assert!(low > 0.18 && weakest > 0.163 && shifted < 0.025);
 }
 #[test]
@@ -395,4 +404,162 @@ fn unlocked_fader_preserves_the_high_end_without_foldback() {
     eprintln!("unlocked +10%: 15.5 kHz tone {actual:.4} (expected 0.3), alias {image:.4}");
     assert!((actual - 0.3).abs() < 0.01);
     assert!(image < 0.03);
+}
+
+#[test]
+fn chords_keep_their_pitch_even_when_a_neighbor_fills_the_noise_floor() {
+    // The first five partials used to follow even a ten BPM increase.
+    // Measure the whole chord so a louder neighboring note can't hide a miss.
+    for notes in [
+        [46., 73., 227., 254., 286., 527.],
+        [49., 71., 91., 189., 211., 239.],
+    ] {
+        let input: Vec<_> = (0..RATE as usize * 5)
+            .map(|n| [notes.iter().map(|hz| tone(n, *hz) * 0.1).sum::<f32>(); 2])
+            .collect();
+        for rate in [174. / 164., 138. / 128., 174. / 128., 1.5, 2.] {
+            let out = render(input.clone(), 100. * (rate - 1.), 2);
+            let mid = &out[RATE as usize / 2..RATE as usize * 3 / 2];
+            let power = mid.iter().map(|s| f64::from(s[0]).powi(2)).sum::<f64>() * 2. / HZ;
+            let mut retained = 0.;
+            for hz in notes {
+                let heard = amplitude(mid, hz, 0);
+                assert!((0.09..0.11).contains(&heard), "{hz} Hz at {rate}x: {heard}");
+                retained += heard * heard;
+            }
+            assert!(
+                retained / power > 0.98,
+                "stray tones at {rate}x: {:.3}",
+                1. - retained / power
+            );
+        }
+    }
+}
+
+#[test]
+fn a_moving_lead_keeps_its_upper_harmonics_at_ten_bpm_faster() {
+    // A sustained note with 5 Hz vibrato. Its upper harmonics sweep too
+    // far for a narrow-bin test, but should still move with the fundamental.
+    let base = 433.;
+    let depth = 0.015;
+    let input: Vec<_> = (0..RATE as usize * 3)
+        .map(|n| {
+            let t = n as f64 / HZ;
+            let phase = TAU * base * t - base * depth / 5. * (TAU * 5. * t).cos();
+            let y = [1., 2., 3., 5., 11.]
+                .map(|k| (k * phase).sin() * 0.18 / k.sqrt())
+                .iter()
+                .sum::<f64>() as f32;
+            [y, y]
+        })
+        .collect();
+    let rate = 174. / 164.;
+    let output = render(input, 100. * (rate - 1.), 2);
+    let mut matched = 0;
+    let mut measured = 0;
+    for n in (RATE as usize / 5..RATE as usize * 9 / 5).step_by(960) {
+        let expected = 11. * base * (1. + depth * tone(n, 5. * rate) as f64);
+        let window = &output[n - 1024..n + 1024];
+        if amplitude(window, expected, 0) > amplitude(window, expected * rate, 0) * 3. {
+            matched += 1;
+        }
+        measured += 1;
+    }
+    assert!(
+        matched * 10 > measured * 9,
+        "{matched}/{measured} windows in tune"
+    );
+}
+
+#[test]
+fn key_lock_keeps_every_attack_once_including_near_splice_boundaries() {
+    for pitch in [-34., -6., 1., 100. * (174. / 164. - 1.), 32., 68., 100.] {
+        let rate = 1. + pitch / 100.;
+        let mut input = vec![[0.; 2]; RATE as usize * 5];
+        let samples: Vec<usize> = (0..34)
+            .map(|x| x * 3071 + x * x * 3)
+            .filter(|i| *i < ((RATE * 2 - 1) as f64 * rate) as usize)
+            .collect();
+        for &at in &samples {
+            input[at] = [0.75, -0.25];
+        }
+        let rendered = render(input, pitch, 2);
+        let hits: Vec<_> = rendered
+            .iter()
+            .enumerate()
+            .filter_map(|(i, x)| (x[0].abs() > 0.09).then_some(i))
+            .collect();
+        let expected: Vec<_> = samples
+            .iter()
+            .map(|i| (*i as f64 / rate).round() as usize)
+            .collect();
+        assert!(
+            hits.len() == expected.len()
+                && hits.iter().zip(&expected).all(|(i, j)| i.abs_diff(*j) <= 1),
+            "pitch={pitch} {hits:?} vs {expected:?}"
+        );
+    }
+}
+
+#[test]
+fn seeking_into_a_locked_break_restores_the_overlap_without_a_wav() {
+    use selecta_engine::take::{History, Live, Player, Recorder};
+    use std::{
+        collections::HashMap,
+        path::Path,
+        time::{SystemTime, UNIX_EPOCH},
+    };
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .join("work")
+        .join(format!(
+            "locked-{}",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+    let mut seed = 0x6ed9b38c;
+    let id = Id([24; 32]);
+    let audio = (0..240_000).map(|i| break_and_bass(i, &mut seed)).collect();
+    let clip = Arc::new(Clip::new(id, audio));
+    let mut live = Live::default();
+    live.mix.board.decks[0] = Deck {
+        id,
+        rev: 1,
+        starts: 1,
+        owner: Some(Actor::Solo),
+        length: clip.frames(),
+        playing: true,
+        lock: true,
+        pitch: 100. * (174. / 164. - 1.),
+        ..Default::default()
+    };
+    live.mix.clips[0] = Some(clip.clone());
+    let mut buffer = [Output::default(); BLOCK];
+    for _ in 0..87 {
+        live.render(&mut buffer);
+    }
+    live.recorder =
+        Some(Recorder::start(dir.clone(), true, false, Actor::Solo, &live.mix).unwrap());
+    let mut actual = vec![Output::default(); 110_000];
+    live.render(&mut actual);
+    live.recorder.take().unwrap().close().unwrap();
+    assert!(!dir.join("master.wav").exists());
+    let history = Arc::new(History::open(&dir).unwrap());
+    assert_eq!(history.info.version, 5);
+    let mut replay = Player::new(history, HashMap::from([(id, clip)]));
+    for at in [0, 73261, 51630, 97542, 321, 48291, 83712] {
+        replay.seek(at as u64);
+        replay.playing = true;
+        let mut heard = vec![Output::default(); 7600];
+        replay.render(&mut heard);
+        for (i, frame) in heard.iter().enumerate() {
+            for ch in 0..2 {
+                let diff = (frame.master[ch] - actual[at + i].master[ch]).abs();
+                assert!(diff < 1e-6, "seek {at}+{i} channel {ch}, error {diff}");
+            }
+        }
+    }
 }

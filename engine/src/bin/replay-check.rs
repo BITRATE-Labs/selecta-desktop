@@ -15,6 +15,7 @@ fn performance(b: &Board) -> bool {
                 || d.jog.reverse
                 || d.jog.moving()
                 || d.pad_fx != 0
+                || (d.lock && d.playing && (d.sync || d.pitch != 0.))
                 || d.semitones() != 0
         })
 }

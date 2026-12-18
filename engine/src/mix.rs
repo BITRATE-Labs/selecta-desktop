@@ -1580,6 +1580,7 @@ impl Mixer {
         for reader in &mut self.readers {
             reader.legacy = version < 3;
             reader.modern = version >= 4;
+            reader.synth.replay_version(version);
         }
     }
     /// Last accepted action, including actions waiting in the audio queue.

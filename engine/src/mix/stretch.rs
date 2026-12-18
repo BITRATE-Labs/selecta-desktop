@@ -12,13 +12,15 @@ use std::{
     sync::OnceLock,
 };
 
+mod grain;
 #[cfg(test)]
 mod listening;
 mod percussion;
-const N: usize = 4096;
-const HALF: usize = N / 2;
-const H: usize = 512;
-const OVERLAP: usize = N / H;
+// Replay 3 and 4 store phase coordinates in the old frequency grid.
+const ORIGINAL: usize = 4096;
+const N: usize = 6144;
+const OVERLAP: usize = 8;
+const H: usize = N / OVERLAP;
 const PEAKS: usize = 96;
 
 // A position and phase map are enough to restart after a seek. Rebuild
@@ -27,9 +29,21 @@ const PEAKS: usize = 96;
 pub(super) struct Head {
     start: f64,
     used: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tail: Option<usize>,
     first: bool,
     #[serde(with = "packed")]
     rotations: [u32; PEAKS],
+}
+impl Head {
+    /// Only the next splice depends on the saved tail address. A different
+    /// address during seek pre-roll can reuse all accumulated phase history.
+    pub(super) fn same_phase(self, other: Self) -> bool {
+        Self {
+            tail: other.tail,
+            ..self
+        } == other
+    }
 }
 mod packed {
     use super::*;
@@ -62,7 +76,7 @@ mod packed {
         ) {
             *word = u32::from_le_bytes(*b);
             let k = *word >> 16;
-            if k <= last || k >= HALF as u32 {
+            if k <= last || k >= (N / 2) as u32 {
                 return Err(D::Error::custom("Bad spectral peak"));
             }
             last = k;
@@ -71,34 +85,41 @@ mod packed {
     }
 }
 struct Plan {
+    size: usize,
+    hop: usize,
     forward: Arc<dyn Fft<f32>>,
     inverse: Arc<dyn Fft<f32>>,
     window: Vec<f32>,
     prime: Vec<f32>,
 }
 impl Plan {
-    fn get() -> &'static Self {
-        static PLAN: OnceLock<Plan> = OnceLock::new();
-        PLAN.get_or_init(|| {
+    fn get(size: usize) -> &'static Self {
+        static STANDARD: OnceLock<Plan> = OnceLock::new();
+        static EARLY: OnceLock<Plan> = OnceLock::new();
+        let plan = if size == ORIGINAL { &EARLY } else { &STANDARD };
+        plan.get_or_init(|| {
+            let hop = size / OVERLAP;
             let mut f = FftPlanner::new();
-            let window: Vec<_> = (0..N)
-                .map(|i| (PI * (i as f64 + 0.5) / N as f64).sin().powi(2) as f32)
+            let window: Vec<_> = (0..size)
+                .map(|i| (PI * (i as f64 + 0.5) / size as f64).sin().powi(2) as f32)
                 .collect();
             // Initially there are no preceding overlaps. Fill that part of
             // the window with the exact commanded source, then fade it out.
-            let prime = (0..N)
+            let prime = (0..size)
                 .map(|i| {
                     window[i + 1..]
                         .iter()
-                        .skip(H - 1)
-                        .step_by(H)
+                        .skip(hop - 1)
+                        .step_by(hop)
                         .map(|w| w * w / 3.)
                         .sum()
                 })
                 .collect();
             Plan {
-                forward: f.plan_fft_forward(N),
-                inverse: f.plan_fft_inverse(N),
+                size,
+                hop,
+                forward: f.plan_fft_forward(size),
+                inverse: f.plan_fft_inverse(size),
                 window,
                 prime,
             }
@@ -135,6 +156,7 @@ pub(super) struct Synth {
     layers: [percussion::Layer; 3],
     part_window: percussion::PartWindow,
     edge: percussion::Edge,
+    grain: Option<grain::Grain>,
     hybrid: bool,
     last_speed: f64,
     drums: Vec<C>,
@@ -152,7 +174,12 @@ pub(super) struct Synth {
 }
 impl Default for Synth {
     fn default() -> Self {
-        let plan = Plan::get();
+        Self::new(N)
+    }
+}
+impl Synth {
+    fn new(size: usize) -> Self {
+        let plan = Plan::get(size);
         let scratch = vec![
             C::default();
             plan.forward
@@ -161,31 +188,37 @@ impl Default for Synth {
         ];
         Self {
             plan,
-            previous: vec![C::default(); N],
-            bins: vec![C::default(); N],
-            work: vec![C::default(); N],
-            in_phase: vec![C::default(); N],
-            layers: Default::default(),
-            part_window: Default::default(),
+            previous: vec![C::default(); size],
+            bins: vec![C::default(); size],
+            work: vec![C::default(); size],
+            in_phase: vec![C::default(); size],
+            layers: std::array::from_fn(|_| percussion::Layer::new(size)),
+            part_window: percussion::PartWindow::new(size),
             edge: Default::default(),
+            grain: None,
             hybrid: false,
             last_speed: 1.,
-            drums: vec![C::default(); N],
-            vocals: vec![C::default(); N],
-            power: vec![0.; HALF + 1],
-            peaks: Vec::with_capacity(HALF),
-            rotation: vec![C::default(); N],
+            drums: vec![C::default(); size],
+            vocals: vec![C::default(); size],
+            power: vec![0.; size / 2 + 1],
+            peaks: Vec::with_capacity(size / 2),
+            rotation: vec![C::default(); size],
             scratch,
-            out: vec![[0.; 2]; N],
-            stems: vec![parts::Estimate::default(); N],
+            out: vec![[0.; 2]; size],
+            stems: vec![parts::Estimate::default(); size],
             parts_on: false,
             history: [None; OVERLAP],
             ring: 0,
             restore: false,
         }
     }
-}
-impl Synth {
+    // Chosen before rendering starts. No FFT planning or allocation in read().
+    pub(super) fn replay_version(&mut self, version: u32) {
+        let size = if version < 5 { ORIGINAL } else { N };
+        if self.plan.size != size {
+            *self = Self::new(size);
+        }
+    }
     pub(super) fn invalidate(&mut self) {
         self.restore = true;
     }
@@ -193,6 +226,8 @@ impl Synth {
         self.part_window.clear();
         self.hybrid = other.hybrid;
         self.edge = other.edge;
+        self.grain = other.grain;
+        debug_assert_eq!(self.plan.size, other.plan.size);
         self.last_speed = other.last_speed;
         for (to, from) in self.layers.iter_mut().zip(&other.layers) {
             to.copy_from(from);
@@ -214,6 +249,7 @@ impl Synth {
         self.stems.fill(parts::Estimate::default());
         self.parts_on = false;
         self.history.fill(None);
+        self.grain = None;
         self.ring = 0;
         self.restore = false;
     }
@@ -243,38 +279,47 @@ impl Synth {
         if !self.hybrid && prev.is_none() {
             return map;
         }
+        let size = self.plan.size;
+        let half = size / 2;
         let first = prev.is_none();
         let prev = prev.unwrap_or(Head {
-            start: start - H as f64,
+            start: start - self.plan.hop as f64,
             first: true,
             used: 0,
+            tail: None,
             rotations: map,
         });
         let advance = (start - prev.start) / ratio;
-        if advance <= 0. || advance > N as f64 {
+        if advance <= 0. || advance > size as f64 {
             return map;
         }
         let mut top = 0_f32;
         for (k, p) in self.power.iter_mut().enumerate() {
-            *p = self.bins[k].norm_sqr() + self.bins[(N - k) % N].norm_sqr();
+            *p = self.bins[k].norm_sqr() + self.bins[(size - k) % size].norm_sqr();
             top = top.max(*p);
         }
         if top < 1e-10 {
             return map;
         }
+        // A dense bass line or chord can put another real note right
+        // where a single-peak detector expects the noise floor. Require
+        // extra energy above the entire spectrum before accepting it.
+        let tonal = self.power.iter().sum::<f32>() * (5. / half as f32);
         self.peaks.clear();
-        for k in 1..HALF {
+        for k in 1..half {
             let p = self.power[k];
             if p > self.power[k - 1] && p >= self.power[k + 1] && p > top * 1e-7 {
-                // A narrow peak over its local background is a candidate
-                // for pitch locking. Broadband attacks and noisy tails
-                // remain on the original sample clock.
                 if self.hybrid {
                     // Measure just outside the main lobe of the Hann
                     // window. More distant bins can be the next *note*
                     // in a chord and would mask each other.
-                    let floor = |d| self.power[k.saturating_sub(d)] + self.power[(k + d).min(HALF)];
-                    if p < (floor(2) + floor(3)) * 2.0 {
+                    let floor = |d| self.power[k.saturating_sub(d)] + self.power[(k + d).min(half)];
+                    let background = floor(2) + floor(3);
+                    let grouped = size == N
+                        && k * RATE as usize <= 5_000 * size
+                        && p >= tonal
+                        && p >= background * 0.14;
+                    if !grouped && p < background * 2. {
                         continue;
                     }
                 }
@@ -297,19 +342,19 @@ impl Synth {
                 continue;
             }
             let power = self.power[k];
-            let strength = self.previous[k].norm_sqr() + self.previous[N - k].norm_sqr();
+            let strength = self.previous[k].norm_sqr() + self.previous[size - k].norm_sqr();
             // A new broadband attack has its own phase. Don't restart the
             // sustained bass or chord underneath it.
             if strength < power * 0.018
                 || (attack
                     && (strength < power * 0.32
-                        || self.power[k.saturating_sub(3)] + self.power[(k + 3).min(HALF)]
+                        || self.power[k.saturating_sub(3)] + self.power[(k + 3).min(half)]
                             > power * 0.42))
             {
                 continue;
             }
             let z = self.bins[k] * self.previous[k].conj()
-                + self.bins[N - k].conj() * self.previous[N - k];
+                + self.bins[size - k].conj() * self.previous[size - k];
             if z.norm_sqr() < strength * power * 0.05 {
                 continue;
             }
@@ -326,9 +371,9 @@ impl Synth {
             } else {
                 0.
             };
-            let omega = TAU * k as f64 / N as f64;
+            let omega = TAU * k as f64 / size as f64;
             let drift = (z.arg() as f64 - omega * advance + PI).rem_euclid(TAU) - PI;
-            let theta = inherited + (omega + drift / advance) * (H as f64 - advance);
+            let theta = inherited + (omega + drift / advance) * (self.plan.hop as f64 - advance);
             let turns = (theta / TAU * 65536.).round() as i64 as u16;
             map[count] = ((k as u32) << 16) | u32::from(turns);
             count += 1;
@@ -346,7 +391,11 @@ impl Synth {
             }
             let k = (entry >> 16) as usize;
             let next = head.rotations.get(j + 1).map_or(0, |v| (v >> 16) as usize);
-            let end = if next > 0 { (k + next) / 2 } else { HALF - 1 };
+            let end = if next > 0 {
+                (k + next) / 2
+            } else {
+                self.plan.size / 2 - 1
+            };
             let z = C::from_polar(1., angle(entry) as f32);
             // Let diffuse or newly percussive energy through in its original
             // phase when there is no strong, nearby tracked partial.
@@ -354,7 +403,7 @@ impl Synth {
             let lo = (left + 1).max(k.saturating_sub(width));
             let hi = end.min(k + width);
             self.rotation[lo..=hi].fill(z);
-            self.rotation[N - hi..=N - lo].fill(z.conj());
+            self.rotation[self.plan.size - hi..=self.plan.size - lo].fill(z.conj());
             left = end;
         }
     }
@@ -366,8 +415,8 @@ impl Synth {
             .inverse
             .process_with_scratch(&mut self.work, &mut self.scratch);
         for (n, x) in self.work.iter().enumerate() {
-            let dest = &mut self.out[(self.ring + n) % N];
-            let w = self.plan.window[n] / (3. * N as f32);
+            let dest = &mut self.out[(self.ring + n) % self.plan.size];
+            let w = self.plan.window[n] / (3. * self.plan.size as f32);
             dest[0] += x.re * w;
             dest[1] += x.im * w;
             if head.first {
@@ -390,7 +439,7 @@ impl Synth {
         let cached = self
             .hybrid
             .then(|| self.part_window.read(clip, reader, head.start as usize));
-        for n in 0..N {
+        for n in 0..self.plan.size {
             let v = match cached {
                 Some(samples) => samples[n],
                 None => reader.sample(clip, head.start + n as f64 * ratio),
@@ -399,7 +448,8 @@ impl Synth {
             self.drums[n] = C::new(v.drums[0], v.drums[1]) * w;
             self.vocals[n] = C::new(v.vocal[0], v.vocal[1]) * w;
             if !self.hybrid && head.first && n >= offset {
-                self.stems[(self.ring + n + N - offset) % N].accumulate(v, self.plan.prime[n])
+                self.stems[(self.ring + n + self.plan.size - offset) % self.plan.size]
+                    .accumulate(v, self.plan.prime[n])
             }
         }
         for input in [&mut self.drums, &mut self.vocals] {
@@ -421,15 +471,15 @@ impl Synth {
             self.harmonic_window(head, 2, offset);
             return;
         }
-        for n in offset..N {
+        for n in offset..self.plan.size {
             let a = self.drums[n];
             let b = self.vocals[n];
             let e = parts::Estimate {
                 drums: [a.re, a.im],
                 vocal: [b.re, b.im],
             };
-            self.stems[(self.ring + n + N - offset) % N]
-                .accumulate(e, self.plan.window[n] / (3. * N as f32));
+            self.stems[(self.ring + n + self.plan.size - offset) % self.plan.size]
+                .accumulate(e, self.plan.window[n] / (3. * self.plan.size as f32));
         }
     }
     fn window(
@@ -442,28 +492,49 @@ impl Synth {
         reader: &mut parts::Reader,
     ) -> Head {
         let (start, attack) = if self.hybrid {
-            self.edge = percussion::Edge::find(clip, position, speed);
-            let offset = if prev.is_none() {
-                0.
-            } else {
-                ((speed - 1.) * HALF as f64).clamp(-320., 320.)
+            self.edge = percussion::Edge::find(clip, position, speed, self.plan.hop);
+            // Keep the centres of the input and output windows on the
+            // same beat. Ease into a large offset when a fader jumps.
+            let correction = (speed - 1.) * (self.plan.size / 2) as f64;
+            let offset = match prev {
+                None => 0.,
+                Some(_) if self.plan.size == ORIGINAL => correction.clamp(-320., 320.),
+                Some(head) => {
+                    let step = self.plan.hop as f64 * speed;
+                    let recent = head.start + step - position;
+                    let delta = self.plan.hop as f64 / 3.;
+                    correction.clamp(recent - delta.min(step * 0.5), recent + delta)
+                }
             };
             ((position + offset).round().max(0.), false)
         } else if prev.is_none() {
             (position, false)
         } else {
-            anchor(clip, position, speed, ratio)
+            anchor(clip, position, speed, ratio, self.plan)
         };
         self.analyze(clip, start, ratio);
-        let head = Head {
+        let mut head = Head {
             start,
             used: 0,
+            tail: None,
             first: prev.is_none(),
             rotations: self.rotations(prev, start, ratio, attack),
         };
         self.expand(head);
         if self.hybrid {
             self.harmonic_window(head, 0, 0);
+            self.grain = (self.plan.size == N).then(|| {
+                grain::Grain::new(
+                    clip,
+                    &self.layers[0],
+                    self.ring,
+                    position,
+                    speed,
+                    prev.and_then(|h| h.tail),
+                    self.edge.attack,
+                )
+            });
+            head.tail = self.grain.map(grain::Grain::next);
         } else {
             self.dry_window(clip, head, ratio);
         }
@@ -483,10 +554,10 @@ fn angle(word: u32) -> f64 {
 // Pin a short, sudden edge to the *same output sample* in every overlapping
 // window. Drift is paid back away from the edge. A steady loud bass alone
 // must never be classified as a fresh drum hit.
-fn anchor(clip: &Clip, position: f64, speed: f64, ratio: f64) -> (f64, bool) {
+fn anchor(clip: &Clip, position: f64, speed: f64, ratio: f64, plan: &Plan) -> (f64, bool) {
     const STEP: i64 = 64;
-    let centre = position + HALF as f64 * speed;
-    let nominal = centre - HALF as f64 * ratio;
+    let centre = position + (plan.size / 2) as f64 * speed;
+    let nominal = centre - (plan.size / 2) as f64 * ratio;
     // Measure changes in short, fixed SOURCE blocks. Looking only for one
     // high peak misses sustained noisy snares. Their different phases then
     // comb-filter every hop and produce an audible metallic pitch.
@@ -526,7 +597,7 @@ fn anchor(clip: &Clip, position: f64, speed: f64, ratio: f64) -> (f64, bool) {
     if let Some(addr) = hit {
         let i = ((addr - position) / speed).round();
         let pinned = addr - i * ratio;
-        if (pinned - nominal).abs() < H as f64 * 0.84 {
+        if (pinned - nominal).abs() < plan.hop as f64 * 0.84 {
             return (pinned, true);
         }
     }
@@ -586,7 +657,7 @@ impl Bank {
                 clip,
                 position + i as f64 * step,
                 step,
-                (self.synth.ring + i) % N,
+                (self.synth.ring + i) % self.synth.plan.size,
                 &mut self.resample,
                 &mut self.parts,
             );
@@ -596,7 +667,7 @@ impl Bank {
         self.fade.left = if on { RELEASE } else { 0 };
         if on {
             for (i, x) in self.fade.stream.iter_mut().enumerate() {
-                let at = (self.synth.ring + i) % N;
+                let at = (self.synth.ring + i) % self.synth.plan.size;
                 *x = (self.synth.out[at], self.synth.stems[at]);
             }
         }
@@ -635,17 +706,24 @@ impl Bank {
             }
             // A mute or split must take effect even in the middle of a hop.
             // Reconstruct the active overlaps with the exact dry rotations.
-            let used = voice.spectral.as_ref().map_or(0, |h| h.used.min(H));
+            let used = voice
+                .spectral
+                .as_ref()
+                .map_or(0, |h| h.used.min(synth.plan.hop));
             for j in (0..OVERLAP).rev() {
                 if let Some(head) = synth.history[j] {
-                    let skip = j * H + used;
-                    if skip < N {
+                    let skip = j * synth.plan.hop + used;
+                    if skip < synth.plan.size {
                         synth.part_window(clip, head, ratio, &mut self.parts, skip)
                     }
                 }
             }
         }
-        if voice.spectral.as_ref().is_none_or(|head| head.used >= H) {
+        if voice
+            .spectral
+            .as_ref()
+            .is_none_or(|head| head.used >= synth.plan.hop)
+        {
             voice.spectral = Some(synth.window(
                 clip,
                 position,
@@ -657,7 +735,7 @@ impl Bank {
         }
         voice.spectral.as_mut().unwrap().used += 1;
         let i = synth.ring;
-        synth.ring = (i + 1) % N;
+        synth.ring = (i + 1) % synth.plan.size;
         if synth.hybrid {
             let frame = synth.combined(
                 clip,

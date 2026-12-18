@@ -7,10 +7,9 @@ use std::fmt;
 pub const APP: &str = env!("CARGO_PKG_VERSION");
 pub const ROOM: Network = Network {
     major: 2,
-    // Redundant timing reports are optional per peer.
-    minor: 7,
-    // Older mixers clamp the upward threshold and cannot render its envelope.
-    min_minor: 6,
+    // Every DJ must use the same Key Lock model, including after a handoff.
+    minor: 8,
+    min_minor: 8,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

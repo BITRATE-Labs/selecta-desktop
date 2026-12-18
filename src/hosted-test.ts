@@ -198,6 +198,17 @@ export async function hosted(
       loaded.view.board.decks[1 - me].id !== local.id,
     "Wrong source",
   );
+  const change = 100 * (174 / 164 - 1);
+  if (!first) {
+    if (!loaded.view.board.decks[1].lock) await click("lock1");
+    await live(1, "range", 10);
+    await until("range applied", (s) => s.view.board.decks[1].range === 10);
+    await live(1, "pitch", change);
+  }
+  await until("shared key lock", (s) => {
+    const d = s.view.board.decks[1];
+    return d.lock && !d.sync && Math.abs(d.pitch - change) < 0.0001;
+  });
   await live(me, "fader", first ? 1 : 0);
   await send("phones", { op: "cue", side: me });
   await until(

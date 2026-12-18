@@ -37,14 +37,14 @@ fn compare_key_lock_and_master() -> Result<()> {
     let mut times = Vec::new();
     let mut frames = [Output::default(); BLOCK];
     for (version, channels, parts, label) in [
-        (3, 1, false, "Before"),
-        (4, 1, false, "After"),
-        (4, 1, false, "Natural"),
-        (3, 2, false, "DoubleBefore"),
-        (4, 2, false, "DoubleAfter"),
-        (4, 2, false, "DoubleNatural"),
-        (4, 4, false, "Four"),
-        (4, 4, true, "FourSplit"),
+        (4, 1, false, "Before"),
+        (5, 1, false, "After"),
+        (5, 1, false, "Natural"),
+        (4, 2, false, "DoubleBefore"),
+        (5, 2, false, "DoubleAfter"),
+        (5, 2, false, "DoubleNatural"),
+        (5, 4, false, "Four"),
+        (5, 4, true, "FourSplit"),
     ] {
         let mut m = Mixer::default();
         m.replay_version(version);

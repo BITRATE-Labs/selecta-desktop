@@ -194,7 +194,7 @@ impl Recorder {
                     c.flush()?
                 }
                 Ok(Info {
-                    version: 4,
+                    version: super::REPLAY_VERSION,
                     frames,
                     replay,
                     wav,

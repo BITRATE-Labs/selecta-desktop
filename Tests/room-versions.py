@@ -1,7 +1,7 @@
 """Exercise both clock directions between two local Windows packages.
 
-Use two builds sharing a mixer generation. Room 2.6 adds configurable upward
-compression. Earlier builds cannot reproduce its gain or timing.
+Use two builds sharing a mixer generation. Room 2.8 changes Key Lock.
+Earlier mixers can play a different pitch at the same deck speed.
 Only generated files and new profiles under the selected run directory.
 """
 

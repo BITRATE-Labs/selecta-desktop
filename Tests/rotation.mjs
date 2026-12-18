@@ -23,7 +23,7 @@ const meta = JSON.parse(read("take.json"));
 const shared = role !== "solo";
 const split = meta.actor.startsWith("dj-");
 const actor = split ? (role === "host" ? "dj-1" : "dj-2") : role;
-assert(meta.wav && meta.replay && meta.actor === actor && meta.version === 4);
+assert(meta.wav && meta.replay && meta.actor === actor && meta.version === 5);
 assert(!("judge" in meta));
 const pcm = songs.map((song) => {
   const data = fs.readFileSync(path.join(crate, song.path));
