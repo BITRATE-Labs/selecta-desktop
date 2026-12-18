@@ -436,7 +436,11 @@ fn launch() -> anyhow::Result<()> {
             }
         }
         if let tauri::RunEvent::Exit = event {
-            let _ = ending.updates.relaunch();
+            match ending.updates.relaunch() {
+                Ok(true) => logs::line("updates restart: opening the staged version"),
+                Ok(false) => {}
+                Err(e) => logs::line(&format!("updates restart failed. {e:#}")),
+            }
         }
     });
     Ok(())

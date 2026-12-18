@@ -295,10 +295,10 @@ fn updates_respect_offline_live_rooms_off_notify_and_compatibility() {
     );
     // Restart only after a real request, and not after a refused close.
     let restart = json!({"action":"restart"});
-    u.relaunch().unwrap();
+    assert!(!u.relaunch().unwrap());
     u.handle(&restart, idle).unwrap();
     u.keep_running();
-    u.relaunch().unwrap();
+    assert!(!u.relaunch().unwrap());
     u.handle(&restart, idle).unwrap();
     // Exit opens the launcher in the program folder, which this fixture lacks.
     assert!(u.relaunch().is_err());

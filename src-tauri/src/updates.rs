@@ -269,14 +269,15 @@ impl Updates {
     }
     /// On exit after a restart request, the original launcher boots the
     /// pending version with the usual one-attempt rollback.
-    pub fn relaunch(&self) -> Result<()> {
+    /// Returns whether the launcher was started.
+    pub fn relaunch(&self) -> Result<bool> {
         let state = self.state.lock();
         if !(state.restart && state.pending) {
-            return Ok(());
+            return Ok(false);
         }
         let (_, store) = self.origin.as_ref().context("No update channel")?;
         stage::spawn(store.top.parent().context("Missing program folder")?)?;
-        Ok(())
+        Ok(true)
     }
     fn check(&self, op: &str, digest: Option<&str>, idle: impl Fn() -> bool) -> Result<()> {
         let (mode, generation, pending) = {
