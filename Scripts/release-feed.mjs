@@ -17,7 +17,7 @@ import {
   verify,
 } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { checkUpdateChannel } from "./update-channel.mjs";
+import { checkUpdateChannel, releaseChannel } from "./update-channel.mjs";
 import { signingKey } from "./channel-credentials.mjs";
 import "../Tests/versions.mjs";
 const [kind, source, output, description] = process.argv.slice(2);
@@ -91,16 +91,9 @@ const payload = JSON.stringify({
   index: hash(index),
   notes,
 });
-if (!fixture)
-  checkUpdateChannel(
-    join(app, "Selecta.exe"),
-    build,
-    process.env.SELECTA_DESKTOP_UPDATE_FEED,
-    process.env.SELECTA_DESKTOP_UPDATE_KEY,
-  );
-const key = fixture
-  ? generateKeyPairSync("ed25519").privateKey
-  : signingKey(process.env.SELECTA_DESKTOP_SIGNING_KEY_PATH);
+const channel = releaseChannel();
+if (!fixture) checkUpdateChannel(join(app, "Selecta.exe"), build, channel);
+const key = fixture ? generateKeyPairSync("ed25519").privateKey : signingKey();
 assert.equal(key.asymmetricKeyType, "ed25519");
 const publicKey = createPublicKey(key);
 const hex = Buffer.from(
@@ -110,16 +103,16 @@ const hex = Buffer.from(
 if (!fixture)
   assert.equal(
     hex,
-    process.env.SELECTA_DESKTOP_UPDATE_KEY,
+    channel.key,
     "The public key differs from the planned release channel",
   );
 const signature = sign(null, Buffer.from(payload), key);
 assert(verify(null, Buffer.from(payload), publicKey, signature));
+// The same flat layout as the GitHub release assets the app downloads.
 mkdirSync(out);
-mkdirSync(join(out, build.app));
 copyFileSync(
   join(source, filename),
-  join(out, build.app, filename),
+  join(out, filename),
   constants.COPYFILE_EXCL,
 );
 writeFileSync(join(out, "public.hex"), hex, { flag: "wx" });

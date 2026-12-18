@@ -76,11 +76,10 @@ impl Fixture {
     }
     fn feed(&self, r: &Release, bytes: &[u8]) {
         let fixtures = self.dir.path().join("Fixtures");
-        let dest = fixtures.join(&r.release.app);
-        fs::create_dir_all(&dest).unwrap();
+        fs::create_dir_all(&fixtures).unwrap();
         fs::write(fixtures.join("public.hex"), hex::encode(self.store.key)).unwrap();
         fs::write(fixtures.join("channel.json"), sign(&self.key, r)).unwrap();
-        fs::write(dest.join("Selecta-win-x64.zip"), bytes).unwrap();
+        fs::write(fixtures.join("Selecta-win-x64.zip"), bytes).unwrap();
     }
 }
 #[test]
@@ -105,6 +104,16 @@ fn feed_requires_a_pinned_public_key_and_an_exact_https_channel() {
     let key = hex::encode(f.store.key);
     let url = "https://example.invalid/portable/channel.json";
     assert!(endpoint(url, &key).is_some());
+    // Every build carries the committed public channel unless a test overrides it.
+    let committed: Value = serde_json::from_str(include_str!("../../update-channel.json")).unwrap();
+    let public = endpoint(
+        committed["feed"].as_str().unwrap(),
+        committed["key"].as_str().unwrap(),
+    );
+    assert!(public.is_some());
+    if option_env!("SELECTA_DESKTOP_UPDATE_FEED").is_none() {
+        assert_eq!(production(), public);
+    }
     assert!(endpoint(url, &"00".repeat(32)).is_none());
     for bad in [
         "http://example.invalid/channel.json",
