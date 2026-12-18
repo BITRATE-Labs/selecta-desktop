@@ -105,7 +105,7 @@ function track(path, left, seconds) {
 }
 const music = join(run, "music");
 mkdirSync(music);
-const seconds = minutes * 60 + 360;
+const seconds = minutes * 60 + 720;
 const idA = track(join(music, "Room A 174.wav"), true, seconds);
 const idB = track(join(music, "Room B 174.wav"), false, seconds);
 
@@ -408,6 +408,7 @@ try {
     "c. a browser listener joins by code and hears the browser DJ",
     async () => {
       L = other.page;
+      await controls(L).size(1440, 900);
       await L.call("Page.navigate", { url: `${origin}/?${Date.now()}#check` });
       await waitFor("listener page", () =>
         L.evaluate(
@@ -507,6 +508,9 @@ try {
     };
     const from = events.length;
     await at_(0);
+    // Channel controls stay through a load: close the fader first.
+    check(!(await press(D, 1, "fader", 0, false)), "fader refused");
+    await d.until("fader down", (s) => deck(s, 1).fader === 0, 5000);
     check(
       !(await control(D, { side: 1, op: "select", id: idB })),
       "select refused",
@@ -516,9 +520,28 @@ try {
       (s) => deck(s, 1).length > 0 && !room(s).group.decks[1]?.waiting,
       20000,
     );
-    await press(D, 1, "fader", 0, false);
-    await press(D, 1, "low", 0, false);
-    await press(D, 1, "sync", 1, false);
+    // Cue B bass out and synced. A press the room refuses ("Edit changed"
+    // while the new load settles) is pressed again.
+    const cue = { fader: 0, low: 0, sync: true };
+    let cued;
+    for (let i = 0; i < 6; i++) {
+      cued = deck(await d.read("snapshot"), 1);
+      if (cued.fader === 0 && cued.low === 0 && cued.sync) break;
+      if (cued.fader !== 0) await press(D, 1, "fader", 0, false);
+      if (cued.low !== 0) await press(D, 1, "low", 0, false);
+      if (!cued.sync) await press(D, 1, "sync", 1, false);
+      await delay(400);
+    }
+    results.double_cue = {
+      fader: cued.fader,
+      low: cued.low,
+      sync: cued.sync,
+      cue,
+    };
+    check(
+      cued.fader === 0 && cued.low === 0 && cued.sync,
+      "B not cued: " + JSON.stringify(results.double_cue),
+    );
     await at_(16);
     await press(D, 1, "play", 0);
     await at_(32);
@@ -754,40 +777,33 @@ try {
         readFileSync(join(run, "native.f32")).buffer.slice(0),
       );
       // Where the host's output skipped frames to catch up, its recording
-      // holds silence (zeros) the mix did have: leave those stretches out.
-      const skipped = new Uint8Array(a.length / 2);
-      for (let f = 0; f < a.length / 2;) {
-        let n = 0;
-        while (
-          f + n < a.length / 2 &&
-          a[2 * (f + n)] === 0 &&
-          a[2 * (f + n) + 1] === 0
-        )
-          n++;
-        if (n >= 128) skipped.fill(1, f, f + n);
-        f += Math.max(n, 1);
-      }
+      // holds silence where the mix had sound: those blocks are left out.
+      let skippedFrames = 0;
       let worst = 0;
       let envWorst = 0;
       let identical = 0;
       let compared = 0;
       const seg = 480;
       for (let f = 0; f + seg <= Math.min(a.length, b.length) / 2; f += seg) {
-        if (skipped[f] || skipped[f + seg - 1]) continue;
         let ea = 0,
           eb = 0,
-          same = true;
+          same = true,
+          diff = 0;
         for (let j = 2 * f; j < 2 * (f + seg); j++) {
-          worst = Math.max(worst, Math.abs(a[j] - b[j]));
+          diff = Math.max(diff, Math.abs(a[j] - b[j]));
           same &&= a[j] === b[j];
           ea += Math.abs(a[j]);
           eb += Math.abs(b[j]);
         }
+        if (ea === 0 && eb > 0) {
+          skippedFrames += seg;
+          continue;
+        }
+        worst = Math.max(worst, diff);
         compared++;
         if (same) identical++;
         envWorst = Math.max(envWorst, Math.abs(ea - eb) / (2 * seg));
       }
-      const skippedFrames = skipped.reduce((x, y) => x + y, 0);
       // B's beats against A's in the host's master: onsets on each channel.
       const onsets = (ch) => {
         // The first audible sample at least half a beat after the last one:
@@ -803,7 +819,35 @@ try {
         return out;
       };
       const L = onsets(0);
-      const R = onsets(1).filter((f) => f >= bStart);
+      const right = onsets(1);
+      // Synced over A until the double (later plays are pressed off the beat).
+      const doubled = results.double?.base_frame ?? Infinity;
+      const R = right.filter((f) => f >= bStart && f < doubled);
+      // In the double, B is heard from the drop (bar 32) to bar 40 and again
+      // from 44 to 48: its first beat exactly at the drop, none while closed.
+      let double = null;
+      if (results.double) {
+        const bar = (f) => (f - doubled) / BAR;
+        const heard = right.filter((f) => bar(f) >= 0 && bar(f) < 50);
+        double = {
+          first_heard_bar: heard.length ? bar(heard[0]) : null,
+          heard_while_closed: heard.filter(
+            (f) =>
+              (bar(f) > 0 && bar(f) < 31.99) ||
+              (bar(f) > 40.01 && bar(f) < 43.99),
+          ).length,
+          beats_heard: heard.length,
+        };
+        results.double.master = double;
+        check(
+          Math.abs(double.first_heard_bar - 32) < 0.001,
+          "B's first beat missed the drop: " + JSON.stringify(double),
+        );
+        check(
+          double.heard_while_closed === 0,
+          "B heard while closed: " + JSON.stringify(double),
+        );
+      }
       const offsets = R.map((f) => {
         let best = Infinity;
         for (const g of L) if (Math.abs(g - f) < Math.abs(best)) best = f - g;
@@ -825,6 +869,7 @@ try {
         b_beats_timed: n,
         b_beat_error_ms: { median: ms[n >> 1], min: ms[0], max: ms[n - 1] },
         b_drift_ms_per_minute: slope * RATE * 60,
+        double_in_master: double,
       };
     },
   );
@@ -834,6 +879,10 @@ try {
     async () => {
       const P = await other.open();
       const p = controls(P);
+      await p.size(1440, 900);
+      // Something plays while the page switches: deck B, from the DJ page.
+      if (!deck(await d.read("snapshot"), 1).playing)
+        check(!(await press(D, 1, "play", 0, false)), "play refused");
       await P.call("Page.navigate", { url: `${origin}/?${Date.now()}#check` });
       await waitFor("listener page", () =>
         P.evaluate(
