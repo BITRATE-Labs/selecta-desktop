@@ -8,6 +8,8 @@ pub(crate) struct Motion {
     levels: Levels,
     #[serde(skip_serializing_if = "Option::is_none")]
     review: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    seeks: Option<u64>,
 }
 #[derive(Serialize)]
 struct Head {
@@ -91,20 +93,26 @@ impl Desk {
     }
     pub(crate) fn motion(&self) -> Option<Motion> {
         let mode = self.mode.try_lock()?;
-        let (at, board, levels, review) = match &*mode {
+        let (at, board, levels, review, seeks) = match &*mode {
             Mode::Active(session) => {
                 let live = session.live.try_lock()?;
-                (live.mix.frame, live.mix.board, live.mix.levels, None)
+                (live.mix.frame, live.mix.board, live.mix.levels, None, None)
             }
             Mode::Review(_, player) => {
-                let (history, cursor, playing) = {
+                let (history, cursor, playing, seeks) = {
                     let p = player.try_lock()?;
-                    (p.history.clone(), p.cursor, p.playing)
+                    (p.history.clone(), p.cursor, p.playing, p.seeks)
                 };
                 // The controls stay at their historical screen sample. Only the
                 // moving needles and meters follow the recorder's sample clock.
                 let heard = history.inspect(cursor);
-                (cursor, heard.sound, heard.row.levels, Some(playing))
+                (
+                    cursor,
+                    heard.sound,
+                    heard.row.levels,
+                    Some(playing),
+                    Some(seeks),
+                )
             }
         };
         drop(mode);
@@ -131,6 +139,7 @@ impl Desk {
             decks,
             levels,
             review,
+            seeks,
         })
     }
 }

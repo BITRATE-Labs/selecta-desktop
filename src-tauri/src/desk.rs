@@ -323,6 +323,7 @@ impl Desk {
             || qa.starts_with("internet-")
             || qa == "meters-one"
             || qa.starts_with("libraries-")
+            || qa == "replay-one"
             || qa == "drops-one";
         discovery.personal = personal;
         if qa.starts_with("auto-") || qa.starts_with("beatport-") {
@@ -726,9 +727,9 @@ impl Desk {
                 result
             }
             Mode::Review(key, p) => {
-                let (cursor, playing, inspect) = {
+                let (cursor, playing, seeks, inspect) = {
                     let p = p.lock();
-                    (p.cursor, p.playing, p.history.inspect(p.cursor))
+                    (p.cursor, p.playing, p.seeks, p.history.inspect(p.cursor))
                 };
                 let v = inspect.displayed.unwrap_or(Screen {
                     at: 0,
@@ -737,7 +738,7 @@ impl Desk {
                     phones: inspect.row.phones,
                     levels: inspect.row.levels,
                 });
-                json!({"token":token,"view":v,"review":{"key":key,"cursor":cursor,"playing":playing,"inspect":inspect}})
+                json!({"token":token,"view":v,"review":{"key":key,"cursor":cursor,"playing":playing,"seeks":seeks,"inspect":inspect}})
             }
         };
         drop(mode);
@@ -1312,19 +1313,37 @@ impl Desk {
                     serde_json::from_value(v["consent"].clone())?,
                 );
             }
-            "listen" => {
+            "listen" | "seek" => {
                 let mode = self.mode.lock();
-                let mut p = mode.review()?.lock();
-                ensure!(
-                    p.complete(),
-                    "Import all the exact edits to hear this recording"
-                );
-                if p.cursor >= p.history.info.frames {
-                    p.seek(0)
+                let Mode::Review(key, player) = &*mode else {
+                    bail!("Open a recording first")
+                };
+                if let Some(for_key) = v["key"].as_str() {
+                    ensure!(key == for_key, "The recording changed");
                 }
-                p.playing = !p.playing;
+                let mut p = player.lock();
+                // An explicit pause is idempotent. A drag finishes in one step
+                // so playback can never restart at the old position first.
+                let playing = v["playing"].as_bool().unwrap_or_else(|| {
+                    if cmd == "listen" {
+                        !p.playing
+                    } else {
+                        p.playing
+                    }
+                });
+                if playing && !p.playing {
+                    ensure!(
+                        p.complete(),
+                        "Import all the exact edits to hear this recording"
+                    );
+                }
+                if cmd == "seek" {
+                    p.seek(field(&v, "at")?);
+                } else if playing && p.cursor >= p.history.info.frames {
+                    p.seek(0);
+                }
+                p.playing = playing;
             }
-            "seek" => self.mode.lock().review()?.lock().seek(field(&v, "at")?),
             "moment" => {
                 let key = field::<String>(&v, "key")?;
                 let at = field::<u64>(&v, "at")?;
@@ -1612,6 +1631,7 @@ impl Desk {
                     || self.qa.starts_with("internet-")
                     || self.qa == "meters-one"
                     || self.qa.starts_with("libraries-")
+                    || self.qa == "replay-one"
                     || self.qa == "drops-one"
                     || self.qa.starts_with("updates-")
                     || self.qa.starts_with("group-")

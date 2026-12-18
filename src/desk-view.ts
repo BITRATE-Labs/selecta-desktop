@@ -34,8 +34,21 @@ export class DeskRefresh {
       view.board.decks.some((d) => d.playing || d.holding || d.jog?.frames) ||
       !!view.board.sampler?.mask ||
       x.audition != null;
+    // A recording is immutable. At a parked frame both the measured values
+    // and last displayed controls are identical, even if a deck was playing.
+    // Still react to changes outside the recording (audio, import, settings).
     const next = x.review
-      ? ""
+      ? JSON.stringify({
+          ...x,
+          token: 0,
+          view: undefined,
+          review: [
+            x.review.key,
+            x.review.cursor,
+            x.review.playing,
+            x.review.seeks,
+          ],
+        })
       : JSON.stringify({
           ...x,
           token: 0,
@@ -54,10 +67,9 @@ export class DeskRefresh {
           ],
         });
     if (
-      !x.review &&
       this.signature === next &&
       focus === this.focus &&
-      (!timeDependent || now - this.last < 115)
+      (x.review || !timeDependent || now - this.last < 115)
     )
       return false;
     this.focus = focus;

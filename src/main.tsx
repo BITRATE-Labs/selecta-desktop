@@ -351,9 +351,11 @@ function App() {
       }
       reading = true;
       requested = false;
+      let delay = 32;
       try {
         const x = await send<Snapshot>("snapshot", { navigation: true });
         if (!running) return;
+        if (x.review && !x.review.playing) delay = 150;
         followMotion(
           true,
           x.review?.playing ??
@@ -381,7 +383,7 @@ function App() {
         complain(e);
       }
       reading = false;
-      if (running) id = window.setTimeout(read, requested ? 0 : 32);
+      if (running) id = window.setTimeout(read, requested ? 0 : delay);
     }
     void read();
     const wake = () => wakeMotion();

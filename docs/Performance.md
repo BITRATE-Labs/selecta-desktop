@@ -13,6 +13,8 @@ You and a friend can use different sample rates. A song recorded at 44.1 kHz has
 
 The Windows audio callback runs the Rust mixer. Library reads, network transfers and saving the replay have separate work queues. The moving waveforms use a small stream of positions and a separate drawing worker when the display supports it. New tracks send four bytes per waveform point, one each for the peak, lows, mids and highs. The deck labels update on changes such as a beat or a second rolling over.
 
+During a replay drag, the slider, clock and line move together. Selecta rebuilds the mix once when you release. Rebuilding can take longer for a section with echo or Key Lock. The saved timeline and recording stay unchanged.
+
 Opening a large collection unpacks it in the background. When you sort a large list, you can keep browsing the current order while the app prepares the new one. A library search need not redraw a strip of music.
 
 A late frame cannot move an audio cue. The display estimates the playhead only briefly between updates. It stops guessing when updates go stale and resets on a seek or loop. A long stall can still freeze controls or the picture. Losing the audio device, exhausting memory or missing an audio deadline can interrupt sound.

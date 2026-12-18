@@ -773,6 +773,8 @@ pub struct Player {
     pub history: Arc<History>,
     pub playing: bool,
     pub cursor: u64,
+    /// Distinguish a jump from continuous playback, even at the same frame.
+    pub seeks: u64,
     clips: HashMap<Id, Arc<Clip>>,
     mix: Mixer,
     next: usize,
@@ -787,6 +789,7 @@ impl Player {
             history,
             playing: false,
             cursor: 0,
+            seeks: 0,
             clips,
             mix: Default::default(),
             next: 0,
@@ -859,6 +862,7 @@ impl Player {
         self.mix.install(Prepared { event: e, clips });
     }
     pub fn seek(&mut self, t: u64) {
+        self.seeks = self.seeks.wrapping_add(1);
         let t = t.min(self.history.info.frames - 1);
         if self.from_master() {
             self.cursor = t;

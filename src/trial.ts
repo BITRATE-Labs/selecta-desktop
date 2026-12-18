@@ -176,6 +176,7 @@ export async function trial(name: string) {
         document.querySelector(
           name === "meters-one" ||
             name === "drops-one" ||
+            name === "replay-one" ||
             name === "libraries-one" ||
             name === "auto-empty" ||
             name.startsWith("updates-") ||
@@ -209,6 +210,9 @@ export async function trial(name: string) {
     } else if (name.startsWith("libraries-")) {
       const { checkCollections } = await import("./collections-test");
       await checkCollections(name === "libraries-restart", notes, harness);
+    } else if (name === "replay-one") {
+      const { testScrub } = await import("./replay-test");
+      await testScrub(notes, harness);
     } else if (name === "drops-one") {
       const { testDrops } = await import("./drops-test");
       await testDrops(notes, harness);

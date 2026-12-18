@@ -35,17 +35,20 @@ Use `$app = ./Scripts/lab-app.ps1` for desktop tests that need music. This copie
 
 [Recording comparisons](../Tests/recording-variants.py) use eight-second clips from three practice tracks and a single isolated desktop launch. Run this when the decoder or timing changes. Pass a fresh directory under **work** and the folder containing the development executable and its crate.
 
-## Check Explorer drops and channel meters
+## Check Explorer drops, channel meters and replay
 
-Use an unpacked build with the files under its `Selecta` directory. Both checks create fresh test profiles and generate their own audio. Run each check in a new directory.
+Use an unpacked build with the files under its `Selecta` directory. These checks create fresh test profiles and generate their own audio. Run each check in a new directory.
 
 ~~~powershell
 $app = Join-Path (& ./Scripts/release-path.ps1) 'Selecta'
 python -B -X utf8 Tests/drops.py work/check-drops $app
 python -B -X utf8 Tests/meters.py work/check-meters $app
+python -B -X utf8 Tests/replay.py work/check-replay $app
 ~~~
 
 The drop check sends drag events with local files through the test window’s WebView2 debugging port. It checks the visible order after a linked playlist refresh, the playing deck, and the original XML and audio hashes. The meter check plays the same signal on two channels with both faders closed. Only the boosted peak should turn red. The master should stay silent.
+
+The replay check records without a WAV, drives the slider in the isolated test window and checks the exact frame after release. A second drag sends 600 input changes while listening. See `proof.json` for the number of seeks, preview positions and full desk updates.
 
 ## Optional release rehearsals
 

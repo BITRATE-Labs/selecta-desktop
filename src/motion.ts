@@ -68,6 +68,7 @@ function pollFrame() {
       if (
         packet.at === latest?.at &&
         packet.review === latest.review &&
+        packet.seeks === latest.seeks &&
         ended - latest.when > 180
       )
         return;

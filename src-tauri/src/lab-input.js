@@ -1,6 +1,6 @@
 // Only embedded in an explicitly launched --lab rehearsal. Real input may
 // land on the window while the lab simulates its own mouse, keys and MIDI.
-((allowFileDrops) => {
+((allowFileDrops, allowReplayDrag) => {
   const counts = Object.create(null);
   const block = (event) => {
     if (!event.isTrusted) return;
@@ -8,6 +8,10 @@
     // additionally requires every selected file to belong to its fixture.
     if (allowFileDrops && (event.type === "dragover" || event.type === "drop") &&
         event.dataTransfer?.types.includes("Files")) return;
+    if (allowReplayDrag &&
+        event.target instanceof HTMLInputElement &&
+        event.target.dataset.id === "replay-slider" &&
+        /^(pointer|mouse)(down|move|up)$|^key(down|up)$/.test(event.type)) return;
     if (event.type !== "pointermove" && event.type !== "mousemove")
       counts[event.type] = (counts[event.type] || 0) + 1;
     event.stopImmediatePropagation();

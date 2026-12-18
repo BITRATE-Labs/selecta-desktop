@@ -15,6 +15,7 @@ export type Head = {
 export type Motion = {
   at: number;
   review?: boolean;
+  seeks?: number;
   decks: Four<Head>;
   levels: Levels;
 };
@@ -31,7 +32,8 @@ export function anchor(
   packet: Motion,
   midpoint: number,
 ): Anchor {
-  if (prev && packet.review !== prev.review) prev = undefined;
+  if (prev && (packet.review !== prev.review || packet.seeks !== prev.seeks))
+    prev = undefined;
   if (prev && packet.at === prev.at && midpoint - prev.when <= horizon)
     return { ...packet, when: prev.when, history: prev.history };
   let when = midpoint;
@@ -101,4 +103,17 @@ export function reviewFrame(
   if (!frame?.review) return frame?.review === false ? frame.at : observed;
   const delta = Math.max(0, Math.min(horizon, t - frame.when));
   return Math.min(total, frame.at + delta * framesPerMs);
+}
+
+// Event lists are sorted by recording frame and can contain several actions
+// at the same sample. Do not allocate two copies of the full set every paint.
+export function firstAfter(rows: readonly { at: number }[], frame: number) {
+  let left = 0,
+    right = rows.length;
+  while (left < right) {
+    const mid = (left + right) >>> 1;
+    if (rows[mid].at <= frame) left = mid + 1;
+    else right = mid;
+  }
+  return left;
 }

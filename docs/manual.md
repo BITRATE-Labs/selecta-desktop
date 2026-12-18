@@ -1,4 +1,4 @@
-# Selecta 0.6.3 for Windows
+# Selecta for Windows
 
 ## Save a moment from your set
 
@@ -190,6 +190,8 @@ Inputs use MIDI notes, 7-bit control changes and 14-bit pitch bend. The built-in
 4. Use **B2B → People** to pass leadership, manage access or start a vote. Before quitting as leader, wait for the next DJ to accept and get the **Leader** badge. If your connection drops, keep the window open for automatic recovery. Start a new recording after reconnecting. The [room guide](Rooms.md) covers handoffs, partial tracks, shared audio and privacy.
 
 ## Review and files
+
+Drag the slider under the four lanes to preview a time. Playback and the detailed readouts pause while you drag. Release to hear the new position if you were listening, or stay paused if you were inspecting a frame. Press **Esc** to cancel. With the slider focused, the arrow keys move by one sample.
 
 The decks show the last displayed controls. **Measured sound** shows actual controls, positions and peak dBFS for the audio block at the cursor. The four lanes show the gaps in each channel's contribution. Select an entry or filter by edit. Click any star to return to that time. Notes and favorites stay in your local collection and leave the original performance untouched.
 

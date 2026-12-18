@@ -1,6 +1,6 @@
-import { useLayoutEffect, useRef, useState } from "react";
-import { current } from "./motion";
-import { now, reviewFrame } from "./transport-view";
+import { useMemo, useState } from "react";
+import { firstAfter } from "./transport-view";
+import { useReplayScrub } from "./replay-scrub";
 import {
   type Snapshot,
   type Side,
@@ -200,29 +200,7 @@ export function Timeline({
   const label = (e: Event, partEq = e.partEq) =>
     describeMove(e, meta.notes, partEq);
   const total = meta.info.frames;
-  const line = useRef<HTMLElement>(null),
-    slider = useRef<HTMLInputElement>(null);
-  const cursor = useRef(r.cursor);
-  useLayoutEffect(() => {
-    cursor.current = r.cursor;
-  });
-  const parked = r.playing ? 0 : r.cursor;
-  useLayoutEffect(() => {
-    let raf = 0;
-    const tick = () => {
-      const at = r.playing
-        ? reviewFrame(current(), now(), cursor.current, total)
-        : parked;
-      const el = line.current;
-      if (el)
-        el.style.transform = "translate3d(" + (100 * at) / total + "%,0,0)";
-      if (slider.current && !slider.current.matches(":active"))
-        slider.current.value = String(Math.round(at));
-      if (r.playing) raf = requestAnimationFrame(tick);
-    };
-    tick();
-    return () => cancelAnimationFrame(raf);
-  }, [r.playing, parked, total]);
+  const { line, slider, time } = useReplayScrub(r, total);
   const [edit, pick] = useState("");
   const [points, mark] = useState(meta.moments);
   const [draft, writing] = useState<{ at: number; note: string } | null>(null);
@@ -239,14 +217,20 @@ export function Timeline({
   const [side, select] = useState<Side>(() =>
     meta.passages.some((p) => p.side === 1) ? 1 : (meta.passages[0]?.side ?? 0),
   );
-  const clicks = meta.passages.filter((p) => p.side === side);
-  const edits = [...new Set(clicks.map((p) => p.id))];
+  const { clicks, edits, audible } = useMemo(() => {
+    const clicks = meta.passages.filter((p) => p.side === side);
+    return {
+      clicks,
+      edits: [...new Set(clicks.map((p) => p.id))],
+      audible: clicks.reduce((a, p) => a + (p.end - p.start), 0),
+    };
+  }, [meta.passages, side]);
   const focus = clicks.findLastIndex((p) => p.start <= r.cursor);
-  const previous = meta.events.findLast((e) => e.at < r.cursor && bassMove(e));
-  const next = meta.events.find((e) => e.at > r.cursor && bassMove(e));
-  const audible = clicks.reduce((a, p) => a + (p.end - p.start), 0);
+  const bass = useMemo(() => meta.events.filter(bassMove), [meta.events]);
+  const previous = bass[firstAfter(bass, r.cursor - 1) - 1];
+  const next = bass[firstAfter(bass, r.cursor)];
   const pct = (x: number) => (100 * x) / total + "%";
-  const goto = (at: number) => issue("seek", { at });
+  const goto = (at: number) => issue("seek", { at, key: r.key });
   async function exportCSV() {
     set(true);
     try {
@@ -288,16 +272,19 @@ export function Timeline({
     }
   };
   const favoriteHere = () => update(r.cursor, { favorite: !favorite });
-  const rows = meta.events.filter(
-    (e) =>
-      filter === "all" ||
-      (filter === "low" ? bassMove(e) : e.change.op === filter) ||
-      (filter === "layers" && partMove(e)) ||
-      (filter === "performance" &&
-        (performanceOps.has(e.change.op) || partMove(e))),
-  );
-  const subset = rows.filter((e) => e.at <= r.cursor).slice(-4);
-  const upcoming = rows.filter((e) => e.at > r.cursor).slice(0, 3);
+  const rows = useMemo(() => {
+    if (filter === "all") return meta.events;
+    if (filter === "low") return bass;
+    return meta.events.filter(
+      (e) =>
+        e.change.op === filter ||
+        (filter === "layers" && partMove(e)) ||
+        (filter === "performance" &&
+          (performanceOps.has(e.change.op) || partMove(e))),
+    );
+  }, [filter, meta.events, bass]);
+  const split = firstAfter(rows, r.cursor);
+  const nearby = rows.slice(Math.max(0, split - 4), split + 3);
   return (
     <section className="timeline">
       <div className="reviewLine">
@@ -324,7 +311,7 @@ export function Timeline({
         </div>
         <button
           disabled={!meta.complete}
-          onClick={() => issue("listen")}
+          onClick={() => issue("listen", { key: r.key })}
           data-id="listen"
         >
           <Icon name={r.playing ? "pause" : "play"} size={13} fill />
@@ -332,8 +319,9 @@ export function Timeline({
         </button>
         <div className="readouts">
           <strong>
-            {clock(r.cursor, true)} / {clock(total, true)}
+            <span ref={time} data-id="replay-clock" /> / {clock(total, true)}
           </strong>
+          <small className="scrubHint">Release to seek</small>
           <small title="The deck controls above show the last screen at or before this sound.">
             {displayed
               ? "Controls shown at " + clock(displayed.at, true)
@@ -569,11 +557,11 @@ export function Timeline({
         <input
           type="range"
           aria-label="Replay time"
+          data-id="replay-slider"
           ref={slider}
-          defaultValue={r.cursor}
+          defaultValue={0}
           min={0}
-          max={total}
-          onChange={(e) => goto(+e.target.value)}
+          max={total - 1}
         />
       </div>
       <div className="passages">
@@ -764,7 +752,7 @@ export function Timeline({
               </select>
             </div>
             <div className="moveList">
-              {[...subset, ...upcoming].map((e) => (
+              {nearby.map((e) => (
                 <button
                   data-id={"recorded-" + e.change.op}
                   title={label(e)}

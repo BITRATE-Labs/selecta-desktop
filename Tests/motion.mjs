@@ -1,6 +1,11 @@
 // Keep the mixer clock distinct from the WebView and from React paints.
 import assert from "node:assert/strict";
-import { anchor, atScreen, position } from "../src/transport-view.ts";
+import {
+  anchor,
+  atScreen,
+  position,
+  firstAfter,
+} from "../src/transport-view.ts";
 import { DeskRefresh } from "../src/desk-view.ts";
 import { checkRoomLoad } from "./player.mjs";
 const head = {
@@ -76,6 +81,15 @@ for (let step = 1; step <= 1000; step++) {
   const phaseError = clock.when - prev.when - 16;
   assert(Math.abs(phaseError) <= 0.481, "IPC jitter turned into motion");
 }
+const events = [0, 2, 2, 4, 5, 8, 9, 11, 11, 11, 16].map((at) => ({ at }));
+for (let frame = -1; frame < 18; frame++) {
+  const i = firstAfter(events, frame);
+  assert.deepEqual(events.slice(Math.max(0, i - 4), i + 3), [
+    ...events.filter((e) => e.at <= frame).slice(-4),
+    ...events.filter((e) => e.at > frame).slice(0, 3),
+  ]);
+}
+assert.equal(firstAfter([], 0), 0);
 const refresh = new DeskRefresh();
 const sample = {
   token: 3,
@@ -126,9 +140,27 @@ assert(change(200));
 assert(!change(4000));
 sample.view.board.decks[0].pos++;
 assert(change(4001));
-sample.review = { cursor: 0 };
+sample.review = { key: "one", cursor: 0, playing: false, seeks: 1 };
+sample.view.board.decks[0].playing = true;
 assert(change(4010));
-assert(change(4020));
+sample.token++;
+assert(!change(4020));
+assert(!change(5020));
+sample.review.seeks++;
+assert(change(5021));
+sample.review.cursor++;
+assert(change(5022));
+sample.review.playing = true;
+assert(change(5023));
+sample.review.cursor++;
+assert(change(5024));
+sample.review.key = "two";
+assert(change(5025));
+sample.warning = "Offline";
+assert(change(5026));
+const moving = { ...tick(128), review: true, seeks: 3 };
+const beforeSeek = anchor(undefined, moving, 200);
+assert.equal(anchor(beforeSeek, { ...moving, seeks: 4 }, 215).when, 215);
 const load = {
   exe: "app",
   from_ms: 10,

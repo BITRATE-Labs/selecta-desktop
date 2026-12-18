@@ -185,6 +185,7 @@ fn launch() -> anyhow::Result<()> {
                     | "meters-one"
                     | "libraries-one"
                     | "libraries-restart"
+                    | "replay-one"
                     | "drops-one"
                     | "internet-one"
                     | "internet-two"
@@ -336,6 +337,7 @@ fn launch() -> anyhow::Result<()> {
     fs::create_dir_all(&data)?;
     let trial = !qa.is_empty();
     let file_lab = qa == "drops-one";
+    let scrub_lab = qa == "replay-one";
     let small = qa == "small";
     let resize_lab = matches!(
         qa.as_str(),
@@ -367,7 +369,7 @@ fn launch() -> anyhow::Result<()> {
             #[cfg(windows)]
             let frame=frame.initialization_script(explorer::script(app));
             let frame=if trial {
-                frame.initialization_script(format!("{}({file_lab});", include_str!("lab-input.js")))
+                frame.initialization_script(format!("{}({file_lab},{scrub_lab});", include_str!("lab-input.js")))
                     .additional_browser_args("--disable-features=msEdgeSidebarV2,msWebOOUI,CalculateNativeWinOcclusion --disable-backgrounding-occluded-windows --disable-background-networking --disable-renderer-backgrounding --disable-background-timer-throttling --no-first-run")
             }else{
                 frame.additional_browser_args("--disable-features=msEdgeSidebarV2,msWebOOUI --disable-background-networking --disable-renderer-backgrounding --disable-background-timer-throttling --no-first-run")

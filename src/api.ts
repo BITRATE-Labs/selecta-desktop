@@ -398,6 +398,7 @@ export type Event = {
 };
 export type Listen = {
   key: string;
+  seeks: number;
   cursor: number;
   playing: boolean;
   inspect: {
@@ -671,7 +672,11 @@ export function issue(
       .then(() => {
         if (
           !slider &&
-          (cmd === "control" || cmd === "phones" || cmd === "mixer")
+          (cmd === "control" ||
+            cmd === "phones" ||
+            cmd === "mixer" ||
+            cmd === "listen" ||
+            cmd === "seek")
         )
           window.dispatchEvent(new Event("desk-changed"));
       })

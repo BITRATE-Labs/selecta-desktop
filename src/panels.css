@@ -321,6 +321,13 @@ dialog .capture label {
   align-items: center;
   gap: 1px;
 }
+.reviewLine .readouts:not(:has([data-preview])) .scrubHint,
+.reviewLine .readouts:has([data-preview]) .scrubHint + small {
+  display: none;
+}
+.reviewLine .readouts [data-preview] {
+  color: var(--accent);
+}
 .reviewLine .readouts small {
   font-size: 1.1rem;
 }
@@ -367,6 +374,7 @@ dialog .capture label {
 .lanes .replayLineClip i {
   position: absolute;
   inset: 0;
+  translate: -1px 0;
   border-left: 2px solid #fff;
   will-change: transform;
 }
@@ -383,9 +391,13 @@ dialog .capture label {
   font-size: 1.6rem;
   z-index: 1;
 }
-.scrub input {
-  width: 100%;
-  height: 9px;
+/* Align the center of the WebView thumb with both ends of the timeline. */
+.scrub input[type="range"] {
+  margin-inline: -8px;
+  width: calc(100% + 16px);
+  cursor: ew-resize;
+  touch-action: none;
+  height: 16px;
 }
 .timeline .passages {
   gap: 6px;
