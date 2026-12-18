@@ -89,7 +89,7 @@ dialog :is(.editorCues, .editorGrid) :is(input:not([type="checkbox"]), select) {
 .editorWave {
   background: var(--well);
   border: 1px solid #394454;
-  border-radius: 6px;
+  border-radius: 4px;
   overflow: hidden;
 }
 .editorStrip {
@@ -111,7 +111,7 @@ dialog :is(.editorCues, .editorGrid) :is(input:not([type="checkbox"]), select) {
 }
 .editorDetail {
   height: clamp(74px, 17.4vh, 190px);
-  background: linear-gradient(180deg, #0a0f16, #101925 50%, #0a0f16);
+  background: #0d151f;
 }
 .editorStrip span {
   position: absolute;
@@ -497,7 +497,7 @@ dialog .editorPrecision label:not(.check) {
   color: var(--ink);
   background: #191f29;
   border: 1px solid #435264;
-  border-radius: 6px;
+  border-radius: 4px;
   box-shadow: 0 9px 24px #000b;
 }
 .cueStyleCard:empty {

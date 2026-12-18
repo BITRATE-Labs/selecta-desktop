@@ -10,5 +10,5 @@ foreach ($row in Get-Content -LiteralPath (Join-Path $PSScriptRoot 'SHA256SUMS.t
     if ($actual -ne $expected) {throw "Checksum mismatch in $name"}
     $count += 1
 }
-if ($count -ne 63) {throw "Expected 63 package files. Found $count"}
+if ($count -ne 30) {throw "Expected 30 package files. Found $count"}
 "All $count package files match SHA-256."

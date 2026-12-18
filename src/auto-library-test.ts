@@ -57,7 +57,58 @@ export async function automaticLibrary(
         find(".emptyLibrary"),
       "unclean first launch",
     );
+    const shelves = Array.from(
+      document.querySelectorAll<HTMLElement>(".shelf"),
+    );
+    verify(
+      shelves.length === 2 &&
+        shelves.every((p) => {
+          const filter = p
+            .querySelector(".filtersButton")
+            ?.getBoundingClientRect();
+          const bounds = p.getBoundingClientRect();
+          return (
+            filter &&
+            filter.width > 0 &&
+            filter.left >= bounds.left &&
+            filter.right <= bounds.right
+          );
+        }),
+      "filter missing from one of the panes",
+    );
     await shot("empty");
+    shelves[0].querySelector<HTMLButtonElement>(".findLists")!.click();
+    await wait(
+      () => shelves[0].querySelector('input[aria-label="Search playlists"]'),
+      "find playlist",
+    );
+    verify(
+      !shelves[1].querySelector('input[aria-label="Search playlists"]'),
+      "playlist search linked across panes",
+    );
+    shelves[0]
+      .querySelector<HTMLButtonElement>('[aria-label="Clear playlist search"]')!
+      .click();
+    for (let i = 0; i < 2; i++) {
+      await click("filters-" + i);
+      await wait(
+        () => shelves[i].querySelector(".filterCard:popover-open"),
+        "open pane filter " + i,
+      );
+      shelves[i].querySelector<HTMLElement>(".filterCard")!.hidePopover();
+    }
+    await click("mode-0-sampler");
+    await click("pad-0-0");
+    await wait(() => find(".sampleEditor"), "empty pad opens editor");
+    await close();
+    await click("mode-0-jump");
+    await click("audio-settings");
+    await wait(() => find('[data-id="audio-driver"]'), "device settings");
+    await shot("devices");
+    await click("obs-tab");
+    await wait(() => find('[data-id="obs-output"]'), "OBS settings");
+    await click("devices-tab");
+    verify(find('[data-id="audio-driver"]'), "driver not restored");
     notes.empty = true;
     return;
   }

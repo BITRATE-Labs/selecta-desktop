@@ -502,6 +502,6 @@ export class Painter {
       cueSymbol(ctx, art, px + 6, hot ? h - size - 1 : 1, size);
     }
     if (drop > 0 && drop !== cue) pip(drop, "#ccacff", false, "DROP");
-    pip(cue, "#ffc354", false, "CUE");
+    pip(cue, "#ffc354", false, "Cue");
   }
 }

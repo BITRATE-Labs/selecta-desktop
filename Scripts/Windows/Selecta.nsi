@@ -168,6 +168,7 @@ Function DiscardStaged
   !insertmacro CheckStagingFolder "$Pending"
   !insertmacro CheckStagingFolder "$Pending\Crate"
   !insertmacro CheckStagingFolder "$Pending\Example"
+  !insertmacro CheckStagingFolder "$Pending\docs"
   !insertmacro CheckStagingFolder "$Pending\Notices"
   !insertmacro CheckStagingFolder "$Pending\OpenVR"
   !insertmacro CheckStagingFolder "$Pending\StemEngine"

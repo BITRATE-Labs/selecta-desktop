@@ -171,11 +171,11 @@ function useGesture({
           ? (shown > 0 ? "+" : "") + shown.toFixed(2) + "%"
           : units === "cross"
             ? Math.abs(shown) < 0.005
-              ? "MID"
+              ? "Mid"
               : (shown < 0 ? "L " : "R ") + Math.round(Math.abs(shown) * 100)
             : units === "blend"
               ? shown === 0
-                ? "CUE"
+                ? "Cue"
                 : shown === 1
                   ? "MST"
                   : Math.round(100 * shown) + "%"

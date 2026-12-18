@@ -140,7 +140,7 @@ def check(root, app):
     assert [digest(f.read_bytes()) for f in files] == original
     assert not list(home.glob("selecta-library-*"))
     assert reports["one"]["first"] == review["review"]["first"]
-    empty = run_desktops(root, app, ["empty"], "auto", {"empty": "empty"}, timeout=60)
+    empty = run_desktops(root, app, ["empty"], "auto", {"empty": "empty", "devices": "empty"}, timeout=60)
     assert not (root / "empty/Rekordbox.index").exists()
     summary = dict(
         exe=digest((app / "Selecta.exe").read_bytes()),

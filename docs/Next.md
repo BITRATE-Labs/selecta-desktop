@@ -71,3 +71,13 @@ If cloud backup becomes useful, upload the audio once and assign it a stable rec
 A higher-quality copy might be a different edit. A future Selecta comparison could suggest an alternative before the track loads. Keep the original by default. Preview the suggested edit and check both ends and every section for cuts, silences and drift. A time shift has to carry the rate at which it was measured. Apply any accepted change to one shared source before cueing. Switching a single participant during a live track would spoil the shared mix.
 
 [Beatport](Connections.md#use-a-beatport-track) can open local playlists, check a browser download folder and preview recordings without account access. The desktop now supplies the public client ID. The next check needs an interactive Beatport sign-in with a consenting test account. Verify catalog, playlists, eligible downloads, cancellation and reconnect before describing them as live. A service listing alone cannot play on a deck.
+
+## What can a listener see?
+
+Keep rooms private until a DJ chooses to go public. A listener gets the finished program and any track labels the DJ has chosen to share. Keep source audio, headphone cue, room credentials and live controls on the performer side. A request to join goes to a moderator. Approval should create a new performer connection with its own permissions. Leaving the lineup should end that access.
+
+Open questions include who can publish a shared set, how delayed the listener feed should be, how to revoke access and who covers delivery costs. Test listener mode independently before opening a room to the public.
+
+## What happens when I close the window?
+
+Close still exits Selecta. If background processing becomes optional, show what is still running and give people a way to quit from the tray. A separate video output for OBS could show the decks and selected room activity while hiding private controls. The audio feed works independently.

@@ -9,7 +9,7 @@ from room_lab import read, digest, run_desktops
 
 root = Path(sys.argv[1]).resolve()
 app = Path(sys.argv[2] if len(sys.argv)>2 else APP_PATH).resolve(strict=True)
-photos = ["empty","grid-nudge","source","time","hint","sound","headphones","pads","small-pads","small-time","large-time","large-pads","expanded","closed-faders","no-bank","flag","live-clip","small-clip","copied-clip"]
+photos = ["empty","muted-parts","grid-nudge","source","time","hint","sound","headphones","pads","small-pads","small-time","large-time","large-pads","expanded","closed-faders","no-bank","flag","live-clip","small-clip","copied-clip"]
 root.mkdir(parents=True)
 run_desktops(root,app,["one"],"tools",{k:"one" for k in photos},timeout=135)
 report=read(root/"one"/"tools-one.json")

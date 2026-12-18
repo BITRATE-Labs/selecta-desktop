@@ -44,11 +44,11 @@ The stacked waves use blue for lows, orange for mids and white for highs. A smal
 1. Select a track and open **Decks → Sampler**. Or use **Open file**, search your library or choose a deck under **From deck** to begin near its playhead. The highlighted deck and track name show which source you picked. Use the original file on this computer. Check its tempo and first beat in **Grid & cues** if the lines miss the downbeat.
 2. Click **In** and **Out** in turn. Drag each edge or move the selected one with the arrow buttons. Scroll over the waveform to zoom or use **−** and **+** beside the beat count. Drag either end of the small viewing window for finer zoom. Drag its middle sideways to scan, up to zoom in and down to zoom out. These controls leave In and Out in place. **Snap** moves in steps of 64, 16, 4 or 1 beat as you zoom in. Shift-drag to pan. Use **Free** between beats or **Whole file** for a short sound. A sound can last up to 128 seconds.
 3. Press **Preview in cue** to listen through separate headphones. On a single output, preview only while practicing with the mix stopped and recording off.
-4. Pick **1–8** or **9–16**, then a pad. Name the cut and choose **Save to pad**. Select **Sampler** on any deck and tap the pad to play. Use **Edit cut** to change it or **Restore** to bring back the built-in sound. The sampler has a shared level, its own headphone cue and a **Stop all** button.
+4. Pick **1–8** or **9–16**, then a pad. Name the cut and choose **Save to pad**. Select **Sampler** on any deck and tap the pad to play. Use **Edit cut** to change it or **Clear pad** to remove it. Pressing an empty pad opens the editor. The sampler has a shared level, its own headphone cue and a **Stop all** button.
 
 The saved cut points to that exact edit. Keep the original available when you reopen the app or listen to a replay. Cuts leave your files untouched.
 
-A B2B room starts with the built-in kit. The leader or a DJ with a deck can choose **Share on pad** to send the selected sound to everyone. A private source asks for confirmation. Other DJs receive the selected audio and its pad name. Wait until it is ready, then press the pad. Keep a master WAV for later listening if the original belongs to someone else. The two-person **Matching files** mode uses the built-in kit.
+A B2B room starts with empty pads. The leader or a DJ with a deck can choose **Share on pad** to send the selected sound to everyone. A private source asks for confirmation. Other DJs receive the selected audio and its pad name. Wait until it is ready, then press the pad. Keep a master WAV for later listening if the original belongs to someone else. Sampler assignments are unavailable in legacy matching-file sessions.
 
 ## Prepare parts
 

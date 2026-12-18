@@ -42,6 +42,7 @@ export function useSources(
   source: string,
   folders: string[],
   walk: Ref<WalkSources>,
+  find: string,
 ) {
   const viewport = useRef<HTMLElement>(null),
     header = useRef<HTMLDivElement>(null);
@@ -63,6 +64,23 @@ export function useSources(
     source.startsWith("practice-") || (!natives?.length && !connected);
   const entries = useMemo(() => {
     const out: Entry[] = [];
+    const query = find.trim().toLowerCase();
+    if (query) {
+      function matches(lists: Playlist[], kind: "list" | "demo" | "bpSet") {
+        for (const list of lists)
+          if (
+            [list.name, ...list.folder].some((label) =>
+              label.toLowerCase().includes(query),
+            )
+          )
+            out.push({ kind, key: list.key, list, depth: 0 });
+      }
+      matches(natives ?? [], "list");
+      matches(practice, "demo");
+      matches(lib.beatport?.lists ?? [], "bpSet");
+      matches(connected?.lists ?? [], "list");
+      return out;
+    }
     for (const list of natives ?? [])
       out.push({ kind: "list", key: list.key, list, depth: 0 });
     if (practice.length) {
@@ -97,6 +115,7 @@ export function useSources(
       out.push({ kind: "folder", key: path, depth: 0 });
     return out;
   }, [
+    find,
     natives,
     connected,
     practice,

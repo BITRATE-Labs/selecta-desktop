@@ -7,7 +7,7 @@ export function DeckDefaults({ settings }: { settings: DeckSettings }) {
     <div className="deckDefaults">
       <strong>When loading a track</strong>
       {(["sync", "lock"] as const).map((key) => {
-        const text = key === "sync" ? "Sync" : "Key Lock";
+        const text = key === "sync" ? "Sync" : "Key lock";
         const active = settings.remember
           ? settings.last
               .map((d, i) => ((d[key] ?? settings[key]) ? String(i + 1) : ""))
@@ -41,7 +41,7 @@ export function DeckDefaults({ settings }: { settings: DeckSettings }) {
       </label>
       <p>
         {settings.remember
-          ? "Each deck remembers Sync, Key Lock, its pad page and crossfader side. Set either switch above to apply it to all decks on the next load."
+          ? "Each deck remembers Sync, Key lock, its pad page and crossfader side. Set either switch above to apply it to all decks on the next load."
           : "Use these defaults for all decks. Every session starts with fresh pad pages and routing."}
       </p>
       <label>

@@ -14,7 +14,6 @@ import {
   type SamplePad,
   type Side,
 } from "./api";
-import { hits } from "./music";
 import { Pop } from "./widgets";
 import { Icon } from "./icons";
 import {
@@ -292,7 +291,7 @@ export function SampleEditor({ s, lib, initial, close }: Props) {
       await send("bank", { side: deck, bank: "sampler", page });
       report(
         clear
-          ? "Original sound restored"
+          ? "Pad cleared"
           : (room ? "Shared on pad " : "Saved to pad ") + (index + 1),
       );
       approve(false);
@@ -303,7 +302,7 @@ export function SampleEditor({ s, lib, initial, close }: Props) {
     }
   };
   const monitor = s.view.phones.sampler;
-  const sub = room ? "Room pads" : shared ? "Built-in sounds" : "My pads";
+  const sub = room ? "Room pads" : shared ? "Pads unavailable" : "My pads";
   const shareText = confirm
     ? "Share private cut"
     : room
@@ -506,12 +505,12 @@ export function SampleEditor({ s, lib, initial, close }: Props) {
                 <button
                   data-id="sample-reset"
                   className="bare"
-                  title={"Restore " + hits[index]}
+                  title={"Remove the sound from pad " + (index + 1)}
                   disabled={pending || !!(room && playing)}
                   onClick={() => void save(true)}
                 >
                   <Icon name="reset" size={14} />
-                  Restore
+                  Clear pad
                 </button>
               )}
             </div>
@@ -519,7 +518,7 @@ export function SampleEditor({ s, lib, initial, close }: Props) {
               {Array.from({ length: 8 }, (_, n) => {
                 const slot = page * 8 + n,
                   pad = slots.find((p) => p.index === slot),
-                  label = pad?.name ?? hits[slot];
+                  label = pad?.name ?? "Empty";
                 return (
                   <button
                     data-id={"target-" + slot}

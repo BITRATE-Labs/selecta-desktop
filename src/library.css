@@ -72,7 +72,7 @@
   background: #080c11;
 }
 .paneCounts {
-  border-radius: 4px;
+  border-radius: 2px;
   padding: 2px;
   gap: 1px;
   background: #0f1218;
@@ -193,6 +193,20 @@
 .filters button.filtersButton {
   padding: 2px 6px;
   color: #bfcada;
+  flex: none;
+  gap: 4px;
+  border: 1px solid #3b4451;
+  font-weight: 500;
+}
+.filters button.filtersButton.chosen {
+  color: var(--accent);
+  border-color: #467069;
+  background: #143233;
+}
+@container shelf (max-width:570px) or (max-width:42rem) {
+  .filtersButton span {
+    display: none;
+  }
 }
 .quick {
   gap: 6px;
@@ -204,7 +218,7 @@
 .search {
   background: #0c0f14;
   border: 1px solid #383f4c;
-  border-radius: 4px;
+  border-radius: 2px;
   height: 27px;
   gap: 2px;
 }
@@ -370,8 +384,7 @@ main:has(
   align-items: center;
   color: #93a1b6;
   font-size: 1.05rem;
-  text-transform: uppercase;
-  letter-spacing: 0.6px;
+  letter-spacing: 0.25px;
   font-weight: 600;
   border-top: 1px solid #313741;
   margin-top: 2px;
@@ -381,6 +394,50 @@ main:has(
   padding: 0 3px;
   color: #b8c6da;
   height: 20px;
+}
+.providerBadge {
+  font-style: normal;
+  font-weight: 700;
+  font-size: 9px;
+  min-width: 16px;
+  height: 15px;
+  line-height: 15px;
+  text-align: center;
+  color: #94c2ee;
+  background: #203244;
+  border-radius: 2px;
+}
+.providerBadge::before {
+  content: attr(data-provider);
+}
+.providerBadge[data-provider="BP"] {
+  color: #89dcb4;
+  background: #1c392e;
+}
+.sourceList .listHeading > span {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.sourceList .listHeading input {
+  min-width: 0;
+  width: 100%;
+  height: 1.7em;
+  min-height: 17px;
+  padding: 0 3px;
+  font-size: 1.1rem;
+}
+.sourceList .listHeading .findLists {
+  margin-left: auto;
+}
+.sourceList .listHeading button.bare {
+  flex: none;
+}
+.sourceNoMatch {
+  font-size: 1.1rem;
+  color: var(--muted);
+  padding: 6px 8px;
 }
 .sourceGrip {
   background: #080c11;
@@ -396,10 +453,7 @@ main:has(
   min-height: 0;
   min-width: 0;
   overflow: auto;
-  background: repeating-linear-gradient(
-    #14181f 0 var(--row-height),
-    #11151c var(--row-height) calc(var(--row-height) * 2)
-  );
+  background: #121820;
   background-position-y: var(--column-height);
   background-attachment: local;
 }
@@ -624,7 +678,7 @@ dialog.libraryMenu {
   inset: auto;
   margin: 0;
   padding: 0;
-  border-radius: 6px;
+  border-radius: 2px;
   max-width: 96vw;
   width: max-content;
   max-height: min(78vh, 600px);
@@ -956,7 +1010,7 @@ dialog.libraryMenu::backdrop {
   background: #191f29;
   color: #e5edf7;
   border: 1px solid #435264;
-  border-radius: 6px;
+  border-radius: 2px;
   box-shadow: 0 7px 25px #0009;
   max-height: calc(100vh - 24px);
   overflow: auto;

@@ -30,31 +30,20 @@
   --knob: clamp(19px, min(7.55cqh, 9.3cqw), 43px);
 }
 .channel [data-signal$=".trim"] .rotor > i {
-  background: linear-gradient(
-    154deg,
-    #a58a60,
-    #6b5742 38%,
-    #463829 80%,
-    #231d18
-  );
+  background: #6e5740;
   border-color: #cbac7e;
 }
 .channel [data-signal$=".trim"] .cap {
-  background: linear-gradient(90deg, #846e50, #3d3328, #90785a);
+  background: #826846;
   border-color: #c4a882;
 }
 .channel [data-signal$=".color"] .cap {
   border-color: #afbecb;
-  background: linear-gradient(90deg, #8896a2, #444d58, #8896a2);
+  background: #607386;
 }
 .channel [data-signal$=".color"] .rotor > i {
   border-color: #aab5c3;
-  background: radial-gradient(
-    circle at 48% 34%,
-    #596470,
-    #3d4752 60%,
-    #252c35 86%
-  );
+  background: #445362;
 }
 .channel [data-signal$=".color"] .dialTitle span {
   color: #dbe3ed;
@@ -82,12 +71,7 @@
   --edge: clamp(3px, 1.2cqw, 7px);
   padding: var(--channel-padding) var(--edge);
   position: relative;
-  background: linear-gradient(
-    to bottom,
-    color-mix(in srgb, var(--color) 8%, #1e232c),
-    #1a1f27 22%,
-    #15191f 100%
-  );
+  background: #191f27;
   border-top: var(--channel-accent) solid var(--color);
   box-shadow:
     1px 0 #ffffff05 inset,
@@ -109,7 +93,6 @@
   font-variant-numeric: tabular-nums;
 }
 .channel .chHeading .pfl {
-  text-transform: uppercase;
   height: 100%;
   flex: 1;
   flex-basis: 0;
@@ -188,13 +171,7 @@
   position: absolute;
   inset: 16%;
   border-radius: 50%;
-  background: linear-gradient(
-    160deg,
-    #505864,
-    #343b46 29%,
-    #1e232d 76%,
-    #10131a
-  );
+  background: #303946;
   border: 1px solid #07090d;
   box-shadow:
     0 1px 2px 1px #04070a98,
@@ -240,7 +217,6 @@
   color: #b2bdca;
   font-weight: 650;
   letter-spacing: 0.35px;
-  text-transform: uppercase;
 }
 .dialTitle output,
 .rail output {
@@ -264,7 +240,7 @@
   line-height: 1;
   padding: 0 2px;
   color: #b8c1cd;
-  background: linear-gradient(#2a3039, #21262f);
+  background: #232a34;
   border: 1px solid #424a55;
   box-shadow: 0 1px 2px #0008;
   border-radius: 3px;
@@ -272,7 +248,7 @@
 .mixer .pfl.lit,
 .external .pfl.lit {
   color: #211304;
-  background: linear-gradient(#ffdc8e, #ffb53d);
+  background: #f6bc52;
   border-color: #ffdc86;
   box-shadow: 0 0 9px #ffb53124;
 }
@@ -317,7 +293,7 @@
   pointer-events: none;
 }
 .railBase .track {
-  border-radius: 9px;
+  border-radius: 2px;
   box-shadow:
     0 1px 0 #ffffff16,
     0 0 0 1px #040508;
@@ -348,30 +324,19 @@
 }
 .rail.vertical .scale {
   inset: 0 12%;
-  background: repeating-linear-gradient(
-    to bottom,
-    #58616b 0 1px,
-    transparent 1px 10%
-  );
+  background: url("./fader-ticks.svg") center / 100% 100% no-repeat;
   border-block-end: 1px solid #697480;
 }
 .rail.horizontal .scale {
   inset: 18% 0;
-  background: repeating-linear-gradient(
-    to right,
-    #58616b 0 1px,
-    transparent 1px 5%
-  );
+  background: url("./crossfader-ticks.svg") center / 100% 100% no-repeat;
   border-inline-end: 1px solid #697480;
 }
 .railBase .cap {
   border-radius: 2px;
   border: 1px solid #03060c;
-  box-shadow:
-    0 1px 4px #030609d9,
-    inset 0 1px #ffffff39,
-    inset 0 -2px #080b0f6b;
-  background: linear-gradient(#555e6a, #222933 40%, #161c23 60%, #464e5a);
+  box-shadow: 0 1px 2px #05070a;
+  background: #343e4c;
 }
 .rail.vertical .cap {
   width: 96%;
@@ -387,13 +352,7 @@
   top: 50%;
   height: 95%;
   transform: translate(-50%, -50%);
-  background: linear-gradient(
-    to right,
-    #555e6a,
-    #222933 40%,
-    #161c23 60%,
-    #464e5a
-  );
+  background: #343e4c;
 }
 .railBase .cap:after {
   content: "";
@@ -484,7 +443,6 @@
 }
 .eq.linear .rail > span {
   display: block;
-  text-transform: uppercase;
   font-size: 1rem;
   color: #bbc7d5;
 }
@@ -531,28 +489,16 @@
 }
 .vu.vertical {
   width: 8px;
-  mask-image: repeating-linear-gradient(0deg, black 0 3px, transparent 3px 4px);
+  mask: url("./meter-y.svg") center bottom / 100% 4px repeat-y;
 }
 .vu.horizontal {
   height: 5px;
-  mask-image: repeating-linear-gradient(
-    90deg,
-    black 0 3px,
-    transparent 3px 4px
-  );
+  mask: url("./meter-x.svg") left center / 4px 100% repeat-x;
 }
 .vu i {
   position: absolute;
   inset: 0;
-  background: linear-gradient(
-    to top,
-    #36b484,
-    #64f1a3 72%,
-    #ffd765 76%,
-    #ffb947 89%,
-    #ff6758 93%,
-    #ff405a
-  );
+  background: #49d89b;
 }
 .vu b {
   position: absolute;
@@ -564,19 +510,25 @@
 .vu.horizontal b {
   transform-origin: right;
 }
-.vu.horizontal i {
-  background: linear-gradient(
-    to right,
-    #36b484,
-    #64f1a3 72%,
-    #ffd765 76%,
-    #ffb947 89%,
-    #ff6758 93%,
-    #ff405a
-  );
+.vu i::before,
+.vu i::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 74%;
+  background: #efb949;
+}
+.vu i::after {
+  bottom: 92%;
+  background: #f45f66;
+}
+.vu.horizontal i::before {
+  inset: 0 0 0 74%;
+}
+.vu.horizontal i::after {
+  inset: 0 0 0 92%;
 }
 .monitor {
-  background: linear-gradient(to right, #101319, #151921, #101319);
+  background: #12171f;
   padding: 6px 5px 5px;
 }
 .monitor .smallLabel {
@@ -817,23 +769,8 @@ main.values .cross .rail output {
   font-size: 1rem;
   letter-spacing: 0.35px;
   font-weight: 620;
-  text-transform: uppercase;
 }
-/* Shade the divider under the labels. Fade into the tinted channel heads
-   and the cue row without fading the lettering or intercepting a drag. */
-.pairLegend::before {
-  content: "";
-  position: absolute;
-  z-index: -1;
-  inset: -3px 0 0;
-  background: linear-gradient(90deg, transparent, #191f27 46% 54%, transparent);
-  mask-image: linear-gradient(
-    transparent,
-    #000 calc(var(--knob) * 0.55),
-    #000 calc(100% - var(--knob) * 0.55),
-    transparent
-  );
-}
+
 .pairLegend.right {
   grid-column: 4 / 6;
 }

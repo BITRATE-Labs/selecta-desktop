@@ -567,6 +567,14 @@ export async function controllerTest(
   await press(0x94, 71);
   await press(0x90, 11);
   await until("pause", (s) => !track(s).playing);
+  const source = track(await snap()).id;
+  for (const index of [8, 14]) {
+    await send("sample_edit", {
+      index,
+      name: "Pad " + (index + 1),
+      cut: { source, start: 0, end: 48000 },
+    });
+  }
   await tx([
     ...hit(0x90, 84),
     ...pair(0xb6, 3, 0),

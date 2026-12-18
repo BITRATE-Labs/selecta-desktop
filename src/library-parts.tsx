@@ -504,7 +504,8 @@ export const SourceTree = memo(function SourceTree({
   const [menu, menuAt] = useState<{ list: Playlist; at: Point }>();
   const link = lib.catalog?.linked;
   const openBeatport = useContext(OpenBeatport);
-  const view = useSources(lib, practice, source, folders, walk);
+  const [find, searchLists] = useState<string | null>(null);
+  const view = useSources(lib, practice, source, folders, walk, find ?? "");
   const playList = (key: string, kind: "list" | "demo" | "bpSet") => {
     const list = byList.get(key);
     if (!list) return null;
@@ -570,7 +571,7 @@ export const SourceTree = memo(function SourceTree({
   function item(
     value: string,
     name: string,
-    icon: Glyph,
+    icon: Glyph | "BP" | "RB",
     hint?: string,
     additions = false,
   ) {
@@ -588,7 +589,15 @@ export const SourceTree = memo(function SourceTree({
             : select(value)
         }
       >
-        <Icon name={icon} size={14} />
+        {icon === "BP" || icon === "RB" ? (
+          <i
+            className="providerBadge"
+            data-provider={icon}
+            aria-hidden="true"
+          />
+        ) : (
+          <Icon name={icon} size={14} />
+        )}
         <span>{name}</span>
         {additions && (
           <span className="listLocal" aria-label="Includes local additions">
@@ -627,7 +636,7 @@ export const SourceTree = memo(function SourceTree({
               "playlistItem " + (source === "beatport" ? "chosen" : "")
             }
           >
-            {item("beatport", "Beatport", "disc")}
+            {item("beatport", "Beatport", "BP")}
             {openBeatport && (
               <button
                 type="button"
@@ -641,13 +650,17 @@ export const SourceTree = memo(function SourceTree({
           </div>
         );
       case "collection":
-        return item("xml", "Rekordbox", "link", link?.file);
+        return item("xml", "Rekordbox", "RB", link?.file);
       case "missing":
         return item("missing", "Unavailable", "warning");
       case "setup":
         return (
           <button className="bare" onClick={xml}>
-            <Icon name="link" size={14} />
+            <i
+              className="providerBadge"
+              data-provider="RB"
+              aria-hidden="true"
+            />
             <span>Rekordbox…</span>
           </button>
         );
@@ -676,14 +689,49 @@ export const SourceTree = memo(function SourceTree({
     >
       <div ref={view.header}>
         {item("all", "All tracks", "library")}
-        {(lib.demos.length > 0 || lib.links.length > 0) && (
+        {lib.demos.length > 0 && (
           <div className="practiceRow">
-            {lib.demos.length > 0 && item("demo", "Demo crate", "waves")}
+            {item("demo", "Demo crate", "waves")}
             {controls}
           </div>
         )}
         <div className="listHeading">
-          Playlists
+          {find === null ? (
+            <>
+              <span>Playlists</span>
+              <button
+                className="bare findLists"
+                aria-label="Find playlist"
+                data-hint="Find playlist"
+                onClick={() => searchLists("")}
+              >
+                <Icon name="search" size={13} />
+              </button>
+            </>
+          ) : (
+            <>
+              <input
+                autoFocus
+                aria-label="Search playlists"
+                placeholder="Playlist"
+                value={find}
+                onChange={(e) => searchLists(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") {
+                    e.stopPropagation();
+                    searchLists(null);
+                  }
+                }}
+              />
+              <button
+                className="bare"
+                aria-label="Clear playlist search"
+                onClick={() => searchLists(null)}
+              >
+                <Icon name="close" size={13} />
+              </button>
+            </>
+          )}
           <button
             className="bare"
             data-id="new-list"
@@ -695,6 +743,9 @@ export const SourceTree = memo(function SourceTree({
           </button>
         </div>
       </div>
+      {find?.trim() && !view.total && (
+        <div className="sourceNoMatch">No playlists found</div>
+      )}
       <div className="sourcesWindow" style={{ height: view.total * view.row }}>
         <div style={{ paddingTop: view.start * view.row }}>
           {view.entries.map((row) => (

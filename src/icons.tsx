@@ -32,7 +32,7 @@ const paths = {
   center: "M3 12H8 M16 12H21 M9 4H15V20H9Z M12 1V4 M12 20V23",
   warning: "M12 3L22 21H2L12 3ZM12 9V14M12 17V18",
   loadPair: "M6 17V6m-4 4 4-4 4 4m8 7V6m-4 4 4-4 4 4M3 21h18",
-  play: "M6 4L20 12 6 20Z",
+  play: "M7 4L21 12 7 20Z",
   pause: "M5 4H10V20H5ZM14 4H19V20H14Z",
   stop: "M5 5H19V19H5Z",
   phones:

@@ -8,7 +8,7 @@ param(
 . "$PSScriptRoot/../init.ps1"
 Set-Location "$PSScriptRoot/.."
 $buildRoot = & "$PSScriptRoot/release-path.ps1"
-if (!$App) { $App = "$buildRoot/Selecta" }
+if (!$App) { $App = & "$PSScriptRoot/lab-app.ps1" }
 if (!$PadLog) { $PadLog = "$buildRoot/Evidence/ControllerPlus/Checks/FLX10-1.json" }
 $ErrorActionPreference = 'Stop'
 if (!$Run) { $Run = "equipment-$(Get-Date -Format yyyyMMddHHmmss)" }

@@ -337,13 +337,13 @@ export function TimingTools({
               data-id={"lock" + i}
               onClick={() => act(i, d, "lock", d.lock ? 0 : 1)}
               {...hint(
-                "Key Lock",
+                "Key lock",
                 shift
                   ? "Shifted " + shift + " semitones. Turn off to reset."
                   : "Keep the musical key steady when you change tempo.",
               )}
             >
-              <span>Key Lock</span>
+              <span>Key lock</span>
             </button>
           )}
         </div>

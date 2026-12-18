@@ -174,7 +174,9 @@ export async function trial(name: string) {
     await wait(
       () =>
         document.querySelector(
-          name === "auto-empty" ? ".emptyLibrary" : ".song",
+          name === "auto-empty" || name.startsWith("updates-")
+            ? ".emptyLibrary"
+            : ".song",
         ),
       "initial library",
       name.startsWith("auto-") ? 45000 : 12000,

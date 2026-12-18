@@ -14,21 +14,54 @@
   align-items: center;
   gap: 6px;
 }
-.audioTabs {
-  gap: 4px;
-  margin: -2px 0 16px;
-  padding-bottom: 12px;
-  border-bottom: 1px solid #333f50;
+.outputNav {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border-bottom: 1px solid var(--line);
+  margin: 0 0 18px;
 }
-.audioTabs span {
+.audioTabs {
+  align-items: stretch;
+  gap: 14px;
+}
+.audioTabs button,
+.audioTabs button:enabled:active {
+  padding: 7px 4px 9px;
+  font-size: 1.35rem;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted);
+  box-shadow: none;
+  margin-bottom: -1px;
+}
+.audioTabs button:hover:enabled {
+  color: var(--ink);
+  background: transparent;
+}
+.audioTabs button[aria-selected="true"],
+.audioTabs button[aria-selected="true"]:enabled:active {
+  color: #7fe0d5;
+  box-shadow: inset 0 -2px currentColor;
+}
+.audioTabs button i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #6fdfb0;
+}
+.outputStatus {
   margin-left: auto;
-  color: #a7bacc;
-  font-size: 1.2rem;
+  color: #9baabb;
+  font-size: 1.15rem;
   white-space: nowrap;
   text-overflow: ellipsis;
   overflow: hidden;
 }
-.audioTabs button[aria-pressed="true"],
+.audioDriver select {
+  margin-bottom: 2px;
+}
 .patchHeading button[aria-pressed="true"],
 .partTools .dualKey[aria-pressed="true"],
 .partEqRow button[aria-pressed="true"] {

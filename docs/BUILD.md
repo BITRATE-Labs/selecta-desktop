@@ -1,6 +1,6 @@
 # Build Selecta on Windows
 
-Use Windows x64, NSIS 3 for setup, the MSVC Rust toolchain with rustfmt and Clippy, the Windows SDK and C++ build tools, PowerShell 7, Node 24 and an installed WebView2 Runtime. Generating the music for packaging requires FFmpeg with libvorbis. Development tests involving real windows also use Python 3 and FFmpeg with libmp3lame, FLAC, libvorbis, libopus, AAC and libx264. The build was exercised with rustc 1.100.1, Node 24.22.2, npm 11.19.1, Python 3.12.10 and FFmpeg 7.1.1.
+Use Windows x64, NSIS 3 for setup, the MSVC Rust toolchain with rustfmt and Clippy, the Windows SDK and C++ build tools, PowerShell 7, Node 24 and an installed WebView2 Runtime. Development tests involving real windows also use Python 3 and FFmpeg with libmp3lame, FLAC, libvorbis, libopus, AAC and libx264. The build was exercised with rustc 1.100.1, Node 24.22.2, npm 11.19.1, Python 3.12.10 and FFmpeg 7.1.1.
 
 Run in PowerShell from the repository root. Dependency setup uses npm, Cargo and a local Python virtual environment. Use Python 3.12 x64 for the bundled library reader. The project keeps npm and Cargo caches in `work`. The build, checks and rehearsals work offline after setup. The OpenVR script downloads the Windows DLL from Valve and verifies its hash. Packaging runs that step automatically if needed.
 
@@ -20,7 +20,7 @@ While editing, run the test for the behavior that changed. Run **npm run check**
 
 **npm run check** is the fast check. It runs Prettier, TypeScript, ESLint, rustfmt, workspace Clippy and the Rust tests including a generated 174 BPM double. The negative test contaminates a copy of the master with headphone-only playback and requires the signal check to reject it. A second check simulates a change of tempo master. It rejects a one-sample error even if another playing deck lands on the beat. The first run compiles dependencies. The check caches formatter, linter and TypeScript results under work. The Rust tests run every time. The Windows CI definition invokes the same command, then runs two-process checks.
 
-The package command builds the React interface and Rust release, creates original WAV and Ogg tracks, verifies the included replay, writes dependency notices and zips an explicit file list. Run **./Scripts/verify-archive.ps1** to check the ZIP or **Verify.ps1** in the extracted folder to verify the supplied files without touching personal data. Build and run tests with disposable copies in **work**.
+The package command builds the React interface and Rust release, writes dependency notices and zips an explicit file list. Run **./Scripts/verify-archive.ps1** to check the ZIP or **Verify.ps1** in the extracted folder to verify the supplied files without touching personal data. Build and run tests with disposable copies in **work**.
 
 For a change to file matching, reuse the fast check’s build cache and run the related cases alone.
 
@@ -31,7 +31,9 @@ node Tests/beatport.mjs
 cargo test --locked --offline -p selecta-desktop --bin selecta-desktop 'beatport::music::'
 ~~~
 
-[Recording comparisons](Tests/recording-variants.py) use eight-second clips from three practice tracks and a single isolated desktop launch. Run this when the decoder or timing changes. Pass a fresh directory under **work** and the folder containing the development executable and its crate.
+Use `$app = ./Scripts/lab-app.ps1` for desktop tests that need music. This copies the release files into a disposable directory under `work` and generates audio only there. Pass `$app` as the test application folder. To run a signal test without the desktop, use `./Scripts/lab-app.ps1 -AudioOnly`.
+
+[Recording comparisons](../Tests/recording-variants.py) use eight-second clips from three practice tracks and a single isolated desktop launch. Run this when the decoder or timing changes. Pass a fresh directory under **work** and the folder containing the development executable and its crate.
 
 ## Optional release rehearsals
 

@@ -18,6 +18,8 @@ $root = (New-Item -ItemType Directory -Path $dest).FullName
 [IO.Compression.ZipFile]::ExtractToDirectory($archive,$root)
 $app = "$root/Selecta"
 & "$app/Verify.ps1"
+$lab = & "$PSScriptRoot/lab-app.ps1"
+Copy-Item -LiteralPath "$lab/Crate" -Destination "$app/Crate" -Recurse
 $data = (New-Item -ItemType Directory -Path "$app/Data").FullName
 New-Item -ItemType File -Path "$data/.isolated" | Out-Null
 $exe = (Get-FileHash -LiteralPath "$app/Selecta.exe").Hash.ToLowerInvariant()

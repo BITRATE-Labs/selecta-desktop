@@ -19,6 +19,8 @@ $outside = (New-Item -ItemType Directory -Path $root).FullName
 [IO.Compression.ZipFile]::ExtractToDirectory((Resolve-Path -LiteralPath $zip).Path, $outside)
 $app = Join-Path $outside 'Selecta'
 & "$app/Verify.ps1"
+$lab = & "$PSScriptRoot/lab-app.ps1"
+Copy-Item -LiteralPath "$lab/Crate" -Destination "$app/Crate" -Recurse
 if (Test-Path -LiteralPath "$app/Data") { throw 'Expected an empty portable profile' }
 foreach ($name in 'format-check','room-check','replay-check') {
     if (!(Test-Path -LiteralPath "target/release/$name.exe")) { throw 'Build the release workspace first' }
@@ -92,4 +94,6 @@ if ($Sets) {
     }
 }
 & "$app/Verify.ps1"
+$lab = & "$PSScriptRoot/lab-app.ps1"
+Copy-Item -LiteralPath "$lab/Crate" -Destination "$app/Crate" -Recurse
 "Verified isolated Windows app and private loopback in $root. Physical tests remain open."

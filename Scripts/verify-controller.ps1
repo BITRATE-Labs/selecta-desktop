@@ -10,7 +10,7 @@ param(
 . "$PSScriptRoot/../init.ps1"
 Set-Location "$PSScriptRoot/.."
 $buildRoot = & "$PSScriptRoot/release-path.ps1"
-if (!$App) { $App = "$buildRoot/Selecta" }
+if (!$App) { $App = & "$PSScriptRoot/lab-app.ps1" }
 if (!$Run) { $Run = "controller-$(Get-Date -Format yyyyMMddHHmmss)" }
 $folder = Join-Path $PWD "work/$Run"
 $appRoot = (Resolve-Path -LiteralPath $App).Path

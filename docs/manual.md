@@ -1,4 +1,4 @@
-# Selecta 0.6.2 for Windows
+# Selecta 0.6.3 for Windows
 
 ## Save a moment from your set
 
@@ -23,7 +23,7 @@ Drag the handles or choose **In** or **Out** and step with the arrows. Use **Sna
 
 On a deck, use **Save memory cue** to mark the nearest beat. Open **Grid & cues** to move the first beat by 5 ms, or hold **Shift** for 1 ms. Crossing zero wraps to the next downbeat and preserves phrase alignment. Save the grid when it sounds right.
 
-**Using the portable preview?** Open **Selecta.exe** in the extracted folder. Keep the whole folder together in a writable location. This copy starts with practice tracks and keeps its own **Data** beside the app. To play your music, choose **Library → Rekordbox → Use installed library** or add a folder under **Library → Music folders**.
+**Using the portable app?** Open **Selecta.exe** in the extracted folder. Keep the folder together in a writable location. The portable app stores your library, preferences and recordings in its own **Data** folder.
 
 **Using the installed app?** Open **Selecta** from Start. Your [local Rekordbox collection](Rekordbox.md) opens automatically when available. Your library and recordings live in `%LOCALAPPDATA%\Selecta\Data`. [Windows setup](Installation.md) explains how to update or remove this copy.
 
@@ -33,7 +33,7 @@ For uncertain matches, open [Library → Beatport](Connections.md#use-a-beatport
 
 This unsigned x64 build uses Windows audio and the Microsoft Edge WebView2 Runtime. A computer missing WebView2 needs the runtime before going offline. You can play without an account or a development environment.
 
-**Hear the double in the portable app.** Open **Recordings**, find **Example · Orchard × Wire**, and click **Review**. Choose **2** under the timeline. Click entry **1** and press **Listen**. Try entry **2** to hear deck 2 return after the gap. The **Bass** arrows jump between changes. **Try again · save replay** puts you back at the saved cues offline, with a fresh replay running. Press Play when you're ready.
+**Review a double.** Open **Recordings** and choose **Review** on a saved set. Select a deck below the timeline to see when it was audible. Press **Listen** to hear an entry. The **Bass** arrows jump between changes. **Try again** reloads the saved cues offline.
 
 ## Set up the desk
 
@@ -41,13 +41,13 @@ This unsigned x64 build uses Windows audio and the Microsoft Edge WebView2 Runti
 - The four split icons to the right of the search controls give you one pane, two side by side, two stacked or four in a grid. Each has its own playlist list on the left and tracks on the right. Drag the bars to resize or double-click to balance. Each pane keeps its own folder, search, key, tempo tolerance, selection and sort order. Use the funnel for filters in a narrow pane. The highlighted pane supplies the keyboard selection.
 - **Right-click** a section to customize it, or open **Layout**. Swap rows or sides, arrange the channels in numerical order, choose deck colors, change waveform detail, switch between knobs and sliders, or hide controls. **Split** puts moving waveforms inside each deck. **Browse** makes room for more tracks. Each view saves its own settings. **Reset** restores the current view. In Stacked view, drag either divider above or below the decks. The waveforms shrink as the library grows. Double-click the divider to reset. Use the lock next to **Layout** to protect every split and playlist width.
 
-## Play the double in the portable app
+## Practice a double
 
-1. In offline practice, click the two up arrows beside **Demo crate**. This loads the first pair. *Glass Orchard* on deck 1 and *Daybreak Wire* on deck 2 are both 174 BPM in 4/4. Deck 1 is 32 bars from the drop and deck 2 is 16. Choose **1 + 2** at the bottom and click **Link marks**. This saves both edits, cues and drops. Click the countdown to hide it.
-2. Leave 1 up, 2 down and the crossfader centered. Turn **Low** on channel 2 down to **KILL**. Light its headphone button with **J**. Set up a separate cue pair first to hear deck 2 privately.
-3. Press **Record** once to save replay and the stereo WAV. No recording starts when you open the app. For just one format, use **Session → Recording settings** before you press Record. Press **A** to start deck 1. Wait 16 bars and press **L** to start deck 2. Its first kick is at 00:22.069 in the example.
-4. At the drops, press **M** to bring channel 2 up and **X** to trade the bass. After eight bars press **M** again to close it. Wait four bars, press **M** to bring it back, then wait another four and press **L** to pause deck 2. Deck 1 keeps playing. The example's two entries start at 00:44.138 and 01:00.690.
-5. Click **Stop** to save the mix. Choose **Recordings → Review**. If music is playing, choose **Stop and review** to pause it or **Keep mixing** to leave the decks running. Or keep mixing with *Thread the Rain* on 3 and *Apricot Static* on 4. Any two decks can share a saved pair. Choose the destination pair before loading from **Saved pairs**.
+1. Load two tracks at the same tempo. Mark the drop on each. Cue deck 1 thirty-two bars before its drop and deck 2 sixteen bars before its drop. Choose **1 + 2** at the bottom and click **Link marks**.
+2. Leave channel 1 up, channel 2 down and the crossfader centered. Turn **Low** on channel 2 down and press **J** to hear it in headphones. Separate cue needs a second output pair.
+3. Press **Record** if you want to review the mix later. Press **A** to start deck 1. Wait sixteen bars and press **L** to start deck 2.
+4. When both drops land, press **M** to open channel 2 and **X** to swap the bass. Listen for eight bars. Close channel 2 for four bars and bring it back for four.
+5. Press **Stop** and open **Recordings**. Choose **Review**. If music is playing, choose **Stop and review** to pause it or **Keep mixing** to leave the decks running.
 
 ## Load and mark tracks
 

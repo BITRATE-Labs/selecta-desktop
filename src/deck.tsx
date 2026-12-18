@@ -297,7 +297,7 @@ export function Strip({
                 go("unload", d.playing && s.deck_settings.live_eject ? 1 : 0)
               }
             >
-              <Icon name="eject" size={14} />
+              <Icon name="eject" size={17} />
             </button>
           )}
           <div className={"tempo" + (ready ? "" : " unset")}>
@@ -326,7 +326,7 @@ export function Strip({
             <Icon name="mark" size={17} />
           </button>
           <button
-            className="gridEdit bare"
+            className="gridEdit bare gridLabel"
             aria-label={"Grid and cues " + name}
             {...hint(
               "Grid & cues",
@@ -336,7 +336,7 @@ export function Strip({
             data-id={"edit" + i}
             onClick={edit}
           >
-            <Icon name="grid" size={18} />
+            Grid
           </button>
         </div>
         <div
@@ -350,27 +350,27 @@ export function Strip({
           <span className={"trackStatus " + (d.playing ? "running" : "")}>
             {external(s.audio, i)
               ? s.audio.local.line[i]
-                ? "LINE"
-                : "PHONO"
+                ? "Line"
+                : "Phono"
               : s.checking?.[i]
-                ? "WAIT"
+                ? "Wait"
                 : error
-                  ? "RELOAD"
+                  ? "Reload"
                   : waiting
-                    ? "WAIT"
+                    ? "Wait"
                     : held
-                      ? "CUE"
+                      ? "Cue"
                       : d.playing
                         ? bpm(b, i) === 0
-                          ? "STOP"
-                          : "PLAY"
+                          ? "Stop"
+                          : "Play"
                         : ready
                           ? d.pos >= d.length
-                            ? "END"
-                            : "READY"
+                            ? "End"
+                            : "Ready"
                           : empty
-                            ? "EMPTY"
-                            : "WAIT"}
+                            ? "Empty"
+                            : "Wait"}
           </span>
           {ready && layout.times !== "remaining" && (
             <time title="Elapsed">{clock(d.pos)}</time>
@@ -555,7 +555,7 @@ export function Strip({
                 if (d.holding) stopCue();
               }}
             >
-              CUE{layout.keys && <kbd>{hotkey(i, "S", "K")}</kbd>}
+              Cue{layout.keys && <kbd>{hotkey(i, "S", "K")}</kbd>}
             </button>
             <button
               data-midi={"abcd"[i] + ".play"}

@@ -1,7 +1,7 @@
 dialog {
   border: 1px solid #435060;
   width: min(615px, 90vw);
-  border-radius: 9px;
+  border-radius: 4px;
   background: #1a2029;
   color: inherit;
   box-shadow: 0 20px 90px #0009;
@@ -131,7 +131,7 @@ dialog .capture label {
   max-height: 790px;
   background: #1b212a;
   border: 1px solid #46505d;
-  border-radius: 7px;
+  border-radius: 4px;
   box-shadow: 0 8px 36px #000a;
   display: flex;
   flex-direction: column;
@@ -223,7 +223,7 @@ dialog .capture label {
   width: 30px;
   height: 17px;
   border: 1px solid #687381;
-  border-radius: 15px;
+  border-radius: 4px;
   position: relative;
   background: #36404c;
 }
@@ -300,7 +300,7 @@ dialog .capture label {
 .lanes {
   height: 40px;
   position: relative;
-  background: repeating-linear-gradient(#090d13 0 9px, #151c26 9px 10px);
+  background: #0e151f url("./lane-ticks.svg") center / 100% 100% no-repeat;
   cursor: crosshair;
 }
 .laneLabels {
@@ -561,7 +561,7 @@ dialog .capture label {
 .usageInfo {
   display: flex;
   gap: 12px;
-  border-radius: 8px;
+  border-radius: 4px;
   padding: 14px 16px;
   background: #10171f;
   margin: 14px 0;

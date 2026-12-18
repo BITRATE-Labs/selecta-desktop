@@ -45,7 +45,7 @@
 }
 .timingLine .markPads button {
   min-height: 0;
-  border-radius: 4px;
+  border-radius: 2px;
 }
 .instruments .markPads {
   grid-row: 1;
@@ -189,7 +189,7 @@
 }
 .follow,
 .helpers .lockSwitch {
-  border-radius: 4px;
+  border-radius: 2px;
 }
 .helpers .syncSwitch {
   flex: 1;
@@ -315,7 +315,7 @@
   position: fixed;
   z-index: 30;
   border: 1px solid #475767;
-  border-radius: 10px;
+  border-radius: 2px;
   background: #19222d;
   color: #d3deec;
   box-shadow:
@@ -370,7 +370,7 @@
 .tempoMenu b {
   display: grid;
   place-items: center;
-  border-radius: 4px;
+  border-radius: 2px;
   color: var(--color);
   background: color-mix(in srgb, var(--color) 16%, transparent);
   aspect-ratio: 1;
@@ -396,13 +396,13 @@
 }
 
 .follow:not(:has(.sourceButton)) .syncSwitch {
-  border-radius: 4px;
+  border-radius: 2px;
 }
 .instruments .helpers .tempoMaster {
   flex: 1;
   min-width: 0;
   min-height: 0;
-  border-radius: 4px;
+  border-radius: 2px;
   border: 1px solid #39424f;
   color: #d7dfeb;
   background: #151b23;
@@ -450,7 +450,7 @@
 }
 .prefBody .deckDefaults {
   background: #111720;
-  border-radius: 6px;
+  border-radius: 2px;
   padding: 8px;
   margin: 6px 0;
   grid-column: 1/-1;
@@ -487,7 +487,7 @@
   align-items: center;
   background: #0d131c;
   border: 1px solid #323d4e;
-  border-radius: 5px;
+  border-radius: 2px;
 }
 .quickParts button,
 .deck .quickParts .partKey.gridEdit.bare {
@@ -553,7 +553,7 @@
 .stemQuality button {
   font-size: 1.18rem;
   min-height: 25px;
-  border-radius: 4px;
+  border-radius: 2px;
   padding: 2px 9px;
 }
 .stemQuality button[aria-pressed="true"] {
@@ -591,7 +591,7 @@
   background: #38c5ae;
 }
 .stemRanges b {
-  background: repeating-linear-gradient(-45deg, #fcbb68 0 2px, #905e30 2px 4px);
+  background: #e6aa62;
 }
 .stemRanges em {
   background: white;
@@ -698,7 +698,7 @@
   background: #151d28;
   color: #e6edf5;
   border: 1px solid #455467;
-  border-radius: 7px;
+  border-radius: 2px;
   padding: 14px;
   width: min(344px, 95vw);
   font-size: 1.32rem;
@@ -773,4 +773,10 @@
   .timingLine .markPads {
     gap: 1px;
   }
+}
+
+.quickParts .restoreParts {
+  color: var(--accent, #75e5d8);
+  background: #233343;
+  padding-inline: 3px;
 }

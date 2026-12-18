@@ -6,9 +6,8 @@
   min-height: 0;
   background: transparent;
   box-shadow: none;
-  text-transform: uppercase;
   font-weight: 700;
-  letter-spacing: 0.055em;
+  letter-spacing: 0.01em;
   color: #dde4ef;
   line-height: 1.5;
 }
@@ -46,7 +45,7 @@
 .busChoices {
   padding: 2px;
   background: #0c121a;
-  border-radius: 5px;
+  border-radius: 4px;
   gap: 2px;
 }
 .busChoices button,
@@ -100,13 +99,7 @@
   gap: 2px;
   align-items: stretch;
   height: clamp(65px, 11vh, 142px);
-  background: repeating-linear-gradient(
-    0deg,
-    #283341 0px,
-    #283341 1px,
-    #0b121c 1px,
-    #0b121c 16.66%
-  );
+  background: #0b121c url("./spectrum-ticks.svg") center / 100% 100% no-repeat;
   border-radius: 4px;
   padding: 2px 2px 0;
 }
@@ -151,7 +144,7 @@
   position: relative;
   margin: 0.8rem 0.8rem;
   background: #0a121b;
-  border-radius: 5px;
+  border-radius: 4px;
 }
 .curveSurface svg {
   width: 100%;
@@ -241,7 +234,7 @@
 .confirmLimiter {
   background: #2b211c;
   border: 1px solid #846043;
-  border-radius: 5px;
+  border-radius: 4px;
   padding: 1rem;
   font-size: 1.22rem;
   margin: 0.6rem 0;
@@ -335,7 +328,7 @@
   color: var(--ink);
   font-size: 1.26rem;
   border: 1px solid #526171;
-  border-radius: 11px;
+  border-radius: 4px;
   background: #171e27;
   box-shadow:
     0 14px 64px #000a,
@@ -361,7 +354,7 @@
 .outputPanel header > div {
   background: #0c121b;
   padding: 3px;
-  border-radius: 7px;
+  border-radius: 4px;
   gap: 3px;
 }
 .outputPanel header button {

@@ -3,8 +3,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][ValidateSet('Build','Sign','Publish','Status')][string] $Action,
-    [string] $Notes,
-    [string] $Example
+    [string] $Notes
 )
 $ErrorActionPreference='Stop'
 Set-Location "$PSScriptRoot/.."
@@ -28,7 +27,7 @@ try {
     $env:SELECTA_DESKTOP_SIGNING_KEY_PATH=$config.path
     if ($Action -eq 'Build'){
         if(Test-Path -LiteralPath "$rel/Feed"){throw 'This version was signed already. Bump the version to build again.'}
-        if ($Example) { & "$PSScriptRoot/package.ps1" -Example $Example } else { & "$PSScriptRoot/package.ps1" }
+        & "$PSScriptRoot/package.ps1"
         if ($LASTEXITCODE) {throw 'Packaging failed'}
         & "$PSScriptRoot/installer.ps1"
         if ($LASTEXITCODE) {throw 'Installer creation failed'}

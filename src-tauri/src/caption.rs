@@ -98,6 +98,27 @@ fn system_menu(window: &WebviewWindow, at_pointer: bool) -> Result<(), String> {
 }
 
 #[cfg(windows)]
+pub fn taskbar_icon(window: &WebviewWindow) -> tauri::Result<()> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GWLP_HINSTANCE, GetWindowLongPtrW, ICON_BIG, IDI_APPLICATION, LoadIconW, SendMessageW,
+        WM_SETICON,
+    };
+    let hwnd = window.hwnd()?.0;
+    // Tauri sets the small icon. The large icon for Alt+Tab and the taskbar
+    // is the shared icon resource in our own executable (tauri-winres 32512).
+    unsafe {
+        let module = GetWindowLongPtrW(hwnd, GWLP_HINSTANCE) as *mut std::ffi::c_void;
+        if !module.is_null() {
+            let icon = LoadIconW(module, IDI_APPLICATION);
+            if !icon.is_null() {
+                SendMessageW(hwnd, WM_SETICON, ICON_BIG as usize, icon as isize);
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
 pub fn behind_desktop_work(window: &WebviewWindow) -> tauri::Result<()> {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         HWND_BOTTOM, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos,

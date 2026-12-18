@@ -1,6 +1,6 @@
 # Play from your Rekordbox library
 
-Open **Selecta** from Start. Your tracks and playlists should appear without an export. Select a track and press **1**, **2**, **3** or **4** to load it. Wait for the waveform, then press Play. The installed app leaves the practice music and example recording out of your library.
+Open **Selecta** from Start. Your tracks and playlists should appear without an export. Select a track and press **1**, **2**, **3** or **4** to load it. Wait for the waveform, then press Play.
 
 ## Choose the collection
 
@@ -20,7 +20,7 @@ flowchart TD
 
 - **Automatic** looks first in `%APPDATA%\Pioneer\rekordbox\master.db`, then under `%APPDATA%\AlphaTheta\rekordbox`. With no database it can use a recognized collection XML in a standard location. Merely finding the program does not supply any music.
 - **Custom** lives under **Library → Rekordbox**. Use **Choose a different source** if already connected. Pick **Choose database**, **Choose XML file** or **Use installed library**. A saved choice has priority on the next launch. Switching sources replaces the lists and cues shown from the other library. Local playlists and your own marks stay here.
-- **Portable practice** opens with the original practice crate. Choose a source explicitly from **Library** to try your own collection in that copy.
+- **Portable** keeps its settings beside the app. Open **Library** to add a different collection.
 - **Without Rekordbox**, choose [Library → Music folders](Connections.md#find-music-on-this-computer) to follow local folders, or **Import folders & playlists** to copy M3U playlists.
 
 ## Can I add to a linked playlist?

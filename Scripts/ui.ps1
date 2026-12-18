@@ -2,7 +2,7 @@ param([string] $RunName = '', [switch] $Probe, [string] $App = '', [string] $Upg
 . "$PSScriptRoot/../init.ps1"
 Set-Location "$PSScriptRoot/.."
 $buildRoot = & "$PSScriptRoot/release-path.ps1"
-if (!$App) { $App = "$buildRoot/Selecta" }
+if (!$App) { $App = & "$PSScriptRoot/lab-app.ps1" }
 if (!$RunName) { $RunName = "ui-$(Get-Date -Format yyyyMMdd-HHmmss)" }
 if ($RunName -notmatch '^[a-zA-Z0-9_-]+$') {throw 'Use a simple trial name'}
 $dir = Join-Path 'work' $RunName

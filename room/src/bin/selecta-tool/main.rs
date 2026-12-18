@@ -34,7 +34,6 @@ fn main() {
 
 struct Book {
     root: PathBuf,
-    app: PathBuf,
     data: Value,
     lib: Library,
 }
@@ -68,29 +67,15 @@ impl Book {
             let entry: Entry = serde_json::from_value(row.clone())?;
             lib.entries.write().insert(entry.id, entry);
         }
-        if !selecta_room::version::installed(&app) {
-            lib.demos(&app.join("Crate"))?;
-            lib.studies(&app.join("Crate"))?;
-        } else {
-            lib.entries
-                .write()
-                .retain(|_, e| !selecta_room::version::bundled(&app, &e.path))
-        }
-        Ok(Self {
-            root,
-            app,
-            data,
-            lib,
-        })
+        lib.entries
+            .write()
+            .retain(|_, e| !selecta_room::version::bundled(&app, &e.path));
+        Ok(Self { root, data, lib })
     }
 
     fn take(&self, name: &str) -> Result<PathBuf> {
         ensure!(valid_take(name), "Use an exact name from history");
-        let dir = if name == "example" {
-            self.app.join("Example")
-        } else {
-            self.root.join("Takes").join(name)
-        };
+        let dir = self.root.join("Takes").join(name);
         ensure!(
             dir.is_dir() && !fs::symlink_metadata(&dir)?.file_type().is_symlink(),
             "Unknown take"
@@ -112,9 +97,6 @@ impl Book {
 
     fn history(&self) -> Result<Value> {
         let mut items = Vec::new();
-        if !selecta_room::version::installed(&self.app) {
-            items.push("example".to_owned());
-        }
         let folder = self.root.join("Takes");
         if folder.try_exists()? {
             for found in fs::read_dir(folder)? {
@@ -342,7 +324,7 @@ fn run() -> Result<()> {
         json!({"read":["version","tracks [text]","playlists","history","overlaps TAKE","moves TAKE","inspect TAKE FRAME"],
         "preview":"playlist ACTION ...","apply":"playlist --apply PREVIEW ACTION ...",
         "actions":["create NAME [ID ...]","copy KEY NAME","rename KEY NAME","delete KEY","add KEY ID","remove KEY ID","move KEY FROM TO","replace KEY [ID ...]","json (stdin)"],
-        "notes":"Run beside Selecta.exe. Close the app to apply a playlist edit. Positions start at 1. Times are frames, ends exclusive. See Local tool.md."})
+        "notes":"Run beside Selecta.exe. Close the app to apply a playlist edit. Positions start at 1. Times are frames, ends exclusive. See docs/Local tool.md."})
     } else if command == "version" && rest.is_empty() {
         json!({"build":selecta_room::version::Build::default()})
     } else if command == "playlist" {

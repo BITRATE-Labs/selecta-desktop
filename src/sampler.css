@@ -19,9 +19,7 @@
   border-left: 1px solid #3b4551;
 }
 .instruments .bankModes:not(.extra) {
-  grid-template-columns:
-    minmax(0, 1.45fr) minmax(0, 1.18fr) minmax(0, 0.9fr)
-    minmax(0, 1.24fr) 19px 18px 20px;
+  grid-template-columns: repeat(4, minmax(0, 1fr)) 19px 18px 20px;
 }
 .instruments .bankModes:not(.extra) button span:first-child {
   display: inline;
@@ -48,11 +46,9 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-@container bank (max-width:259px) {
+@container bank (max-width:321px) or (max-width:25rem) {
   .instruments .bankModes:not(.extra) {
-    grid-template-columns:
-      minmax(0, 1.16fr) minmax(0, 0.95fr) minmax(0, 1fr)
-      19px 17px 17px 18px;
+    grid-template-columns: repeat(4, minmax(0, 1fr)) 17px 17px 18px;
   }
   .instruments .bankModes:not(.extra) button span:first-child {
     display: none;
@@ -63,7 +59,7 @@
 }
 @container bank (max-width:156px) {
   .instruments .bankModes:not(.extra) {
-    grid-template-columns: 1.14fr 0.95fr 1fr 17px 15px 15px;
+    grid-template-columns: repeat(4, minmax(0, 1fr)) 15px 15px;
   }
   .instruments .bankModes:not(.extra) button {
     font-size: 0.9rem;

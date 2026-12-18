@@ -15,7 +15,7 @@ flowchart TD
     E --> A
 ```
 
-Selecta 0.6.2 uses room **2.4**. Every participant needs the new master EQ and dynamics processing to hear the same mix. A friend using a 2.3 room needs a compatible copy and a fresh invite.
+Selecta 0.6.3 uses room **2.4**. Every participant needs the new master EQ and dynamics processing to hear the same mix. A friend using a 2.3 room needs a compatible copy and a fresh invite.
 
 New recordings use replay format 4. This build reads formats 2 and 3 using the mixer behavior saved for those versions. Your existing recordings stay as they are.
 

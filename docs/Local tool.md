@@ -1,23 +1,23 @@
 # Use your set history
 
-Run **SelectaTool.exe** beside **Selecta.exe**. It reads only this portable library, its demo crate and its local recordings. It has no live transport commands or network listener. A local agent can use the same commands you run in PowerShell.
+Run **SelectaTool.exe** beside **Selecta.exe**. It reads the local library and recordings. It has no live transport commands or network listener. A local agent can use the same commands you run in PowerShell.
 
 ## Which part of the double was on the master?
 
-From the extracted Selecta folder, try the bundled example.
+Run these commands beside the app after saving a recording with replay enabled.
 
 ~~~powershell
-.\SelectaTool.exe history
-$m = .\SelectaTool.exe overlaps example | ConvertFrom-Json
+$history = .\SelectaTool.exe history | ConvertFrom-Json
+$name = $history.takes[0].take
+$m = .\SelectaTool.exe overlaps $name | ConvertFrom-Json
 $m.doubles | Format-Table start,end,decks
 $m.doubles[0].sections[0].sources | ConvertTo-Json -Depth 6
-.\SelectaTool.exe moves example
-.\SelectaTool.exe inspect example 2118621
+.\SelectaTool.exe moves $name
+.\SelectaTool.exe inspect $name $m.doubles[0].start
 ~~~
 
-Both entries use decks 1 and 2. The first runs for eight bars. Deck 2 drops out for four and returns for four. Its 16 bars of private preview are absent from the overlaps. **Recordings → Review** opens the same performance in the app. Use **Favorite here** at each moment you want to remember. Use **Notes** to write what worked, edit a note or jump to another moment. Changing your notes or favorites leaves the original performance untouched.
 
-Press **Record** to keep replay data and your stereo mix. You can disable the WAV under **Session → Recording settings**. Replace `example` with a name from `history`. The history lists finished recordings and reports unfinished ones separately. A finished WAV-only recording has no control timeline to query.
+Press **Record** to keep replay data and your stereo mix. You can disable the WAV under **Session → Recording settings**. Set `$name` to another recording from history to inspect it instead. The history lists finished recordings and reports unfinished ones separately. A finished WAV-only recording has no control timeline to query.
 
 | Command | What you can learn |
 | --- | --- |
@@ -43,7 +43,7 @@ For a recording from **Create room** or **Join**, the `overlaps`, `moves` and `i
 Ask an agent to show the proposed order before applying it. You can preview changes with the app open. Close this copy of Selecta before applying them. This keeps a running desktop from saving an older order over your change.
 
 ~~~powershell
-$pair = (.\SelectaTool.exe overlaps example | ConvertFrom-Json).doubles[0]
+$pair = (.\SelectaTool.exe overlaps $name | ConvertFrom-Json).doubles[0]
 $edits = $pair.ids
 $preview = .\SelectaTool.exe playlist create "Another pass" @edits | ConvertFrom-Json
 $preview.after

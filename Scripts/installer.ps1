@@ -30,7 +30,7 @@ $stage = (New-Item -ItemType Directory -Path "work/nsis-$([guid]::NewGuid())").F
 $payload = Join-Path $stage 'install.nsh'
 $cleanup = Join-Path $stage 'remove.nsh'
 $names = foreach ($name in $files) {
-    if ($name.Contains('..') -or $name -notmatch '^(?:(?:OpenVR|StemEngine|Notices|Crate|Example)\\)?[a-zA-Z0-9][a-zA-Z0-9._ -]*$') {throw "Invalid package name $name"}
+    if ($name.Contains('..') -or $name -notmatch '^(?:(?:OpenVR|StemEngine|Notices|docs|Crate|Example)\\)?[a-zA-Z0-9][a-zA-Z0-9._ -]*$') {throw "Invalid package name $name"}
     $sub = Split-Path -Parent $name
     if ($sub) { 'SetOutPath "$Pending\' + $sub + '"' } else { 'SetOutPath "$Pending"' }
     'File "' + $dir + '\' + $name + '"'
@@ -39,7 +39,7 @@ $names | Set-Content -LiteralPath $payload -Encoding utf8BOM
 $remove = foreach ($name in $files) {
     if ($name -ne 'Selecta.exe') {'Delete "$INSTDIR\' + $name + '"'}
 }
-foreach ($sub in 'OpenVR','StemEngine','Notices','Crate','Example') {$remove += 'RMDir "$INSTDIR\' + $sub + '"'}
+foreach ($sub in 'OpenVR','StemEngine','Notices','docs','Crate','Example') {$remove += 'RMDir "$INSTDIR\' + $sub + '"'}
 $remove | Set-Content -LiteralPath $cleanup -Encoding utf8BOM
 $setup = Join-Path $rel "Selecta-$release-x64-Setup.exe"
 $params = @('/V2',"/DRELEASE=$release","/DAPP_ICON=$PWD\src-tauri\icons\mark.ico","/DINSTALL_FILES=$payload","/DREMOVE_FILES=$cleanup","/DSIZE_KIB=$([Math]::Ceiling($archive.unpackedBytes/1024))")

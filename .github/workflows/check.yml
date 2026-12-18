@@ -35,8 +35,7 @@ jobs:
         shell: pwsh
         run: |
           . ./init.ps1
-          $crate = "$(./Scripts/release-path.ps1)/Selecta/Crate"
-          cargo run --locked --offline --release --bin crate-maker -- $crate
+          $crate = ./Scripts/lab-app.ps1 -AudioOnly
           ./Scripts/pair.ps1
           ./Scripts/rehearse.ps1 -Mode room -Bars 48 -Speed 8
           cargo run --locked --offline --release --bin room-check -- $crate

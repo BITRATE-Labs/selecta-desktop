@@ -10,7 +10,7 @@ $buildRoot = & "$PSScriptRoot/release-path.ps1"
 if ($Run -notmatch '^[a-zA-Z0-9_-]+$') {throw 'Use a simple run name'}
 $root = Join-Path 'work' $Run
 $case = Join-Path $root $Role
-$crate = "$buildRoot/Selecta/Crate"
+$crate = & "$PSScriptRoot/lab-app.ps1" -AudioOnly
 node Tests/signal.mjs $crate $root $Role
 if ($LASTEXITCODE -ne 0) {throw 'Signal check failed'}
 & target/release/replay-check.exe $crate $case "$case/replayed.json"

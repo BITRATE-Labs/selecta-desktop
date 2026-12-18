@@ -4,7 +4,7 @@
 
 ## Before inviting anyone
 
-Give each DJ a separate extracted copy of Selecta 0.6.2 or a [compatible build](Versions.md) on the same trusted private network. The person who creates the room leads the clock first. You can move it while the set plays. A wired connection helps. Keep **SelectaClock.exe** beside **Selecta.exe**. Pause the decks, finish any recording and close external audio inputs before switching modes.
+Give each DJ a separate extracted copy of Selecta 0.6.3 or a [compatible build](Versions.md) on the same trusted private network. The person who creates the room leads the clock first. You can move it while the set plays. A wired connection helps. Keep **SelectaClock.exe** beside **Selecta.exe**. Pause the decks, finish any recording and close external audio inputs before switching modes.
 
 Use **Library → Music folders** to keep checking local folders. New tracks start private. **Library → Import folders & playlists** copies M3U or M3U8 lists once and preserves order and repeated tracks. Each entry must resolve to music in the selected folders. An unchanged list is skipped. A changed one becomes a separate editable copy. The original files stay untouched.
 

@@ -151,9 +151,8 @@ function ObsOutput({ s }: { s: Snapshot }) {
 }
 export function AudioSetup({ s, close }: { s: Snapshot } & Close) {
   const audio = s.audio;
-  const [tab, choose] = useState(
-    s.obs ? "obs" : audio.choice.asio ? "asio" : "wasapi",
-  );
+  const [tab, choose] = useState<"devices" | "obs">("devices");
+  const [driver, setDriver] = useState(audio.choice.asio ? "asio" : "wasapi");
   const [main, set] = useState(audio.choice.main);
   const [cue, phones] = useState(
     audio.choice.phones
@@ -179,84 +178,132 @@ export function AudioSetup({ s, close }: { s: Snapshot } & Close) {
   }
   return (
     <Pop title="Audio outputs" close={close}>
-      <div className="audioTabs">
-        <button
-          aria-pressed={tab === "wasapi"}
-          data-id="wasapi-tab"
-          onClick={() => choose("wasapi")}
+      <div className="outputNav">
+        <div
+          className="audioTabs"
+          role="tablist"
+          aria-label="Audio destinations"
         >
-          WASAPI
-        </button>
-        <button
-          aria-pressed={tab === "asio"}
-          data-id="asio-tab"
-          onClick={() => choose("asio")}
-        >
-          ASIO
-        </button>
-        <button
-          data-id="obs-tab"
-          aria-pressed={tab === "obs"}
-          onClick={() => choose("obs")}
-        >
-          OBS
-        </button>
-        <span>{audio.detail}</span>
-      </div>
-      {tab === "obs" ? (
-        <ObsOutput s={s} />
-      ) : tab === "asio" ? (
-        <AsioSetup s={s} close={close} />
-      ) : (
-        <>
-          <label>
-            Master · channels 1 + 2
-            <select
-              value={main}
-              onChange={(e) => {
-                set(e.target.value);
-                phones("pair/0");
+          {(["devices", "obs"] as const).map((key) => (
+            <button
+              role="tab"
+              type="button"
+              key={key}
+              data-id={key + "-tab"}
+              id={key + "-tab"}
+              aria-controls={key + "-panel"}
+              aria-selected={tab === key}
+              tabIndex={tab === key ? 0 : -1}
+              onClick={() => choose(key)}
+              onKeyDown={(e) => {
+                if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key))
+                  return;
+                e.preventDefault();
+                const next =
+                  e.key === "Home"
+                    ? "devices"
+                    : e.key === "End"
+                      ? "obs"
+                      : tab === "devices"
+                        ? "obs"
+                        : "devices";
+                choose(next);
+                document.getElementById(next + "-tab")?.focus();
               }}
             >
-              <option value="">Windows default at open</option>
-              {audio.devices.map((d, i) => (
-                <option key={i} value={d.name}>
-                  {d.name} · {d.channels} ch
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Headphones
-            <select value={cue} onChange={(e) => phones(e.target.value)}>
-              <option value="pair/0">Off · single stereo pair</option>
-              {Array.from({ length: Math.floor(channels / 2) - 1 }, (_, i) => (
-                <option key={i} value={"pair/" + (i + 1)}>
-                  Same device · channels {3 + i * 2} + {4 + i * 2}
-                </option>
-              ))}
-              {audio.devices
-                .filter((d) => d.name !== main)
-                .map((d, i) => (
-                  <option key={i} value={"device/" + d.name}>
-                    {d.name} · 1 + 2
+              <Icon name={key === "devices" ? "speaker" : "signal"} size={16} />
+              {key === "devices" ? "Devices" : "OBS"}
+              {key === "obs" && s.obs && <i aria-label="Sending audio" />}
+            </button>
+          ))}
+        </div>
+        <span className="outputStatus" aria-label="Current output">
+          {audio.detail}
+        </span>
+      </div>
+      <div
+        role="tabpanel"
+        id="obs-panel"
+        aria-labelledby="obs-tab"
+        hidden={tab !== "obs"}
+      >
+        {tab === "obs" && <ObsOutput s={s} />}
+      </div>
+      <div
+        role="tabpanel"
+        id="devices-panel"
+        aria-labelledby="devices-tab"
+        hidden={tab !== "devices"}
+      >
+        <label className="audioDriver">
+          Audio driver
+          <select
+            data-id="audio-driver"
+            value={driver}
+            onChange={(e) => {
+              setDriver(e.target.value);
+              warn("");
+            }}
+          >
+            <option value="wasapi">Windows audio (WASAPI)</option>
+            <option value="asio">ASIO</option>
+          </select>
+        </label>
+        {driver === "asio" ? (
+          <AsioSetup s={s} close={close} />
+        ) : (
+          <>
+            <label>
+              Master output · channels 1 + 2
+              <select
+                value={main}
+                onChange={(e) => {
+                  set(e.target.value);
+                  phones("pair/0");
+                }}
+              >
+                <option value="">Windows default device</option>
+                {audio.devices.map((d, i) => (
+                  <option key={i} value={d.name}>
+                    {d.name} · {d.channels} ch
                   </option>
                 ))}
-            </select>
-          </label>
-          <p>
-            Only choose a pair wired to your headphones. After a disconnect, cue
-            stays muted until you reopen the outputs. Reopening interrupts
-            sound.
-          </p>
-          {(error || audio.error) && (
-            <p className="bad">{error || audio.error}</p>
-          )}
-          <button className="primary" onClick={apply}>
-            Open outputs
-          </button>
-        </>
-      )}
+              </select>
+            </label>
+            <label>
+              Headphones
+              <select value={cue} onChange={(e) => phones(e.target.value)}>
+                <option value="pair/0">Off</option>
+                {Array.from(
+                  { length: Math.floor(channels / 2) - 1 },
+                  (_, i) => (
+                    <option key={i} value={"pair/" + (i + 1)}>
+                      Same device · channels {3 + i * 2} + {4 + i * 2}
+                    </option>
+                  ),
+                )}
+                {audio.devices
+                  .filter((d) => d.name !== main)
+                  .map((d, i) => (
+                    <option key={i} value={"device/" + d.name}>
+                      {d.name} · 1 + 2
+                    </option>
+                  ))}
+              </select>
+            </label>
+            <p>
+              Reopening interrupts audio. If your device disconnects, cue stays
+              muted until you reopen the outputs.
+            </p>
+            {(error || audio.error) && (
+              <p className="bad">{error || audio.error}</p>
+            )}
+            <button className="primary" onClick={apply}>
+              Open outputs
+            </button>
+          </>
+        )}
+      </div>
     </Pop>
   );
 }
@@ -735,18 +782,6 @@ export function Help({ close }: { close: () => void }) {
           <kbd>Ctrl 0</kbd> Follow Windows
         </p>
       </div>
-      <details className="practiceHints">
-        <summary>Try a double with the demo pair</summary>
-        <p>
-          Close channel 2, turn its low EQ down and switch on headphone cue.
-          Play deck 1. Wait 16 bars, then start deck 2. Open channel 2 on the
-          drop and trade the bass.
-        </p>
-        <p>
-          Press Record to save a replay and your stereo mix. Press Stop when
-          you’re done.
-        </p>
-      </details>
       <details className="practiceHints">
         <summary>Waveforms, pads and mixer</summary>
         <p>

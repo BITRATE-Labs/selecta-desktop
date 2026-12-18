@@ -1,15 +1,19 @@
 # Selecta
 
-![Selecta on first launch with four decks and an empty library](Design/selecta.png)
+![Selecta on Windows with four decks and an empty library](Design/selecta.png)
 
-Selecta is a four-deck DJ app for Windows. Play offline or go back to back with a friend. Each of you can load music from your own collection and cue it in headphones.
+Mix on two or four decks. Play solo or go back to back with a friend using music from both of your libraries.
 
-Add a music folder and double-click a track to load it on a free deck. While recording, press the gold flag to mark a moment. In **Recordings**, jump back to the flag to hear the mix or save a clip.
+## Play your first set
 
-[Playing your first set](START%20HERE.md) · [Controller setup](MIDI%20Learn.md) · [Playing with a friend](Rooms.md)
+- 🎧 **Set your output.** Open **Audio**, choose your speakers and click **Open outputs**. If you have a second stereo pair, assign it to your headphones.
+- 📁 **Add your music.** Selecta opens your Rekordbox collection if it finds one. To add local tracks, click **Add music folder**.
+- 🎵 **Load two tracks.** Double-click each track to fill the next empty deck, or drag tracks onto decks.
+- 🔴 **Want a recording?** Press **Record** before you start. Click the gold flag to mark a moment.
+- ▶️ **Start deck 1.** Raise its channel fader and press **A**.
+- 🎚️ **Mix in deck 2.** Lower its fader first. If you have a separate headphone output, turn on **Cue** for channel 2. Press **L** and line up the beats. Raise the fader when you’re ready.
+- ✂️ **Keep the good bit.** Stop recording and open **Recordings** to jump to a flag or save a clip.
 
-## Development
+## Explore
 
-[Build on Windows](BUILD.md) for the portable app or installer. The [Rust mixer](engine/src) handles live playback and offline renders. The [desktop](src-tauri/src) connects it to audio devices, MIDI and the [React interface](src).
-
-[Feature list](FEATURES.md) · [Hardware checks](Hardware.md) · [Dependencies and credits](ORIGINS.md) · [Rights notice](LICENSE)
+[Build on Windows](docs/BUILD.md) · [Features](docs/FEATURES.md) · [Controllers](docs/MIDI%20Learn.md) · [B2B rooms](docs/Rooms.md) · [Manual](docs/manual.md) · [Credits](docs/ORIGINS.md) · [Rights](LICENSE)

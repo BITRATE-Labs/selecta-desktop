@@ -7,7 +7,8 @@ $ErrorActionPreference = 'Stop'
 $root = if ($Trial) { (Resolve-Path "work/$Trial").Path } else { (Resolve-Path $buildRoot).Path }
 $dir = Join-Path $root 'Selecta'
 $version=(Get-Item -LiteralPath "$dir/Selecta.exe").VersionInfo.ProductVersion
-$required = if ($version -eq '0.5.0') { 52 } elseif (Test-Path -LiteralPath "$dir/StemEngine/SelectaParts.exe") { 64 } else { 58 }
+$clean = [version]$version -ge [version]'0.6.3'
+$required = if ($clean) { 31 } elseif ($version -eq '0.5.0') { 52 } elseif (Test-Path -LiteralPath "$dir/StemEngine/SelectaParts.exe") { 64 } else { 58 }
 $archive=Join-Path $root 'Selecta-win-x64.zip'
 $ziphash=(Get-FileHash -Algorithm SHA256 -LiteralPath $archive).Hash
 if($ziphash -ne (Get-Content -LiteralPath "$root/Selecta-win-x64.sha256").Split(' ')[0]) {throw 'ZIP checksum'}
@@ -15,6 +16,7 @@ if($ziphash -ne (Get-Content -LiteralPath "$root/Selecta-win-x64.sha256").Split(
 $files=@{'Selecta/SHA256SUMS.txt'=(Get-FileHash -LiteralPath "$dir/SHA256SUMS.txt").Hash}
 foreach ($row in (Get-Content "$dir/SHA256SUMS.txt")) {
     $name='Selecta/'+$row.Substring(66)
+    if ($clean -and $name -match '/(Crate|Example)/|\.(wav|ogg|mp3|flac|aiff?|m4a|opus|webm)$') {throw "Unexpected audio in package"}
     if($files.ContainsKey($name)){throw "Duplicate $name"}
     $files[$name]=$row.Substring(0,64)
 }

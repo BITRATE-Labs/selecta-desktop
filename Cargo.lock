@@ -3313,7 +3313,7 @@ dependencies = [
 
 [[package]]
 name = "selecta-engine"
-version = "0.6.2"
+version = "0.6.3"
 dependencies = [
  "anyhow",
  "crossbeam-channel",
@@ -3330,7 +3330,7 @@ dependencies = [
 
 [[package]]
 name = "selecta-room"
-version = "0.6.2"
+version = "0.6.3"
 dependencies = [
  "anyhow",
  "chacha20poly1305",
@@ -3446,7 +3446,7 @@ checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 
 [[package]]
 name = "selecta-desktop"
-version = "0.6.2"
+version = "0.6.3"
 dependencies = [
  "aes-gcm",
  "anyhow",

@@ -1488,8 +1488,6 @@ function App() {
                   shared={live}
                   preview={!!room?.online && !!room.group?.prefetch}
                   demo={loadExample}
-                  recall={recallPair}
-                  selectedPair={pairLabel}
                 />
               </OpenBeatport.Provider>
             )
@@ -1562,6 +1560,36 @@ function App() {
                   <Icon name="link" size={14} />
                   Link marks
                 </button>
+                {!live &&
+                  lib.links.some((l) => l.ids.every((id) => byId.has(id))) && (
+                    <label
+                      className="savedPairs"
+                      data-hint={"Load saved pair on decks " + pairLabel}
+                    >
+                      <Icon name="loadPair" size={15} />
+                      <span>Saved pairs</span>
+                      <Icon name="down" size={12} />
+                      <select
+                        aria-label="Saved pairs"
+                        value=""
+                        onChange={(e) => recallPair(+e.target.value)}
+                      >
+                        <option value="" disabled>
+                          Load on {pairLabel}
+                        </option>
+                        {lib.links.map(
+                          (l, n) =>
+                            l.ids.every((id) => byId.has(id)) && (
+                              <option key={n} value={n}>
+                                {l.ids
+                                  .map((id) => byId.get(id)?.title || "Missing")
+                                  .join(" × ")}
+                              </option>
+                            ),
+                        )}
+                      </select>
+                    </label>
+                  )}
               </div>
             )}
             {!review && layout.guidance && canLink && (

@@ -36,8 +36,7 @@ impl Fixture {
             "Selecta.exe",
             "SelectaTool.exe",
             "SelectaClock.exe",
-            "Crate/crate.json",
-            "Example/take.json",
+            "LICENSE",
             "OpenVR/openvr_api.dll",
             "OpenVR/LICENSE",
         ]
@@ -179,6 +178,9 @@ fn no_staging_for_other_products_invalid_signatures_tampering_or_unlisted_files(
         "../file",
         "Crate/../extra",
         "Example/bad.exe",
+        "Example/master.wav",
+        "Crate/crate.json",
+        "Crate/Selecta Lab - A.wav",
         "more.dll",
         "OPENVR/license",
         "Crate/Selecta Lab - A.wav:etc",
@@ -218,7 +220,7 @@ fn failed_boot_recovers_and_active_release_is_verified_on_every_start() {
     fs::remove_file(two.join("more.dll")).unwrap();
     fs::write(two.join("Selecta.exe"), b"damaged").unwrap();
     assert_eq!(f.store.next(&base), Some(one.clone()));
-    fs::write(one.join("Crate/crate.json"), b"wrong").unwrap();
+    fs::write(one.join("LICENSE"), b"wrong").unwrap();
     assert!(f.store.next(&base).is_none());
     assert_eq!(
         fs::read(f.dir.path().join("Selecta.exe")).unwrap(),

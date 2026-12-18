@@ -91,19 +91,19 @@ The mode selector and eight pads now sit in one bank, separated from transport a
 
 The room opens on people and decks. Copying an invite takes one button. Network counters live under **Connection details**. **Owner** and **Moderator** control membership. **Leader** tells you which computer to leave on. The room no longer asks the group to select one recording.
 
-The [display checks](Tests/displays.py) use a running mix. The trials exposed clipped artist rows at larger text sizes, tight transport and pad buttons in short decks, and a library with no visible song at combined high display and text scale. Sizes now account for the available height. In the shortest library the same tools sit beside the playlists. A separate [SteamVR view](Display.md) uses a locked, read-only panel, with an optional two-deck layout for larger titles. Physical readability and hand interaction still need equipment.
+The [display checks](../Tests/displays.py) use a running mix. The trials exposed clipped artist rows at larger text sizes, tight transport and pad buttons in short decks, and a library with no visible song at combined high display and text scale. Sizes now account for the available height. In the shortest library the same tools sit beside the playlists. A separate [SteamVR view](Display.md) uses a locked, read-only panel, with an optional two-deck layout for larger titles. Physical readability and hand interaction still need equipment.
 
 ## Finding the cue while a double is playing
 
 In one version I placed **To cue** and **To drop** above the pad shortcuts. It keeps the time readout quiet and makes the targets tall. On narrow decks it squeezed the tempo source and Key Lock onto a single row. In the other I put the shortcuts beside the clock, directly above the track overview. This gives the pad bank more width and lets the tempo buttons stack beside the fader. The colored flags tie the jumps to their positions. The round Cue button above Play is for holding a preview.
 
-I chose the clock position for the default and kept both placements under **Layout → Decks**. In the [Windows comparison](Tests/deck-tools.py) a DJ can choose a source by title without enabling Sync, change a running deck’s tempo source, move to a mark and nudge in either direction. The check also covers keyboard focus, clipped controls after resizing, and hidden pads. The jump controls stay outside the scrub area.
+I chose the clock position for the default and kept both placements under **Layout → Decks**. In the [Windows comparison](../Tests/deck-tools.py) a DJ can choose a source by title without enabling Sync, change a running deck’s tempo source, move to a mark and nudge in either direction. The check also covers keyboard focus, clipped controls after resizing, and hidden pads. The jump controls stay outside the scrub area.
 
 ## Set the tempo while choosing the next track
 
 Moving a tempo fader a few pixels used to cover much of its range. The old layout put the range and tempo actions above a short rail. Moving the range to the top of a full-height column leaves the rail free down the right side of each deck. **Sync** and **Key Lock** stay together. Hold Shift before dragging for a fine move.
 
-The four channel faders start and end at the same height. The handle positions can be different. Moving the headphone buttons beside the channel numbers made room below the Color knobs without shrinking the library. [Travel checks](Tests/faders.py) measure every rail, sample the hit targets from top to bottom and check that a follower cannot move the shared tempo.
+The four channel faders start and end at the same height. The handle positions can be different. Moving the headphone buttons beside the channel numbers made room below the Color knobs without shrinking the library. [Travel checks](../Tests/faders.py) measure every rail, sample the hit targets from top to bottom and check that a follower cannot move the shared tempo.
 
 ```mermaid
 flowchart TD
@@ -117,7 +117,7 @@ flowchart TD
     G --> H[Browse the next playlist]
 ```
 
-For a larger library, drag either divider in the stacked view. The waveform area gives up height first. The channel and tempo rails keep their travel. Lock the layout to hide the handles. [The measured layouts](outputs/v0.5.4/Evidence/Player/faders/travel.json) include the number of visible tracks, hit-test misses and the height of each rail.
+For a larger library, drag either divider in the stacked view. The waveform area gives up height first. The channel and tempo rails keep their travel. Lock the layout to hide the handles. [The measured layouts](../outputs/v0.5.4/Evidence/Player/faders/travel.json) include the number of visible tracks, hit-test misses and the height of each rail.
 
 ## Finding a Beatport copy from a playlist
 
@@ -125,4 +125,4 @@ The quickest path starts on the unavailable row. Open the copy chooser there, ch
 
 I compared a separate account-first flow with fixing the row in place. The [Behance purchases flow](https://mobbin.com/flows/d5c9bd01-8791-4db5-af2c-32bbed0201b5?tab=screens&utm_source=other&utm_medium=ai-assistant&utm_source_platform=mcp) offers recovery both from the account and from an individual purchase. The [Skillshare download flow](https://mobbin.com/flows/ab8460bf-2911-46ce-b672-13943941079d?tab=screens&utm_source=other&utm_medium=ai-assistant&utm_source_platform=mcp) identifies the file before leaving the item. Neither flow verifies the recording on disk or handles two edits with the same name.
 
-For this player I kept the account optional. The [desktop test](Tests/beatport.py) starts on a missing row while signed out, checks two candidate recordings even at 1280 × 720 with 125% scaling, then saves a playlist using an offline service. A repeated row stays selected independently. A link or completed download never sends a load or Play command. A friend’s audio and the current mix stay put.
+For this player I kept the account optional. The [desktop test](../Tests/beatport.py) starts on a missing row while signed out, checks two candidate recordings even at 1280 × 720 with 125% scaling, then saves a playlist using an offline service. A repeated row stays selected independently. A link or completed download never sends a load or Play command. A friend’s audio and the current mix stay put.

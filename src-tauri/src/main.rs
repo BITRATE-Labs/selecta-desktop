@@ -369,6 +369,8 @@ fn launch() -> anyhow::Result<()> {
                 .focused(!trial)
                 .build()?;
             #[cfg(windows)]
+            caption::taskbar_icon(&w)?;
+            #[cfg(windows)]
             if !trial {
                 app.state::<Arc<Desk>>().beatport_window(w.hwnd()?.0 as isize);
             }

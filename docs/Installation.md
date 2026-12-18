@@ -1,6 +1,6 @@
 # Selecta on Windows
 
-Open **Start → Selecta**. The installed copy opens on your own [music library](Rekordbox.md). To try the original example set, extract the portable ZIP separately and follow [Start here](START%20HERE.md).
+Open **Start → Selecta**. The installed copy opens on your own [music library](Rekordbox.md).
 
 ## Which copy am I using?
 

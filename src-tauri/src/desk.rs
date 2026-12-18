@@ -310,9 +310,10 @@ impl Desk {
         }
         let mut error = String::new();
         let mut discovery = crate::exchange::discover(&app_dir, &root, !qa.is_empty());
-        let personal = (qa.is_empty() && selecta_room::version::installed(&app_dir))
+        let personal = qa.is_empty()
             || qa.starts_with("auto-")
-            || qa.starts_with("beatport-");
+            || qa.starts_with("beatport-")
+            || qa.starts_with("updates-");
         discovery.personal = personal;
         if qa.starts_with("auto-") || qa.starts_with("beatport-") {
             discovery.database = root.join("Imports/master.db").is_file();
@@ -426,7 +427,7 @@ impl Desk {
         Ok(())
     }
     fn take_dir(&self, key: &str) -> Result<PathBuf> {
-        if key == "example" {
+        if key == "example" && !self.qa.is_empty() && !self.demo_ids.is_empty() {
             Ok(self.app_dir.join("Example"))
         } else {
             Ok(self.root.join("Takes").join(simple(key)?))
@@ -434,7 +435,7 @@ impl Desk {
     }
     fn takes(&self) -> Result<Value> {
         let mut names = Vec::new();
-        if !self.discovery.personal {
+        if !self.demo_ids.is_empty() && self.app_dir.join("Example/take.json").is_file() {
             names.push("example".to_owned());
         }
         for p in fs::read_dir(self.root.join("Takes"))? {
@@ -857,6 +858,11 @@ impl Desk {
         }
         if m.op == Op::Sample {
             self.resolve_sample(s, &mut m)?;
+            // Only an assigned pad can start a new voice. Existing recordings
+            // can still render legacy events without a sample descriptor.
+            if m.value > 0. && m.cut.is_none() {
+                return Ok(());
+            }
         }
         // Channel controls persist across a load. A just-painted old track
         // can still own the DOM callback when the new edit is already ready.

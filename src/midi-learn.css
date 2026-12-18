@@ -75,7 +75,7 @@ dialog.mapDesk {
   padding-inline: clamp(12px, 1.6vw, 40px);
 }
 .mapTitle {
-  background: linear-gradient(#1d2530, #181e27);
+  background: #19212b;
   border-bottom: 1px solid #070a10;
 }
 .mapTitle h2 {
@@ -128,13 +128,13 @@ dialog.mapDesk {
   padding: 2px;
   background: #0a0e14;
   gap: 1px;
-  border-radius: 6px;
+  border-radius: 2px;
 }
 .mapZones button.bare {
   min-height: 25px;
   padding: 3px 13px;
   font-size: 0.94em;
-  border-radius: 4px;
+  border-radius: 2px;
 }
 .mapZones button[aria-pressed="true"] {
   background: #334355;
@@ -168,7 +168,7 @@ dialog.mapDesk {
   padding: 0;
   border: 1px dashed #a5c9f18a;
   cursor: crosshair;
-  border-radius: 4px;
+  border-radius: 2px;
   transition:
     border-color 0.09s ease,
     background-color 0.09s ease;
@@ -208,7 +208,7 @@ dialog.mapDesk {
   min-width: 0;
 }
 .mapInspector {
-  background: linear-gradient(120deg, #1b2430, #161d27);
+  background: #181f29;
   border-right: 1px solid #394555;
   overflow: auto;
   padding: clamp(13px, 1.45vw, 38px);
@@ -261,7 +261,7 @@ dialog.mapDesk {
   padding: 11px;
   background: #122729;
   border: 1px solid #336361;
-  border-radius: 12px;
+  border-radius: 2px;
   display: grid;
   place-items: center;
 }
@@ -275,7 +275,7 @@ dialog.mapDesk {
   color: var(--color, var(--accent));
   background: #0c121a;
   padding: 4px 7px;
-  border-radius: 4px;
+  border-radius: 2px;
   font-size: 1em;
   font-weight: 650;
 }
@@ -296,7 +296,7 @@ dialog.mapDesk {
   padding: 11px 14px;
   border: 1px solid #344258;
   background: #101722;
-  border-radius: 6px;
+  border-radius: 2px;
   min-height: 76px;
 }
 .mapCompare > svg {
@@ -407,7 +407,7 @@ dialog.mapDesk {
   color: #91a4ba;
   background: #0d1219;
   border: 1px solid #374252;
-  border-radius: 5px;
+  border-radius: 2px;
   padding-left: 8px;
   gap: 2px;
   width: min(20vw, 21em);
@@ -484,7 +484,7 @@ dialog.mapDesk {
   margin: 0 0 14px;
   padding: 12px;
   background: #101721;
-  border-radius: 6px;
+  border-radius: 2px;
 }
 .controllerLearn span {
   color: #bdcada;

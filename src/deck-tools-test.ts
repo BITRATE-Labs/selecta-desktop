@@ -74,6 +74,35 @@ export async function deckTools(
   await until("all four edits", (s) =>
     s.view.board.decks.every((d, i) => d.length && d.id === demo.demos[i]),
   );
+  for (let i = 0; i < 4; i++) {
+    const tabs = Array.from(
+      document.querySelectorAll('[data-id^="mode-' + i + '-"]'),
+    ).map((el) => el.getBoundingClientRect().width);
+    check(
+      tabs.length === 4 &&
+        Math.min(...tabs) > 0 &&
+        Math.max(...tabs) - Math.min(...tabs) < 1,
+      "Pad tab widths on deck " + (i + 1) + ": " + tabs,
+    );
+    const eject = document.querySelector('[data-id="eject' + i + '"]');
+    check(
+      !!eject && eject.getBoundingClientRect().width >= 22,
+      "Eject target on deck " + (i + 1),
+    );
+  }
+  const resetParts = (side: number) =>
+    document.querySelector('[data-id="restore-parts-' + side + '"]');
+  check(!resetParts(0) && !resetParts(1), "unnecessary stem reset");
+  await click("part-0-1");
+  await until("drums off", (s) => s.view.board.decks[0].parts === 6);
+  await wait(() => !!resetParts(0), "show restore after first mute");
+  await click("part-0-4");
+  await until("two parts muted", (s) => s.view.board.decks[0].parts === 2);
+  check(!resetParts(1), "unrelated deck must not show restore");
+  await photo("muted-parts");
+  await click("restore-parts-0");
+  await until("all parts on", (s) => (s.view.board.decks[0].parts ?? 7) === 7);
+  await wait(() => !resetParts(0), "hide restore after use");
   const memories = async (track: string) =>
     (await h.lib()).catalog?.local[track]?.cues.filter((c) => c.slot == null) ??
     [];

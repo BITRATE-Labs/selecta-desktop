@@ -136,8 +136,8 @@ export function TextSize({
           <span>{reported ? system + "%" : "Default"}</span>
         </label>
         <div className="textExample">
-          <b>Glass Orchard</b>
-          <span>Selecta Lab</span>
+          <b>Track title</b>
+          <span>Artist</span>
           <strong>
             174 <small>BPM</small>
           </strong>

@@ -57,17 +57,11 @@
 .wave.wideWave {
   height: 100%;
   container: lane / size;
-  background: linear-gradient(
-    to right,
-    color-mix(in srgb, var(--color) 10%, #0f141c),
-    #10151d 12%,
-    #10151d 90%,
-    #0c1118
-  );
+  background: #10151d;
   border-left: 3px solid var(--color);
 }
 .wave.wideWave.loaded {
-  background: linear-gradient(to bottom, #0e131a, #101620 70%, #0e141d);
+  background: #0e141c;
 }
 .waveId {
   position: absolute;
@@ -180,10 +174,8 @@ footer .zoom button {
   overflow: hidden;
   position: relative;
   display: flex;
-  background: linear-gradient(160deg, #1c212a, #171b22 53%, #181c23);
-  box-shadow:
-    inset 0 1px #363d48,
-    inset 0 -1px #242a34;
+  background: #161b23;
+  border-block: 1px solid #303841;
 }
 .deckBody {
   container: deck / size;
@@ -244,15 +236,10 @@ footer .zoom button {
   flex: none;
   padding: 3px 8px;
   gap: 10px;
-  background: linear-gradient(
-    90deg,
-    color-mix(in srgb, var(--color) 12%, #13181f),
-    #151a22 55%
-  );
-  border-top: 1px solid #ffffff09;
+  background: #1b212b;
 }
 .deckNo {
-  border-radius: 4px;
+  border-radius: 2px;
   min-height: 23px;
   height: 92%;
   aspect-ratio: 1;
@@ -347,6 +334,29 @@ footer .zoom button {
 .deck .gridEdit.bare {
   padding: 1px 4px;
   min-height: 24px;
+}
+.deck .gridEdit.bare.gridLabel {
+  font-size: clamp(10px, 1.09rem, 16px);
+  font-weight: 600;
+  color: #c5d0dd;
+}
+.deck .gridEdit.bare.eject {
+  background: #262f3b;
+  color: #dae3ed;
+  border: 1px solid #404b59;
+  width: clamp(23px, 2.3rem, 34px);
+  height: clamp(23px, 2.1rem, 32px);
+  padding: 0;
+  flex: none;
+}
+.deck .gridEdit.bare.eject:disabled {
+  color: #8b9aac;
+  background: #191f28;
+  opacity: 1;
+}
+.deck .gridEdit.bare.eject:enabled:hover {
+  background: #344153;
+  border-color: #7e91a8;
 }
 .timingLine {
   flex: none;
@@ -530,7 +540,7 @@ footer .zoom button {
   font-weight: 800;
   border: 2px solid var(--light);
   outline-offset: 3px;
-  background: radial-gradient(ellipse at 50% 20%, #323945, #191e27 82%);
+  background: #202935;
   box-shadow:
     0 0 0 2px #0a0d12,
     0 3px 6px #07090db0,
@@ -624,9 +634,9 @@ footer .zoom button {
   position: relative;
   padding: 0 3px;
   gap: 2px;
-  background: linear-gradient(#303845, #282f3a);
+  background: #2a323e;
   border: 1px solid #444e5a;
-  border-radius: 4px;
+  border-radius: 2px;
   box-shadow: 0 1px 1px #0007;
 }
 .bankKeys button span {
@@ -636,7 +646,7 @@ footer .zoom button {
   min-width: 0;
 }
 .bank.jump .bankKeys button:nth-child(odd) {
-  background: linear-gradient(#262f3b, #212935);
+  background: #232b36;
   color: #cedbeb;
 }
 .bank.hot small {
@@ -713,7 +723,7 @@ footer .zoom button {
 /* Keep the pitch travel independent of pads, tools and wave height. */
 .tempoRail {
   flex: 0 0 clamp(46px, 9.5cqw, 82px);
-  background: linear-gradient(90deg, #11161d, #161c24 55%, #11161c);
+  background: #141a22;
   display: flex;
   flex-direction: column;
   align-items: stretch;
@@ -722,7 +732,6 @@ footer .zoom button {
   gap: 3px;
   padding: 3px clamp(3px, 0.85cqw, 8px);
   border-left: 1px solid #343a45;
-  box-shadow: 0 1px #2b333e inset;
 }
 .tempoRail select {
   flex: none;
@@ -733,7 +742,7 @@ footer .zoom button {
   background: #1a222c;
   color: #d8e1ec;
   border-color: #364254;
-  border-radius: 5px;
+  border-radius: 2px;
   font-weight: 600;
 }
 .tempoRail .rail output {
@@ -748,7 +757,7 @@ main:not(.values) .tempoRail .rail output {
   bottom: calc(100% + 1px);
   z-index: 3;
   padding: 4px 3px;
-  border-radius: 4px;
+  border-radius: 2px;
   background: #0a111b;
   pointer-events: none;
 }
@@ -758,24 +767,14 @@ main:not(.values) .tempoRail .rail output {
 }
 .tempoRail .rail .scale {
   inset-inline: 5%;
-  background:
-    linear-gradient(
-      transparent calc(50% - 1px),
-      var(--color) calc(50% - 1px) calc(50% + 1px),
-      transparent calc(50% + 1px)
-    ),
-    repeating-linear-gradient(to bottom, #65707c 0 1px, transparent 1px 12.5%);
+  background: url("./tempo-ticks.svg") center top / 100% 100% no-repeat;
 }
 .tempoRail .rail .scale:after {
   content: "";
   position: absolute;
-  inset: 0 26%;
-  background: repeating-linear-gradient(
-    to bottom,
-    transparent 0 calc(6.25% - 0.5px),
-    #4a5563 calc(6.25% - 0.5px) calc(6.25% + 0.5px),
-    transparent calc(6.25% + 0.5px) 12.5%
-  );
+  inset: calc(50% - 1px) 0 auto;
+  height: 2px;
+  background: var(--color);
 }
 .noLabels .loopPads button span,
 .shared .phase,
@@ -942,19 +941,12 @@ main:not(.values) .tempoRail .rail output {
   opacity: 0.6;
 }
 
-.tempoRail {
-  border-top: 2px solid #04070a;
-  border-bottom: 2px solid #04070a;
-  box-shadow:
-    inset 0 1px #394450,
-    inset 0 -1px #26303a;
-}
 .deck .tempoLock {
   min-height: 0;
   height: clamp(15px, 8.3cqh, 21px);
   flex: none;
   border: 1px solid #303c49;
-  border-radius: 4px;
+  border-radius: 2px;
   background: #10151d;
   color: #b6c5d4;
   font-size: clamp(9px, min(1.06rem, 7cqh), 13px);
@@ -965,8 +957,8 @@ main:not(.values) .tempoRail .rail output {
 }
 .deck .tempoLock[aria-pressed="true"] {
   background: #18343a;
-  border-color: var(--color);
-  color: var(--color);
+  border-color: #477975;
+  color: var(--accent);
 }
 .tempoRail .tempoLock:enabled:hover {
   border-color: #849bae;

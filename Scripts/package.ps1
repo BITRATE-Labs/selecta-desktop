@@ -1,13 +1,12 @@
 param(
     [switch] $Prepared,
-    [string] $Example = '',
     [switch] $UnpackedOnly,
     [ValidatePattern('^[a-zA-Z0-9_-]+$')][string] $Trial
 )
 . "$PSScriptRoot/../init.ps1"
 Set-Location "$PSScriptRoot/.."
 $buildRoot = & "$PSScriptRoot/release-path.ps1"
-if ($Trial -and (!$Prepared -or !$Example)) {throw 'An isolated trial requires prepared executables, a crate and a verified example'}
+if ($Trial -and !$Prepared) {throw 'An isolated trial requires prepared executables'}
 $release = if ($Trial) { Join-Path $PWD "work/$Trial" } else { Join-Path $PWD $buildRoot }
 $out = Join-Path $release 'Selecta'
 if (Test-Path -LiteralPath "$out/Data") { throw 'Choose a clean staging directory. Existing user data must be kept separate.' }
@@ -21,17 +20,10 @@ if (!$Prepared) {
     Copy-Item -LiteralPath target/release/selecta-desktop.exe -Destination "$out/Selecta.exe"
     Copy-Item -LiteralPath target/release/selecta-tool.exe -Destination "$out/SelectaTool.exe"
     Copy-Item -LiteralPath target/release/selecta-clock.exe -Destination "$out/SelectaClock.exe"
-    if (!(Test-Path "$out/Crate/crate.json")) {
-        & target/release/crate-maker.exe "$out/Crate"
-        if ($LASTEXITCODE -ne 0) {throw 'Demo generation failed'}
-    }
 }
-if (Test-Path -LiteralPath "$out/Crate/studies.json") {
-    & target/release/study-maker.exe "$out/Crate" --verify
-} else {
-    & target/release/study-maker.exe "$out/Crate"
+if ((Test-Path -LiteralPath "$out/Crate") -or (Test-Path -LiteralPath "$out/Example")) {
+    throw 'Build into a clean directory. Keep audio fixtures in a separate test profile.'
 }
-if ($LASTEXITCODE -ne 0) {throw 'Practice music did not pass decoding checks'}
 & "$PSScriptRoot/openvr-runtime.ps1"
 $runtime = Join-Path $PSScriptRoot '../src-tauri/vendor/openvr-2.18.4'
 if ((Get-FileHash -LiteralPath "$runtime/openvr_api.dll").Hash -ne '5D2AB20DB40A68D5042AE52B1CAAEABE55E9DF09FFE9445AE07E1A3969EF7135' -or
@@ -51,40 +43,17 @@ if (!(Test-Path -LiteralPath $readerExe) -or !(Test-Path -LiteralPath $readerLic
     if ($LASTEXITCODE) {throw 'Build the local library reader before packaging'}
 }
 Copy-Item -LiteralPath $readerExe -Destination $out
-if (!$Example) {
-    $exampleRun = "example-$(Get-Date -Format yyyyMMddHHmmss)"
-    ./Scripts/rehearse.ps1 -Built -Mode room -Speed 8 -Bars 48 -Run $exampleRun
-    $Example = "work/$exampleRun/Friend"
-}
-$verification = Get-Content -LiteralPath "$Example/verified.json" -Raw | ConvertFrom-Json
-if ($verification.actor -ne 'friend' -or $verification.frames -ne 3177931 -or $verification.B_passages.Count -ne 2) {throw 'Verify the example first'}
-New-Item -ItemType Directory -Path "$out/Example" -Force | Out-Null
-foreach ($name in 'moves.jsonl','display.jsonl','levels.jsonl','master.wav','take.json','timeline.csv','timeline.actions.csv','timeline.entries.csv') {
-    Copy-Item -LiteralPath (Join-Path $Example $name) -Destination "$out/Example"
-}
 cargo metadata --offline --locked --format-version 1 --filter-platform x86_64-pc-windows-msvc >work/metadata.json
 if ($LASTEXITCODE -ne 0) {throw 'Metadata failed'}
 if ($Trial) {node Scripts/notices.mjs $Trial} else {node Scripts/notices.mjs}
 if ($LASTEXITCODE -ne 0) {throw 'Third-party notices failed'}
 Copy-Item -LiteralPath $readerLicenses -Destination "$out/Notices"
-$guides = @('Installation.md','Rekordbox.md','MIDI Learn.md','Performance.md')
-Copy-Item -LiteralPath $guides -Destination $out
-Copy-Item -LiteralPath 'START HERE.md','Rooms.md','Local tool.md','DDJ-FLX10.md','Library-and-pads.md','Display.md','Versions.md','Connections.md','ORIGINS.md','Scripts/Verify.ps1' -Destination $out
-# Always package an explicit allowlist. Never read a working app's Data folder.
-$files = $guides + $stemFiles + @('LibraryReader.exe','Notices/Reader licenses.txt','Selecta.exe','SelectaTool.exe','SelectaClock.exe','Rooms.md','Local tool.md','START HERE.md','DDJ-FLX10.md','Library-and-pads.md','Display.md','Versions.md','Connections.md','OpenVR/LICENSE','OpenVR/openvr_api.dll','ORIGINS.md','Verify.ps1','Crate/crate.json','Crate/studies.json','Notices/License texts.txt','Notices/Libraries.json')
-foreach ($song in (Get-Content "$out/Crate/crate.json" -Raw | ConvertFrom-Json)) {
-    if ($song.path -notmatch '^Selecta Lab - [A-Za-z ]+\.wav$') {throw 'Invalid crate name'}
-    $files += "Crate/$($song.path)"
-    if ((Get-FileHash -LiteralPath "$out/Crate/$($song.path)").Hash -ne $song.id) { throw "Edited demo $($song.path)" }
-}
-foreach ($song in (Get-Content "$out/Crate/studies.json" -Raw | ConvertFrom-Json)) {
-    if ($song.path -notmatch '^Selecta Lab - [A-Za-z ]+\.ogg$') {throw 'Invalid study name'}
-    $files += "Crate/$($song.path)"
-    if ((Get-FileHash -LiteralPath "$out/Crate/$($song.path)").Hash -ne $song.id) { throw "Edited study $($song.path)" }
-}
-foreach ($name in 'moves.jsonl','display.jsonl','levels.jsonl','master.wav','take.json','timeline.csv','timeline.actions.csv','timeline.entries.csv') {
-    $files += "Example/$name"
-}
+$guides = @('Installation.md','Rekordbox.md','MIDI Learn.md','Performance.md','manual.md','Rooms.md','Local tool.md','DDJ-FLX10.md','Library-and-pads.md','Display.md','Versions.md','Connections.md','ORIGINS.md')
+New-Item -ItemType Directory -Force -Path "$out/docs" | Out-Null
+foreach ($name in $guides) { Copy-Item -LiteralPath "docs/$name" -Destination "$out/docs" }
+Copy-Item -LiteralPath 'LICENSE','Scripts/Verify.ps1' -Destination $out
+# Never package a test profile, a library, or a recording.
+$files = @($guides | ForEach-Object { "docs/$_" }) + $stemFiles + @('LibraryReader.exe','Notices/Reader licenses.txt','Selecta.exe','SelectaTool.exe','SelectaClock.exe','LICENSE','OpenVR/LICENSE','OpenVR/openvr_api.dll','Verify.ps1','Notices/License texts.txt','Notices/Libraries.json')
 $lines = foreach ($name in $files) {
     $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $out $name)).Hash
     "$hash  $name"

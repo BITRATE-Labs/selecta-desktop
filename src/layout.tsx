@@ -10,7 +10,7 @@ export const columnName = {
   artist: "Artist",
   key: "Key",
   bpm: "BPM",
-  plays: "DJ plays",
+  plays: "Plays",
   length: "Time",
   album: "Album",
   genre: "Genre",

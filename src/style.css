@@ -11,11 +11,11 @@
     "Segoe UI",
     sans-serif;
   color-scheme: dark;
-  color: #e6ecf4;
+  color: #d3dbe6;
   background: #090b0f;
-  --ink: #f2f6fc;
+  --ink: #e5ebf3;
   --muted: #a6b1c1;
-  --line: #343a44;
+  --line: #2e3641;
   --dark: #090c11;
   --panel: #191d24;
   --accent: #78eade;
@@ -75,7 +75,7 @@ select,
 textarea {
   background-color: #0d1016;
   border: 1px solid #373d48;
-  border-radius: 4px;
+  border-radius: 2px;
   padding: 5px 8px;
   outline-offset: 0;
 }
@@ -108,13 +108,11 @@ button {
   cursor: pointer;
   padding: 5px 10px;
   min-height: 28px;
-  border-radius: 4px;
-  border: 1px solid #3b424e;
-  background: linear-gradient(#303640, #242933);
-  color: #e2e8f1;
-  box-shadow:
-    0 1px 2px #0005,
-    inset 0 1px #ffffff05;
+  border-radius: 2px;
+  border: 1px solid #343e4a;
+  background: #262e39;
+  color: #d1dae6;
+  box-shadow: none;
 }
 button.bare {
   border-color: transparent;
@@ -305,7 +303,7 @@ main.full {
   --size: calc(100vh - 70px);
 }
 header {
-  background: linear-gradient(#20242c, #171b21);
+  background: #191f27;
   flex: none;
   height: 43px;
   gap: 7px;
@@ -364,7 +362,7 @@ header nav {
   box-shadow: 0 12px 35px #0009;
   min-width: 200px;
   padding: 5px;
-  border-radius: 6px;
+  border-radius: 2px;
 }
 .menuList button {
   border: none;
@@ -388,7 +386,7 @@ header nav {
   color: var(--accent);
 }
 .badge {
-  border-radius: 4px;
+  border-radius: 2px;
   padding: 5px 8px;
   background: #17352f;
   color: var(--accent);
@@ -439,7 +437,7 @@ header nav {
 }
 .liveFlag {
   color: #ffda73;
-  background: linear-gradient(#493719, #302516);
+  background: #392d1d;
   border-color: #936b25;
   padding-inline: 9px;
   font-variant-numeric: tabular-nums;
@@ -454,7 +452,7 @@ header nav {
 .liveFlag:hover:not(:disabled),
 .liveFlag[data-at] {
   color: #201703;
-  background: linear-gradient(#ffe697, #f2b542);
+  background: #f7c35b;
   border-color: #ffde73;
 }
 .recordFlags,
@@ -551,7 +549,7 @@ header nav {
 }
 .divider i {
   background: #4b5563;
-  border-radius: 4px;
+  border-radius: 2px;
   width: 64px;
   height: 3px;
 }
@@ -613,6 +611,33 @@ footer .state {
   padding-left: 12px;
   gap: 2px;
 }
+.savedPairs {
+  display: inline-flex;
+  position: relative;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 4px;
+  height: 22px;
+  white-space: nowrap;
+  color: #c4cedb;
+}
+.savedPairs select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.savedPairs:focus-within,
+.savedPairs:hover {
+  background: #293240;
+  color: var(--ink);
+}
+@media (max-width: 1380px) {
+  .savedPairs span {
+    display: none;
+  }
+}
 footer .guide.bare {
   color: #ffda8c;
 }
@@ -625,7 +650,7 @@ footer .guide.bare {
   transform: translateX(-50%);
   padding: 9px 14px;
   border: 1px solid #536374;
-  border-radius: 6px;
+  border-radius: 2px;
   background: #1f2935;
   box-shadow: 0 5px 18px #0008;
   color: #f1f7fc;

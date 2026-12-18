@@ -25,7 +25,6 @@ import {
   alternateJumps,
   type PadBank,
   keyboardNotes as notes,
-  hits,
   padEffects,
 } from "./music";
 import { Icon } from "./icons";
@@ -221,7 +220,7 @@ export function PerformancePads({
           const assigned = (s.room?.group?.samples ?? s.samples)?.find(
             (x) => x.index === n,
           );
-          const voice = assigned?.name || hits[n];
+          const voice = assigned?.name ?? "+";
           const extraName = sampler
             ? assigned?.failed
               ? "Missing"
@@ -234,7 +233,9 @@ export function PerformancePads({
                 : "Root"
               : padEffects[pad] + (page ? "×4" : "");
           const description = sampler
-            ? "Play " + voice + " · Shift to stop · Right-click to edit"
+            ? assigned
+              ? "Play " + voice + " · Shift to stop · Right-click to edit"
+              : "Choose a sample for pad " + (n + 1)
             : key
               ? (bank === "keyboard" ? "Hold to play " : "Transpose to ") +
                 (pitch ? sign(pitch) + " semitones" : "original key")
@@ -306,6 +307,10 @@ export function PerformancePads({
               !s.review &&
               !releases.current.has(index)
             ) {
+              if (sampler && !assigned) {
+                if (!shift && !shifted) open(n);
+                return;
+              }
               const payload = padPayload(i, d, bank, index, page);
               issue("pad", { ...payload, shift: shift || shifted });
               if (momentary)

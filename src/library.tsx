@@ -494,6 +494,21 @@ const WindowPane = memo(function WindowPane({
             <kbd>F</kbd>
           ) : null}
         </div>
+        <button
+          className={"bare filtersButton " + (enabled ? "chosen" : "")}
+          aria-label="Filter this pane"
+          {...hint(
+            "Filter tracks",
+            "Choose a key, tempo and range in this pane.",
+          )}
+          ref={filterButton}
+          aria-haspopup="dialog"
+          aria-expanded={showOptions}
+          popoverTarget={filterId}
+          data-id={"filters-" + number}
+        >
+          <Icon name="filter" size={15} /> <span>Filters</span>
+        </button>
         {showFilters && (
           <div className="quick">
             <select
@@ -536,21 +551,6 @@ const WindowPane = memo(function WindowPane({
         >
           {rows.length}
         </span>
-        <button
-          className={"bare filtersButton " + (enabled ? "chosen" : "")}
-          aria-label="Filter this pane"
-          {...hint(
-            "Filter tracks",
-            "Choose a key, tempo and range in this pane.",
-          )}
-          ref={filterButton}
-          aria-haspopup="dialog"
-          aria-expanded={showOptions}
-          popoverTarget={filterId}
-          data-id={"filters-" + number}
-        >
-          <Icon name="filter" size={16} />
-        </button>
         {splitter}
       </div>
       <div
@@ -856,8 +856,6 @@ type Props = {
   music: () => void;
   shared: boolean;
   demo: () => void;
-  recall: (n: number) => void;
-  selectedPair: string;
 };
 export const Browser = memo(function Browser({
   checking,
@@ -872,8 +870,6 @@ export const Browser = memo(function Browser({
   music,
   shared,
   demo,
-  recall,
-  selectedPair,
 }: Props) {
   const [state, set] = useState(read);
   const grid = useRef<HTMLDivElement>(null),
@@ -1114,28 +1110,6 @@ export const Browser = memo(function Browser({
                     >
                       <Icon name="loadPair" size={15} />
                     </button>
-                  )}
-                  {lib.links.some((l) => l.ids.every((id) => byId.has(id))) && (
-                    <select
-                      value=""
-                      aria-label="Saved pairs"
-                      title={"Load pair into " + selectedPair}
-                      onChange={(e) => recall(+e.target.value)}
-                    >
-                      <option value="" disabled>
-                        Saved pairs
-                      </option>
-                      {lib.links.map(
-                        (l, n) =>
-                          l.ids.every((id) => byId.has(id)) && (
-                            <option key={n} value={n}>
-                              {l.ids
-                                .map((id) => byId.get(id)?.title || "Missing")
-                                .join(" × ")}
-                            </option>
-                          ),
-                      )}
-                    </select>
                   )}
                 </>
               ) : null

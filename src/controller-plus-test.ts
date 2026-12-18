@@ -54,7 +54,7 @@ export async function controllerPlus(
     );
     notes.audioDisarmed = true;
     await click("audio-settings");
-    await click("asio-tab");
+    select("audio-driver", "asio");
     await wait(
       () => el("asio-inspect") && !el("asio-inspect").matches(":disabled"),
       "driver list",
@@ -216,7 +216,7 @@ export async function controllerPlus(
       "output bus " + expected.join(","),
     );
   await click("audio-settings");
-  await click("asio-tab");
+  select("audio-driver", "asio");
   await click("asio-inspect");
   await wait(() => el("asio-master"), "inspected");
   await change("asio-master", "1");

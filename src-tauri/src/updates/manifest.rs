@@ -170,8 +170,7 @@ impl Release {
             "Selecta.exe",
             "SelectaClock.exe",
             "SelectaTool.exe",
-            "Crate/crate.json",
-            "Example/take.json",
+            "LICENSE",
             "OpenVR/openvr_api.dll",
             "OpenVR/LICENSE",
         ] {
@@ -215,22 +214,22 @@ fn permitted(name: &str) -> bool {
             return false;
         }
         match parent {
-            "Example" => matches!(
+            "docs" => matches!(
                 child,
-                "moves.jsonl"
-                    | "display.jsonl"
-                    | "levels.jsonl"
-                    | "master.wav"
-                    | "take.json"
-                    | "timeline.csv"
-                    | "timeline.actions.csv"
-                    | "timeline.entries.csv"
+                "Installation.md"
+                    | "Rekordbox.md"
+                    | "MIDI Learn.md"
+                    | "Performance.md"
+                    | "Rooms.md"
+                    | "Local tool.md"
+                    | "manual.md"
+                    | "DDJ-FLX10.md"
+                    | "Library-and-pads.md"
+                    | "Display.md"
+                    | "ORIGINS.md"
+                    | "Connections.md"
+                    | "Versions.md"
             ),
-            "Crate" => {
-                matches!(child, "crate.json" | "studies.json")
-                    || (child.starts_with("Selecta Lab - ")
-                        && (child.ends_with(".wav") || child.ends_with(".ogg")))
-            }
             "Notices" => matches!(
                 child,
                 "License texts.txt" | "Reader licenses.txt" | "Libraries.json"
@@ -246,20 +245,8 @@ fn permitted(name: &str) -> bool {
                 | "SelectaTool.exe"
                 | "SelectaClock.exe"
                 | "LibraryReader.exe"
-                | "Installation.md"
-                | "Rekordbox.md"
-                | "MIDI Learn.md"
-                | "Performance.md"
+                | "LICENSE"
                 | "Verify.ps1"
-                | "Rooms.md"
-                | "Local tool.md"
-                | "START HERE.md"
-                | "DDJ-FLX10.md"
-                | "Library-and-pads.md"
-                | "Display.md"
-                | "ORIGINS.md"
-                | "Connections.md"
-                | "Versions.md"
         )
     }
 }
