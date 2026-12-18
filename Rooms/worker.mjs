@@ -9,13 +9,13 @@ const digest = /^[0-9a-f]{64}$/;
 const ticket = /^[0-9a-f]{32}$/;
 const live = (ws) => ws.readyState === 1;
 // Paired guest lanes per room. Each person uses two. See docs/Rooms.md.
-export const LANES = 40;
+const LANES = 40;
 const WAITING = 32;
 const IDLE = 30 * 60000;
 // Listings expire unless the leader repeats them. The desktop sends one
 // every 10 seconds.
-export const EXPIRY = 30000;
-export const LISTED = 100;
+const EXPIRY = 30000;
+const LISTED = 100;
 const ALERT = "basic@basicbit.net";
 function close(ws, code = 1000) {
   try {
@@ -70,12 +70,8 @@ export default {
     const cors = origin
       ? { "access-control-allow-origin": origin, vary: "origin" }
       : {};
-    // Plain HTTP is only for a local `wrangler dev` relay.
-    if (
-      url.protocol !== "https:" &&
-      !["127.0.0.1", "localhost"].includes(url.hostname)
-    )
-      return reject(404);
+    // Plain HTTP is only for a local `wrangler dev --var LOCAL_HTTP:1` relay.
+    if (url.protocol !== "https:" && env.LOCAL_HTTP !== "1") return reject(404);
     if (url.pathname === "/v1/admin" && request.method === "POST")
       return admin(request, env);
     const query = [...url.searchParams.keys()];
@@ -161,7 +157,8 @@ async function admin(request, env) {
 
 // Exercise the real pairing and forwarding code inside a room object.
 // This does not cover DNS or TLS at the edge. See docs/BUILD.md.
-export async function probe(env, timeout = 5000) {
+const size = (m) => m?.byteLength ?? m?.size;
+async function probe(env, timeout = 5000) {
   const stub = env.ROOMS.get(env.ROOMS.idFromName("f".repeat(64)));
   const owner = [...crypto.getRandomValues(new Uint8Array(32))]
     .map((b) => b.toString(16).padStart(2, "0"))
@@ -212,9 +209,10 @@ export async function probe(env, timeout = 5000) {
       "x-selecta-ticket": id,
     });
     peer.send(new Uint8Array(32));
-    if ((await guest.next()).byteLength !== 32) throw Error("Challenge lost");
+    // A socket returned by fetch() receives binary frames as a Blob.
+    if (size(await guest.next()) !== 32) throw Error("Challenge lost");
     guest.send(new Uint8Array(72));
-    if ((await peer.next()).byteLength !== 72) throw Error("Reply lost");
+    if (size(await peer.next()) !== 72) throw Error("Reply lost");
   } finally {
     sockets.forEach((ws) => close(ws));
   }
@@ -222,7 +220,7 @@ export async function probe(env, timeout = 5000) {
 
 // One email when the relay starts failing, a reminder every six hours while
 // it stays down and one when it recovers.
-export async function watch(env, check = probe) {
+async function watch(env, check = probe) {
   let problem = "";
   try {
     await check(env);
@@ -252,7 +250,7 @@ const clean = (s, max, min) =>
   [...s].length <= max &&
   [...s].length >= min &&
   text.test(s);
-export function listing(v) {
+function listing(v) {
   if (
     !v ||
     !clean(v.name, 40, 1) ||
@@ -272,7 +270,10 @@ export function listing(v) {
   return { name, dj, listeners, app, network, key, requests };
 }
 
+// The runtime accepts only handlers as module exports. Tests reach the
+// limits and the alarm through these.
 export class Room {
+  static limits = { LANES, LISTED, EXPIRY };
   constructor(ctx, env) {
     this.ctx = ctx;
     this.env = env;
@@ -450,6 +451,7 @@ export class Room {
 // eviction the next heartbeats restore them within 10 seconds. Operator
 // blocks and the alert state persist.
 export class Directory {
+  static watch = watch;
   constructor(ctx) {
     this.ctx = ctx;
     this.rooms = new Map();

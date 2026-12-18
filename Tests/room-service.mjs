@@ -1,13 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import relay, {
-  Room,
-  Directory,
-  watch,
-  LANES,
-  LISTED,
-  EXPIRY,
-} from "../Rooms/worker.mjs";
+import relay, { Room, Directory } from "../Rooms/worker.mjs";
+const { LANES, LISTED, EXPIRY } = Room.limits;
+const watch = Directory.watch;
 
 // The Worker runtime supplies these globals. Model open/closed and attachment
 // state separately from object instances to exercise hibernation and restart.
