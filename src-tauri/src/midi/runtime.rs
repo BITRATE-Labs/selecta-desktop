@@ -456,9 +456,21 @@ impl Midi {
                 if m.runtime.lock().exiting {
                     break;
                 }
-                if let Err(e) = m.rescan(&desk) {
+                let scan = m.rescan(&desk);
+                if let Err(e) = &scan {
                     m.runtime.lock().notice = e.to_string()
                 }
+                let s = m.runtime.lock().clone();
+                crate::logs::changed(
+                    "midi",
+                    &format!(
+                        "midi: {} inputs · controller {:?} · lights {} · {}",
+                        m.ports.lock().len(),
+                        s.model,
+                        s.lights,
+                        s.notice
+                    ),
+                );
                 drop(desk);
                 thread::sleep(Duration::from_millis(1250));
             }

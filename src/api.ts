@@ -24,7 +24,23 @@ const names: Record<string, string> = {
   friend: "Friend",
   system: "System",
 };
-export type Access = "owner" | "moderator" | "member";
+export type Access = "owner" | "moderator" | "member" | "listener";
+export type Reaction = "fire" | "hands" | "heart" | "wow" | "laugh" | "wave";
+/** One entry of {cmd: "public_rooms"}. Join with {cmd: "join", invite}. */
+export type PublicRoom = {
+  room: string;
+  key: string;
+  name: string;
+  dj: string;
+  listeners: number;
+  started: number;
+  app: string;
+  network: string;
+  requests: boolean;
+  invite: string;
+  /** Why this app can't join, from the room version check. */
+  problem: string | null;
+};
 export type NetworkVersion = {
   major: number;
   minor: number;
@@ -100,13 +116,22 @@ export type RoomGroup = {
     yes: number;
     needed: number;
   };
+  settings?: {
+    listing: string | null;
+    listed: string;
+    requests: boolean;
+    reactions: boolean;
+  };
+  requests?: Role[];
+  reactions?: { id: number; role: Role; kind: Reaction }[];
   ended:
     | null
     | "removed"
     | "expired"
     | "incompatible"
     | "update_app"
-    | "update_room";
+    | "update_room"
+    | "full";
   decks: Four<Loading | null>;
   transfers: {
     title: string;
@@ -154,6 +179,16 @@ export function roleName(
   if (label && group?.people.some((p) => p.name === label && p.role !== id))
     return label + " · " + dj;
   return label || names[id] || dj;
+}
+/** A listener hears the room but plays only a deck someone passed to them. */
+export function listening(s: Pick<Snapshot, "room">) {
+  const r = s.room;
+  return r?.group?.people.some(
+    (p) => p.role === r.role && p.access === "listener",
+  );
+}
+export function mayUse(d: Pick<Deck, "owner">, s: Pick<Snapshot, "room">) {
+  return d.owner ? d.owner === s.room?.role : !listening(s);
 }
 export function roomTrack(card: RoomCard, d: Deck): Song {
   return { ...card, marks: d.marks, tagged: true, path: "", remote: true };
@@ -688,8 +723,19 @@ export function issue(
   });
   return item.done;
 }
+// Notices and uncaught errors go to the local log. The native side scrubs
+// and rate-limits them.
+const note = (text: string) =>
+  void send("log", { action: "ui", text }).catch(() => {});
+window.addEventListener("error", (e) =>
+  note("error: " + String(e.error?.stack ?? e.message)),
+);
+window.addEventListener("unhandledrejection", (e) =>
+  note("unhandled: " + String(e.reason?.stack ?? e.reason)),
+);
 export function complain(e: unknown) {
   window.dispatchEvent(new CustomEvent("notice", { detail: String(e) }));
+  note("notice: " + String(e));
 }
 export function slide(i: Side, d: Deck, op: string, value: number) {
   return issue(

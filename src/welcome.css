@@ -1,0 +1,167 @@
+/* B2B welcome and room start: one centred column on a full pane. */
+dialog:has(.welcome),
+dialog:has(form.roomStart) {
+  width: min(103rem, 95vw);
+  height: min(68rem, 92vh);
+  display: flex;
+  flex-direction: column;
+}
+dialog:has(.welcome):not([open]),
+dialog:has(form.roomStart):not([open]) {
+  display: none;
+}
+.welcome,
+.roomStart {
+  width: min(52rem, 100%);
+  margin-inline: auto;
+}
+/* Sit a little above the geometric centre, where the eye expects it. */
+.welcome {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding-bottom: 8vh;
+  text-align: center;
+  width: min(90rem, 100%);
+}
+.welcome p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 1.5rem;
+}
+dialog .welcome input.welcomeName {
+  width: 100%;
+  margin: 1.2rem 0 1rem;
+  padding: 0 0 0.6rem;
+  border: 0;
+  border-bottom: 1px solid #ffffff1a;
+  border-radius: 0;
+  background: none;
+  outline: none;
+  text-align: center;
+  color: var(--ink);
+  caret-color: var(--accent);
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  line-height: 1.15;
+  /* Shrink long names to fit the column instead of scrolling them. */
+  font-size: clamp(3.2rem, calc(min(90rem, 86vw) / (var(--chars) * 0.6)), 8rem);
+}
+dialog .welcome input.welcomeName:focus {
+  border-bottom-color: #ffffff38;
+}
+.welcomeName::placeholder {
+  color: #ffffff2e;
+}
+.welcomeActions {
+  display: flex;
+  justify-content: center;
+  gap: 1rem;
+  margin-top: 3.2rem;
+}
+.roomStart {
+  align-content: start;
+  overflow-y: auto;
+}
+dialog .roomStart input.nameLine {
+  padding: 0 0 0.3rem;
+  border: 0;
+  border-bottom: 1px solid transparent;
+  border-radius: 0;
+  background: none;
+  font-size: 2.8rem;
+  font-weight: 650;
+  text-align: center;
+  cursor: text;
+}
+dialog .roomStart input.nameLine:hover,
+dialog .roomStart input.nameLine:focus {
+  outline: none;
+  border-bottom-color: #ffffff38;
+}
+.roomStart .roomTabs button {
+  font-size: 1.4rem;
+  padding-block: 1rem;
+}
+.startOptions {
+  display: grid;
+  gap: 0.8rem;
+  border: 0;
+  padding: 0;
+}
+dialog .startOptions label:not(.check) {
+  margin: 0 0 0.4rem;
+}
+.startOptions .check,
+.roomAudience .check {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  margin: 0;
+  font-size: 1.3rem;
+}
+.publicRooms {
+  margin-top: 1.6rem;
+  padding-top: 1.6rem;
+  border-top: 1px solid var(--line);
+}
+.publicRooms h3 {
+  margin-bottom: 0.8rem;
+}
+.publicRooms p {
+  margin: 0;
+  color: var(--muted);
+}
+.publicRooms ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.publicRooms li {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.8rem 0;
+  border-bottom: 1px solid var(--line);
+}
+.publicRooms li > span {
+  flex: 1;
+  display: grid;
+  min-width: 0;
+  color: var(--muted);
+}
+.publicRooms strong {
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.roomAudience {
+  display: grid;
+  gap: 0.8rem;
+  margin-top: 1.4rem;
+  padding-top: 1.4rem;
+  border-top: 1px solid var(--line);
+}
+.roomAudience h4,
+.roomAudience p {
+  margin: 0;
+}
+.roomAudience p {
+  color: var(--muted);
+}
+.reactionPicker,
+.playAsk {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+.reactionPicker button {
+  font-size: 1.8rem;
+  padding: 0.2rem 0.6rem;
+}
+.playAsk {
+  gap: 1.2rem;
+  color: var(--muted);
+}

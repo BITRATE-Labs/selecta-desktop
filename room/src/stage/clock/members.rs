@@ -5,6 +5,7 @@ mod tests;
 
 const VOTING: u64 = 45 * RATE as u64;
 const COOLDOWN: u64 = 60 * RATE as u64;
+const MAX_ASKS: usize = 8;
 #[derive(Default)]
 pub(super) struct Membership {
     pub admission: Cookie,
@@ -30,10 +31,13 @@ impl Membership {
 }
 
 impl Clock {
-    pub(super) fn deny(&self, cookie: Cookie, admission: Cookie) -> Option<Exit> {
+    pub(super) fn deny(&self, cookie: Cookie, admission: Cookie, listener: bool) -> Option<Exit> {
         if self.members.blocked.contains(&cookie) {
             Some(Exit::Removed)
-        } else if self.members.admission != admission && !self.identities.contains_key(&cookie) {
+        } else if !listener
+            && self.members.admission != admission
+            && !self.identities.contains_key(&cookie)
+        {
             Some(Exit::Expired)
         } else {
             None
@@ -128,6 +132,7 @@ impl Clock {
             .participants
             .values()
             .map(|p| &p.person)
+            .filter(|p| p.access != Access::Listener)
             .min_by_key(|p| (!p.live, !p.connected, p.access != Access::Moderator, p.role))
             .map(|p| p.role);
         if access == Access::Owner
@@ -147,7 +152,7 @@ impl Clock {
                     "Only the owner can change room roles"
                 );
                 ensure!(
-                    target != who && self.live(target),
+                    target != who && self.live(target) && self.access(target) != Access::Listener,
                     "Choose another connected DJ"
                 );
                 if matches!(action, Manage::Transfer { .. }) {
@@ -191,7 +196,8 @@ impl Clock {
                 ensure!(
                     expected != Access::Owner
                         && (access == Access::Owner
-                            || access == Access::Moderator && expected == Access::Member),
+                            || access == Access::Moderator
+                                && matches!(expected, Access::Member | Access::Listener)),
                     "You can’t remove this DJ"
                 );
                 self.remove(target, false)?;
@@ -202,7 +208,9 @@ impl Clock {
                     "There’s already a vote in progress"
                 );
                 ensure!(
-                    target != who && self.live(target) && self.access(target) != Access::Owner,
+                    target != who
+                        && self.live(target)
+                        && !matches!(self.access(target), Access::Owner | Access::Listener),
                     "Choose another DJ who isn’t the owner"
                 );
                 ensure!(
@@ -213,7 +221,9 @@ impl Clock {
                 let votes: BTreeMap<_, _> = self
                     .participants
                     .iter()
-                    .filter(|(a, p)| **a != target && p.person.live)
+                    .filter(|(a, p)| {
+                        **a != target && p.person.live && p.person.access != Access::Listener
+                    })
                     .map(|(&a, _)| (a, (a == who).then_some(true)))
                     .collect();
                 ensure!(
@@ -259,6 +269,78 @@ impl Clock {
                 }
                 self.roster_changed = true;
             }
+            Manage::Listing { name } => {
+                ensure!(access == Access::Owner, "Only the owner can list the room");
+                ensure!(
+                    self.registration.is_some(),
+                    "Only rooms with a code can be listed"
+                );
+                self.settings.listing = match name {
+                    Some(name) => {
+                        let name = label(&name, 40);
+                        ensure!(!name.is_empty(), "Name the room first");
+                        Some(name)
+                    }
+                    None => None,
+                };
+                self.roster_changed = true;
+            }
+            Manage::Settings {
+                requests,
+                reactions,
+            } => {
+                ensure!(
+                    matches!(access, Access::Owner | Access::Moderator),
+                    "Only the owner or a moderator can change this"
+                );
+                self.settings.requests = requests;
+                self.settings.reactions = reactions;
+                if !requests {
+                    self.asks.clear();
+                }
+                self.roster_changed = true;
+            }
+            Manage::Request => {
+                ensure!(access == Access::Listener, "You can already play");
+                ensure!(
+                    !self.participants[&who].person.name.is_empty(),
+                    "Add a name to ask to play"
+                );
+                ensure!(
+                    self.settings.requests,
+                    "Requests to play are off in this room"
+                );
+                ensure!(
+                    !self.asks.contains(&who),
+                    "Your request is waiting for the host"
+                );
+                ensure!(
+                    self.cooldown.get(&who).is_none_or(|t| *t <= self.now),
+                    "Please wait a minute before asking again"
+                );
+                ensure!(
+                    self.asks.len() < MAX_ASKS,
+                    "The host has several requests already. Try again later"
+                );
+                self.asks.push(who);
+                self.update(&format!("{} asks to play.", self.name(who)));
+            }
+            Manage::Answer { target, accept } => {
+                ensure!(
+                    matches!(access, Access::Owner | Access::Moderator),
+                    "Only the owner or a moderator can answer"
+                );
+                ensure!(self.asks.contains(&target), "That request has ended");
+                self.asks.retain(|a| *a != target);
+                if accept {
+                    self.participants.get_mut(&target).unwrap().person.access = Access::Member;
+                    self.update(&format!("{} joined the DJs.", self.name(target)));
+                } else {
+                    self.cooldown.insert(target, self.now + COOLDOWN);
+                    self.notice(target, "The host can’t take requests right now");
+                    self.roster_changed = true;
+                }
+            }
         }
         Ok(())
     }
@@ -267,6 +349,7 @@ impl Clock {
             self.access(target) != Access::Owner,
             "The owner can’t be removed"
         );
+        let listener = self.access(target) == Access::Listener;
         let name = self.name(target);
         if let Some((&cookie, _)) = self.identities.iter().find(|(_, a)| **a == target) {
             self.members.blocked.insert(cookie);
@@ -282,6 +365,11 @@ impl Clock {
         } else {
             self.depart(target)
         }
+        if listener {
+            // A listener never had the code. Keep it.
+            self.update(&format!("{name} was removed."));
+            return Ok(());
+        }
         // Removing someone retires every copy of the old invitation.
         // A brief outage still lets an existing member resume their slot.
         self.members.admission = if let Some(link) = &self.registration {
@@ -291,7 +379,13 @@ impl Clock {
         } else {
             random()
         };
-        self.broadcast(&Msg::Admission(self.members.admission), false);
+        if let Ok(bytes) = socket::pack(&Msg::Admission(self.members.admission)) {
+            for p in self.participants.values() {
+                if p.person.connected && p.person.access != Access::Listener {
+                    p.ports.bytes(&bytes)
+                }
+            }
+        }
         self.update(&format!(
             "{name} {}. The invite has changed.",
             if by_vote {

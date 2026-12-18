@@ -68,6 +68,8 @@ Choose **Possible copies** to check recordings already in the collection. A cata
 
 Select a file and drag the preview slider to a section you recognize. Press **Preview in headphones** to hear up to 12 seconds. With one stereo output, **Preview on speakers** works in offline practice while the decks and sampler are silent and recording and external inputs are off. Starting playback stops a speaker preview. **Back** stops the preview and leaves the track unlinked. After **Link local file** or **Use this edit**, load the track when you’re ready.
 
+<!-- testing -->
+
 ### Online options
 
 Choose **Library → Beatport → Sign in → Sign in to Beatport**. Enter your Beatport username and password in the Windows prompt. Selecta sends them directly to Beatport for that sign-in and does not save the password. The app supplies the public application ID. If you previously set up browser sign-in, your existing configuration still opens Beatport’s website.
@@ -84,6 +86,8 @@ Account features were checked with an offline service. Live sign-in, provider re
 **Pause** keeps the unfinished tracks in order while the app is open. **Resume** restarts an interrupted file from the beginning in the chosen format. It checks for local copies again first. If Beatport refuses a download, you can find a local file and resume the tracks still waiting. **Retry** skips problems already resolved with local copies. Closing the app, disconnecting or clearing the queue discards waiting requests. Completed files stay on disk.
 
 An application ID alone does not guarantee access to full tracks. [Beatport’s integration guide](https://partnerportal.beatport.com/hc/en-us/articles/17275088682772-Beatport-Integrations-Program) describes catalog, playlist and playback access.
+
+<!-- /testing -->
 
 ## Bring a playlist into practice
 

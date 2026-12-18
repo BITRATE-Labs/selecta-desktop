@@ -34,6 +34,8 @@ import {
   roleName,
   roomTrack,
   waveDeck,
+  mayUse,
+  listening,
 } from "./api";
 import { SampleEditor, OpenSampler, type SampleStart } from "./sample-editor";
 import { DeskRefresh } from "./desk-view";
@@ -79,6 +81,7 @@ import { providers } from "./music";
 import { LinkedLibraries, readLinked } from "./linked-libraries";
 import { SourceSetup, readSource, readFolder, FolderSetup } from "./source";
 import { MenuBar } from "./menus";
+import { developmentMenu, loadFeatures, on } from "./flags";
 import {
   AudioSetup,
   Learn,
@@ -98,6 +101,8 @@ import "./deck-tools.css";
 import { LearnDecks } from "./midi-learn";
 import "./midi-learn.css";
 import { Caption } from "./caption";
+import { Reactions } from "./audience";
+import { roomSnapshot } from "./public-rooms";
 import { waveLimit } from "./visible-audio";
 import { useWaveZoom } from "./wave-gesture";
 import { ClipEditor } from "./clip-editor";
@@ -151,7 +156,14 @@ function App() {
     });
   const [modal, show] = useState<Panel>(""),
     [notice, say] = useState(""),
+    [crashed, crash] = useState(false),
     [meta, history] = useState<Review>();
+  useEffect(() => {
+    send<boolean>("log", { action: "crashed" }).then((last) => {
+      crash(last);
+      window.setTimeout(() => crash(false), 20000);
+    }, complain);
+  }, []);
   const [entryPoint, selectBeatport] = useState<EntryPoint>({});
   const openBeatport = useCallback((request: EntryPoint = {}) => {
     selectBeatport(request);
@@ -260,7 +272,7 @@ function App() {
       complain(err);
     }
   }, []);
-  useUpdateCheck(lib.generation != null && !lib.qa);
+  const update = useUpdateCheck(lib.generation != null && !lib.qa);
   const autoChecked = useRef(false);
   const [sourceError, sourceFailed] = useState(false);
   const hasProfile = lib.discovery?.personal;
@@ -374,6 +386,7 @@ function App() {
         const focused = document.activeElement;
         browser.current?.observeFocus(focused);
         if (refresh.update(x, performance.now(), focused)) set(x);
+        roomSnapshot(x.room);
         if (x.room && x.room.notice !== last.current) {
           last.current = x.room.notice;
           if (last.current) complain(x.room.message);
@@ -467,7 +480,7 @@ function App() {
     const [a, b] = pair.map((i) => s.view.board.decks[i]);
     const mine = pair.filter((i) => {
       const d = s.view.board.decks[i];
-      return d.length && (!d.owner || d.owner === s.room?.role);
+      return d.length && mayUse(d, s);
     });
     for (const i of mine) {
       const d = s.view.board.decks[i];
@@ -815,7 +828,10 @@ function App() {
   const b = view.board;
   const live = !!room && room.role !== "solo" && !review;
   const session = live ? room.group : undefined;
-  const nDJs = session?.people.filter((p) => p.live).length ?? 0;
+  const nDJs =
+    session?.people.filter((p) => p.live && p.access !== "listener").length ??
+    0;
+  const listener = live && !!listening(s);
   const roomLeader = session?.timing.leader;
   const attention = session?.ballot
     ? "Vote"
@@ -945,6 +961,7 @@ function App() {
             layout.labels ? "" : "noLabels",
             layout.values ? "values" : "",
             live ? "shared" : "",
+            listener ? "listening" : "",
             layout.library || review ? "" : "full",
             layout.mixer ? "" : "externalMixer",
             stacked ? "stacking" : "",
@@ -977,7 +994,7 @@ function App() {
           }}
         >
           <DeckHints />
-          <Caption>
+          <Caption s={s} update={update} openUpdates={() => show("updates")}>
             <MenuBar
               items={{
                 File: [
@@ -1046,6 +1063,7 @@ function App() {
                       ? "Headset display · On"
                       : "Headset display…",
                     id: "headset-display",
+                    hidden: !on("steamvr"),
                     run: () => show("headset"),
                     icon: "headset",
                   },
@@ -1231,6 +1249,12 @@ function App() {
                     run: () => show("diagnostics"),
                   },
                   {
+                    name: "Open logs folder",
+                    icon: "folder",
+                    run: () =>
+                      void send("log", { action: "open" }).catch(complain),
+                  },
+                  {
                     name: "Version and updates…",
                     icon: "update",
                     run: () => show("updates"),
@@ -1240,10 +1264,18 @@ function App() {
                     icon: "shield",
                     run: () => show("usage"),
                   },
+                  {
+                    name: "Privacy",
+                    icon: "shield",
+                    run: () => void send("privacy_page").catch(complain),
+                  },
                 ],
+                ...developmentMenu(),
               }}
             />
-            <span className="grow captionSpace" data-drag />
+            <span className="grow captionSpace" data-drag>
+              <Reactions />
+            </span>
             {review ? (
               <>
                 <span className="badge amber">Read-only</span>
@@ -1281,9 +1313,11 @@ function App() {
                     "B2B"
                   ) : session ? (
                     <span>
-                      {room.online
-                        ? nDJs + (nDJs === 1 ? " DJ" : " DJs")
-                        : session.phase}
+                      {!room.online
+                        ? session.phase
+                        : listener
+                          ? "Listening"
+                          : nDJs + (nDJs === 1 ? " DJ" : " DJs")}
                     </span>
                   ) : (
                     roleName(room.role) + (room.online ? "" : " · waiting")
@@ -1815,10 +1849,25 @@ function App() {
               close={() => menuOpen(false)}
             />
           )}
-          {(busy || notice) && (
+          {busy || notice ? (
             <div className="toast" role="status" onClick={() => say("")}>
               {busy || notice}
             </div>
+          ) : (
+            crashed && (
+              <div
+                className="toast"
+                role="status"
+                data-id="crash-notice"
+                onClick={() => {
+                  crash(false);
+                  show("diagnostics");
+                }}
+              >
+                Selecta stopped unexpectedly last time. A crash report was
+                saved. Select to review and save a report.
+              </div>
+            )
           )}
           {sample && !review && (
             <SampleEditor
@@ -1897,4 +1946,6 @@ function App() {
     </OpenSampler.Provider>
   );
 }
-createRoot(document.getElementById("root")!).render(<App />);
+void loadFeatures().then(() =>
+  createRoot(document.getElementById("root")!).render(<App />),
+);

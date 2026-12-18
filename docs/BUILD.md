@@ -56,7 +56,18 @@ From the project root after building, use a new name for each trial.
 
 **Upgrades.** Use `python -B Tests/profile-upgrade.py work/check-profiles <old-app-folder> <new-app-folder>` with two different packaged versions. The older executable creates disposable profiles. The newer one reopens them, checks preferences, controller routes and layout, and verifies original recordings by hash. For the signed updater, run `python -B Tests/updates.py work/check-updater <app-folder>` against an extracted package beside its ZIP. This uses a disposable signing key, runs offline and leaves the installed profile alone.
 
-**Release channel.** Ordinary local builds require manual updates. For a distribution build set `SELECTA_DESKTOP_UPDATE_FEED` to the HTTPS URL ending in `/channel.json` and `SELECTA_DESKTOP_UPDATE_KEY` to the lowercase hex Ed25519 public key before building. Keep both set when preparing a release. Supply `SELECTA_DESKTOP_SIGNING_KEY_PATH` only to the signing step. After archive verification, `node Scripts/release-feed.mjs --release <package-folder> <new-folder> "Release notes"` checks the packaged desktop's version, URL and public key and produces a local signed feed. A Git push does not publish it. The versioned ZIP must be available at the feed's origin before its notice changes. The first channel-enabled copy requires a manual install.
+**Release channel.** Every build checks the public feed and key in `src-tauri/update-channel.json`: the `channel.json` and `Selecta-win-x64.zip` assets of the latest GitHub release. To test against another HTTPS feed, set `SELECTA_DESKTOP_UPDATE_FEED` and `SELECTA_DESKTOP_UPDATE_KEY` before building. `node Scripts/check-feed.mjs [folder-or-url]` verifies a feed's signature and archive the way the app does. Without an argument it checks the published release.
+
+**Publish a release.** Bump the version, merge, then push an annotated tag whose message is the one-line note shown in **Help → Version and updates**:
+
+~~~powershell
+git tag -a v0.6.7 -m 'Brief description for the version panel.'
+git push origin v0.6.7
+~~~
+
+[release.yml](../.github/workflows/release.yml) builds on windows-latest, packages the ZIP and NSIS installer, checks that `Selecta.exe` carries the committed channel, signs the notice with the `SELECTA_UPDATE_SIGNING_KEY` secret, verifies it against the committed key and creates a **draft** release with the installer, ZIP, `channel.json` and `SHA256SUMS`. Check the draft, then publish it. Publishing moves `releases/latest`, so every copy sees the update on its next check. Afterwards run `node Scripts/check-feed.mjs`.
+
+`./Scripts/stable.ps1 -Action Build` and `-Action Sign -Notes '...'` run the same steps on this PC with the protected signing key under `%LOCALAPPDATA%\Selecta Desktop Publisher`. To set up the repository secret once from that key, run `node Scripts/channel-credentials.mjs export-to-github`. It pipes the key to `gh secret set` without displaying or saving it. To rotate the key, ship the new public key in a release signed with the old one. If the key is lost, existing copies need a manual reinstall.
 
 **Room rehearsals**
 
@@ -73,7 +84,7 @@ The first run checks the desktop, controller learning, library, sampler, graphic
 | Directory | Responsibility |
 | --- | --- |
 | engine | Standalone Rust mixer, decoders, SHA-256 edit identity, synthesis, sample clock, transport, event history, WAV writer, part separation, paired transport, Color and Beat FX, source positions for continuing DSP state and isolated offline player |
-| Rooms | Cloudflare relay for outbound desktop sockets. The module, rate limits and Durable Object binding live together here. |
+| Rooms | Cloudflare relay for outbound desktop sockets, the public room list and the relay alarm. The module, rate limits, cron and Durable Object bindings live together here. |
 | room | Shared coordinator for offline and private sessions, WebSocket, a standalone private room clock, seek-prioritized transfer, exact edit checks, ownership, network and rehearsal executables, common playlist editor and the local SelectaTool command line |
 | src-tauri | Tauri 2 Windows desktop, WASAPI and selectable ASIO routing, DDJ-FLX4, FLX6 and FLX10 input, feedback and diagnostics, device-specific MIDI Learn, local collection, optional XML import, recording and explicit isolated QA modes |
 | src | React and TypeScript decks, stacked waveform drawing, four-channel mixer, switchable pad banks, split library, saved layouts, replay and an isolated desktop test driver |
@@ -100,6 +111,40 @@ The first checks reconnect, a change of leader, removal, code rotation and a lat
 The 48 kHz mixer can split a block at an individual sample. The audio callback does no disk I/O. The writer receives reusable buffers from a fixed pool, retaining the original callback boundaries and level measurements. The desktop warns when the drive falls two seconds behind. Exhaustion stops the recording and leaves live audio running. An incomplete recording has no completion marker. Moves and levels use the render clock. The desktop acknowledges a displayed state after a paint opportunity. The delayed-display test checks this estimate against recorded pixels. The offline player has no room control handle.
 
 `SelectaClock` orders accepted moves and confirms which samples can be rendered. Each client checks the chosen edit, revision and available audio. The room uses separate WebSocket connections for controls and audio. Participants supply decoded audio blocks, while paths and headphone settings remain on their own machines. Any DJ can take over the clock by agreement. Each person chooses whether to record a WAV, a replay, both or neither. A clock transfer preserves the common timeline. There is no automatic recovery from losing the active clock.
+
+## Room relay service
+
+The relay in `Rooms/` runs on Cloudflare at `selecta-rooms.basicbit.net`. The old `selecta-rooms.perkcord-trials.workers.dev` host stays on the same Worker so 0.6.x builds keep connecting. Desktop builds use the host in `room/src/stage/edge.rs`. Set `SELECTA_ROOMS_HOST` before building to point a build somewhere else.
+
+It needs the **Workers Paid** plan (about $5 a month). The free plan allows 100,000 Durable Object requests a day, roughly three hours of one remote person in a room. [Rooms.md](Rooms.md#what-a-room-costs) has the arithmetic.
+
+One-time setup, in the Cloudflare account that owns basicbit.net:
+
+1. Upgrade the account to Workers Paid.
+2. Open **basicbit.net → Email → Email Routing** and enable it. Accept the MX and SPF records it offers. Under **Destination addresses**, add `basic@basicbit.net` and click the link in the verification email. The alarm can only email a verified destination. If the dashboard asks you to onboard the domain for sending, do that too. The alarm sends from `selecta-rooms@basicbit.net`.
+3. Make sure no DNS record exists for `selecta-rooms.basicbit.net`. Deploying creates it.
+4. Choose an operator token and store it: `npx wrangler secret put ADMIN_TOKEN --config Rooms/wrangler.jsonc`.
+5. Deploy from the repository root: `npx wrangler deploy --config Rooms/wrangler.jsonc`. This adds the custom domain, the `Directory` object, the two new rate limits and the five-minute cron. Changing the source here never deploys it.
+6. Check it: `curl https://selecta-rooms.basicbit.net/health` returns `{"service":"selecta-rooms","relay":2}`, and `curl https://selecta-rooms.basicbit.net/v1/rooms` returns `{"rooms":[]}`.
+7. Send yourself a test alert: `curl -X POST https://selecta-rooms.basicbit.net/v1/admin -H "authorization: Bearer $TOKEN" -d '{"alert":"test"}'`.
+
+Every five minutes the cron opens a leader, a guest and a return lane inside a room object, exchanges the first two frames and reads the public list. The first failure emails basic@basicbit.net. A failure that continues sends a reminder every six hours, and recovery sends one more. A full public list also counts as a failure, since it suggests abuse. The cron runs inside Cloudflare, so it cannot report a Cloudflare-wide outage or a broken DNS record. Add an outside uptime check on `/health` if that matters.
+
+Operator controls, all with `-H "authorization: Bearer $TOKEN"` against `POST /v1/admin`:
+
+| Body | Effect |
+| --- | --- |
+| `{"delist":"<room>"}` | Removes a listed room and refuses its listings until allowed again. `<room>` is the `room` field from the list. |
+| `{"allow":"<room>"}` | Lifts that block. |
+| `{"directory":false}` | Empties the public list and refuses new listings. Private rooms keep working. |
+| `{"directory":true}` | Opens the list again. |
+| `{"alert":"test"}` | Sends a test alert email. |
+
+Without `ADMIN_TOKEN` the endpoint answers 404.
+
+**Allowed browser pages.** The `ORIGINS` variable in `wrangler.jsonc` lists the pages that may open guest lanes and read the list. Requests from any other page get 403. Requests without an `Origin` header (the desktop) are unaffected.
+
+**Local relay.** `node Tests/room-directory.mjs` starts `wrangler dev` on this computer, lists a room from one process and joins it as a listener from a second process. It needs network access once to fetch Wrangler. `SELECTA_ROOMS_LOCAL=127.0.0.1:<port>` points any debug or release build at such a local relay. Only loopback addresses are accepted.
 
 ## Optional analytics
 

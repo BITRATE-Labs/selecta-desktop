@@ -157,15 +157,15 @@ pub(crate) fn connect(
     addr: SocketAddrV4,
     key: [u8; 32],
 ) -> Result<(WebSocket<TcpStream>, Cipher, Build)> {
-    connect_version(s, host, addr, key, &Build::default())
+    connect_version(s, host, addr, &[key], &Build::default()).map(|(ws, c, b, _)| (ws, c, b))
 }
 pub(crate) fn connect_version(
     s: TcpStream,
     host: bool,
     addr: SocketAddrV4,
-    key: [u8; 32],
+    keys: &[[u8; 32]],
     build: &Build,
-) -> Result<(WebSocket<TcpStream>, Cipher, Build)> {
+) -> Result<(WebSocket<TcpStream>, Cipher, Build, usize)> {
     // Accepted sockets may inherit nonblocking mode from the listener on Windows.
     s.set_nonblocking(false)?;
     s.set_read_timeout(Some(TIMEOUT))?;
@@ -180,28 +180,51 @@ pub(crate) fn connect_version(
             .map_err(|_| anyhow!("Host unavailable"))?
             .0
     };
-    authenticate(ws, host, key, build)
+    authenticate_any(ws, host, keys, build)
 }
 
 /// The encrypted session, including the version check, is identical over
 /// a loopback WebSocket and the two outward TLS connections through a relay.
 pub(crate) fn authenticate<S: std::io::Read + std::io::Write>(
-    mut ws: WebSocket<S>,
+    ws: WebSocket<S>,
     host: bool,
     key: [u8; 32],
     build: &Build,
 ) -> Result<(WebSocket<S>, Cipher, Build)> {
-    let mut auth = Cipher {
+    authenticate_any(ws, host, &[key], build).map(|(ws, c, b, _)| (ws, c, b))
+}
+/// A host can accept several keys, such as a DJ key and a listener key.
+/// It reports which one the guest proved.
+pub(crate) fn authenticate_any<S: std::io::Read + std::io::Write>(
+    mut ws: WebSocket<S>,
+    host: bool,
+    keys: &[[u8; 32]],
+    build: &Build,
+) -> Result<(WebSocket<S>, Cipher, Build, usize)> {
+    let challenge = random();
+    let cipher = |key: [u8; 32]| Cipher {
         handshake_ms: 0,
         cipher: XChaCha20Poly1305::new(&key.into()),
-        challenge: random(),
+        challenge,
         host,
         sent: 0,
         received: 0,
     };
+    let mut auth = cipher(keys[0]);
+    let mut used = 0;
     if host {
-        ws.send(Message::Binary(auth.challenge.to_vec().into()))?;
-        let peer = auth.open(ws.read()?)?;
+        ws.send(Message::Binary(challenge.to_vec().into()))?;
+        let msg = ws.read()?;
+        let mut peer = auth.open(msg.clone());
+        for (i, key) in keys.iter().enumerate().skip(1) {
+            if peer.is_ok() {
+                break;
+            }
+            auth = cipher(*key);
+            peer = auth.open(msg.clone());
+            used = i;
+        }
+        let peer = peer?;
         ensure!(peer.len() == 32, "Invalid invitation");
         ws.send(auth.seal(&peer)?)?;
     } else {
@@ -219,7 +242,7 @@ pub(crate) fn authenticate<S: std::io::Read + std::io::Write>(
     }
 
     let other = agree(&mut ws, &mut auth, build)?;
-    Ok((ws, auth, other))
+    Ok((ws, auth, other, used))
 }
 fn agree<S: std::io::Read + std::io::Write>(
     ws: &mut WebSocket<S>,
@@ -423,9 +446,13 @@ mod tests {
         let addr = SocketAddrV4::new(Ipv4Addr::LOCALHOST, listener.local_addr().unwrap().port());
         let key = random();
         let test = move |s: TcpStream, is_host: bool, offered: &Build| match connect_version(
-            s, is_host, addr, key, offered,
+            s,
+            is_host,
+            addr,
+            &[key],
+            offered,
         ) {
-            Ok((_, _, peer)) => offered.check(&peer, is_host),
+            Ok((_, _, peer, _)) => offered.check(&peer, is_host),
             Err(e) => Err(*e.downcast_ref::<Mismatch>().expect("version outcome")),
         };
         let server = thread::spawn(move || test(listener.accept().unwrap().0, true, &host));
@@ -445,7 +472,7 @@ mod tests {
         probe(Build::default(), older.clone(), Err(Mismatch::GuestTooOld));
         probe(older, Build::default(), Err(Mismatch::RoomTooOld));
         probe(Build::default(), other.clone(), Ok(other.network.minor));
-        other.network.minor = 9;
+        other.network.minor = Build::default().network.minor + 1;
         probe(
             Build::default(),
             other.clone(),

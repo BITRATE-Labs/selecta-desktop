@@ -101,8 +101,12 @@ impl Desk {
     fn bp_id_file(&self) -> PathBuf {
         self.root.join("Beatport.client")
     }
+    // Every Beatport network path (sign-in, saved grant, catalog, downloads)
+    // checks this. Local purchases and file matching do not.
     pub(super) fn bp_available(&self) -> bool {
-        self.qa.is_empty() && !self.root.join(".isolated").exists()
+        crate::flags::on(crate::flags::Flag::BeatportSignIn)
+            && self.qa.is_empty()
+            && !self.root.join(".isolated").exists()
     }
     fn prepare_account(&self, s: &mut State) {
         if s.loaded {

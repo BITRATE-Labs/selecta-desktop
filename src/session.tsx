@@ -20,6 +20,16 @@ import { Pop } from "./widgets";
 import { Icon } from "./icons";
 import { Pending, RoomPeople } from "./room-people";
 import { getVrdexProfile } from "./vrdex-data";
+import { djName, nameLimit } from "./shell-rules";
+import { joinedWith, startWith, type Listing } from "./public-rooms";
+import {
+  NameStep,
+  PublicRooms,
+  StartOptions,
+  saveName,
+  savedName,
+} from "./welcome";
+import { RoomAudience } from "./audience";
 import "./session.css";
 
 type Ask = {
@@ -174,7 +184,7 @@ function Invite({ room }: { room: Room }) {
   );
 }
 function RoomHeader({ r, g }: Group) {
-  const n = g.people.filter((p) => p.live).length;
+  const n = g.people.filter((p) => p.live && p.access !== "listener").length;
   return (
     <div className="roomHeading">
       <span className="roomEmblem">
@@ -195,7 +205,7 @@ function RoomHeader({ r, g }: Group) {
         </div>
       </div>
       {g.network.minor >= 5 && <PointerToggle />}
-      <Invite key={r.invite} room={r} />
+      {r.invite && <Invite key={r.invite} room={r} />}
     </div>
   );
 }
@@ -408,9 +418,18 @@ export function RoomSetup({
   const [invite, token] = useState("");
   const [profile] = useState(getVrdexProfile);
   const [shareProfile, share] = useState(!!profile);
-  const [name, rename] = useState(
-    () => localStorage.getItem("selecta-room-name") || "",
+  const [name, rename] = useState(savedName);
+  // Welcome with the big name field once. Lab runs keep the original form.
+  const [step, go] = useState<"name" | "rooms">(
+    name || lib.qa ? "rooms" : "name",
   );
+  const [after, then] = useState<"room" | "join">();
+  const [listing, list] = useState<Listing>({
+    name: "",
+    listed: false,
+    requests: true,
+    reactions: true,
+  });
   const [err, warn] = useState(""),
     [busy, working] = useState(false),
     [confirmLeave, confirm] = useState(false);
@@ -428,8 +447,19 @@ export function RoomSetup({
   const partial = r.group?.decks.some(
     (d) => d && d.source === r.role && (!d.pages || d.prepared < d.pages),
   );
-  async function enter(cmd: string) {
+  async function enter(cmd: string, code = invite, who = name, listen = false) {
     if (busy) return;
+    // Playing needs a name. Listening to a public room doesn't.
+    if (
+      (cmd === "room" || cmd === "join") &&
+      !listen &&
+      !djName(who) &&
+      !lib.qa
+    ) {
+      then(cmd);
+      go("name");
+      return;
+    }
     if (
       cmd === "offline" &&
       !r.group?.ended &&
@@ -457,17 +487,16 @@ export function RoomSetup({
             : buffer === "extra"
               ? "Extra"
               : "Standard",
-        invite: invite.trim(),
-        name: name.trim(),
+        invite: code.trim(),
+        name: djName(who),
         profile:
           shareProfile && (cmd === "join" || cmd === "room") ? profile : null,
         endShared: cmd === "offline" && (confirmLeave || !!r.group?.ended),
       });
-      try {
-        localStorage.setItem("selecta-room-name", name.trim());
-      } catch {
-        /* optional */
-      }
+      // Listing and settings are room commands, sent once the owner is live.
+      if (cmd === "room") startWith(listing);
+      if (cmd === "join") joinedWith(code.startsWith("listen/") ? code : "");
+      if (djName(who)) saveName(djName(who));
       if (cmd === "join") setJoining(true);
       if (cmd === "offline") close();
     } catch (e) {
@@ -483,16 +512,47 @@ export function RoomSetup({
       heading={
         r.group && !r.group.ended ? <RoomHeader r={r} g={r.group} /> : undefined
       }
-      close={cancel}
+      close={step === "name" && after ? () => go("rooms") : cancel}
     >
-      {r.role === "solo" ? (
+      {r.role === "solo" && step === "name" ? (
+        <NameStep
+          lead={
+            after === "room"
+              ? "Choose a name before you start a room."
+              : after === "join"
+                ? "Choose a name before you join."
+                : "Welcome to B2B"
+          }
+          skip={after ? undefined : () => go("rooms")}
+          back={after ? () => go("rooms") : undefined}
+          done={(next) => {
+            rename(next);
+            go("rooms");
+            then(undefined);
+            if (after) void enter(after, invite, next);
+          }}
+        />
+      ) : r.role === "solo" ? (
         <form
-          className="roomSetup"
+          className="roomSetup roomStart"
           onSubmit={(event) => {
             event.preventDefault();
             void enter(tab);
           }}
         >
+          <input
+            className="nameLine"
+            data-id="dj-name"
+            aria-label="DJ name"
+            title="Change your DJ name"
+            placeholder="Add your DJ name"
+            autoComplete="nickname"
+            spellCheck={false}
+            maxLength={nameLimit}
+            value={name}
+            disabled={busy}
+            onChange={(e) => rename(e.target.value)}
+          />
           <div className="roomTabs" role="group" aria-label="Room">
             {(["room", "join"] as const).map((x) => (
               <button
@@ -500,28 +560,20 @@ export function RoomSetup({
                 type="button"
                 disabled={busy}
                 data-room-tab={x}
+                autoFocus={x === tab}
                 aria-pressed={tab === x}
                 onClick={() => {
                   warn("");
                   select(x);
                 }}
               >
-                {x === "room" ? "Create room" : "Join with code"}
+                {x === "room" ? "Start a room" : "Join with a code"}
               </button>
             ))}
           </div>
-          <label>
-            DJ name
-            <input
-              placeholder="Optional"
-              autoComplete="nickname"
-              maxLength={28}
-              value={name}
-              disabled={busy}
-              data-id="dj-name"
-              onChange={(e) => rename(e.target.value)}
-            />
-          </label>
+          {tab === "room" && (
+            <StartOptions value={listing} change={list} disabled={busy} />
+          )}
           {tab === "join" && (
             <label>
               Room code
@@ -583,18 +635,24 @@ export function RoomSetup({
               {busy
                 ? tab === "join"
                   ? "Joining…"
-                  : "Creating…"
+                  : "Starting…"
                 : tab === "join"
                   ? "Join room"
-                  : "Create room"}
+                  : "Start room"}
             </button>
           </div>
+          <PublicRooms
+            busy={busy}
+            join={(room) => void enter("join", room.invite, name, true)}
+          />
         </form>
       ) : (
         <>
           {r.group?.ended ? (
             <div className="roomEnded">
-              <h3>{r.group.phase}</h3>
+              <h3>
+                {r.group.ended === "full" ? "Room is full" : r.group.phase}
+              </h3>
               {s.record && <p>This computer will save your recording.</p>}
               <p>
                 {r.group.ended === "expired"
@@ -605,7 +663,9 @@ export function RoomSetup({
                       ? "Ask the leader to update and make a new room."
                       : r.group.ended === "incompatible"
                         ? "Ask for a fresh invite."
-                        : "Your connection has ended."}
+                        : r.group.ended === "full"
+                          ? "A room holds eight listeners. Try again later."
+                          : "Your connection has ended."}
               </p>
             </div>
           ) : r.group ? (
@@ -616,6 +676,7 @@ export function RoomSetup({
               {r.invite && <Invite room={r} />}
             </>
           )}
+          {!r.group?.ended && <RoomAudience />}
           {confirmLeave && !r.group?.ended && (
             <div className="leaveCheck">
               <h3>{s.record ? "Save and leave?" : "Leave the room?"}</h3>

@@ -1,0 +1,83 @@
+name: Release
+# Push a tag v<package.json version> with an annotated message (the release
+# notes shown in the app), or run by hand with notes. The result is a DRAFT
+# GitHub Release. Publishing that draft makes it the update every copy sees.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      notes:
+        description: Release notes shown in Help → Version and updates (one line, 500 characters at most)
+        required: true
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Choose version and notes
+        shell: pwsh
+        env:
+          INPUT_NOTES: ${{ inputs.notes }}
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $notes = $env:INPUT_NOTES
+          if ($env:GITHUB_REF_TYPE -eq 'tag') {
+            if ($env:GITHUB_REF_NAME -cne "v$version") { throw "Tag $env:GITHUB_REF_NAME does not match package version $version" }
+            $tag = "refs/tags/$env:GITHUB_REF_NAME"
+            git fetch --force origin "${tag}:${tag}"
+            if ((git for-each-ref --format='%(objecttype)' $tag) -ne 'tag') { throw 'Use an annotated tag: git tag -a v1.2.3 -m "Release notes"' }
+            $notes = git for-each-ref --format='%(contents:subject)' $tag
+          }
+          if (!$notes -or $notes.Length -gt 500 -or $notes -match '[\r\n]') { throw 'Supply one line of release notes' }
+          "VERSION=$version" >> $env:GITHUB_ENV
+          "NOTES=$notes" >> $env:GITHUB_ENV
+      - name: Install NSIS and project dependencies
+        shell: pwsh
+        run: |
+          choco install nsis --no-progress -y
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "${env:ProgramFiles(x86)}\NSIS" >> $env:GITHUB_PATH
+          . ./init.ps1
+          npm ci --ignore-scripts
+          cargo fetch --locked --target x86_64-pc-windows-msvc
+          ./Scripts/build-reader.ps1 -Restore
+          ./Scripts/stem-runtime.ps1 -Fetch
+          ./Scripts/openvr-runtime.ps1
+      - name: Build the portable ZIP and installer
+        shell: pwsh
+        run: ./Scripts/stable.ps1 -Action Build
+      - name: Sign the release notice and verify the channel
+        shell: pwsh
+        env:
+          SELECTA_UPDATE_SIGNING_KEY: ${{ secrets.SELECTA_UPDATE_SIGNING_KEY }}
+        run: |
+          if (!$env:SELECTA_UPDATE_SIGNING_KEY) { throw 'Add the SELECTA_UPDATE_SIGNING_KEY repository secret' }
+          # Also checks that Selecta.exe is a release build carrying the
+          # committed feed and key, and that the notice verifies against that key.
+          ./Scripts/stable.ps1 -Action Sign -Notes $env:NOTES
+      - name: Create the draft release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $rel = ./Scripts/release-path.ps1
+          $setup = "$rel/Selecta-$env:VERSION-x64-Setup.exe"
+          $files = $setup, "$rel/Feed/Selecta-win-x64.zip", "$rel/Feed/channel.json"
+          $files | ForEach-Object { "$((Get-FileHash -LiteralPath $_).Hash.ToLower())  $(Split-Path -Leaf $_)" } |
+            Set-Content "$rel/SHA256SUMS" -Encoding ascii
+          gh release create "v$env:VERSION" @files "$rel/SHA256SUMS" --draft `
+            --target $env:GITHUB_SHA --title "Selecta $env:VERSION" --notes $env:NOTES
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }

@@ -23,13 +23,20 @@ impl Clock {
         Ok(())
     }
     pub(super) fn command(&mut self, who: Actor, msg: Msg) -> Result<()> {
+        let holds = self.board.decks.iter().any(|d| d.owner == Some(who));
         let p = self
             .participants
             .get_mut(&who)
             .context("DJ left the room")?;
+        let listener = p.person.access == Access::Listener;
         match msg {
+            Msg::React(kind) => {
+                self.react(who, kind);
+                return Ok(());
+            }
             Msg::Pointer(point) => {
                 if p.person.live
+                    && (holds || !listener)
                     && p.person.connected
                     && p.person.build.network.minor >= pointers::MINOR
                 {
@@ -67,6 +74,22 @@ impl Clock {
             _ => (),
         }
         ensure!(p.person.live, "Wait until your mix is in sync");
+        if listener {
+            // A listener can ask to play, and can play only a deck someone
+            // deliberately passed to them.
+            let allowed = match &msg {
+                Msg::Manage(Manage::Request) => true,
+                Msg::Action { m, .. } => self.board.decks.get(m.side).is_some_and(|d| {
+                    d.owner == Some(who)
+                        || (matches!(m.op, Op::Claim | Op::Decline)
+                            && d.offered
+                            && d.recipient == Some(who))
+                }),
+                Msg::Prime { .. } => holds,
+                _ => false,
+            };
+            ensure!(allowed, "Listeners can’t change the mix. Ask to play first");
+        }
         match msg {
             Msg::Manage(choice) => {
                 ensure!(

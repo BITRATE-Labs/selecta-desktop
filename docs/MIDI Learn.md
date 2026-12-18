@@ -21,4 +21,4 @@ Select **Custom** to see your changes, or choose **All controls** to find an act
 
 For beat jumps, bind the eight pads in their physical order. On the deck choose **Jump**. The default pairs move back and forward by 1, 4, 16 and 64 beats. Changing modes changes what those pads do. Use the deck's pad settings to change the distances.
 
-Generic devices can send notes, 7-bit control changes or 14-bit pitch bend. The [DDJ-FLX10 guide](DDJ-FLX10.md) covers its paired messages, feedback and device tests. **File → Controller settings** handles ports and calibration. The app keeps bindings in **Data/midi.json** in the [current profile](Installation.md).
+Generic devices can send notes, 7-bit control changes or 14-bit pitch bend.<!-- testing --> The [DDJ-FLX10 guide](DDJ-FLX10.md) covers its paired messages, feedback and device tests.<!-- /testing --> **File → Controller settings** handles ports and calibration. The app keeps bindings in **Data/midi.json** in the [current profile](Installation.md).

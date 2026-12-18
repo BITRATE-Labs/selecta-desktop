@@ -74,7 +74,7 @@ A higher-quality copy might be a different edit. A future Selecta comparison cou
 
 ## What can a listener see?
 
-**Proposed.** A public room would let anyone watch and ask to play. Today an invitation is for performers only. Keep rooms private by default. Make going public a separate decision from starting a room or recording.
+**Started.** An owner can list a room publicly. Anyone can join it from the list as a listener, ask to play and react. Rooms stay private by default and listing is a separate decision. [Rooms.md](Rooms.md#public-rooms) describes the minimum version. Listeners still receive the full room traffic rather than one program feed, and a listing is capped at eight listeners.
 
 ```mermaid
 flowchart TD

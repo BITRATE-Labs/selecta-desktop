@@ -12,7 +12,8 @@ mod pointers;
 mod rejoin;
 pub use pointers::{Pointer, Visible};
 mod roles;
-pub use roles::{Access, Ballot, Exit, Manage};
+pub use edge::{HOST, PublicRoom, public_rooms};
+pub use roles::{Access, Ballot, Exit, Manage, Reacted, Reaction, Settings};
 mod socket;
 mod timing;
 use super::*;
@@ -186,6 +187,14 @@ pub struct View {
     )]
     pub pointers: Vec<Visible>,
     pub ballot: Option<Ballot>,
+    #[serde(default)]
+    pub settings: Settings,
+    /// Named listeners waiting for an answer to a request to play.
+    #[serde(default)]
+    pub requests: Vec<Actor>,
+    /// The most recent reactions, oldest first.
+    #[serde(default)]
+    pub reactions: VecDeque<Reacted>,
     pub ended: Option<Exit>,
     pub timing: Leadership,
     pub decks: [Option<Loading>; DECKS],
@@ -222,6 +231,7 @@ pub enum Reason {
 }
 pub(super) enum Local {
     Pointer(Pointer),
+    React(Reaction),
     // Local rehearsal only. Never serialized onto either socket.
     DelayReceiver(std::time::Duration),
     Change(Box<Change>, bool),
@@ -252,7 +262,11 @@ enum Msg {
         voting: bool,
         timing: Leadership,
         first_seq: u64,
+        settings: Settings,
+        requests: Vec<Actor>,
     },
+    React(Reaction),
+    Reacted(Actor, Reaction),
     Manage(Manage),
     Lead(Lead),
     Bridge(Box<Bridge>),
@@ -309,6 +323,8 @@ enum Msg {
 #[derive(Clone, Copy)]
 struct Route {
     coded: bool,
+    /// A listener from the public list knows the relay room, not the code.
+    room: Option<[u8; 32]>,
     network: Network,
     addr: SocketAddrV4,
     key: [u8; 32],
@@ -319,6 +335,15 @@ impl Route {
         let invite = invite.trim();
         if !invite.contains('/') {
             return edge::route(invite);
+        }
+        if let Some(public) = invite.strip_prefix("listen/") {
+            let (room, key) = public.split_once('/').context("Choose the room again")?;
+            let mut route = edge::route(&edge::code([0; 16]))?;
+            let mut id = [0; 32];
+            hex::decode_to_slice(room, &mut id).context("Choose the room again")?;
+            hex::decode_to_slice(key, &mut route.key).context("Choose the room again")?;
+            route.room = Some(id);
+            return Ok(route);
         }
         // The bootstrap string travels only over a child process pipe.
         let coded = invite.starts_with("local/");
@@ -344,13 +369,21 @@ impl Route {
         hex::decode_to_slice(ticket, &mut admission).context("Paste the full room invitation")?;
         Ok(Self {
             coded,
+            room: None,
             network,
             addr,
             key,
             admission,
         })
     }
+    fn relay_room(self) -> String {
+        self.room
+            .map_or_else(|| edge::lookup(self.admission), hex::encode)
+    }
     fn refresh(&mut self, admission: Cookie) {
+        if self.room.is_some() {
+            return;
+        }
         self.admission = admission;
         if self.remote() {
             self.key = edge::secret(admission);
@@ -367,6 +400,10 @@ impl Route {
         }
     }
     fn invite(self) -> String {
+        if self.room.is_some() {
+            // Listeners have no code to share. Others use the public list.
+            return String::new();
+        }
         if self.coded {
             return edge::code(self.admission);
         }
@@ -381,6 +418,18 @@ impl Route {
             self.network.stamp()
         )
     }
+}
+/// Rehearsal only: the listener invitation for a loopback room.
+#[doc(hidden)]
+pub fn local_listener(invite: &str) -> Result<String> {
+    let r = Route::parse(invite)?;
+    ensure!(!r.coded, "Use a loopback room");
+    Ok(Route {
+        key: edge::listen_key(r.admission),
+        admission: [0; 16],
+        ..r
+    }
+    .direct())
 }
 impl Session {
     pub fn room(lib: Library, invite: &str, name: &str, faults: Faults) -> Result<Self> {
@@ -417,6 +466,9 @@ impl Session {
     }
     pub fn prefetch(&self, id: Option<Id>, reason: Reason) -> Result<()> {
         ensure!(reason != Reason::Load, "Choose hover or next track");
+        if self.listening() {
+            return Ok(());
+        }
         self.stage_action(Local::Prime(id, reason))
     }
     pub fn pointer(&self, point: Pointer) {
@@ -426,6 +478,10 @@ impl Session {
         {
             let _ = chan.try_send(Local::Pointer(point));
         }
+    }
+    /// Best effort. The clock drops reactions above its rate limits.
+    pub fn react(&self, kind: Reaction) -> Result<()> {
+        self.stage_action(Local::React(kind))
     }
     pub fn lead(&self, action: Lead) -> Result<()> {
         self.stage_action(Local::Lead(action))
@@ -439,6 +495,16 @@ impl Session {
         ensure!(m.id == id && m.rev == rev, "Track changed. Check the deck.");
         m.recipient = target;
         self.request(m)
+    }
+    /// Listeners send no track previews.
+    pub fn listening(&self) -> bool {
+        let s = self.status.lock();
+        let role = s.role;
+        s.group.as_ref().is_some_and(|g| {
+            g.people
+                .iter()
+                .any(|p| p.role == role && p.access == Access::Listener)
+        })
     }
     fn stage_action(&self, m: Local) -> Result<()> {
         ensure!(self.status.lock().online, "Room is catching up");

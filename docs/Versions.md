@@ -1,6 +1,15 @@
 # Playing together across versions
 
-Open **Help → Version and updates**. The app number tells you which fixes you have. The room number tells you whether you can play together. The 0.6.0 installer and 0.6.1 previews require a one-time manual upgrade. Windows builds from the private stable channel include a verification key. Downloads also need access for the current Windows user.
+Open **Help → Version and updates**. The app number tells you which fixes you have. The room number tells you whether you can play together. The 0.6.0 installer and 0.6.1 previews require a one-time manual upgrade. Every Windows build checks the public [GitHub releases](https://github.com/BITRATE-Labs/selecta-desktop/releases) and accepts only a release signed with the key built into it.
+
+## What's new in 0.7.0
+
+- Download Selecta and its updates from the public [GitHub releases](https://github.com/BITRATE-Labs/selecta-desktop/releases). Each release is signed, and the app checks that signature before it installs anything.
+- When an update is ready, a button in the title bar shows it. **Restart to update** closes Selecta and opens the new version. If the new version fails to start, opening Selecta again returns to the previous one.
+- Selecta keeps a log file and saves a crash report in **Data/Logs**. **Help → Open logs folder** shows them, and the next launch tells you when a report was saved.
+- Release builds hide features that are not yet confirmed: the Pioneer DDJ-FLX4, FLX6 and FLX10 profiles, ASIO output, the SteamVR headset display and Beatport sign-in. MIDI Learn and WASAPI output work as before.
+- **B2B** opens a welcome page. Enter your DJ name once, then start a set or join a friend's.
+- **Public rooms.** A room owner can list a room. Anyone can join it from **B2B** to listen, with or without a name. A listener with a name can send reactions and ask to play, and the host accepts or declines in the title bar. Everyone needs room 2.9. See [B2B rooms](Rooms.md#public-rooms).
 
 ## Can I join this room?
 
@@ -16,6 +25,8 @@ flowchart TD
 ```
 
 **Room codes** need the new desktop on each computer. A code replaces the old address-based invitation. Relay version 1 handles pairing. Both encrypted connections then check the mixer protocol before any music moves.
+
+**Room 2.9** adds listeners from the public room list, requests to play and reactions. Everyone needs 2.9: an earlier app reports that the room needs a newer version, and a 2.9 app reports that a 2.8 room uses an older format. Relay version 2 adds the public list. It keeps the pairing that 0.6.x apps use, on both the old and the new relay address.
 
 **Room 2.8** is the first version with the revised Key Lock. Everyone needs 2.8 or a compatible later mixer. An older mixer can play the same notes at a different pitch, so the version check runs before either computer shares audio.
 
@@ -41,4 +52,4 @@ Always open the original `Selecta.exe`. It checks the signature and installed fi
 
 Run `SelectaTool.exe version` for the versions compiled into that copy. `Verify.ps1` checks the contents of its own folder against the supplied checksums. A checksum list on its own cannot tell you who sent the ZIP.
 
-The signed update path pins a public Ed25519 key and an HTTPS channel in the executable. A signed notice names the app, platform, versions, archive digest and file list digest. The app accepts a fixed set of package files and checks each hash again when loading an installed version. An invite cannot choose the server, program or key. Stable channel access stays with the provisioned Windows user. Moving the ZIP alone does not grant access. You can still use it offline.
+The signed update path pins a public Ed25519 key and an HTTPS channel in the executable. A signed notice names the app, platform, versions, archive digest and file list digest. The app accepts a fixed set of package files and checks each hash again when loading an installed version. An invite cannot choose the server, program or key. The notice and ZIP are public release files on GitHub. Their signature, not the download address, decides whether the app accepts them. You can still use a copy offline.

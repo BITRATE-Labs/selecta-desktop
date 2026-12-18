@@ -5,6 +5,8 @@ mod handoff;
 mod hosted;
 #[path = "room-check/press.rs"]
 mod press;
+#[path = "room-check/public.rs"]
+mod public;
 use anyhow::{Context, Result, bail, ensure};
 use parking_lot::Mutex;
 use selecta_engine::*;
@@ -25,8 +27,10 @@ use std::{
 };
 
 fn playout() -> Playout {
-    if std::env::args().nth(2).as_deref() == Some("hosted")
-        && !std::env::args().any(|s| s == "--extra-buffer")
+    if matches!(
+        std::env::args().nth(2).as_deref(),
+        Some("hosted" | "public" | "listen-public")
+    ) && !std::env::args().any(|s| s == "--extra-buffer")
     {
         Playout::Internet
     } else if std::env::args().any(|s| s == "--short-buffer") {
@@ -282,8 +286,14 @@ fn main() -> Result<()> {
             .nth(1)
             .context("Choose a generated demo crate")?,
     );
-    if std::env::args().nth(2).as_deref() == Some("hosted") {
-        return hosted::run(root);
+    match std::env::args().nth(2).as_deref() {
+        Some("hosted") => return hosted::run(root),
+        Some("listen") => return public::local(),
+        Some("public") => return public::host(),
+        Some("listen-public") => {
+            return public::guest(&std::env::args().nth(3).context("Name the room")?);
+        }
+        _ => {}
     }
     let library = Library::default();
     let ids = library.demos(&root)?;

@@ -10,15 +10,15 @@ Use **Library → Music folders** to keep checking local folders. New tracks sta
 
 ## Start or join
 
-1. Open **B2B → Create room**, enter a DJ name if you want one, then choose **Create room**.
-2. Choose **Copy code**. Send it privately to a friend. They choose **B2B → Join with code**, paste the code and choose **Join room**. A code gives access to the decks and shared audio. Anyone who has it can join.
+1. Open **B2B**. The first time, enter the DJ name others will see and choose **Continue**. Then choose **Start a room → Start room**.
+2. Choose **Copy code**. Send it privately to a friend. They open **B2B → Join with a code**, paste the code and choose **Join room**. A code gives access to the decks and shared audio. Anyone who has it can join.
 3. Everyone starts at the same four empty decks. A person joining later catches up to whatever is playing. Wait for **In sync**. The roster lists the DJs who can play. More people can join than there are decks.
 4. Press **Record** to save this computer’s stereo mix and replay. Press **Stop** to finish. To keep just one format, choose **Session → Recording settings** before you start. Anyone can record independently.
 
 ~~~mermaid
 flowchart TD
   A[My music] --> B{Join a set}
-  B -->|Create room| C[Copy code]
+  B -->|Start a room| C[Copy code]
   B -->|Join| D[Paste code]
   C --> E[Shared decks]
   D --> E
@@ -54,6 +54,30 @@ Room previews can send short sections to everyone after you hover or select a tr
 
 A shared selection can send the full decoded audio. Participants can record the output. Locks cannot recall audio already sent. File paths and the original container stay local. Files received from other DJs never appear as new songs in your library.
 
+## Public rooms
+
+A room is private unless its owner lists it. When starting a room, check **List publicly** and optionally give it a **Room name** of up to 40 characters. Without a name the list shows your DJ name. During the room, the owner can change both in the **B2B** panel. Under them, the panel shows the relay's answer: **Listed**, or the reason it refused. Uncheck **List publicly** to remove the room. A listing also disappears within 30 seconds of the leader's computer going offline. Only rooms started with a code can be listed.
+
+The public list shows the room name, the owner's DJ name and how many people are listening. It loads when you open **B2B** past the name step, and refreshes every 10 seconds while it is on screen. A room that needs a newer app, or uses an older format, says so and can't be joined.
+
+Choose **Join** to enter as a **listener**. No code is needed:
+
+- You don't need a DJ name. Choose **Just listen** at the name step. Without a name you only add to the audience count.
+- The title bar shows **Listening**. You hear the mix and see the decks, but deck and mixer controls stay off and **Take deck** is hidden. Your computer sends no track previews.
+- To react or ask to play you need a name. The first time you try, Selecta asks for one and joins the room again with it. That takes a moment and doesn't change the music.
+- **Reactions** are fire, hands, heart, wow, laugh and wave. They float briefly in the title bar of everyone in the room. They never cover the decks. Anyone in the room can turn off **Show reactions on this computer**. Reactions are limited to one per second per person and eight per second per room, and a busy connection drops them rather than delay the music.
+- **Request to play** sends your name to the owner and moderators. The panel shows **Waiting for the host**. If they decline, you see **The host said not now** and can ask again after a minute.
+- The owner or a moderator sees **Name asks to play · Accept · Decline** in the title bar. It never opens a dialog. **Accept** makes the listener a DJ who can take a free deck like anyone else. At most eight requests wait at once.
+- Even without a request, a DJ can give a deck to a named listener with **Pass deck**. The listener plays only that deck.
+
+The owner and moderators control **Allow requests to play** and **Allow reactions**, both on by default. They can set them when starting a room and change them in the **B2B** panel. Turning requests off clears the waiting requests.
+
+The **B2B** panel counts everyone listening and lists the named listeners. Named listeners also appear under **People** with a **Listener** badge. Open the menu beside one and choose **Remove from room**. This keeps the room code, since a listener never had it. A removed listener can rejoin from the list as someone new. For persistent trouble, unlist the room. Anonymous listeners are only counted.
+
+A room holds eight listeners. When it is full, joining says **Room is full**. Passing leadership disconnects listeners and unlists the room. The new leader can list it again.
+
+**What a listing makes public.** A private room keeps the property described below: the relay cannot read its traffic. A listing publishes a separate listener key with the room. Anyone who reads the list can use it, and that includes whoever runs the relay. With it they can join as a listener, or decrypt the traffic sent to listeners: the mix moves, the roster with names, track titles and the decoded audio. Traffic to and from DJs who joined with the code still uses the code's key. A listener promoted to DJ keeps their listener connection, so their traffic stays readable the same way. The code itself never reaches a listener.
+
 ## Move the room to another computer
 
 In **B2B → People**, open the menu beside a DJ’s name. As leader, choose **Pass leadership → Send offer**. They choose **Accept**. Wait until their **Leader** badge appears before turning off the old computer. Copy the new room code for anyone joining later.
@@ -84,7 +108,7 @@ To compare two recordings, line them up by their saved room start frames. Each W
 
 ## What goes through the service
 
-Both computers make outbound connections to the Selecta relay on Cloudflare. You can be on different networks. Selecta uses the code locally to derive a room identifier and a separate encryption key. The relay routes encrypted packets using that identifier. It can see connection addresses, timing and traffic volume. It does not receive the code, key, track titles or audio in plain text. Participants can hear, record and retain anything shared with the room.
+Both computers make outbound connections to the Selecta relay on Cloudflare at `selecta-rooms.basicbit.net`. You can be on different networks. Selecta uses the code locally to derive a room identifier and a separate encryption key. The relay routes encrypted packets using that identifier. It can see connection addresses, timing and traffic volume. It does not receive the code, key, track titles or audio in plain text. Participants can hear, record and retain anything shared with the room.
 
 The relay needs to stay online. The computer with the **Leader** badge still runs the clock, and each computer mixes the audio locally. You can practice offline without contacting the room service.
 
@@ -98,4 +122,37 @@ The clock orders accepted moves at a particular sample. Every client uses the sa
 
 A brief wait for timing data can leave the mixer behind the room. If the ordered data arrives in time, the mixer can catch up by processing the delayed section into the recording. The speakers cannot play that missed section retroactively. **output-holds.json** keeps the local silences. **output-recovery.json** records the sections processed during catch-up. Both files use pairs of start frame and frame count at 48 kHz, measured from the start of that recording. They describe different moments. A lost connection still ends the recording.
 
-More listeners use more connections, memory and bandwidth. A stereo float stream consumes about 3.1 Mbit/s per deck per recipient at normal speed before overhead, with extra traffic while preparing and sending ahead. The roster has no fixed DJ count. Practical capacity depends on the network and the computers. A room code is for DJs who can participate. There is no public listening link.
+More listeners use more connections, memory and bandwidth. A stereo float stream consumes about 3.1 Mbit/s per deck per recipient at normal speed before overhead, with extra traffic while preparing and sending ahead. The roster has no fixed DJ count. Practical capacity depends on the network and the computers. The leader's computer uploads every stream, so with two decks playing each extra remote person adds about 6 Mbit/s to its upload.
+
+## What a room costs
+
+Everything between computers goes through one Cloudflare Durable Object per room. Cloudflare charges for messages into that object and for the time it stays awake, not for bandwidth. Prices checked against Cloudflare's pricing pages in December 2026 on the Workers Paid plan: $0.15 per million requests after one million a month, with incoming WebSocket messages counted 20 to 1; $12.50 per million GB-s of duration after 400,000 GB-s a month, at 128 MB per object; no charge for data transfer.
+
+A remote participant (DJ or listener) on the internet buffer sends about 190 messages a second into the room: 125 timing reports, about 42 backup timing copies, 4 audio pages and 4 acknowledgements per playing deck, plus keepalives. That is about 34,000 billed requests an hour. A room with music flowing never sleeps, so it uses 460.8 GB-s an hour.
+
+| One hour, two decks playing | Remote people | Billed requests | Duration | Cost after included usage | Audio through the relay |
+| --- | --- | --- | --- | --- | --- |
+| 2 DJs, no listeners | 1 | 34,200 | 460.8 GB-s | $0.011 | 2.8 GB |
+| 2 DJs, 4 listeners | 5 | 171,000 | 460.8 GB-s | $0.031 | 14 GB |
+| 2 DJs, 8 listeners (listener cap) | 9 | 308,000 | 460.8 GB-s | $0.052 | 25 GB |
+| Relay cap, 20 people | 20 | 684,000 | 460.8 GB-s | $0.108 | 56 GB |
+
+The leader's own app talks to its clock on the same computer and costs nothing. The monthly allowance covers roughly 29 remote-person-hours of requests. The free plan's 100,000 requests a day cover about three, so the relay needs Workers Paid.
+
+Hard limits keep an unadvertised public room from running up a bill:
+
+| Limit | Value | Where |
+| --- | --- | --- |
+| Connection attempts | 180 a minute per address | relay |
+| New rooms (leader connections) | 10 a minute per address | relay |
+| Listing updates | 20 a minute per address, which keeps about three rooms listed | relay |
+| Paired lanes per room | 40, which is 20 people | relay |
+| Unanswered dials per room | 32, closed after 10 seconds | relay |
+| Abandoned leader | closed after 30 minutes without any lanes | relay |
+| Listed rooms | 100 | relay |
+| Listeners per room | 8 | leader's clock |
+| Waiting requests to play | 8, one per person, one minute after a decline | leader's clock |
+| Reactions | 1 a second per person, 8 a second per room | leader's clock |
+| Message size | 2 MiB | relay |
+
+Cloudflare documents a soft limit of about 1,000 requests a second for one object. At 190 messages a second per remote person, a room may meet it near five remote people if WebSocket messages count toward it. Measure a full room before raising the listener cap.
