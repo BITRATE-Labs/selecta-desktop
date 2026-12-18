@@ -21,6 +21,11 @@ type Exports = {
   render(frames: number): number;
   view(): void;
   proofs(): void;
+  react(p: number, n: number, now: number): number;
+  request(now: number): number;
+  rename(p: number, n: number): void;
+  replay_all(): void;
+  problem(p: number, n: number): void;
 };
 
 export class Ear {
@@ -82,6 +87,27 @@ export class Ear {
   /** JSON bytes. */
   view(): Uint8Array {
     this.x.view();
+    return this.out();
+  }
+  /** A reaction's wire name, such as "fire". Failure is a message. */
+  react(kind: Uint8Array, now: number): Outcome {
+    return this.outcome(this.call(kind, (p, n) => this.x.react(p, n, now)));
+  }
+  /** Ask to play. Failure is a message. */
+  request(now: number): Outcome {
+    return this.outcome(this.x.request(now));
+  }
+  /** The name used at the next `restart`. */
+  rename(name: Uint8Array) {
+    this.call(name, (p, n) => this.x.rename(p, n));
+  }
+  /** Replay the whole history on join, as before join skipped ahead. */
+  replayAll() {
+    this.x.replay_all();
+  }
+  /** Why this page can't join a room of this network version, or "". */
+  problem(network: Uint8Array): Uint8Array {
+    this.call(network, (p, n) => this.x.problem(p, n));
     return this.out();
   }
   /** JSON bytes: mixer digests since the last call. */

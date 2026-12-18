@@ -54,3 +54,35 @@ test("silence before joining, at the device rate", () => {
   assert.ok(pcm.every((x) => x === 0));
   assert.equal(JSON.parse(text(e.view())).phase, "connecting");
 });
+
+test("a public listing dials its published room; a listener can't act before it is in sync", () => {
+  const room = "ab".repeat(32);
+  const e = ear();
+  const open = e.open(
+    bytes(`listen/${room}/${"cd".repeat(32)}`),
+    bytes(""),
+    48000,
+  );
+  assert.ok(open.ok);
+  assert.equal(text(open.text), "relay:" + room);
+  const why = (r: ReturnType<Ear["react"]>) => (r.ok ? "" : text(r.reason));
+  assert.match(why(e.react(bytes("fire"), 0)), /catching up/);
+  assert.match(why(e.react(bytes("boo"), 0)), /Unknown reaction/);
+  assert.match(why(e.request(0)), /catching up/);
+  // The view carries the desktop's room group shape for shell-rules.ts.
+  const v = JSON.parse(text(e.view()));
+  assert.deepEqual(Object.keys(v.group).sort(), [
+    "ended",
+    "people",
+    "reactions",
+    "requests",
+    "settings",
+  ]);
+  assert.equal(v.group.settings.reactions, true);
+});
+
+test("a listed room from another protocol version says why", () => {
+  const e = ear();
+  assert.match(text(e.problem(bytes("3.0-0"))), /newer app/);
+  assert.match(text(e.problem(bytes(""))), /./);
+});

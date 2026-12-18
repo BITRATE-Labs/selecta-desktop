@@ -1,93 +1,13 @@
 // The B2B welcome: one large name field, then start, join or listen.
-import { useEffect, useState, type CSSProperties } from "react";
+import { useEffect, useState } from "react";
 import { Icon } from "./icons";
 import { Pop } from "./widgets";
-import { djName, nameLimit } from "./shell-rules";
+import { NameStep } from "./name-step";
 import { listPublicRooms, type Listing } from "./public-rooms";
 import type { PublicRoom } from "./api";
 import "./welcome.css";
 
-// The same name the room code has always sent with "room" and "join".
-export function savedName() {
-  try {
-    return localStorage.getItem("selecta-room-name") || "";
-  } catch {
-    return "";
-  }
-}
-export function saveName(name: string) {
-  try {
-    localStorage.setItem("selecta-room-name", name);
-  } catch {
-    /* optional */
-  }
-}
-
-export function NameStep({
-  lead,
-  done,
-  skip,
-  back,
-}: {
-  lead: string;
-  done: (name: string) => void;
-  skip?: () => void;
-  back?: () => void;
-}) {
-  const [value, type] = useState(savedName);
-  const name = djName(value);
-  // Pop opens its dialog after this mounts. Focus once the dialog has settled.
-  useEffect(() => {
-    const t = window.setTimeout(() =>
-      document.querySelector<HTMLInputElement>(".welcomeName")?.focus(),
-    );
-    return () => window.clearTimeout(t);
-  }, []);
-  return (
-    <form
-      className="welcome"
-      onKeyDown={(e) => {
-        // Return to the previous step instead of closing the room dialog.
-        if (e.key === "Escape" && back) {
-          e.preventDefault();
-          back();
-        }
-      }}
-      onSubmit={(e) => {
-        e.preventDefault();
-        if (!name) return;
-        saveName(name);
-        done(name);
-      }}
-    >
-      <p id="welcome-lead">{lead}</p>
-      <input
-        className="welcomeName"
-        data-id="welcome-name"
-        aria-label="DJ name"
-        aria-describedby="welcome-lead welcome-hint"
-        placeholder="Your DJ name"
-        autoComplete="nickname"
-        spellCheck={false}
-        maxLength={nameLimit}
-        value={value}
-        style={{ "--chars": Math.max(value.length, 9) } as CSSProperties}
-        onChange={(e) => type(e.target.value)}
-      />
-      <p id="welcome-hint">Other DJs see this name.</p>
-      <div className="welcomeActions">
-        {skip && (
-          <button type="button" className="bare" onClick={skip}>
-            Just listen
-          </button>
-        )}
-        <button className="primary" type="submit" disabled={!name}>
-          Continue
-        </button>
-      </div>
-    </form>
-  );
-}
+export { NameStep, saveName, savedName } from "./name-step";
 
 // Asked the first time someone without a name starts, requests or reacts.
 export function NameGate({

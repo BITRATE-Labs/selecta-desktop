@@ -4,6 +4,11 @@ import { defineConfig, loadEnv } from "vite";
 export default defineConfig(({ mode, command }) => {
   const env = loadEnv(mode, import.meta.dirname, "VITE_");
   const relay = env.VITE_SELECTA_RELAY || "selecta-rooms.basicbit.net";
+  // A local `wrangler dev` relay (web/check-relay.mjs) has no TLS.
+  const secure = !/^(127\.0\.0\.1|localhost):\d+$/.test(relay);
+  const relaySrc = secure
+    ? `https://${relay} wss://${relay}`
+    : `http://${relay} ws://${relay}`;
   // Local checks dial a desktop clock on this computer without the relay.
   const dev = command === "serve";
   const loopback =
@@ -14,7 +19,7 @@ export default defineConfig(({ mode, command }) => {
     // Vite's dev server injects styles and a hot-reload socket.
     dev ? "style-src 'self' 'unsafe-inline'" : "style-src 'self'",
     "img-src 'self'",
-    `connect-src 'self' https://${relay} wss://${relay}${loopback}${dev ? " ws://localhost:*" : ""}`,
+    `connect-src 'self' ${relaySrc}${loopback}${dev ? " ws://localhost:*" : ""}`,
     "base-uri 'none'",
     "form-action 'none'",
   ].join("; ");

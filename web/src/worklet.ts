@@ -14,7 +14,9 @@ type Options = {
     module: WebAssembly.Module;
     seed: Uint8Array;
     code: Uint8Array;
+    name: Uint8Array;
     check: boolean;
+    replayAll: boolean;
   };
 };
 
@@ -24,13 +26,16 @@ class Listen extends AudioWorkletProcessor {
   private first = -1;
   private viewed = 0;
   private peak = 0;
+  private silentFrom = -1;
   private check: boolean;
   constructor(options: Options) {
     super();
-    const { module, seed, code, check } = options.processorOptions;
+    const { module, seed, code, name, check, replayAll } =
+      options.processorOptions;
     this.check = check;
     this.ear = new Ear(module, seed);
-    const open = this.ear.open(code, new Uint8Array(), sampleRate);
+    const open = this.ear.open(code, name, sampleRate);
+    if (replayAll) this.ear.replayAll();
     this.post(
       open.ok
         ? { type: "endpoint", endpoint: open.text }
@@ -46,6 +51,14 @@ class Listen extends AudioWorkletProcessor {
         this.settle(
           this.ear.receive(m.lane, new Uint8Array(m.data), this.now()),
         );
+      } else if (m.type === "rename") {
+        this.ear.rename(m.name);
+      } else if (m.type === "react" || m.type === "request") {
+        const r =
+          m.type === "react"
+            ? this.ear.react(m.kind, this.now())
+            : this.ear.request(this.now());
+        this.post({ type: "acted", reason: r.ok ? null : r.reason });
       }
       this.flush();
     };
@@ -70,12 +83,22 @@ class Listen extends AudioWorkletProcessor {
     if (this.first < 0) this.first = currentFrame;
     if (!this.paused) this.settle(this.ear.tick(this.now()));
     const pcm = this.ear.render(left.length);
+    let sound = false;
     for (let i = 0; i < left.length; i++) {
       left[i] = pcm[2 * i];
       right[i] = pcm[2 * i + 1];
+      sound ||= left[i] !== 0 || right[i] !== 0;
       this.peak = Math.max(this.peak, Math.abs(left[i]), Math.abs(right[i]));
     }
     this.flush();
+    // The checks time every silent stretch, from the first callback on.
+    if (this.check) {
+      if (!sound && this.silentFrom < 0) this.silentFrom = currentTime;
+      if (sound && this.silentFrom >= 0) {
+        this.post({ type: "silence", from: this.silentFrom, to: currentTime });
+        this.silentFrom = -1;
+      }
+    }
     if (currentTime - this.viewed >= 0.1) {
       this.viewed = currentTime;
       this.post({ type: "view", view: this.ear.view(), peak: this.peak });

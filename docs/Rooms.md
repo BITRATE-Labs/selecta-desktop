@@ -78,6 +78,14 @@ A room holds eight listeners. When it is full, joining says **Room is full**. Pa
 
 **What a listing makes public.** A private room keeps the property described below: the relay cannot read its traffic. A listing publishes a separate listener key with the room. Anyone who reads the list can use it, and that includes whoever runs the relay. With it they can join as a listener, or decrypt the traffic sent to listeners: the mix moves, the roster with names, track titles and the decoded audio. Traffic to and from DJs who joined with the code still uses the code's key. A listener promoted to DJ keeps their listener connection, so their traffic stays readable the same way. The code itself never reaches a listener.
 
+### Listen in a browser
+
+The Selecta website plays a room in a desktop browser, from the public list or with a room code. It always joins as a listener, with the listener key, even with a code, so it never becomes a DJ and never counts in votes. No listener, on a desktop or in a browser, holds up **Ready** or pauses a deck: one whose connection falls behind hears a gap instead. Reacting or asking to play asks for a name first; the page then rejoins with it, a gap of under a second. If the host accepts a request, the page says to open Selecta on Windows to take a deck: browsers can't play yet.
+
+A browser joins at the current moment instead of replaying the set so far. It tells the clock so in its hello, and the clock then admits it as soon as it has the audio around each playhead, about a second of transfer. Older clocks ignore this and send the whole set first. The browser's mix is not bit-identical to the desktop's.
+
+A browser can't send WebSocket headers, so it dials `/v1?v=1&room=<id>` from an allowed page. The relay can't refuse a browser with an HTTP status the page could read. It accepts the socket and closes it: `4404` no such room, `4429` room full or too many connections, `4426` the page is older than the relay's browser lane, `4400` an invalid request. Desktop connections keep their HTTP statuses.
+
 ## Move the room to another computer
 
 In **B2B → People**, open the menu beside a DJ’s name. As leader, choose **Pass leadership → Send offer**. They choose **Accept**. Wait until their **Leader** badge appears before turning off the old computer. Copy the new room code for anyone joining later.

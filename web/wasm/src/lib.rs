@@ -135,6 +135,61 @@ pub extern "C" fn tick(now: f64) -> i32 {
         outcome(s, r)
     })
 }
+/// # Safety
+/// `kind` is a UTF-8 slice passed with `alloc`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn react(kind: *const u8, len: usize, now: f64) -> i32 {
+    // SAFETY: see the function contract.
+    let kind = String::from_utf8_lossy(unsafe { slice(kind, len) });
+    act(|e| e.react(&kind, now))
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn request(now: f64) -> i32 {
+    act(|e| e.request(now))
+}
+/// # Safety
+/// `name` is a UTF-8 slice passed with `alloc`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rename(name: *const u8, len: usize) {
+    // SAFETY: see the function contract.
+    let name = String::from_utf8_lossy(unsafe { slice(name, len) });
+    with(|s| s.ear.as_mut().map(|e| e.rename(&name)));
+}
+/// For before/after measurements: replay the whole set on join.
+#[unsafe(no_mangle)]
+pub extern "C" fn replay_all() {
+    with(|s| s.ear.as_mut().map(|e| e.exact = true));
+}
+/// # Safety
+/// `network` is a UTF-8 slice passed with `alloc`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn problem(network: *const u8, len: usize) {
+    // SAFETY: see the function contract.
+    let network = String::from_utf8_lossy(unsafe { slice(network, len) }).into_owned();
+    let room = selecta_room::stage::PublicRoom {
+        room: String::new(),
+        key: String::new(),
+        name: String::new(),
+        dj: String::new(),
+        listeners: 0,
+        started: 0,
+        app: String::new(),
+        network,
+        requests: false,
+    };
+    with(|s| text(s, room.problem().unwrap_or_default()))
+}
+/// A page action. Failure is a message for the page, never a reconnect.
+fn act(f: impl FnOnce(&mut Listener) -> anyhow::Result<()>) -> i32 {
+    with(|s| match s.ear.as_mut().map(f) {
+        Some(Ok(())) => OK,
+        Some(Err(e)) => {
+            text(s, format!("{e:#}"));
+            RETRY
+        }
+        None => RETRY,
+    })
+}
 /// The lane of the next frame to send, with its bytes in `out`; or -1.
 #[unsafe(no_mangle)]
 pub extern "C" fn next_outgoing() -> i32 {

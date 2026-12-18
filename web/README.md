@@ -1,12 +1,15 @@
 # Selecta on the web
 
-A static site for listening to a Selecta room in a desktop browser. Type a room code or pick a public room, press **Start listening**, and hear the room's mix with who is on which deck.
+A static site for listening to a Selecta room in a desktop browser. Type a room code or pick a public room, press **Start listening**, and hear the room's mix with who is on which deck. Listening is anonymous. Reacting or asking to play asks for a name, rejoins with it (a gap of a quarter second measured) and then does it. When the host accepts, the page says to use Selecta on Windows: browsers can't take a deck yet.
 
 ## How it works
 
 - **Rust, compiled to wasm** (`web/wasm`, wrapping `room/src/stage/listen.rs`): the room code to room id and key, the encrypted handshake, the version check, every room message, audio page verification, the room clock and the same mixer the desktop uses. Nothing in TypeScript parses the protocol or touches the key.
 - **AudioWorklet** (`src/worklet.ts`): runs that wasm on the audio thread. It mixes 48 kHz frames, follows the room clock's rate the way the desktop output does, and keeps playing while the tab is in the background.
-- **Page** (`src/room.ts`, `src/relay.ts`): opens the two WebSockets a room member uses (controls and audio pages), passes binary frames to and from the worklet, and reconnects after a drop. `src/relay.ts` is the only file that knows the relay's URLs.
+- **Page** (`src/room.ts`, `src/relay.ts`): opens the two WebSockets a room member uses (controls and audio pages), passes binary frames to and from the worklet, and reconnects after a drop. `src/relay.ts` is the only file that knows the relay's URLs and close codes.
+- **Shared with the desktop** (`../src`): the name field (`name-step.tsx`, `welcome.css`), reaction bubbles (`bubbles.tsx`) and the room rules for the audience, requests and reactions (`shell-rules.ts`). None of them imports Tauri.
+
+Every way in, room code or public list, joins with the listener key, so the page is an `Access::Listener` to the clock. It joins at "now": the clock admits it with the audio around each playhead and the listener skips the set's history (`Warm::skip`). On a 229 s set that took the join from 20.5 s of silence to 1.1 s and a reconnect from 3.3 s to 0.9 s (`check-relay.mjs`).
 
 ## Build
 
@@ -41,26 +44,16 @@ The browser's mix is not bit-identical to the desktop's. Its floating-point math
 
 ## Deploy (one time, by the author)
 
-1. Merge the relay changes listed under **Needs from the relay** and deploy the relay to `selecta-rooms.basicbit.net`.
+1. Deploy the relay (`Rooms/worker.mjs`, browser close codes and `v=1` lanes) to `selecta-rooms.basicbit.net`, and make sure its `ORIGINS` lists the site.
 2. In Cloudflare, create a Pages project (or a Worker with static assets) from this repository with build command `npm ci && npm run web:build` and output directory `web/dist`. Set `VITE_SELECTA_RELAY` if the relay host differs.
 3. Add the custom domain `selecta.basicbit.net`.
 4. Open the site, join a room from the desktop app, and check the browser console shows no CSP errors.
 
 The site has no server code, analytics or third-party scripts and stores nothing.
 
-## Needs from the relay
-
-`src/relay.ts` follows the relay lane's branch (`claude/relay`): browser lanes at `wss://<relay>/v1?room=<id>` from an allowed origin, and `GET /v1/rooms` returning `{ "rooms": [{ "room", "key", "name", "dj", "listeners", "started", "app", "network", "requests" }] }`. A listed room joins with the invite `listen/<room>/<key>`. Until that branch merges, the room crate here reads only room codes and direct invites, and today's deployed relay refuses browsers.
-
-At merge, in `room/src/stage/listen.rs`:
-
-- `endpoint()` uses `self.route.relay_room()` instead of `edge::lookup(self.route.admission)`, so a listed room dials its published id.
-- `message()` accepts the new `Msg::Reacted`, `Msg::React` and the roster's `settings` and `requests`, and the view reports them. Today an unknown message makes the listener reconnect.
-
-Still open on the relay side: a refused browser join is an HTTP status, which a page cannot read. Closing the accepted socket with `4404` (no such room) or `4429` (full or rate limited) would let the page say which. `refusal()` in `src/relay.ts` already reads those codes.
-
 ## Known limits
 
-- On this branch, a page that joins with a room code is a DJ to the clock. It appears in the people list, counts toward removal votes and could become owner. DJs wait for **Ready** until it has the audio around the playhead. It answers a clock handoff by reconnecting, which can make the handoff fail. The relay lane's listener key (`Access::Listener`) fixes this for rooms joined from the public list.
-- Joining mixes the room's recent history before the first sound, a quarter second of audio per callback. A long set takes a few seconds to join.
+- A browser can listen, react and ask to play, not take a deck. See `PARITY.md` for the plan.
+- A browser accepted as a DJ answers a clock handoff by reconnecting to the old room, which has gone. Listeners are sent away before a handoff, so this only affects accepted browsers.
+- The browser's mix is not bit-identical to the desktop's (different maths library, and joining skips ahead). The envelopes agree to a few parts in a million.
 - Desktop browsers only. Safari is untested.
