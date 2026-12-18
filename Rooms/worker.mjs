@@ -17,6 +17,7 @@ const IDLE = 30 * 60000;
 const EXPIRY = 30000;
 const LISTED = 100;
 const ALERT = "basic@basicbit.net";
+const SENDER = "selecta-rooms@basicbit.net";
 function close(ws, code = 1000) {
   try {
     if (ws && ws.readyState < 2) ws.close(code);
@@ -152,6 +153,16 @@ async function admin(request, env) {
   } catch {
     return reject(400);
   }
+  // Proves the email path after setup. Sends one message per request.
+  if (body.alert === "test") {
+    await env.ALERTS.send({
+      to: ALERT,
+      from: SENDER,
+      subject: "Selecta rooms: test alert",
+      text: "The relay alarm can reach you.",
+    });
+    return json({ ok: true });
+  }
   return json(await call(env, "admin", body));
 }
 
@@ -236,7 +247,7 @@ async function watch(env, check = probe) {
   if (verdict.send)
     await env.ALERTS.send({
       to: ALERT,
-      from: "selecta-rooms@basicbit.net",
+      from: SENDER,
       subject: verdict.subject,
       text: verdict.text,
     });

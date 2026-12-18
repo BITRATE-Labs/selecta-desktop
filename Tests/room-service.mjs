@@ -409,6 +409,8 @@ test("the operator can delist a room and pause the directory", async () => {
   await s.admin({ directory: true });
   await announce(s, lead);
   assert.equal(lead.sent.at(-1), "listed");
+  await s.admin({ alert: "test" });
+  assert.equal(s.mail.at(-1).subject, "Selecta rooms: test alert");
   delete s.env.ADMIN_TOKEN;
   assert.equal((await s.admin({ directory: false }, "undefined")).status, 404);
 });
