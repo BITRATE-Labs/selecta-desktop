@@ -97,8 +97,8 @@ Every command the desktop UI can send, and what the practice page does with it. 
 | `import` | page | A folder you pick, remembered where the browser can (Chromium), or its files for this visit. Read on this computer on Workers, never uploaded or changed. |
 | `drop_files` | never | Drop files or folders anywhere on the page: the browser reads them itself. |
 | `prepare_local` | later | Reading ahead on hover is not in the browser yet: a track is read when you load it. |
-| `previews` | later | Previews and private tracks are for rooms, which the browser can't play in yet. |
-| `privacy` | later | Previews and private tracks are for rooms, which the browser can't play in yet. |
+| `previews` | desk | Previews of your next or hovered track for the room, off with Library → previews, as on the desktop. |
+| `privacy` | desk | Private tracks: never previewed to a room, and loading one asks first. Saved in IndexedDB. Playlists are not in the browser yet. |
 | `playlist` | later | Playlists are not in the browser yet. |
 | `cover` | later | Cover art is not shown in the browser yet. |
 | `analysis` | desk | Tempo, grid and cue suggestions for a loaded track, measured by the Worker that decoded it. |
@@ -142,16 +142,16 @@ Every command the desktop UI can send, and what the practice page does with it. 
 | `tracklist_preview` | later | Recording is not available in the browser yet. |
 | `tracklist_save` | later | Recording is not available in the browser yet. |
 | `tracklist_copy` | later | Recording is not available in the browser yet. |
-| `room` | later | Playing in a room from the browser is not available yet. Listen to rooms from the home page. |
-| `join` | later | Playing in a room from the browser is not available yet. Listen to rooms from the home page. |
-| `offline` | later | Playing in a room from the browser is not available yet. Listen to rooms from the home page. |
-| `cancel_room` | later | Playing in a room from the browser is not available yet. Listen to rooms from the home page. |
-| `manage` | later | Playing in a room from the browser is not available yet. Listen to rooms from the home page. |
-| `lead` | later | Playing in a room from the browser is not available yet. Listen to rooms from the home page. |
-| `react` | later | Playing in a room from the browser is not available yet. Listen to rooms from the home page. |
-| `preview` | later | Playing in a room from the browser is not available yet. Listen to rooms from the home page. |
-| `pointer` | later | Playing in a room from the browser is not available yet. Listen to rooms from the home page. |
-| `public_rooms` | later | Playing in a room from the browser is not available yet. Listen to rooms from the home page. |
+| `room` | never | Start a room needs Selecta for Windows. A tab can't keep the room's time (see Hosting). |
+| `join` | desk | Join a room by code or from the public list, or as the listener the host accepted. The page opens the sockets; the desk runs the room in the AudioWorklet. |
+| `offline` | desk | Leave the room and return to practice. |
+| `cancel_room` | desk | Stops a join that is still connecting. |
+| `manage` | desk | Room roles, requests to play, votes, listing and settings: the shared `selecta-desk` room requests. |
+| `lead` | desk | Answer or cancel a clock handoff. Taking the clock is refused: keeping the room's time needs Selecta for Windows. |
+| `react` | desk | Reactions, as on the desktop. |
+| `preview` | desk | Previews of your next or hovered track, as on the desktop. |
+| `pointer` | desk | Shared pointers, as on the desktop. |
+| `public_rooms` | desk | The page reads the relay's list; the desk says which rooms this build can join. |
 | `devices` | later | Controllers are not available in the browser yet. |
 | `midi` | later | Controllers are not available in the browser yet. |
 | `midi_ports` | later | Controllers are not available in the browser yet. |
@@ -161,7 +161,7 @@ Every command the desktop UI can send, and what the practice page does with it. 
 | `midi_options` | later | Controllers are not available in the browser yet. |
 | `binding` | later | Controllers are not available in the browser yet. |
 | `diagnostics` | later | Diagnostics are not available in the browser yet. |
-| `host` | never | Hosting a room's clock in a tab is not planned: a background tab is throttled. Needs Selecta for Windows. |
+| `host` | never | Hosting a room's clock in a tab is not planned (see Hosting). Needs Selecta for Windows. |
 | `audio` | never | Audio devices, ASIO and line inputs: the browser has one output. Needs Selecta for Windows. |
 | `asio_drivers` | never | Audio devices, ASIO and line inputs: the browser has one output. Needs Selecta for Windows. |
 | `asio_inspect` | never | Audio devices, ASIO and line inputs: the browser has one output. Needs Selecta for Windows. |
@@ -223,8 +223,6 @@ Menu items that lead to a refused command. The menus show them disabled, with th
 | `linked-libraries` | `xml` |
 | `beatport-open` | `beatport` |
 | `selecta-open` | `selecta` |
-| `Invite or join a friend` | `room` |
-| `Private session` | `room` |
 | `vrdex-open` | `vrdex` |
 | `Record` | `start` |
 | `Stop recording` | `start` |
@@ -235,6 +233,7 @@ Menu items that lead to a refused command. The menus show them disabled, with th
 | `Open logs folder` | `diagnostics` |
 | `Version and updates…` | `updates` |
 | `Usage analytics…` | `usage_settings` |
+| `start-room` | `room` |
 
 ## Commands by area
 

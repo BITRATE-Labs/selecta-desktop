@@ -239,6 +239,14 @@ pub extern "C" fn proofs() {
 thread_local! {
     static DESK: RefCell<Option<desk::Desk>> = const { RefCell::new(None) };
 }
+/// The last panic's message, kept for the page after the module traps.
+static PANIC: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+/// After a trap: why, in `out`.
+#[unsafe(no_mangle)]
+pub extern "C" fn panicked() {
+    let why = PANIC.lock().map(|p| p.clone()).unwrap_or_default();
+    with(|s| text(s, why))
+}
 /// Run `f` on the desk; its bytes, or its error text, go to `out`.
 fn on_desk(f: impl FnOnce(&mut desk::Desk) -> anyhow::Result<Vec<u8>>) -> i32 {
     let r = DESK.with_borrow_mut(|d| match d.as_mut() {
@@ -279,6 +287,11 @@ pub unsafe extern "C" fn desk_open(
             slice(demos, demos_len),
         )
     };
+    std::panic::set_hook(Box::new(|info| {
+        if let Ok(mut p) = PANIC.lock() {
+            *p = info.to_string();
+        }
+    }));
     match desk::Desk::open(settings, edits, shelf, demos) {
         Ok(d) => {
             DESK.with_borrow_mut(|x| *x = Some(d));
@@ -321,12 +334,63 @@ pub unsafe extern "C" fn desk_part_window(json: *const u8, len: usize) -> i32 {
 pub extern "C" fn desk_motion() -> i32 {
     on_desk(|d| Ok(serde_json::to_vec(&d.motion())?))
 }
-/// Interleaved stereo at 48 kHz.
+/// Interleaved stereo at 48 kHz. `now` is the audio clock in milliseconds.
 #[unsafe(no_mangle)]
-pub extern "C" fn desk_render(frames: usize) -> *const f32 {
+pub extern "C" fn desk_render(frames: usize, now: f64) -> *const f32 {
     DESK.with_borrow_mut(|d| match d.as_mut() {
-        Some(d) => d.render(frames).as_ptr(),
+        Some(d) => d.render(frames, now).as_ptr(),
         None => std::ptr::null(),
+    })
+}
+/// # Safety
+/// `data` is a slice passed with `alloc`: one frame from a room socket.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn desk_net_receive(
+    conn: u32,
+    lane: usize,
+    data: *const u8,
+    len: usize,
+    now: f64,
+) {
+    // SAFETY: see the function contract.
+    let data = unsafe { slice(data, len) };
+    DESK.with_borrow_mut(|d| d.as_mut().map(|d| d.net_receive(conn, lane, data, now)));
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn desk_net_closed(conn: u32, code: u32) {
+    let code = u16::try_from(code).unwrap_or(1006);
+    DESK.with_borrow_mut(|d| d.as_mut().map(|d| d.net_closed(conn, code)));
+}
+thread_local! {
+    static NET_CONN: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+/// The room's next socket action: 0 none, 1 dial (endpoint in `out`),
+/// 2 or 3 send on lane 0 or 1 (frame in `out`), 4 close. Its pair is
+/// `desk_net_conn`.
+#[unsafe(no_mangle)]
+pub extern "C" fn desk_net_action() -> i32 {
+    use selecta_room::stage::Action;
+    let a = DESK.with_borrow_mut(|d| d.as_mut().and_then(desk::Desk::net_action));
+    let (kind, conn, bytes) = match a {
+        None => return 0,
+        Some(Action::Dial(conn, endpoint)) => (1, conn, endpoint.into_bytes()),
+        Some(Action::Send(conn, lane, data)) => (2 + lane as i32, conn, data),
+        Some(Action::Close(conn)) => (4, conn, vec![]),
+    };
+    NET_CONN.set(conn);
+    with(|s| s.out = bytes);
+    kind
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn desk_net_conn() -> u32 {
+    NET_CONN.get()
+}
+/// A listener's ticket to join as the DJ the host accepted, in `out`.
+#[unsafe(no_mangle)]
+pub extern "C" fn promotion() {
+    with(|s| {
+        let t = s.ear.as_ref().map(Listener::promotion).unwrap_or_default();
+        text(s, t)
     })
 }
 /// 0 when nothing changed; 1 with settings, 2 with demo edits or 3 with the

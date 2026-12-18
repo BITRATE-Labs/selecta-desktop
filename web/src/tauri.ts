@@ -15,6 +15,7 @@ import {
   timings,
 } from "./music";
 import workletUrl from "./practice-worklet.ts?worker&url";
+import { publicRooms, socketUrl } from "./relay";
 import { keep, load } from "./saved";
 
 const table = readTable(parity);
@@ -73,6 +74,15 @@ export async function invoke<T>(
   if (!row) throw "Not available in the browser yet";
   if (row.kind === "later" || row.kind === "never") throw row.reason;
   if (row.kind === "page") return page[name](args) as T;
+  if (name === "public_rooms") {
+    const rooms = await publicRooms();
+    if (!rooms) throw "Public rooms are unavailable right now.";
+    return ask<T>({ cmd: "public_rooms", rooms });
+  }
+  if (name === "join") {
+    await ask(args.req as Record<string, unknown>);
+    return admitted() as T;
+  }
   if (cmd === "request") return ask<T>(args.req as Record<string, unknown>);
   if (cmd === "transport_view") return json<T>("motion");
   if (cmd === "waveform")
@@ -83,6 +93,53 @@ export async function invoke<T>(
       bytes(JSON.stringify(args.query)),
     ) as Promise<T>;
   throw "Not available in the browser yet";
+}
+
+// As the desktop does, a join returns once the room has welcomed this DJ.
+async function admitted() {
+  const until = Date.now() + 16000;
+  while (!(await ask<boolean>({ cmd: "admitted" }))) {
+    if (Date.now() > until) {
+      await ask({ cmd: "offline" }).catch(() => {});
+      throw "Room took too long to respond. Try again.";
+    }
+    await new Promise((ok) => setTimeout(ok, 25));
+  }
+  return null;
+}
+
+// The room's sockets: two per pair, opened and closed when the desk asks.
+// Frames pass through unread; the desk seals and opens them.
+const sockets = new Map<number, WebSocket[]>();
+function dial(conn: number, endpoint: string) {
+  const pair = [0, 1].map((lane) => {
+    const ws = new WebSocket(socketUrl(endpoint));
+    ws.binaryType = "arraybuffer";
+    ws.onmessage = (e: MessageEvent<ArrayBuffer>) =>
+      node?.port.postMessage({ type: "net", conn, lane, data: e.data }, [
+        e.data,
+      ]);
+    ws.onclose = (e) => {
+      if (sockets.get(conn) !== pair) return;
+      hangup(conn);
+      node?.port.postMessage({ type: "net-closed", conn, code: e.code });
+    };
+    return ws;
+  });
+  sockets.set(conn, pair);
+}
+function hangup(conn: number) {
+  const pair = sockets.get(conn);
+  sockets.delete(conn);
+  pair?.forEach((s) => s.close());
+}
+/** For web/check-room.mjs: lose every room socket, as a network drop does. */
+export function drop() {
+  for (const [conn, pair] of [...sockets]) {
+    sockets.delete(conn);
+    pair.forEach((s) => s.close());
+    node?.port.postMessage({ type: "net-closed", conn, code: 1006 });
+  }
 }
 
 /** A decoded track goes to the worklet, which copies it in between quanta. */
@@ -121,6 +178,7 @@ export async function start(onLoad?: (l: Load) => void) {
     sampleRate: 48000,
     latencyHint: "interactive",
   });
+  context = ctx;
   const wasm = await (
     await fetch(import.meta.env.BASE_URL + "listener.wasm")
   ).arrayBuffer();
@@ -171,14 +229,33 @@ export async function start(onLoad?: (l: Load) => void) {
         onLoad?.(m);
       } else if (m.type === "failed") {
         // Every pending and later command gets the same plain answer.
+        const why = m.why ? utf8.decode(m.why) : "";
         stopped =
-          "The practice desk stopped (" + m.error + "). Reload the page.";
+          "The practice desk stopped (" +
+          m.error +
+          (why ? ": " + why : "") +
+          "). Reload the page.";
         console.error(stopped);
         const reply = { ok: false, data: bytes(stopped).buffer as ArrayBuffer };
         waiting.forEach((answer) => answer(reply));
         waiting.clear();
       } else if (m.type === "master") {
         master = m.data;
+      } else if (m.type === "dial") {
+        dial(m.conn, utf8.decode(m.endpoint));
+      } else if (m.type === "send") {
+        const s = sockets.get(m.conn)?.[m.lane];
+        if (s?.readyState === WebSocket.OPEN) s.send(m.data);
+      } else if (m.type === "hangup") {
+        hangup(m.conn);
+      } else if (m.type === "first") {
+        first = m.frame;
+      } else if (m.type === "sound") {
+        // Wall time, in ms, when that output reached this point.
+        sounds.push({
+          on: m.on,
+          at: Date.now() - (ctx.currentTime - m.at) * 1000,
+        });
       }
     };
   });
@@ -187,8 +264,27 @@ export async function start(onLoad?: (l: Load) => void) {
 }
 
 // For web/check-practice.mjs and web/check-music.mjs: record the mix, then
-// read it back; and when each load was decoded and playable.
+// read it back; and when each load was decoded and playable. For
+// web/check-room.mjs: when the output started and stopped sounding.
 let master: ArrayBuffer | undefined;
+export const sounds: { on: boolean; at: number }[] = [];
+let first = -1;
+let context: AudioContext | undefined;
+/**
+ * A capture's per-second mixer digests so far, each with the wall time it
+ * reached the speakers (as the listener check measures them).
+ */
+export async function proofs() {
+  const list = await ask<{ at: number }[]>({ cmd: "proofs" });
+  const ts = context!.getOutputTimestamp();
+  return list.map((p) => ({
+    ...p,
+    wall:
+      performance.timeOrigin +
+      ts.performanceTime! +
+      ((first + p.at) / context!.sampleRate - ts.contextTime!) * 1000,
+  }));
+}
 export const capture = () => call("capture", new Uint8Array());
 export async function captured() {
   const result = await json<unknown>("captured");

@@ -53,6 +53,11 @@ class Listen extends AudioWorkletProcessor {
         );
       } else if (m.type === "rename") {
         this.ear.rename(m.name);
+      } else if (m.type === "promote") {
+        // The desk takes over this person's place in the room: stop
+        // answering the clock and play out what has arrived.
+        this.paused = true;
+        this.post({ type: "promotion", ticket: this.ear.promotion() });
       } else if (m.type === "react" || m.type === "request") {
         const r =
           m.type === "react"
@@ -93,7 +98,10 @@ class Listen extends AudioWorkletProcessor {
     this.flush();
     // The checks time every silent stretch, from the first callback on.
     if (this.check) {
-      if (!sound && this.silentFrom < 0) this.silentFrom = currentTime;
+      if (!sound && this.silentFrom < 0) {
+        this.silentFrom = currentTime;
+        this.post({ type: "quiet", at: currentTime });
+      }
       if (sound && this.silentFrom >= 0) {
         this.post({ type: "silence", from: this.silentFrom, to: currentTime });
         this.silentFrom = -1;

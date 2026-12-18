@@ -47,9 +47,8 @@
   display: none !important;
 }
 /* Title bar buttons for what the browser can't do yet (web/PARITY.md):
-   playing in a room, recording and replays, audio devices, controllers.
-   Their menu items are disabled with the reason as a tooltip. */
-[data-id="room"],
+   recording and replays, audio devices, controllers. Their menu items are
+   disabled with the reason as a tooltip. */
 [data-id="record"],
 [data-id="takes"],
 [data-id="audio"],

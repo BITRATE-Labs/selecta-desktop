@@ -4,6 +4,8 @@
 use super::*;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// A recorded master: its first mixer frame and interleaved stereo.
+pub type Tape = (u64, Vec<f32>);
 pub struct Host {
     pub session: Arc<Session>,
     /// What a listener dials: the direct loopback invite, or the room code
@@ -11,6 +13,8 @@ pub struct Host {
     pub invite: String,
     /// Proofs whose `at` is the wall time in microseconds since the epoch.
     pub witness: Arc<Mutex<Witness>>,
+    /// The master from the first frame of a capture (`capture`), stereo.
+    pub master: Arc<Mutex<Option<Tape>>>,
     stop: Arc<AtomicBool>,
 }
 impl Drop for Host {
@@ -39,11 +43,28 @@ impl Host {
         }
         .with_playout(playout);
         let home = relay.bootstrap();
-        thread::spawn(move || relay.run(Duration::from_secs(30)));
-        let session = Arc::new(Session::room(lib, &home, "Host", Faults::default())?);
+        thread::spawn(move || {
+            if let Err(e) = relay.run(Duration::from_secs(30)) {
+                eprintln!("The host's clock stopped: {e:#}");
+            }
+        });
+        let mut host = Self::join(lib, &home, "Host")?;
+        host.invite = host.session.status.lock().invite.clone();
+        Ok(host)
+    }
+
+    /// Another desktop DJ joining a room, with its own paced output.
+    pub fn join(lib: Library, invite: &str, name: &str) -> Result<Self> {
+        let session = Arc::new(Session::room(lib, invite, name, Faults::default())?);
         let stop = Arc::new(AtomicBool::new(false));
         let witness = Arc::new(Mutex::new(Witness::default()));
-        let (live, done, proofs) = (session.live.clone(), stop.clone(), witness.clone());
+        let master = Arc::new(Mutex::new(None::<Tape>));
+        let (live, done, proofs, tape) = (
+            session.live.clone(),
+            stop.clone(),
+            witness.clone(),
+            master.clone(),
+        );
         thread::spawn(move || {
             let mut block = [Output::default(); 240];
             let start = Instant::now();
@@ -56,20 +77,31 @@ impl Host {
                 let end = l.mix.frame;
                 drop(l);
                 proofs.lock().note(first, end, &block, at);
+                if let Some((start, m)) = &mut *tape.lock()
+                    && end == first + block.len() as u64
+                {
+                    if m.is_empty() {
+                        *start = first;
+                    }
+                    // Frames the output skipped to catch up stay in place.
+                    let next = *start + (m.len() / 2) as u64;
+                    m.resize(m.len() + 2 * first.saturating_sub(next) as usize, 0.);
+                    m.extend(block.iter().flat_map(|o| o.master));
+                }
                 count += block.len() as u64;
                 thread::sleep(
                     Duration::from_secs_f64(count as f64 / HZ).saturating_sub(start.elapsed()),
                 );
             }
         });
-        let mut host = Self {
+        let host = Self {
             session,
             invite: String::new(),
             witness,
+            master,
             stop,
         };
-        host.wait("host online", LIVE, |s| s.status.lock().online)?;
-        host.invite = host.session.status.lock().invite.clone();
+        host.wait("online", LIVE, |s| s.status.lock().online)?;
         Ok(host)
     }
 
@@ -273,7 +305,16 @@ mod tests {
         let mut frames = 0u64;
         let mut step = 0;
         let mut since = Instant::now();
-        while step < 4 {
+        let mut friend: Option<Host> = None;
+        let leader = |h: &Host| {
+            h.session
+                .status
+                .lock()
+                .group
+                .as_ref()
+                .and_then(|g| g.timing.leader)
+        };
+        while step < 8 {
             assert!(
                 start.elapsed() < Duration::from_secs(90),
                 "Stuck at step {step}: {:?} {:?}",
@@ -307,6 +348,36 @@ mod tests {
                     step = 3
                 }
                 3 if since.elapsed() > Duration::from_secs(4) => step = 4,
+                // A second desktop DJ joins and the host passes it the clock:
+                // the DJ follows the room to the next clock.
+                4 => {
+                    friend = Some(Host::join(Library::default(), &host.invite, "Friend").unwrap());
+                    let target = friend.as_ref().unwrap().session.status.lock().role;
+                    host.session.lead(Lead::Offer { target }).unwrap();
+                    step = 5
+                }
+                5 => {
+                    let f = friend.as_ref().unwrap();
+                    let offer = f
+                        .session
+                        .status
+                        .lock()
+                        .group
+                        .as_ref()
+                        .and_then(|g| g.timing.proposal);
+                    if let Some(p) = offer {
+                        f.session.lead(Lead::Accept { id: p.id }).unwrap();
+                        step = 6
+                    }
+                }
+                6 if leader(friend.as_ref().unwrap())
+                    == friend.as_ref().map(|f| f.session.status.lock().role)
+                    && online =>
+                {
+                    since = Instant::now();
+                    step = 7
+                }
+                7 if since.elapsed() > Duration::from_secs(3) => step = 8,
                 _ => {}
             }
             thread::sleep(Duration::from_millis(2));

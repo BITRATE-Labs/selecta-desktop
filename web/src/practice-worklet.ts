@@ -6,6 +6,8 @@
 import { PracticeDesk } from "./practice-wasm";
 
 declare const sampleRate: number;
+declare const currentTime: number;
+declare const currentFrame: number;
 declare function registerProcessor(name: string, c: unknown): void;
 declare class AudioWorkletProcessor {
   readonly port: MessagePort;
@@ -30,6 +32,10 @@ type Clip = {
 };
 // 2 MB of audio per quantum: a seven-minute track (161 MB) in 0.2 s.
 const SLICE = 1 << 19;
+// A frame from a room socket, or its end (web/src/tauri.ts owns them).
+type Net =
+  | { type: "net"; conn: number; lane: number; data: ArrayBuffer }
+  | { type: "net-closed"; conn: number; code: number };
 type Call = {
   type: "call";
   id: number;
@@ -53,6 +59,8 @@ class Practice extends AudioWorkletProcessor {
   private worst = 0;
   private late = 0;
   private clips: Clip[] = [];
+  private sounding = false;
+  private first = -1;
   constructor(options: Options) {
     super();
     const { module, seed, settings, edits, catalog, demos } =
@@ -66,20 +74,44 @@ class Practice extends AudioWorkletProcessor {
       error: opened.data,
       rate: sampleRate,
     });
-    this.port.onmessage = ({ data }: { data: Call | Clip }) => {
+    this.port.onmessage = ({ data }: { data: Call | Clip | Net }) => {
       if (data.type === "clip") {
         data.done = -1;
         this.clips.push(data);
         return;
       }
+      if (data.type === "net" || data.type === "net-closed") {
+        try {
+          if (data.type === "net")
+            this.desk?.netReceive(
+              data.conn,
+              data.lane,
+              new Uint8Array(data.data),
+              currentTime * 1000,
+            );
+          else this.desk?.netClosed(data.conn, data.code);
+          this.net();
+        } catch (e) {
+          this.stop(e);
+        }
+        return;
+      }
       const began = clock();
       try {
         this.answer(data);
+        this.net();
       } catch (e) {
         this.stop(e, data.id);
       }
       this.commands += clock() - began;
     };
+  }
+  // The room's socket work for the page: dial, send, hang up.
+  private net() {
+    for (const m of this.desk?.net() ?? []) {
+      const transfer = m.type === "send" ? [m.data.buffer] : [];
+      this.port.postMessage(m, transfer as Transferable[]);
+    }
   }
   // The next slice of the first arriving clip; the page hears when it is in.
   private arrive(desk: PracticeDesk) {
@@ -132,8 +164,9 @@ class Practice extends AudioWorkletProcessor {
   }
   // A Rust panic traps the module; its state can't be trusted after that.
   private stop(e: unknown, id?: number) {
+    const why = this.desk?.panicked();
     this.desk = null;
-    this.port.postMessage({ type: "failed", id, error: String(e) });
+    this.port.postMessage({ type: "failed", id, error: String(e), why });
   }
   private save() {
     for (let s; (s = this.desk?.saved());)
@@ -142,13 +175,26 @@ class Practice extends AudioWorkletProcessor {
   process(_: Float32Array[][], outputs: Float32Array[][]) {
     const [left, right] = outputs[0];
     if (!this.desk) return true;
+    if (this.first < 0) {
+      // The audio frame of the desk's first output frame (check timing).
+      this.first = currentFrame;
+      this.port.postMessage({ type: "first", frame: currentFrame });
+    }
     const began = clock();
     try {
       if (this.clips.length) this.arrive(this.desk);
-      const pcm = this.desk.render(left.length);
+      const pcm = this.desk.render(left.length, currentTime * 1000);
+      this.net();
+      let sound = false;
       for (let i = 0; i < left.length; i++) {
         left[i] = pcm[2 * i];
         right[i] = pcm[2 * i + 1];
+        sound ||= left[i] !== 0 || right[i] !== 0;
+      }
+      // When the output starts and stops sounding (a room's join gap).
+      if (sound !== this.sounding) {
+        this.sounding = sound;
+        this.port.postMessage({ type: "sound", on: sound, at: currentTime });
       }
     } catch (e) {
       this.stop(e);

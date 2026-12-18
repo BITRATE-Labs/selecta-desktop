@@ -433,7 +433,12 @@ export function RoomSetup({
   const [err, warn] = useState(""),
     [busy, working] = useState(false),
     [confirmLeave, confirm] = useState(false);
-  const [tab, select] = useState<"room" | "join">("room");
+  // The website can't start a room (web/PARITY.md); it says why. Selecta
+  // for Windows defines no such function.
+  const cantStart = (
+    globalThis as { selectaUnavailable?: (item: string) => string | undefined }
+  ).selectaUnavailable?.("start-room");
+  const [tab, select] = useState<"room" | "join">(cantStart ? "join" : "room");
   const [buffer, setBuffer] = useState("standard");
   const [joining, setJoining] = useState(false);
   const attempt = useRef(0);
@@ -558,7 +563,8 @@ export function RoomSetup({
               <button
                 key={x}
                 type="button"
-                disabled={busy}
+                disabled={busy || (x === "room" && !!cantStart)}
+                title={x === "room" ? cantStart : undefined}
                 data-room-tab={x}
                 autoFocus={x === tab}
                 aria-pressed={tab === x}
@@ -571,6 +577,7 @@ export function RoomSetup({
               </button>
             ))}
           </div>
+          {cantStart && <p className="roomHint">{cantStart}</p>}
           {tab === "room" && (
             <StartOptions value={listing} change={list} disabled={busy} />
           )}

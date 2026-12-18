@@ -178,6 +178,7 @@ function Room({
   const [feed, setFeed] = useState<Feed>(outside);
   const [gate, setGate] = useState<{ reason: string; then: Pending["then"] }>();
   const [asking, setAsking] = useState(false);
+  const [taking, setTaking] = useState("");
   const [notice, setNotice] = useState("");
   const room = useRef<Listening | null>(null);
   // The last live view stays on screen through a rejoin.
@@ -239,11 +240,17 @@ function Room({
     const hook = window as {
       selectaCheck?: (m: unknown, ctx: AudioContext) => void;
       selectaSilence?: (from: number, to: number) => void;
+      selectaQuiet?: (at: number) => void;
       selectaDrop?: () => void;
     };
     const l = new Listening(code, onStatus, {
       proofs: check ? (m) => hook.selectaCheck?.(m, l.ctx) : undefined,
       silence: check ? (a, b) => hook.selectaSilence?.(a, b) : undefined,
+      // Wall time when the output last fell silent (a hand-over's gap).
+      quiet: check
+        ? (at) =>
+            hook.selectaQuiet?.(Date.now() - (l.ctx.currentTime - at) * 1000)
+        : undefined,
       replayAll: location.hash.includes("replay-all"),
       acted: (problem) => {
         if (problem) {
@@ -272,6 +279,27 @@ function Room({
       setNotice("");
       l.request();
     });
+
+  // Accepted as a DJ: the desk takes this person's place in the room and
+  // the desktop UI replaces this view, in this page.
+  const dj = ["member", "moderator", "owner"].includes(feed.access);
+  useEffect(() => {
+    const l = room.current;
+    if (!dj || !l || taking) return;
+    setTaking("Opening the decks…");
+    import("./promote")
+      .then(({ promote }) =>
+        promote(
+          () => l.handOver(),
+          feed.name,
+          () => {
+            l.stop();
+            root.unmount();
+          },
+        ),
+      )
+      .catch((e) => setTaking(String(e?.message ?? e)));
+  }, [dj, taking, feed.name]);
 
   const short = code
     .replace(/[^0-9a-z]/gi, "")
@@ -385,11 +413,9 @@ function Room({
                   )}
                 </div>
               )}
-              {["member", "moderator", "owner"].includes(feed.access) && (
+              {dj && (
                 <p className="accepted" data-id="accepted">
-                  You’re in. Playing from the browser is coming; open Selecta on
-                  Windows to take a deck.{" "}
-                  <a href={DOWNLOAD}>Download Selecta</a>
+                  You’re in. {taking}
                 </p>
               )}
               {notice && (
@@ -515,7 +541,8 @@ function App() {
   );
 }
 
-createRoot(document.getElementById("root")!).render(
+const root = createRoot(document.getElementById("root")!);
+root.render(
   <StrictMode>
     <App />
   </StrictMode>,

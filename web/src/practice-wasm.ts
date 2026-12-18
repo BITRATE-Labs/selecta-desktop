@@ -32,7 +32,18 @@ type Exports = {
   desk_waveform(p: number, n: number): number;
   desk_part_window(p: number, n: number): number;
   desk_motion(): number;
-  desk_render(frames: number): number;
+  desk_render(frames: number, now: number): number;
+  desk_net_receive(
+    conn: number,
+    lane: number,
+    p: number,
+    n: number,
+    now: number,
+  ): void;
+  desk_net_closed(conn: number, code: number): void;
+  desk_net_action(): number;
+  desk_net_conn(): number;
+  panicked(): void;
   desk_store(): number;
   desk_capture(): void;
   desk_captured(): number;
@@ -41,6 +52,11 @@ type Exports = {
 export type Answer = { ok: boolean; data: Uint8Array };
 /** Saved state: 1 deck settings, 2 edited demo rows, 3 the catalogue. */
 export type Saved = { kind: 1 | 2 | 3; data: Uint8Array };
+/** What the room asks of the page's sockets (one pair per `conn`). */
+export type Net =
+  | { type: "dial"; conn: number; endpoint: Uint8Array }
+  | { type: "send"; conn: number; lane: number; data: Uint8Array }
+  | { type: "hangup"; conn: number };
 
 export class PracticeDesk {
   private x: Exports;
@@ -115,6 +131,15 @@ export class PracticeDesk {
   memory() {
     return this.x.memory.buffer.byteLength;
   }
+  /** After a trap: the Rust panic's message. */
+  panicked() {
+    try {
+      this.x.panicked();
+      return this.out();
+    } catch {
+      return new Uint8Array();
+    }
+  }
   error() {
     return this.out();
   }
@@ -135,11 +160,31 @@ export class PracticeDesk {
   motion(): Answer {
     return this.answer(this.x.desk_motion());
   }
-  /** Interleaved stereo at 48 kHz, valid until the next call. */
-  render(frames: number): Float32Array {
+  /** Interleaved stereo at 48 kHz, valid until the next call. `now` is
+   * the audio clock in milliseconds; a room steps on it. */
+  render(frames: number, now: number): Float32Array {
     // Rendering can grow the memory, which detaches the old buffer.
-    const p = this.x.desk_render(frames);
+    const p = this.x.desk_render(frames, now);
     return new Float32Array(this.x.memory.buffer, p, frames * 2);
+  }
+  /** One frame from a room socket. */
+  netReceive(conn: number, lane: number, data: Uint8Array, now: number) {
+    this.call(data, (p, n) => this.x.desk_net_receive(conn, lane, p, n, now));
+  }
+  netClosed(conn: number, code: number) {
+    this.x.desk_net_closed(conn, code);
+  }
+  /** What the room wants done with the sockets since the last call. */
+  net(): Net[] {
+    const all: Net[] = [];
+    for (let kind; (kind = this.x.desk_net_action());) {
+      const conn = this.x.desk_net_conn();
+      const data = this.out();
+      if (kind === 1) all.push({ type: "dial", conn, endpoint: data });
+      else if (kind === 4) all.push({ type: "hangup", conn });
+      else all.push({ type: "send", conn, lane: kind - 2, data });
+    }
+    return all;
   }
   /** The next piece of state to save, if any changed. */
   saved(): Saved | null {

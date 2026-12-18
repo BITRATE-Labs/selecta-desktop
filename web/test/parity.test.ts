@@ -54,7 +54,8 @@ test("every refusal says why, and every page row has a handler", () => {
 });
 
 test("each listed menu item is in the desktop menus and leads to a refusal", () => {
-  const menus = read("src/main.tsx");
+  // The menus, and the B2B dialog's Start a room tab.
+  const menus = read("src/main.tsx") + read("src/session.tsx");
   const items = readMenu(read("web/PARITY.md"));
   assert.ok(items.size > 20);
   for (const [item, cmd] of items) {

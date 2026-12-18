@@ -11,16 +11,26 @@
 //! `decline` (the oldest request to play), `reactions on|off`,
 //! `requests on|off`, `unlist`. It prints `REQUEST <name>`, `REACTED <kind>
 //! <name>` and `LISTENERS <n>` as they happen.
+//!
+//!   web-host <dir> <seconds> relay <name> own <track.wav>
+//!
+//! plays only that track, at 174 BPM on deck A, and adds the commands for
+//! `web/check-room.mjs`: `tap <side> <op> <value>` (on the next beat) and
+//! `set <side> <op> <value>`, `frame`, `record` and `save <path>` (the master
+//! and every committed event from then on), `friend` (a second desktop DJ
+//! joins), `handoff` (the host passes the clock to the friend), `remove`
+//! (the friend leaves and the room code changes), `invite`. It prints every
+//! committed event as `EVENT <json>`.
 use anyhow::{Context, Result};
-use selecta_engine::Op;
+use selecta_engine::{Actor, Change, Event, Op};
 use selecta_room::{
     Library,
-    stage::{Access, Manage, Playout, listen::host::Host},
+    stage::{Access, Lead, Manage, Playout, listen::host::Host},
 };
 use std::{
     io::{BufRead, Write},
     path::PathBuf,
-    sync::mpsc,
+    sync::{Arc, Mutex, mpsc},
     thread,
     time::{Duration, Instant},
 };
@@ -34,15 +44,67 @@ fn main() -> Result<()> {
         Some("relay") => Some(args.next().context(usage)?),
         _ => None,
     };
-    let crate_dir = dir.join("crate");
-    selecta_engine::demo::generate(&crate_dir)?;
+    let own = match args.next().as_deref() {
+        Some("own") => Some(PathBuf::from(args.next().context(usage)?)),
+        _ => None,
+    };
     let lib = Library::default();
-    let ids = lib.demos(&crate_dir)?;
-    let entry = |i: usize| lib.entries.read()[&ids[i]].clone();
-    let (a, b) = (entry(0), entry(1));
-    let host = Host::start(lib, Playout::Internet, listing.is_some())?;
-    host.play(&a, &b)?;
+    let host = if let Some(path) = &own {
+        let mut a = selecta_engine::scan(path)?;
+        a.marks.bpm = 174.;
+        a.marks.grid = 0.;
+        a.marks.cue = 0.;
+        a.tagged = true;
+        lib.entries.write().insert(a.id, a.clone());
+        let host = Host::start(lib, Playout::Internet, listing.is_some())?;
+        host.press(|_| Change::select(0, a.id, a.marks, 0))?;
+        host.wait("deck A ready", 60., |s| {
+            let v = s.status.lock().group.clone().unwrap_or_default();
+            s.planned().decks[0].ready() && v.decks[0].as_ref().is_some_and(|x| !x.waiting)
+        })?;
+        host.press(|s| s.change(0, Op::Fader, 1.))?;
+        host.press(|s| s.change(0, Op::Play, 0.))?;
+        host
+    } else {
+        let crate_dir = dir.join("crate");
+        selecta_engine::demo::generate(&crate_dir)?;
+        let ids = lib.demos(&crate_dir)?;
+        let entry = |i: usize| lib.entries.read()[&ids[i]].clone();
+        let (a, b) = (entry(0), entry(1));
+        let host = Host::start(lib, Playout::Internet, listing.is_some())?;
+        host.play(&a, &b)?;
+        host
+    };
     let s = &host.session;
+    // Every committed event, as it is queued (at least one lead ahead).
+    let events: Arc<Mutex<(bool, Vec<Event>)>> = Arc::default();
+    {
+        let (live, log) = (s.live.clone(), events.clone());
+        thread::spawn(move || {
+            let mut seen = 0;
+            loop {
+                let fresh: Vec<Event> =
+                    live.lock().mix.pending().filter(|e| e.seq > seen).collect();
+                for e in fresh {
+                    seen = e.seq;
+                    let c = e.change;
+                    println!(
+                        "EVENT {}",
+                        serde_json::json!({"seq": e.seq, "at": e.at, "who": e.who,
+                            "op": c.op, "side": c.side, "value": c.value, "id": c.id})
+                    );
+                    let mut l = log.lock().unwrap();
+                    if l.0 {
+                        l.1.push(e);
+                    }
+                }
+                let _ = std::io::stdout().flush();
+                thread::sleep(Duration::from_millis(2));
+            }
+        });
+    }
+    let mut friend: Option<Host> = None;
+    let mut notices = 0;
     if let Some(name) = &listing {
         s.manage(Manage::Listing {
             name: Some(name.clone()),
@@ -71,18 +133,25 @@ fn main() -> Result<()> {
     let (mut seen, mut asks, mut listeners) = (0, vec![], usize::MAX);
     while started.elapsed() < Duration::from_secs(seconds) {
         thread::sleep(Duration::from_millis(100));
-        if !b && started.elapsed() >= Duration::from_secs(seconds.min(120) / 2) {
+        if own.is_none() && !b && started.elapsed() >= Duration::from_secs(seconds.min(120) / 2) {
             host.start_b()?;
             b = true;
             eprintln!("Deck B started");
         }
         // The demo edits last about two minutes. Keep both decks sounding.
-        if started.elapsed() >= Duration::from_secs(60 * minute) {
+        if own.is_none() && started.elapsed() >= Duration::from_secs(60 * minute) {
             minute += 1;
             for side in 0..2 {
                 host.press(|s| s.change(side, Op::Seek, 4. * 48_000.))?;
             }
             eprintln!("Both decks back to 0:04");
+        }
+        {
+            let st = s.status.lock();
+            if st.notice != notices {
+                notices = st.notice;
+                println!("NOTICE {}", st.message);
+            }
         }
         let Some(g) = s.status.lock().group.clone() else {
             continue;
@@ -126,15 +195,110 @@ fn main() -> Result<()> {
                     reactions,
                 })
             };
-            let done = match line.trim() {
-                "accept" => answer(true),
-                "decline" => answer(false),
-                "reactions on" => set(settings.requests, true),
-                "reactions off" => set(settings.requests, false),
-                "requests on" => set(true, settings.reactions),
-                "requests off" => set(false, settings.reactions),
-                "unlist" => s.manage(Manage::Listing { name: None }),
-                other => Err(anyhow::anyhow!("Unknown command {other}")),
+            let words: Vec<&str> = line.split_whitespace().collect();
+            let change = |side: &str, op: &str, value: &str| -> Result<Change> {
+                let side: usize = side.parse()?;
+                let op: Op = serde_json::from_value(op.into())?;
+                Ok(s.change(side, op, value.parse()?))
+            };
+            let friend_role = friend
+                .as_ref()
+                .map(|f| f.session.status.lock().role)
+                .unwrap_or(Actor::Solo);
+            let done = match words.as_slice() {
+                ["tap", side, op, value] => change(side, op, value).and_then(|mut c| {
+                    c.next_beat = true;
+                    s.request(c)
+                }),
+                ["set", side, op, value] => change(side, op, value).and_then(|c| s.request(c)),
+                ["frame"] => {
+                    println!("FRAME {}", s.live.lock().mix.frame);
+                    Ok(())
+                }
+                ["proofs", path] => {
+                    let proofs = host.witness.lock().proofs.clone();
+                    std::fs::write(path, serde_json::to_vec(&proofs).unwrap_or_default())
+                        .map_err(Into::into)
+                }
+                ["invite"] => {
+                    println!("INVITE {}", s.status.lock().invite);
+                    Ok(())
+                }
+                ["record"] => {
+                    *host.master.lock() = Some((0, vec![]));
+                    *events.lock().unwrap() = (true, vec![]);
+                    Ok(())
+                }
+                ["save", path] => (|| {
+                    let (start, m) = host.master.lock().take().context("Not recording")?;
+                    let log = std::mem::take(&mut *events.lock().unwrap()).1;
+                    let raw: Vec<u8> = m.iter().flat_map(|x| x.to_le_bytes()).collect();
+                    std::fs::write(format!("{path}.f32"), raw)?;
+                    std::fs::write(
+                        format!("{path}.json"),
+                        serde_json::to_vec(&serde_json::json!({"start": start, "events": log}))?,
+                    )?;
+                    Ok(())
+                })(),
+                ["friend"] => {
+                    let code = s.status.lock().invite.clone();
+                    Host::join(Library::default(), &code, "Friend").map(|f| friend = Some(f))
+                }
+                ["handoff"] => (|| {
+                    let f = friend.as_ref().context("No friend")?;
+                    s.lead(Lead::Offer {
+                        target: friend_role,
+                    })?;
+                    f.wait("offer", 15., |x| {
+                        x.status
+                            .lock()
+                            .group
+                            .as_ref()
+                            .is_some_and(|g| g.timing.proposal.is_some())
+                    })?;
+                    let id = f
+                        .session
+                        .status
+                        .lock()
+                        .group
+                        .as_ref()
+                        .unwrap()
+                        .timing
+                        .proposal
+                        .unwrap()
+                        .id;
+                    let t = Instant::now();
+                    f.session.lead(Lead::Accept { id })?;
+                    f.wait("handoff", 30., |x| {
+                        x.status
+                            .lock()
+                            .group
+                            .as_ref()
+                            .is_some_and(|g| g.timing.proposal.is_none())
+                    })?;
+                    let st = f.session.status.lock();
+                    let led = st.group.as_ref().and_then(|g| g.timing.leader) == Some(friend_role);
+                    println!(
+                        "HANDOFF {} after {} ms: {}",
+                        if led { "done" } else { "aborted" },
+                        t.elapsed().as_millis(),
+                        st.message
+                    );
+                    anyhow::ensure!(led, "The handoff was aborted: {}", st.message);
+                    Ok(())
+                })(),
+                ["remove"] => s.manage(Manage::Remove {
+                    target: friend_role,
+                    expected: Access::Member,
+                }),
+                ["accept"] => answer(true),
+                ["decline"] => answer(false),
+                ["reactions", "on"] => set(settings.requests, true),
+                ["reactions", "off"] => set(settings.requests, false),
+                ["requests", "on"] => set(true, settings.reactions),
+                ["requests", "off"] => set(false, settings.reactions),
+                ["unlist"] => s.manage(Manage::Listing { name: None }),
+                _ => Err(anyhow::anyhow!("Unknown command {line}")),
             };
             match done {
                 Ok(()) => println!("OK {}", line.trim()),
