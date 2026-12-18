@@ -31,8 +31,10 @@ impl Patch {
         let pin = if input { &self.input } else { &self.output };
         pin.as_ref().is_some_and(|p| p.id == id)
     }
+    // Every native profile starts here: auto-detection, pinned ports, lights,
+    // Check controls and jog calibration all need a model from this.
     pub(super) fn input_model(&self, id: &str, label: &str) -> Option<Model> {
-        if !self.accepts(true, id, label) {
+        if !crate::flags::on(crate::flags::Flag::Flx) || !self.accepts(true, id, label) {
             return None;
         }
         let detected = Model::detect(label);
@@ -157,6 +159,10 @@ impl Midi {
         })
     }
     pub fn choose_ports(&self, desk: &Desk, patch: Patch) -> Result<()> {
+        ensure!(
+            crate::flags::on(crate::flags::Flag::Flx),
+            "Controller profiles are off in this build"
+        );
         {
             let _g = self.guard.lock();
             let _s = self.serial.lock();

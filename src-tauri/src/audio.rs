@@ -287,13 +287,19 @@ impl Audio {
         Ok(())
     }
     pub fn drivers(&self) -> Result<Vec<String>> {
-        if self.isolated {
+        if !crate::flags::on(crate::flags::Flag::Asio) {
+            Ok(vec![])
+        } else if self.isolated {
             Ok(vec![asio::simulated().driver])
         } else {
             asio::list()
         }
     }
     pub fn inspect(&self, name: String) -> Result<asio::Inventory> {
+        ensure!(
+            crate::flags::on(crate::flags::Flag::Asio),
+            "ASIO is off in this build"
+        );
         let _guard = self.access.lock();
         if let Some(p) = &self.status.lock().choice.asio
             && p.device.driver == name
@@ -311,6 +317,10 @@ impl Audio {
     pub fn change(&self, c: Choice) -> Result<()> {
         let _guard = self.access.lock();
         if let Some(ref p) = c.asio {
+            ensure!(
+                crate::flags::on(crate::flags::Flag::Asio),
+                "ASIO is off in this build"
+            );
             ensure!(
                 c.main.is_empty() && c.phones.is_empty() && c.pair == 0,
                 "Choose a single Windows audio driver"

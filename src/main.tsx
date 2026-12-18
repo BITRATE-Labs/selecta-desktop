@@ -79,6 +79,7 @@ import { providers } from "./music";
 import { LinkedLibraries, readLinked } from "./linked-libraries";
 import { SourceSetup, readSource, readFolder, FolderSetup } from "./source";
 import { MenuBar } from "./menus";
+import { developmentMenu, loadFeatures, on } from "./flags";
 import {
   AudioSetup,
   Learn,
@@ -1053,6 +1054,7 @@ function App() {
                       ? "Headset display · On"
                       : "Headset display…",
                     id: "headset-display",
+                    hidden: !on("steamvr"),
                     run: () => show("headset"),
                     icon: "headset",
                   },
@@ -1254,6 +1256,7 @@ function App() {
                     run: () => show("usage"),
                   },
                 ],
+                ...developmentMenu(),
               }}
             />
             <span className="grow captionSpace" data-drag />
@@ -1925,4 +1928,6 @@ function App() {
     </OpenSampler.Provider>
   );
 }
-createRoot(document.getElementById("root")!).render(<App />);
+void loadFeatures().then(() =>
+  createRoot(document.getElementById("root")!).render(<App />),
+);

@@ -63,6 +63,7 @@ impl Desk {
         json!({
             "schema":1,"build":selecta_room::version::Build::default(),
             "test_profile":!self.qa.is_empty(),
+            "features":crate::flags::report(&self.root),
             "computer":{"system":std::env::consts::OS,"arch":std::env::consts::ARCH,
                 "logical_processors":std::thread::available_parallelism().ok().map(|v|v.get())},
             "window":display,

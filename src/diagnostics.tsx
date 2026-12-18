@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { send, complain, type BuildInfo } from "./api";
 import { Pop } from "./widgets";
+import { buildKind } from "./flags";
 import { Icon } from "./icons";
 import { ControlMap, type Counts, type CountAction } from "./control-map";
 import "./diagnostics.css";
@@ -121,7 +122,7 @@ function Activity({ report: s }: { report: Report }) {
                   : live.playing + " playing"}
           </span>
           <small>
-            Selecta {s.build.app} · Room {s.build.network.major}.
+            Selecta {s.build.app} {buildKind()} · Room {s.build.network.major}.
             {s.build.network.minor}
           </small>
         </section>
