@@ -79,7 +79,7 @@ import { providers } from "./music";
 import { LinkedLibraries, readLinked } from "./linked-libraries";
 import { SourceSetup, readSource, readFolder, FolderSetup } from "./source";
 import { MenuBar } from "./menus";
-import { loadFeatures, on } from "./flags";
+import { developmentMenu, loadFeatures, on } from "./flags";
 import {
   AudioSetup,
   Learn,
@@ -1243,6 +1243,7 @@ function App() {
                     run: () => show("usage"),
                   },
                 ],
+                ...developmentMenu(),
               }}
             />
             <span className="grow captionSpace" data-drag />
