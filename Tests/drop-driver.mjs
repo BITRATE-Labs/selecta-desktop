@@ -19,9 +19,10 @@ try {
     const destination = await evaluate(`(() => {
      const step = document.documentElement.dataset.dropPhase;
      if(!step || step==="done") return {step};
-     const el = document.querySelector('[data-test-drop="'+step+'"]');
+     const el = document.querySelector(document.documentElement.dataset.dropTarget);
      if(!el) return {};
      const rect = el.getBoundingClientRect();
+     if(!rect.width || !rect.height) return {};
      return {step,x:rect.x+rect.width*.5,y:rect.y+rect.height*(step==="inside"?.25:.5)};
    })()`);
     const { step, x, y } = destination || {};

@@ -19,7 +19,9 @@ export async function testDrops(
     );
     el.scrollIntoView({ block: "nearest" });
     await h.sleep(100);
-    el.dataset.testDrop = phase;
+    // Loading audio can replace the empty waveform after this scroll.
+    // Give the driver a selector it can resolve against the current paint.
+    document.documentElement.dataset.dropTarget = selector;
     document.documentElement.dataset.dropPhase = phase;
   };
   const tracks = async (n: number) =>
@@ -51,7 +53,8 @@ export async function testDrops(
   const first = find(await tracks(1), "Alpha.wav");
   await send("playlist", { action: "create", name: "Friday", id: first });
   const key = (await order([first])).key;
-  const tree = '[data-list="' + key + '"]';
+  const pane = '[data-pane="0"] ';
+  const tree = pane + '[data-list="' + key + '"]';
   await target("append", tree);
   const rows = await tracks(3);
   const b = find(rows, "β.wav"),
@@ -60,7 +63,7 @@ export async function testDrops(
   document.querySelector<HTMLButtonElement>(tree + " button")!.click();
   await target(
     "inside",
-    '.songs[data-playlist="' + key + '"] .song[data-track="' + c + '"]',
+    pane + '.songs[data-playlist="' + key + '"] .song[data-track="' + c + '"]',
   );
   const d = find(await tracks(4), "Delta.wav");
   await order([first, d, b, c, b]);
@@ -104,7 +107,7 @@ export async function testDrops(
   await send("xml", { method: "detected", index: 0 });
   const linked = (await h.lib()).catalog?.linked?.lists[0];
   if (!linked || linked.ids.length !== 1) throw Error("Test playlist missing");
-  const linkedTree = '[data-list="' + CSS.escape(linked.key) + '"]';
+  const linkedTree = pane + '[data-list="' + CSS.escape(linked.key) + '"]';
   await target("linked", linkedTree);
   const additions = async () =>
     (await h.lib()).catalog?.additions?.find((l) => l.key === linked.key)?.rows;
@@ -120,11 +123,14 @@ export async function testDrops(
     String((await additions())?.map((row) => row.id)) !== String([d, b])
   )
     throw Error("Refresh changed linked rows");
-  document.querySelector<HTMLButtonElement>(linkedTree + " button")!.click();
+  document
+    .querySelector<HTMLButtonElement>(linkedTree + " button[data-source]")!
+    .click();
   const linkedRows = await h.wait(() => {
+    // The second pane can already show this linked list before the click.
     const items = [
       ...document.querySelectorAll<HTMLElement>(
-        '.songs[data-playlist="' + CSS.escape(linked.key) + '"] .song',
+        pane + '.songs[data-playlist="' + CSS.escape(linked.key) + '"] .song',
       ),
     ];
     return items.length === 3
