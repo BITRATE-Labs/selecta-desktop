@@ -650,6 +650,10 @@ impl Listener {
     }
 }
 
+fn elapsed(ms: f64) -> Duration {
+    Duration::from_micros((ms.max(0.) * 1000.) as u64)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -672,8 +676,4 @@ mod tests {
             assert!(route.remote() && route.invite().is_empty());
         }
     }
-}
-
-fn elapsed(ms: f64) -> Duration {
-    Duration::from_micros((ms.max(0.) * 1000.) as u64)
 }
