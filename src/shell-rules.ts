@@ -58,16 +58,109 @@ export function djName(raw: string) {
   return Array.from(clean).slice(0, nameLimit).join("").trim();
 }
 
-// A listener's request to play. Answers only count while one is pending.
+// The room sends no events. Requests, reactions, the audience and settings
+// arrive in each snapshot's room group, and the feed is the difference.
 export type Ask = "idle" | "pending" | "accepted" | "declined";
-export function askNext(
-  s: Ask,
-  e: "ask" | "accepted" | "declined" | "failed" | "left",
-): Ask {
-  if (e === "left") return "idle";
-  if (e === "ask") return s === "idle" || s === "declined" ? "pending" : s;
-  if (s !== "pending") return s;
-  return e === "failed" ? "idle" : e;
+type RoomPerson = {
+  role: string;
+  name: string;
+  access: string;
+  live: boolean;
+  connected: boolean;
+};
+export type RoomSettings = {
+  listing: string | null;
+  listed: string;
+  requests: boolean;
+  reactions: boolean;
+};
+export type RoomRead =
+  | {
+      role: string;
+      group?: {
+        ended: string | null;
+        people: RoomPerson[];
+        settings?: RoomSettings;
+        requests?: string[];
+        reactions?: { id: number; role: string; kind: string }[];
+      };
+    }
+  | undefined;
+export type Feed = {
+  inRoom: boolean;
+  access: string;
+  live: boolean;
+  name: string;
+  settings: RoomSettings | null;
+  count: number;
+  names: string[];
+  incoming: { role: string; name: string }[];
+  ask: Ask;
+  // Our own request has appeared in the room's list.
+  queued: boolean;
+  // Highest reaction id shown or skipped as backlog.
+  seen: number;
+};
+export const outside: Feed = {
+  inRoom: false,
+  access: "",
+  live: false,
+  name: "",
+  settings: null,
+  count: 0,
+  names: [],
+  incoming: [],
+  ask: "idle",
+  queued: false,
+  seen: -1,
+};
+export function readRoom(prev: Feed, r: RoomRead) {
+  const g = r?.group;
+  if (!r || !g || g.ended) return { feed: outside, bubbles: [] };
+  const me = g.people.find((p) => p.role === r.role);
+  const name = (role: string) =>
+    g.people.find((p) => p.role === role)?.name ?? "";
+  const listeners = g.people.filter(
+    (p) => p.access === "listener" && p.connected,
+  );
+  const asks = g.requests ?? [];
+  const reactions = g.reactions ?? [];
+  const top = reactions.reduce((m, x) => Math.max(m, x.id), -1);
+  // Joining shows no backlog, and a new session may count from zero again.
+  const fresh = !prev.inRoom || top < prev.seen;
+  const bubbles = fresh
+    ? []
+    : reactions
+        .filter((x) => x.id > prev.seen)
+        .map((x) => ({ kind: x.kind, from: name(x.role) }));
+  let { ask, queued } = prev;
+  if (asks.includes(r.role)) {
+    ask = "pending";
+    queued = true;
+  } else if (queued) {
+    queued = false;
+    // Turning requests off clears the list without an answer.
+    ask =
+      me?.access !== "listener"
+        ? "accepted"
+        : g.settings?.requests === false
+          ? "idle"
+          : "declined";
+  }
+  const feed: Feed = {
+    inRoom: true,
+    access: me?.access ?? "",
+    live: !!me?.live,
+    name: me?.name ?? "",
+    settings: g.settings ?? null,
+    count: listeners.length,
+    names: listeners.map((p) => p.name).filter(Boolean),
+    incoming: asks.map((role) => ({ role, name: name(role) })),
+    ask,
+    queued,
+    seen: fresh ? top : Math.max(top, prev.seen),
+  };
+  return { feed, bubbles };
 }
 
 // Reaction bubbles reuse a fixed set of nodes. A full set drops the reaction
@@ -77,10 +170,13 @@ export const bubbleLife = 2600;
 export function claimSlot(ends: number[], now: number) {
   return ends.findIndex((end) => end <= now);
 }
+// The room's fixed set, in its order.
 export const reactionKinds = {
   fire: "🔥",
-  love: "❤️",
   hands: "🙌",
+  heart: "❤️",
   wow: "😮",
+  laugh: "😂",
+  wave: "👋",
 } as const;
 export type ReactionKind = keyof typeof reactionKinds;

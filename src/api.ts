@@ -38,6 +38,8 @@ export type PublicRoom = {
   network: string;
   requests: boolean;
   invite: string;
+  /** Why this app can't join, from the room version check. */
+  problem: string | null;
 };
 export type NetworkVersion = {
   major: number;
@@ -177,6 +179,16 @@ export function roleName(
   if (label && group?.people.some((p) => p.name === label && p.role !== id))
     return label + " · " + dj;
   return label || names[id] || dj;
+}
+/** A listener hears the room but plays only a deck someone passed to them. */
+export function listening(s: Pick<Snapshot, "room">) {
+  const r = s.room;
+  return r?.group?.people.some(
+    (p) => p.role === r.role && p.access === "listener",
+  );
+}
+export function mayUse(d: Pick<Deck, "owner">, s: Pick<Snapshot, "room">) {
+  return d.owner ? d.owner === s.room?.role : !listening(s);
 }
 export function roomTrack(card: RoomCard, d: Deck): Song {
   return { ...card, marks: d.marks, tagged: true, path: "", remote: true };

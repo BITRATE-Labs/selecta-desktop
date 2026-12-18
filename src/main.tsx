@@ -34,6 +34,8 @@ import {
   roleName,
   roomTrack,
   waveDeck,
+  mayUse,
+  listening,
 } from "./api";
 import { SampleEditor, OpenSampler, type SampleStart } from "./sample-editor";
 import { DeskRefresh } from "./desk-view";
@@ -100,6 +102,7 @@ import { LearnDecks } from "./midi-learn";
 import "./midi-learn.css";
 import { Caption } from "./caption";
 import { Reactions } from "./audience";
+import { roomSnapshot } from "./public-rooms";
 import { waveLimit } from "./visible-audio";
 import { useWaveZoom } from "./wave-gesture";
 import { ClipEditor } from "./clip-editor";
@@ -383,6 +386,7 @@ function App() {
         const focused = document.activeElement;
         browser.current?.observeFocus(focused);
         if (refresh.update(x, performance.now(), focused)) set(x);
+        roomSnapshot(x.room);
         if (x.room && x.room.notice !== last.current) {
           last.current = x.room.notice;
           if (last.current) complain(x.room.message);
@@ -476,7 +480,7 @@ function App() {
     const [a, b] = pair.map((i) => s.view.board.decks[i]);
     const mine = pair.filter((i) => {
       const d = s.view.board.decks[i];
-      return d.length && (!d.owner || d.owner === s.room?.role);
+      return d.length && mayUse(d, s);
     });
     for (const i of mine) {
       const d = s.view.board.decks[i];
@@ -824,7 +828,10 @@ function App() {
   const b = view.board;
   const live = !!room && room.role !== "solo" && !review;
   const session = live ? room.group : undefined;
-  const nDJs = session?.people.filter((p) => p.live).length ?? 0;
+  const nDJs =
+    session?.people.filter((p) => p.live && p.access !== "listener").length ??
+    0;
+  const listener = live && !!listening(s);
   const roomLeader = session?.timing.leader;
   const attention = session?.ballot
     ? "Vote"
@@ -954,6 +961,7 @@ function App() {
             layout.labels ? "" : "noLabels",
             layout.values ? "values" : "",
             live ? "shared" : "",
+            listener ? "listening" : "",
             layout.library || review ? "" : "full",
             layout.mixer ? "" : "externalMixer",
             stacked ? "stacking" : "",
@@ -1300,9 +1308,11 @@ function App() {
                     "B2B"
                   ) : session ? (
                     <span>
-                      {room.online
-                        ? nDJs + (nDJs === 1 ? " DJ" : " DJs")
-                        : session.phase}
+                      {!room.online
+                        ? session.phase
+                        : listener
+                          ? "Listening"
+                          : nDJs + (nDJs === 1 ? " DJ" : " DJs")}
                     </span>
                   ) : (
                     roleName(room.role) + (room.online ? "" : " · waiting")

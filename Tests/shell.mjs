@@ -4,7 +4,8 @@ import {
   restartWarning,
   djName,
   nameLimit,
-  askNext,
+  readRoom,
+  outside,
   claimSlot,
   bubbleCap,
 } from "../src/shell-rules.ts";
@@ -48,16 +49,67 @@ assert.equal(
   "a".repeat(nameLimit - 1),
 );
 
-assert.equal(askNext("idle", "ask"), "pending");
-assert.equal(askNext("pending", "ask"), "pending");
-assert.equal(askNext("pending", "accepted"), "accepted");
-assert.equal(askNext("pending", "declined"), "declined");
-assert.equal(askNext("pending", "failed"), "idle");
-assert.equal(askNext("declined", "ask"), "pending");
-assert.equal(askNext("idle", "accepted"), "idle", "unsolicited answer");
-assert.equal(askNext("declined", "accepted"), "declined", "late answer");
-assert.equal(askNext("accepted", "ask"), "accepted");
-assert.equal(askNext("accepted", "left"), "idle");
+// The feed comes from snapshot differences.
+const person = (role, access, name = "") => ({
+  role,
+  name,
+  access,
+  live: true,
+  connected: true,
+});
+const room = (role, people, extra = {}) => ({
+  role,
+  group: { ended: null, people, requests: [], reactions: [], ...extra },
+});
+const host = person("dj-1", "owner", "Host");
+const anon = person("dj-2", "listener");
+const named = person("dj-3", "listener", "Ana");
+const backlog = [{ id: 4, role: "dj-3", kind: "fire" }];
+let r = readRoom(
+  outside,
+  room("dj-2", [host, anon, named], { reactions: backlog }),
+);
+assert.equal(r.bubbles.length, 0, "no backlog on join");
+assert.equal(r.feed.count, 2);
+assert.deepEqual(r.feed.names, ["Ana"], "anonymous listeners are counted only");
+assert.equal(r.feed.access, "listener");
+const more = [...backlog, { id: 5, role: "dj-3", kind: "wave" }];
+r = readRoom(r.feed, room("dj-2", [host, anon, named], { reactions: more }));
+assert.deepEqual(r.bubbles, [{ kind: "wave", from: "Ana" }]);
+r = readRoom(r.feed, room("dj-2", [host, anon, named], { reactions: more }));
+assert.equal(r.bubbles.length, 0, "each reaction once");
+let first = readRoom(outside, room("dj-1", [host]));
+first = readRoom(
+  first.feed,
+  room("dj-1", [host], { reactions: [{ id: 0, role: "dj-1", kind: "fire" }] }),
+);
+assert.equal(first.bubbles.length, 1, "first reaction in an empty room");
+
+const asking = { ...outside, inRoom: true, ask: "pending" };
+r = readRoom(asking, room("dj-3", [host, named]));
+assert.equal(r.feed.ask, "pending", "waits for the list");
+r = readRoom(r.feed, room("dj-3", [host, named], { requests: ["dj-3"] }));
+assert.equal(r.feed.queued, true);
+assert.deepEqual(
+  readRoom(outside, room("dj-1", [host, named], { requests: ["dj-3"] })).feed
+    .incoming,
+  [{ role: "dj-3", name: "Ana" }],
+);
+const declined = readRoom(r.feed, room("dj-3", [host, named]));
+assert.equal(declined.feed.ask, "declined");
+const accepted = readRoom(
+  r.feed,
+  room("dj-3", [host, { ...named, access: "member" }]),
+);
+assert.equal(accepted.feed.ask, "accepted");
+const off = readRoom(
+  r.feed,
+  room("dj-3", [host, named], {
+    settings: { listing: null, listed: "", requests: false, reactions: true },
+  }),
+);
+assert.equal(off.feed.ask, "idle", "requests turned off");
+assert.equal(readRoom(r.feed, { role: "solo" }).feed, outside);
 
 const ends = new Array(bubbleCap).fill(0);
 for (let i = 0; i < bubbleCap; i++) {

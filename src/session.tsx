@@ -21,7 +21,7 @@ import { Icon } from "./icons";
 import { Pending, RoomPeople } from "./room-people";
 import { getVrdexProfile } from "./vrdex-data";
 import { djName, nameLimit } from "./shell-rules";
-import { listing as listingFields, type Listing } from "./public-rooms";
+import { joinedWith, startWith, type Listing } from "./public-rooms";
 import {
   NameStep,
   PublicRooms,
@@ -184,7 +184,7 @@ function Invite({ room }: { room: Room }) {
   );
 }
 function RoomHeader({ r, g }: Group) {
-  const n = g.people.filter((p) => p.live).length;
+  const n = g.people.filter((p) => p.live && p.access !== "listener").length;
   return (
     <div className="roomHeading">
       <span className="roomEmblem">
@@ -205,7 +205,7 @@ function RoomHeader({ r, g }: Group) {
         </div>
       </div>
       {g.network.minor >= 5 && <PointerToggle />}
-      <Invite key={r.invite} room={r} />
+      {r.invite && <Invite key={r.invite} room={r} />}
     </div>
   );
 }
@@ -492,8 +492,10 @@ export function RoomSetup({
         profile:
           shareProfile && (cmd === "join" || cmd === "room") ? profile : null,
         endShared: cmd === "offline" && (confirmLeave || !!r.group?.ended),
-        ...(cmd === "room" ? listingFields(listing) : {}),
       });
+      // Listing and settings are room commands, sent once the owner is live.
+      if (cmd === "room") startWith(listing);
+      if (cmd === "join") joinedWith(code.startsWith("listen/") ? code : "");
       if (djName(who)) saveName(djName(who));
       if (cmd === "join") setJoining(true);
       if (cmd === "offline") close();
@@ -641,15 +643,16 @@ export function RoomSetup({
           </div>
           <PublicRooms
             busy={busy}
-            // wired in the public-rooms merge: assumes a room id joins like a code.
-            join={(room) => void enter("join", room.id, name, true)}
+            join={(room) => void enter("join", room.invite, name, true)}
           />
         </form>
       ) : (
         <>
           {r.group?.ended ? (
             <div className="roomEnded">
-              <h3>{r.group.phase}</h3>
+              <h3>
+                {r.group.ended === "full" ? "Room is full" : r.group.phase}
+              </h3>
               {s.record && <p>This computer will save your recording.</p>}
               <p>
                 {r.group.ended === "expired"
@@ -660,7 +663,9 @@ export function RoomSetup({
                       ? "Ask the leader to update and make a new room."
                       : r.group.ended === "incompatible"
                         ? "Ask for a fresh invite."
-                        : "Your connection has ended."}
+                        : r.group.ended === "full"
+                          ? "A room holds eight listeners. Try again later."
+                          : "Your connection has ended."}
               </p>
             </div>
           ) : r.group ? (

@@ -20,6 +20,7 @@ import {
   send,
   issue,
   complain,
+  mayUse,
 } from "./api";
 import { Pop } from "./widgets";
 import { ControllerProfile } from "./controller";
@@ -829,7 +830,7 @@ export function canLoad(d: Deck, s: Snapshot) {
     !d.jog?.touch &&
     !d.jog?.frames &&
     !d.jog?.reverse &&
-    (!d.owner || d.owner === s.room?.role) &&
+    mayUse(d, s) &&
     s.room?.online
   );
 }

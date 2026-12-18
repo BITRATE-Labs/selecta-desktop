@@ -12,6 +12,8 @@ import {
   fxNames,
   effects,
   type ColorFx,
+  mayUse,
+  listening,
 } from "./api";
 import { useState } from "react";
 import { OutputPanel, Reduction, outputId, type Bus } from "./output";
@@ -72,7 +74,7 @@ function Channel({
   const d = s.view.board.decks[i],
     label = letter(i),
     v = meterLevel(s.view.levels, i);
-  const muted = !!s.review || !!(d.owner && d.owner !== s.room?.role);
+  const muted = !!s.review || !mayUse(d, s);
   const EQ = layout.knobs ? Dial : Fader;
   const fx = s.view.board.fx;
   const partEQ = d.part_eq && !external(s.audio, i);
@@ -207,7 +209,7 @@ export function Mixer({
       </button>
     );
   };
-  const disabled = !!s.review;
+  const disabled = !!s.review || !!listening(s);
   const inUse = b.decks.findIndex(
     (d) => d.playing && d.color !== 0 && d.owner && d.owner !== s.room?.role,
   );

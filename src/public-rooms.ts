@@ -1,77 +1,37 @@
-// Public rooms, requests to play, reactions and the audience. Everything that
-// talks to the relay is a stub, wired in the public-rooms merge. Until then
-// nothing here touches the network and no event arrives.
+// Public rooms, requests to play, reactions and the audience. The room sends
+// no events: everything here is read from each snapshot's room group.
 import { useSyncExternalStore } from "react";
-import { askNext, type Ask, type ReactionKind } from "./shell-rules";
+import { complain, issue, send, type PublicRoom, type Room } from "./api";
+import { djName, outside, readRoom, type Feed } from "./shell-rules";
 
-export type PublicRoom = {
-  id: string;
-  name: string;
-  host: string;
-  listeners: number;
-  startedAt: number;
-};
 export type Listing = {
   name: string;
   listed: boolean;
   requests: boolean;
   reactions: boolean;
 };
-export type PlayRequest = { id: string; from: string };
-export type Reaction = { kind: ReactionKind; from: string };
-export type RoomEvent =
-  | { type: "room"; listener: boolean; requests: boolean; reactions: boolean }
-  | { type: "audience"; count: number; names: string[] }
-  | { type: "request"; request: PlayRequest }
-  | { type: "withdrawn"; id: string }
-  | { type: "answer"; accepted: boolean }
-  | { type: "reaction"; reaction: Reaction }
-  | { type: "left" };
+export type Bubble = { kind: string; from: string };
 
-// wired in the public-rooms merge
-export async function listPublicRooms(): Promise<PublicRoom[]> {
-  return [];
-}
-// wired in the public-rooms merge: extra fields for the host flow's "room" command.
-export const listing: (room: Listing) => object = () => ({});
-// wired in the public-rooms merge: a listener asks the host for a deck.
-async function sendRequest(): Promise<void> {}
-// wired in the public-rooms merge: the host answers one request.
-const sendAnswer: (
-  id: string,
-  accept: boolean,
-) => Promise<void> = async () => {};
-// wired in the public-rooms merge: one reaction from the fixed set.
-export const sendReaction: (
-  kind: ReactionKind,
-) => Promise<void> = async () => {};
+export const listPublicRooms = () => send<PublicRoom[]>("public_rooms");
+const manage = (change: object) => issue("manage", { change });
+// Owner only, and only rooms with a code. The relay's answer arrives as
+// settings.listed.
+export const setListing = (name: string | null) =>
+  manage({ action: "listing", name });
+export const setSettings = (requests: boolean, reactions: boolean) =>
+  manage({ action: "settings", requests, reactions });
+export const respond = (target: string, accept: boolean) =>
+  manage({ action: "answer", target, accept });
+export const sendReaction = (kind: string) => issue("react", { kind });
 
-type Feed = {
-  listener: boolean;
-  requests: boolean;
-  reactions: boolean;
-  count: number;
-  names: string[];
-  incoming: PlayRequest[];
-  ask: Ask;
-  hidden: boolean;
-};
-const outside = {
-  listener: false,
-  requests: false,
-  reactions: false,
-  count: 0,
-  names: [],
-  incoming: [],
-};
-let feed: Feed = {
+type State = Feed & { hidden: boolean };
+let feed: State = {
   ...outside,
-  ask: "idle",
   hidden: localStorage.getItem("selecta-hide-reactions") === "1",
 };
 const watchers = new Set<() => void>();
-const bubbles = new Set<(r: Reaction) => void>();
-function patch(next: Partial<Feed>) {
+const bubbles = new Set<(r: Bubble) => void>();
+function patch(next: Partial<State>) {
   feed = { ...feed, ...next };
   watchers.forEach((w) => w());
 }
@@ -84,38 +44,63 @@ export function useRoomFeed() {
     () => feed,
   );
 }
-export function onReaction(show: (r: Reaction) => void) {
+export function onReaction(show: (r: Bubble) => void) {
   bubbles.add(show);
   return () => void bubbles.delete(show);
 }
 
-// wired in the public-rooms merge: call for each event from the room stream.
-export function roomEvent(e: RoomEvent) {
-  if (e.type === "room") patch(e);
-  else if (e.type === "audience") patch({ count: e.count, names: e.names });
-  else if (e.type === "request")
-    patch({ incoming: [...feed.incoming, e.request] });
-  else if (e.type === "withdrawn")
-    patch({ incoming: feed.incoming.filter((r) => r.id !== e.id) });
-  else if (e.type === "answer")
-    patch({ ask: askNext(feed.ask, e.accepted ? "accepted" : "declined") });
-  else if (e.type === "reaction") {
-    if (!feed.hidden) bubbles.forEach((show) => show(e.reaction));
-  } else patch({ ...outside, ask: askNext(feed.ask, "left") });
-}
+// Start-a-room choices wait until the new owner is live in the room.
+let start: Listing | undefined;
+export const startWith = (l: Listing) => void (start = l);
+// The public invitation this computer joined with. A listener's name is fixed
+// at join, so adding one means joining again.
+let joined = "";
+export const joinedWith = (invite: string) => void (joined = invite);
+let after: (() => void) | undefined;
+let askedAt = 0;
 
-export async function request() {
-  patch({ ask: askNext(feed.ask, "ask") });
-  try {
-    await sendRequest();
-  } catch (e) {
-    patch({ ask: askNext(feed.ask, "failed") });
-    throw e;
+// Call with every snapshot's room.
+export function roomSnapshot(r: Room | undefined) {
+  const { feed: next, bubbles: shown } = readRoom(feed, r);
+  if (next.ask === "pending" && !next.queued && Date.now() - askedAt > 5000)
+    next.ask = "idle"; // The room refused; its notice says why.
+  if (!next.inRoom && !feed.inRoom) return;
+  if (!feed.hidden) shown.forEach((b) => bubbles.forEach((show) => show(b)));
+  if (next.ask === "accepted" && feed.ask === "pending")
+    complain("The host said yes. Take a free deck to play.");
+  if (JSON.stringify(next) !== JSON.stringify({ ...feed, hidden: undefined }))
+    patch(next);
+  if (!next.live) return;
+  if (start && next.access === "owner") {
+    const l = start;
+    start = undefined;
+    if (l.listed) void setListing(djName(l.name) || next.name);
+    if (!l.requests || !l.reactions) void setSettings(l.requests, l.reactions);
+  }
+  if (after && next.name) {
+    const then = after;
+    after = undefined;
+    then();
   }
 }
-export async function respond(requestId: string, accept: boolean) {
-  await sendAnswer(requestId, accept);
-  patch({ incoming: feed.incoming.filter((r) => r.id !== requestId) });
+
+export function request() {
+  askedAt = Date.now();
+  patch({ ask: "pending" });
+  return manage({ action: "request" });
+}
+// Anonymous listeners choose a name, rejoin with it, then do what they asked.
+export async function named(name: string, then: () => void) {
+  if (feed.name) return then();
+  if (!joined) throw Error("Leave the room and join again with a name.");
+  after = then;
+  try {
+    await send("offline", { endShared: false });
+    await send("join", { invite: joined, name, attempt: Date.now() });
+  } catch (e) {
+    after = undefined;
+    throw e;
+  }
 }
 export function hideReactions(hidden: boolean) {
   try {

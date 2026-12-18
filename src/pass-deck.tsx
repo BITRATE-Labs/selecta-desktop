@@ -20,7 +20,11 @@ export function PassDeck({ room, d, i }: { room: Room; d: Deck; i: Side }) {
   const deck = letter(i);
   const title = "Pass deck " + deck;
   const onAir = !!(d.playing || d.jog?.touch || d.jog?.frames);
-  const people = group?.people.filter((p) => p.role !== role && p.live) ?? [];
+  // Anonymous listeners can't play. Named ones can take a passed deck.
+  const people =
+    group?.people.filter(
+      (p) => p.role !== role && p.live && (p.access !== "listener" || !!p.name),
+    ) ?? [];
   const to = people.length === 1 ? people[0].role : undefined;
   const name = (id: Role) => roleName(id, group);
   const incoming = !!d.owner && d.offered && (!target || target === role);

@@ -36,6 +36,22 @@ function choices(r: Room, g: RoomGroup, person: Person): Choice[] {
   const entries: Choice[] = [];
   const live = person.live && person.connected;
   const { leader, proposal } = g.timing;
+  // A listener can only be removed. The room code stays the same.
+  if (person.access === "listener")
+    return !self && live && (own || mod)
+      ? [
+          {
+            id: "remove",
+            icon: "remove",
+            label: "Remove from room",
+            prompt: "Remove " + name + "?",
+            info: "They’ll disconnect. The room code stays the same, and the public list still lets them back in as someone new.",
+            accept: "Remove listener",
+            danger: true,
+          },
+        ]
+      : [];
+  if (current.access === "listener") return [];
   if (
     live &&
     !self &&
@@ -86,7 +102,7 @@ function choices(r: Room, g: RoomGroup, person: Person): Choice[] {
       !g.ballot &&
       !proposal &&
       live &&
-      g.people.filter((p) => p.live).length >= 3
+      g.people.filter((p) => p.live && p.access !== "listener").length >= 3
     )
       entries.push({
         id: "propose",
@@ -174,6 +190,12 @@ function Tags({ p, g }: { p: Person; g: RoomGroup }) {
         <span className="badgeMod" title="Can remove participants">
           <Icon name="shield" size={14} />
           Moderator
+        </span>
+      )}
+      {p.access === "listener" && (
+        <span className="badgeMod" title="Hears the room. Can ask to play">
+          <Icon name="people" size={14} />
+          Listener
         </span>
       )}
       {p.role === g.timing.leader && (
@@ -284,7 +306,7 @@ export function Pending({ r, g }: LiveRoom) {
       </div>
     );
   }
-  if (!leader && me?.live)
+  if (!leader && me?.live && me.access !== "listener")
     return (
       <div className="roomRequest" role="status">
         <Icon name="clock" size={22} />
@@ -371,9 +393,11 @@ export function RoomPeople({ s, g, r }: LiveRoom & { s: Snapshot }) {
         )}
       </section>
     );
-  const filtered = g.people.filter(
+  // Anonymous listeners are only counted, under Audience.
+  const shown = g.people.filter((p) => p.access !== "listener" || p.name);
+  const filtered = shown.filter(
     (p) =>
-      g.people.length <= 7 ||
+      shown.length <= 7 ||
       name(p.role)
         .toLocaleLowerCase()
         .includes(filter.trim().toLocaleLowerCase()),
@@ -406,7 +430,7 @@ export function RoomPeople({ s, g, r }: LiveRoom & { s: Snapshot }) {
           </p>
         </div>
       )}
-      {g.people.length > 7 && (
+      {shown.length > 7 && (
         <input
           type="search"
           value={filter}

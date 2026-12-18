@@ -3,7 +3,8 @@ import { useEffect, useState, type CSSProperties } from "react";
 import { Icon } from "./icons";
 import { Pop } from "./widgets";
 import { djName, nameLimit } from "./shell-rules";
-import { listPublicRooms, type Listing, type PublicRoom } from "./public-rooms";
+import { listPublicRooms, type Listing } from "./public-rooms";
+import type { PublicRoom } from "./api";
 import "./welcome.css";
 
 // The same name the room code has always sent with "room" and "join".
@@ -146,8 +147,8 @@ export function StartOptions({
 }
 
 // Mounted only on the B2B dialog's second step, so the list loads when someone
-// asks for rooms: never at app start and never behind the name step. Keep the
-// request here when the relay call is wired in.
+// asks for rooms: never at app start and never behind the name step. It
+// refreshes every 10 seconds while it is on screen.
 export function PublicRooms({
   join,
   busy,
@@ -159,38 +160,50 @@ export function PublicRooms({
   const [failed, fail] = useState(false);
   useEffect(() => {
     let live = true;
-    listPublicRooms().then(
-      (list) => live && load(list),
-      () => live && fail(true),
-    );
+    const read = () =>
+      listPublicRooms().then(
+        (list) => {
+          if (!live) return;
+          load(list);
+          fail(false);
+        },
+        () => live && fail(true),
+      );
+    void read();
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") void read();
+    }, 10000);
     return () => {
       live = false;
+      window.clearInterval(timer);
     };
   }, []);
   return (
     <section className="publicRooms" aria-labelledby="public-rooms">
       <h3 id="public-rooms">Public rooms</h3>
-      {failed ? (
+      {failed && !rooms ? (
         <p role="alert">Public rooms are unavailable right now.</p>
       ) : !rooms ? (
         <p aria-live="polite">Looking for rooms…</p>
       ) : !rooms.length ? (
         <p>No public rooms right now</p>
       ) : (
-        <ul>
+        <ul data-id="public-room-list">
           {rooms.map((room) => (
-            <li key={room.id}>
+            <li key={room.room} data-room={room.name}>
               <span>
-                <strong>{room.name || room.host}</strong>
-                {room.name ? room.host + " · " : ""}
+                <strong>{room.name}</strong>
+                {room.dj} ·{" "}
                 {room.listeners === 1
                   ? "1 listening"
                   : room.listeners + " listening"}
+                {room.problem && <small>{room.problem}</small>}
               </span>
               <button
                 type="button"
-                disabled={busy}
-                aria-label={"Join " + (room.name || room.host)}
+                disabled={busy || !!room.problem}
+                aria-label={"Join " + room.name}
+                title={room.problem || undefined}
                 onClick={() => join(room)}
               >
                 <Icon name="people" size={15} />

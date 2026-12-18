@@ -125,7 +125,7 @@ impl Exit {
             Self::Incompatible => "The room version changed",
             Self::UpdateApp => "This room needs a newer app",
             Self::UpdateRoom => "This room uses an older format",
-            Self::Full => "This room has no space for more listeners",
+            Self::Full => "Room is full",
         }
     }
 }

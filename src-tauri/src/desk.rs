@@ -1294,6 +1294,7 @@ impl Desk {
                         .map(|r| {
                             let mut v = json!(r);
                             v["invite"] = json!(r.invite());
+                            v["problem"] = json!(r.problem());
                             v
                         })
                         .collect::<Vec<_>>()

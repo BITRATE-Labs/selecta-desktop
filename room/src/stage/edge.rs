@@ -209,6 +209,13 @@ impl PublicRoom {
     pub fn invite(&self) -> String {
         format!("listen/{}/{}", self.room, self.key)
     }
+    /// Why this app can't join the room, from the same check a join runs.
+    pub fn problem(&self) -> Option<String> {
+        crate::version::Network::read(&self.network)
+            .and_then(|room| ROOM.negotiate(room))
+            .err()
+            .map(|e| e.to_string())
+    }
 }
 pub fn public_rooms() -> Result<Vec<PublicRoom>> {
     #[derive(Deserialize)]
