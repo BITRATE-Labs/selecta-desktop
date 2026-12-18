@@ -1,6 +1,6 @@
 # Using the DDJ-FLX10 with Selecta 0.6
 
-Open **Selecta** from Start or extract the Windows ZIP to a writable folder and open **Selecta.exe**. The separate Practice copy keeps its MIDI ports closed. This is a software-tested profile. Check actual switches, lights, displays and audio routing at low level before relying on them.
+Open **Selecta** from Start or extract the Windows ZIP to a writable folder and open **Selecta.exe**. The separate Practice copy keeps its MIDI ports closed. The profile has been used on a real FLX10. Check lights, displays and audio routing at low level before relying on them. When the controller connects, Selecta asks it for every fader, knob and switch position, so the crossfader assign switches and input selectors start where they are on the hardware.
 
 ## Channel meters
 
@@ -37,11 +37,11 @@ The mic opens muted. Use **Off**, **On** or **Talkover**. Talkover reduces the m
 
 ## Find a track and start it
 
-Turn **Browse** in the active library pane. Shift turns move five rows per step. **Back** switches between playlists and tracks. Press Browse to enter a playlist or load the highlighted track on that side’s selected deck. **View** toggles the library. Hold View for a larger library. **Shift + Back** and **Shift + View** move between panes.
+Turn **Browse** in the active library pane. Shift + turn zooms the waveforms in (clockwise) or out, one step per click. **Back** steps out from tracks to playlists and, when the library is split into several views, to the views themselves, where Browse moves between them. Press Browse to go back in one level at a time, or to load the highlighted track on that side’s selected deck. An outline shows which list the knob is driving. **View** toggles the library. Hold View for a larger library. **Shift + Back** and **Shift + View** move between panes.
 
 **Shift + Browse** copies the opposite track in the same row to your selected deck, paused. Decks 1 and 2 face each other, as do 3 and 4. You can copy a friend's edit without touching their transport. A live, loading, externally fed or unavailable destination stays protected.
 
-**Cue** returns a playing deck to the saved start. From pause, hold it to preview. Press **Play** while holding Cue to keep going without a second attack. Shift + Play seeks to the beginning. Shift + Cue goes to the start mark. The mix point arrows visit the saved start and drop. Select a pair on screen before pressing **Link**. It saves marks and turns on the countdown. Shift + the left or right mix point arrow saves the current position as the start or drop. Shift + Link toggles guidance. Shift + the cue/loop arrows steps through hot cues only. Nothing starts from a countdown.
+**Cue** returns a playing deck to the saved start. From pause, hold it to preview. Press **Play** while holding Cue to keep going without a second attack. Shift + Cue returns to the beginning of the track and Shift + Play to the start mark. Either keeps a playing deck playing and a paused deck paused. The mix point arrows visit the saved start and drop. Select a pair on screen before pressing **Link**. It saves marks and turns on the countdown. Shift + the left or right mix point arrow saves the current position as the start or drop. Shift + Link toggles guidance. Shift + the cue/loop arrows steps through hot cues only. Nothing starts from a countdown.
 
 **Shift + Sync** makes the selected deck the tempo master. Press it again on the same deck and it stays master. One Master light indicates which deck sets the tempo. If that deck stops while another is playing through an open channel, the app passes the role to a playing deck.
 

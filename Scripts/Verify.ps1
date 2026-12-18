@@ -17,7 +17,7 @@ foreach ($name in $files) {
     if (!$remaining.Add($name)) { throw "Duplicate package filename $name" }
 }
 # Guides for features that release builds hide (docs/Feature-flags.md).
-$testingOnly = @('docs/DDJ-FLX10.md')
+$testingOnly = @()
 if ($Inventory) { return @($files | Where-Object { !$Release -or $testingOnly -notcontains $_ }) }
 foreach ($row in Get-Content -LiteralPath (Join-Path $PSScriptRoot 'SHA256SUMS.txt')) {
     if ($row -notmatch '^([0-9A-F]{64})  ([A-Za-z0-9 ._/-]+)$' -or $row.Contains('..')) {throw 'Invalid checksum row'}

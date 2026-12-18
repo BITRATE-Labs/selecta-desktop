@@ -1,7 +1,30 @@
 /* Cap secondary controls at their own band's width in a compact deck. */
-.paneBody.controllerTree button[data-source][aria-pressed="true"] {
-  outline: 2px solid #6fdeb9;
+/* Browse knob focus: an accent edge on the list it drives, a strong row there,
+   and the other list's selection quietened. Mouse input clears it. */
+.paneBody.controllerTree .sourceList,
+.paneBody.controllerTracks .songs {
+  box-shadow: inset 2px 0 var(--accent);
+}
+.paneBody.controllerTree button[data-source][aria-pressed="true"],
+.paneBody.controllerTracks .song.selected {
+  outline: 2px solid var(--accent);
   outline-offset: -2px;
+}
+.paneBody.controllerTree .song.selected {
+  --row-bg: #272e39;
+  outline: none;
+}
+.paneBody.controllerTracks .sourceList button.bare[aria-pressed="true"] {
+  background: #272e39;
+  color: #bec8d6;
+}
+/* Choosing a library view: the chosen one is outlined, the others recede. */
+.shelf.controllerPane {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.paneGrid:has(.controllerPane) .shelf:not(.controllerPane) {
+  opacity: 0.55;
 }
 .editPages {
   display: flex;

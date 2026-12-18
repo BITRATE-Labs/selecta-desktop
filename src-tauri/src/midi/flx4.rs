@@ -122,9 +122,9 @@ pub fn native(k: &Key, w: &Wire) -> Option<Gesture> {
         0x90 | 0x91 => match n {
             // E1 1-1 to 1-10. Shifted messages are distinct wire addresses.
             0x0b => "play",
-            0x0e => "start",
+            0x0e => "return",
             0x0c => "hold",
-            0x48 => "return",
+            0x48 => "start",
             0x3f => "shift",
             0x36 | 0x67 => "touch",
             0x10 => "loopin",
@@ -212,8 +212,8 @@ pub fn native(k: &Key, w: &Wire) -> Option<Gesture> {
                     65..=127 => i16::from(w.raw) - 128,
                     _ => return None,
                 };
-                value = f64::from(steps) * if n == 0x64 { 5. } else { 1. };
-                "browse"
+                value = f64::from(steps);
+                if n == 0x64 { "zoom" } else { "browse" }
             }
             _ => return None,
         },
