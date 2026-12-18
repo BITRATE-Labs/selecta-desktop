@@ -10,7 +10,17 @@ for (const input of [true, false]) {
     prev = level;
   }
 }
-assert.equal(meterHeight(1, true), 0.8);
+// Leave the top quarter for trim and EQ boosts. Every 6 dB step
+// stays the same height, including when crossing the old breakpoints.
+for (let db = -48; db <= 16; db += 1) {
+  const h = meterHeight(10 ** (db / 20), true);
+  assert.ok(Math.abs(h - (db + 48) / 64) < 1e-10, "Height at " + db);
+  if (db <= 0) assert.notEqual(peakColor(h, true), "#ff5759");
+}
+assert.equal(meterHeight(1, true), 0.75);
+const channel = meterBands(true);
+assert.equal(channel.at(-1).color, "#ff5759");
+assert.equal(channel.at(-1).size, 13 / 64);
 assert.equal(meterHeight(1, false), 1);
 assert.equal(meterHeight(10 ** (-6 / 20), false), 0.875);
 assert.equal(peakColor(meterHeight(1, true), true), "#ffe090");

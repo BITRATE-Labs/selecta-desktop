@@ -103,7 +103,7 @@ A track gets an exact audio identity when used. On the same edit your own cues w
 
 The tempo fader starts at **±6%**. Use the menu above it for **±10%**, **±12%**, **±16%** or **±100%**. At −100% the track holds its position in silence. Raise the fader to keep playing or go all the way to +100% for double speed. A synced deck follows its master through the stop and restart. If the next beat is more than four seconds away, Quantize leaves the press unqueued. Raise the tempo or turn off Quantize, then press again.
 
-Hold **Shift** as you begin to drag for finer tempo steps. Double-click the rail to center it. Each channel’s headphone button sits beside its number. The channel meter works with the fader closed. The bar shows average level over roughly 80 ms and the line follows peaks. Channel meters have 6 dB of headroom above digital full scale. The center meter shows the actual master output, with its peak warning at full scale. See [keeping the mix in time](Performance.md) for device rates and rehearsal checks.
+Hold **Shift** as you begin to drag for finer tempo steps. Double-click the rail to center it. Each channel’s headphone button sits beside its number. The channel meter works with the fader closed. The bar shows average level over roughly 80 ms and the line follows peaks. Digital full scale sits three quarters of the way up each channel meter. A red line marks peaks at +3 dBFS or higher after trim and EQ. The center meter shows the actual master output, with its peak warning at full scale. See [keeping the mix in time](Performance.md) for device rates and rehearsal checks.
 
 | Action | Deck 1 | Deck 2 | Deck 3 | Deck 4 |
 | --- | --- | --- | --- | --- |

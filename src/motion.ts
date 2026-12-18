@@ -119,6 +119,7 @@ type Meter = {
 };
 const meters = new Set<Meter>();
 let lastAt = 0,
+  lastReading = 0,
   lastPacket: Anchor | undefined;
 function paintLevels(t: number) {
   id = 0;
@@ -127,8 +128,16 @@ function paintLevels(t: number) {
   const fresh = latest !== lastPacket;
   lastPacket = latest;
   if (!latest) return;
+  if (fresh) lastReading = t;
   let decaying = false;
   for (const m of meters) {
+    // The engine already smooths channel energy on its sample clock. A
+    // 144 Hz display paints several times per reading. Do not feed zeros
+    // between readings, but do let a disconnected or stalled meter fall.
+    if (typeof m.bus === "number" && !fresh && t - lastReading < 40) {
+      decaying ||= m.level > 0 || m.peak > 0;
+      continue;
+    }
     const v = !fresh
       ? 0
       : typeof m.bus === "number"

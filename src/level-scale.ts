@@ -1,10 +1,8 @@
-// Mixer channels are floating point. Give the trim and EQ room above unity.
+// Equal dB steps stay equally spaced. Floating-point channels have a
+// separate upper quarter for levels above unity from trim and EQ.
 // The master and headphone outputs keep their own calibrated -48..0 dB scale.
 export function channelHeight(db: number) {
-  if (db <= -48) return 0;
-  if (db <= -24) return ((db + 48) * 0.28) / 24;
-  if (db <= 0) return 0.28 + ((db + 24) * 0.52) / 24;
-  return Math.min(1, 0.8 + db / 30);
+  return Math.min(1, Math.max(0, (db + 48) / 64));
 }
 export function meterHeight(sample: number, channel: boolean) {
   if (!(sample > 0)) return 0;
@@ -23,7 +21,7 @@ const colors = [
 ];
 export function meterBands(channel: boolean) {
   const limits = channel
-    ? [-24, -12, -6, -3, 0, 3, 6]
+    ? [-24, -12, -6, -3, 0, 3, 16]
     : [-24, -12, -9, -6, -2, 0];
   let prior = 0;
   return limits.map((db, i) => {
