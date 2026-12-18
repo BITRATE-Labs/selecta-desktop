@@ -62,7 +62,7 @@ pub(crate) fn report_channel(dir: &Path) -> Result<()> {
     let report = fs::File::create_new(dir.join("update-channel.json"))?;
     serde_json::to_writer(
         report,
-        &json!({"build": Build::default(), "channel": channel}),
+        &json!({"build": Build::default(), "channel": channel, "kind": crate::flags::kind()}),
     )?;
     Ok(())
 }

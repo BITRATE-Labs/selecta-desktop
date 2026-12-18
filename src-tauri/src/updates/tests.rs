@@ -92,7 +92,7 @@ fn release_probe_reports_only_the_compiled_build_and_channel() {
         production().map(|(url, key)| json!({"feed": url.as_str(), "key": hex::encode(key)}));
     assert_eq!(
         report,
-        json!({"build": Build::default(), "channel": channel})
+        json!({"build": Build::default(), "channel": channel, "kind": crate::flags::kind()})
     );
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
     assert!(report_channel(dir.path()).is_err());

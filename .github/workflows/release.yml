@@ -65,8 +65,8 @@ jobs:
           SELECTA_UPDATE_SIGNING_KEY: ${{ secrets.SELECTA_UPDATE_SIGNING_KEY }}
         run: |
           if (!$env:SELECTA_UPDATE_SIGNING_KEY) { throw 'Add the SELECTA_UPDATE_SIGNING_KEY repository secret' }
-          # Also checks that Selecta.exe carries the committed feed and key,
-          # and that the notice verifies against that key.
+          # Also checks that Selecta.exe is a release build carrying the
+          # committed feed and key, and that the notice verifies against that key.
           ./Scripts/stable.ps1 -Action Sign -Notes $env:NOTES
       - name: Create the draft release
         shell: pwsh

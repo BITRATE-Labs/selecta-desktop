@@ -36,6 +36,9 @@ static ON: OnceLock<[bool; 5]> = OnceLock::new();
 pub fn release() -> bool {
     option_env!("SELECTA_BUILD") == Some("release")
 }
+pub fn kind() -> &'static str {
+    if release() { "release" } else { "testing" }
+}
 fn resolve(release: bool, overrides: &Overrides) -> [bool; 5] {
     std::array::from_fn(|i| {
         let (name, _, shipped, testing) = TABLE[i];
@@ -78,7 +81,7 @@ pub fn report(root: &Path) -> Value {
             .collect()
     };
     json!({
-        "kind": if release() { "release" } else { "testing" },
+        "kind": kind(),
         "on": (0..TABLE.len()).map(|i| (TABLE[i].0, now[i])).collect::<BTreeMap<_, _>>(),
         "list": list,
     })

@@ -40,6 +40,11 @@ export function checkUpdateChannel(
       build,
       "Desktop and SelectaTool builds differ",
     );
+    assert.equal(
+      report.kind,
+      "release",
+      "This is a testing build. Build releases with stable.ps1 -Action Build",
+    );
     assert(report.channel, "This app was built for manual updates only");
     assert.equal(report.channel.feed, new URL(feed).href, "Wrong update feed");
     assert.equal(report.channel.key, key, "Wrong public update key");
