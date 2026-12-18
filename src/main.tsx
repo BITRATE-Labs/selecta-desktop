@@ -151,7 +151,14 @@ function App() {
     });
   const [modal, show] = useState<Panel>(""),
     [notice, say] = useState(""),
+    [crashed, crash] = useState(false),
     [meta, history] = useState<Review>();
+  useEffect(() => {
+    send<boolean>("log", { action: "crashed" }).then((last) => {
+      crash(last);
+      window.setTimeout(() => crash(false), 20000);
+    }, complain);
+  }, []);
   const [entryPoint, selectBeatport] = useState<EntryPoint>({});
   const openBeatport = useCallback((request: EntryPoint = {}) => {
     selectBeatport(request);
@@ -1231,6 +1238,12 @@ function App() {
                     run: () => show("diagnostics"),
                   },
                   {
+                    name: "Open logs folder",
+                    icon: "folder",
+                    run: () =>
+                      void send("log", { action: "open" }).catch(complain),
+                  },
+                  {
                     name: "Version and updates…",
                     icon: "update",
                     run: () => show("updates"),
@@ -1815,10 +1828,25 @@ function App() {
               close={() => menuOpen(false)}
             />
           )}
-          {(busy || notice) && (
+          {busy || notice ? (
             <div className="toast" role="status" onClick={() => say("")}>
               {busy || notice}
             </div>
+          ) : (
+            crashed && (
+              <div
+                className="toast"
+                role="status"
+                data-id="crash-notice"
+                onClick={() => {
+                  crash(false);
+                  show("diagnostics");
+                }}
+              >
+                Selecta stopped unexpectedly last time. A crash report was
+                saved. Select to review and save a report.
+              </div>
+            )
           )}
           {sample && !review && (
             <SampleEditor
