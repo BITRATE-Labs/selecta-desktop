@@ -2,6 +2,10 @@
 
 Selecta is a Windows DJ app. The design, words, icon, waveforms, controller profiles, MIDI Learn implementation, replay format and test scenarios were created for this project. The icon is drawn in Scripts/mark.mjs. The deck graphics use CSS and the Canvas API with fonts supplied by Windows. No third-party DJ designs, mappings or sample packs were used.
 
+## Room connections
+
+The room relay and desktop pairing protocol are original code. The Worker uses Cloudflare’s [WebSocket API](https://developers.cloudflare.com/durable-objects/best-practices/websockets/) and [connection rate limits](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/). Desktop sockets use [tungstenite](https://crates.io/crates/tungstenite) with [rustls](https://crates.io/crates/rustls), [ring](https://crates.io/crates/ring) and [webpki-roots](https://crates.io/crates/webpki-roots). The inner protocol uses [RustCrypto’s XChaCha20-Poly1305](https://crates.io/crates/chacha20poly1305) and [SHA-256](https://crates.io/crates/sha2). The package notices include the pinned versions and license texts.
+
 ## Linked collections
 
 The Serato reader uses the documented [library folder](https://support.serato.com/hc/en-us/articles/204022904-What-is-in-the-Serato-folder) and [volume layout](https://support.serato.com/hc/en-us/articles/202305054-Backing-up-and-moving-your-library-to-a-new-computer). Independent descriptions cover [binary records](https://zenn.dev/ryok/articles/serato-dj-path-fixer-zenn?locale=en), [crate order](https://pypi.org/project/serato-tools/7.1.0/), [database relationships](https://github.com/LegendT/serato-crates-sync/blob/main/docs/internals.md), [metadata containers](https://github.com/bvandrc/serato-tools/blob/main/docs/fileformats.md), [cue and loop fields](https://github.com/bvandrc/serato-tools/blob/main/docs/serato_markers2.md), [older markers](https://github.com/bvandrc/serato-tools/blob/main/docs/serato_markers_.md) and [beat grids](https://github.com/bvandrc/serato-tools/blob/main/docs/serato_beatgrid.md). The selected SQLite files open read-only through the Windows system DLL.

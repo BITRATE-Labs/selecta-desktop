@@ -167,6 +167,11 @@ impl Clock {
             Bridge::Listening(id, invite) if id == p.id && who == p.target && !plan.listening => {
                 let route = Route::parse(&invite)?;
                 ensure!(
+                    route.remote() == self.registration.is_some()
+                        && (route.remote() || !route.coded),
+                    "Unexpected room type"
+                );
+                ensure!(
                     self.playout != Playout::Extra || route.network.min_minor >= 1,
                     "The new leader needs support for this room buffer"
                 );
@@ -213,7 +218,16 @@ impl Clock {
         Ok(())
     }
     fn cut(&mut self, p: Proposal) -> Result<()> {
-        let plan = self.turn.plan.as_ref().unwrap();
+        // All peers are behind the barrier now. Carry the timeline ahead
+        // by the expected flight to the next leader, publishing queued
+        // actions in that interval in order before handing over authority.
+        let flight = self
+            .playout
+            .transit(self.participants[&p.target].person.rtt_ms.into());
+        if flight > 0 {
+            self.advance(self.now + flight)?;
+        }
+        let plan = self.turn.plan.as_ref().context("Clock switch cancelled")?;
         ensure!(
             self.tracks == plan.tracks && self.aims.iter().all(|a| a.seek.is_none()),
             "The decks changed. Try again when ready."
@@ -306,7 +320,7 @@ impl Clock {
         self.roster_changed = true;
         self.broadcast(&Msg::Pulse(self.now), true);
         self.update(&format!(
-            "{} is leading. Use the new invite for anyone joining.",
+            "{} is leading. Share the new room code with anyone joining.",
             self.name(state.leader)
         ));
         Ok(())
@@ -314,6 +328,7 @@ impl Clock {
 }
 
 pub(in crate::stage) struct Standby {
+    pub local: Option<Route>,
     pub invite: String,
     pub commit: Sender<(Box<State>, VecDeque<Move>)>,
 }
@@ -323,11 +338,18 @@ pub(in crate::stage) struct Standby {
 // single-use seat tokens. Ordinary joins wait until after the cut.
 pub(in crate::stage) fn standby(
     ip: Ipv4Addr,
+    coded: bool,
     seed: Seed,
     clips: Clips,
     specs: HashMap<Key, Spec>,
 ) -> Result<Standby> {
-    let relay = Relay::bind(ip, 0)?.with_playout(seed.play);
+    let relay = if coded {
+        Relay::coded()?
+    } else {
+        Relay::bind(ip, 0)?
+    }
+    .with_playout(seed.play);
+    let local = coded.then_some(relay.route);
     let invite = relay.invite();
     let mut clock = Clock::new();
     clock.turn.standby = Some(seed.ticket);
@@ -363,6 +385,10 @@ pub(in crate::stage) fn standby(
     let (commit, go) = bounded::<(Box<State>, VecDeque<Move>)>(1);
     let (tx, rx) = bounded(1024);
     let stop = Arc::new(AtomicBool::new(false));
+    clock.registration = relay
+        .edge
+        .map(|listener| listener.listen(tx.clone()))
+        .transpose()?;
     socket::accept(relay.listener, relay.route, tx, stop.clone())?;
     let cancel = stop.clone();
     let run = move || -> Result<()> {
@@ -399,5 +425,9 @@ pub(in crate::stage) fn standby(
         cancel.store(true, Ordering::Release);
         return Err(err.into());
     }
-    Ok(Standby { invite, commit })
+    Ok(Standby {
+        invite,
+        local,
+        commit,
+    })
 }

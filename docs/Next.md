@@ -33,7 +33,7 @@ A local MCP can later expose these same operations. An agent needs no room invit
 
 ## What does a private room already cover?
 
-Each DJ can bring a different collection and record independently. One participant’s computer coordinates the clock. The leader can move it to another DJ mid-mix. There is no hosted dependency. The room has an owner, optional moderators, participant votes and a new invite after a removal. [Rooms.md](Rooms.md) covers these controls and the limits of planned handoffs.
+Each DJ can bring a different collection and record independently. One participant’s computer coordinates the clock. The leader can move it to another DJ mid-mix. A Cloudflare Worker pairs encrypted connections by code. The leader and the other DJs run the audio engine locally. The room has an owner, optional moderators, participant votes and a new code after a removal. [Rooms.md](Rooms.md) covers these controls and the limits of planned handoffs.
 
 Unexpected loss of the active computer is a separate problem. A future recovery scheme should demonstrate that two disconnected groups cannot both resume as the same clock, then disagree about which song was playing.
 

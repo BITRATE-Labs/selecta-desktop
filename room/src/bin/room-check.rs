@@ -1,6 +1,8 @@
 //! Timed independent desks with disjoint collections. Uses no sound device.
 #[path = "room-check/handoff.rs"]
 mod handoff;
+#[path = "room-check/hosted.rs"]
+mod hosted;
 #[path = "room-check/press.rs"]
 mod press;
 use anyhow::{Context, Result, bail, ensure};
@@ -23,7 +25,11 @@ use std::{
 };
 
 fn playout() -> Playout {
-    if std::env::args().any(|s| s == "--short-buffer") {
+    if std::env::args().nth(2).as_deref() == Some("hosted")
+        && !std::env::args().any(|s| s == "--extra-buffer")
+    {
+        Playout::Internet
+    } else if std::env::args().any(|s| s == "--short-buffer") {
         Playout::Short
     } else if std::env::args().any(|s| s == "--extra-buffer") {
         Playout::Extra
@@ -157,7 +163,10 @@ impl Desk {
         d.wait("join", |x| x.room.status.lock().online)?;
         let frames = playout().frames();
         ensure!(
-            d.room.live.lock().clock.as_ref().unwrap().target == frames,
+            {
+                let measured = d.room.live.lock().clock.as_ref().unwrap().target;
+                (frames - playout().transit(80)..=frames).contains(&measured)
+            },
             "Wrong room playout buffer"
         );
         ensure!(
@@ -273,6 +282,9 @@ fn main() -> Result<()> {
             .nth(1)
             .context("Choose a generated demo crate")?,
     );
+    if std::env::args().nth(2).as_deref() == Some("hosted") {
+        return hosted::run(root);
+    }
     let library = Library::default();
     let ids = library.demos(&root)?;
     let mut songs = ids

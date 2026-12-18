@@ -4,32 +4,22 @@
 
 ## Before inviting anyone
 
-Give each DJ a separate extracted copy of Selecta 0.6.4 or a [compatible build](Versions.md) on the same trusted private network. The person who creates the room leads the clock first. You can move it while the set plays. A wired connection helps. Keep **SelectaClock.exe** beside **Selecta.exe**. Pause the decks, finish any recording and close external audio inputs before switching modes.
+Both DJs need internet access and a [compatible version of Selecta](Versions.md) with room codes. The person who creates the room leads the clock first. You can move it while the set plays. A wired connection helps. Keep **SelectaClock.exe** beside **Selecta.exe**. Pause the decks, finish any recording and close external audio inputs before switching modes.
 
 Use **Library → Music folders** to keep checking local folders. New tracks start private. **Library → Import folders & playlists** copies M3U or M3U8 lists once and preserves order and repeated tracks. Each entry must resolve to music in the selected folders. An unchanged list is skipped. A changed one becomes a separate editable copy. The original files stay untouched.
 
 ## Start or join
 
-Choose the **Room buffer** when you create the room. It applies to everyone until you leave. Start with **Standard** and listen for pauses before the set.
-
-| Buffer | When to use it |
-| --- | --- |
-| **Standard · 20 ms** | Start here for a new group. |
-| **Short · 12 ms** | Try it on a stable wired connection with audio buffers of 5 ms or less. If the sound pauses, create a new room with Standard. |
-| **Extra · 40 ms** | Try it when streaming or running VR puts pressure on the computer. It can absorb longer delays, but controls take about 20 ms longer to reach the mix than on Standard. |
-
-The buffer gives the room time to confirm moves. It is only part of the delay between pressing Play and hearing the first beat. Your controller, network and audio device add time too.
-
-1. On the first computer, open **B2B → Create room**. Enter your name, choose the private address of the network you share, then select **Create invite**. An address starting with 127 works only on this PC.
-2. Use **Copy invite** and give the invitation to people you trust. It grants room access. Each person opens **B2B → Join**, pastes the full invitation, enters a name and clicks **Join room**. Use distinct names to simplify handoffs.
+1. Open **B2B → Create room**, enter a DJ name if you want one, then choose **Create room**.
+2. Choose **Copy code**. Send it privately to a friend. They choose **B2B → Join with code**, paste the code and choose **Join room**. A code gives access to the decks and shared audio. Anyone who has it can join.
 3. Everyone starts at the same four empty decks. A person joining later catches up to whatever is playing. Wait for **In sync**. The roster lists the DJs who can play. More people can join than there are decks.
 4. Press **Record** to save this computer’s stereo mix and replay. Press **Stop** to finish. To keep just one format, choose **Session → Recording settings** before you start. Anyone can record independently.
 
 ~~~mermaid
 flowchart TD
   A[My music] --> B{Join a set}
-  B -->|Create room| C[Copy invite]
-  B -->|Join| D[Paste invite]
+  B -->|Create room| C[Copy code]
+  B -->|Join| D[Paste code]
   C --> E[Shared decks]
   D --> E
   E --> F[Load or take a deck]
@@ -66,7 +56,7 @@ A shared selection can send the full decoded audio. Participants can record the 
 
 ## Move the room to another computer
 
-In **B2B → People**, open the menu beside a DJ’s name. As leader, choose **Pass leadership → Send offer**. They choose **Accept**. Wait until their **Leader** badge appears before turning off the old computer. Copy a fresh invite for anyone joining later.
+In **B2B → People**, open the menu beside a DJ’s name. As leader, choose **Pass leadership → Send offer**. They choose **Accept**. Wait until their **Leader** badge appears before turning off the old computer. Copy the new room code for anyone joining later.
 
 The leader’s computer keeps time, orders moves and distributes audio. While everyone connects to the new leader, the old clock keeps running. If a connection fails during setup, the old clock stays in charge. Let new tracks and sample pads finish loading before trying again. Each existing recording keeps its own start time. Passing leadership leaves the deck controls where they were.
 
@@ -76,15 +66,15 @@ The first clock runs in **SelectaClock.exe** on the creator’s PC. After a hand
 
 - The **owner** can make or remove moderators, remove a DJ and transfer ownership. A new owner gives up their moderator role. The previous owner becomes a participant. If the owner leaves, the room selects a successor, favoring a connected moderator.
 - A **moderator** can remove participants. The **leader** can be anyone, including the owner or a moderator. Leading changes where the clock runs and confers no extra voting rights.
-- With three or more DJs, any DJ can start a removal vote on another DJ except the owner. More than half of the DJs present when the vote starts, excluding the subject, must vote to remove within 45 seconds. The proposer counts as one yes. Removal replaces the invitation. Share the new one only with people you want in the room.
+- With three or more DJs, any DJ can start a removal vote on another DJ except the owner. More than half of the DJs present when the vote starts, excluding the subject, must vote to remove within 45 seconds. The proposer counts as one yes. Removal replaces the room code. Share the new one only with people you want in the room.
 
 ### If someone leaves
 
 **Leave room** releases your decks to the others. If you’re recording, **Save and leave** finishes your local recording. Someone else can take a playing deck without stopping it.
 
-For a brief network interruption, leave the window open. The client retries the same invitation and catches up before accepting more commands. An interrupted recording ends at its last verified frame. Start another after reconnecting. During a longer absence a deck can change hands. If the supplier left before all the music arrived, **Partial** shows the remaining buffered passage. The deck pauses before missing audio. Choose another buffered position or reload from a local copy.
+For a brief network interruption, leave the window open. The client retries the same code and catches up before accepting more commands. An interrupted recording ends at its last verified frame. Start another after reconnecting. During a longer absence a deck can change hands. If the supplier left before all the music arrived, **Partial** shows the remaining buffered passage. The deck pauses before missing audio. Choose another buffered position or reload from a local copy.
 
-If the clock computer goes offline there is no automatic move to a second computer. Start a new room on an available computer. For a two-person set using identical local files, **Matching files** keeps all audio local and requires the creator's app to remain open.
+If the clock computer goes offline there is no automatic move to a second computer. Start a new room on an available computer.
 
 ## Review later
 
@@ -92,7 +82,15 @@ Press **Record** to save both replay and a stereo WAV on this computer. **Replay
 
 To compare two recordings, line them up by their saved room start frames. Each WAV contains the mix assembled on that computer. A recording can sound continuous even when a device went quiet. Check the room’s audio gap indicator before using a WAV to assess live playback.
 
+## What goes through the service
+
+Both computers make outbound connections to the Selecta relay on Cloudflare. You can be on different networks. Selecta uses the code locally to derive a room identifier and a separate encryption key. The relay routes encrypted packets using that identifier. It can see connection addresses, timing and traffic volume. It does not receive the code, key, track titles or audio in plain text. Participants can hear, record and retain anything shared with the room.
+
+The relay needs to stay online. The computer with the **Leader** badge still runs the clock, and each computer mixes the audio locally. You can practice offline without contacting the room service.
+
 ## How alignment works
+
+The clock allows 80 ms for timing messages and buffering. Each computer estimates how much time the message spent in transit and buffers the remainder, keeping at least 40 ms for network variation. The delay from pressing Play to hearing the first beat also includes the trip to the leader, the controller and the sound device. Computer clocks and network paths differ, so speakers in separate rooms may play the same mix a few milliseconds apart.
 
 The supplying computer reads and checks the whole file, decodes it once to stereo at 48 kHz and sends quarter-second blocks on demand. The room serves the playhead, seeks and loop entrances before spare transfers. When more than four people connect, the clock spaces out the background transfers for each listener. The pages around a new seek still go first. Audio uses a separate connection from controls. Exact 16-bit samples can travel as integers. Other samples travel as their original 32-bit float values. Each block is checked before use.
 
@@ -100,4 +98,4 @@ The clock orders accepted moves at a particular sample. Every client uses the sa
 
 A brief wait for timing data can leave the mixer behind the room. If the ordered data arrives in time, the mixer can catch up by processing the delayed section into the recording. The speakers cannot play that missed section retroactively. **output-holds.json** keeps the local silences. **output-recovery.json** records the sections processed during catch-up. Both files use pairs of start frame and frame count at 48 kHz, measured from the start of that recording. They describe different moments. A lost connection still ends the recording.
 
-More listeners use more connections, memory and bandwidth. A stereo float stream consumes about 3.1 Mbit/s per deck per recipient at normal speed before overhead, with extra traffic while preparing and sending ahead. The roster has no fixed DJ count. Practical capacity depends on the network and the computers. There is no public service, Internet relay or hosted stream in this build.
+More listeners use more connections, memory and bandwidth. A stereo float stream consumes about 3.1 Mbit/s per deck per recipient at normal speed before overhead, with extra traffic while preparing and sending ahead. The roster has no fixed DJ count. Practical capacity depends on the network and the computers. A room code is for DJs who can participate. There is no public listening link.

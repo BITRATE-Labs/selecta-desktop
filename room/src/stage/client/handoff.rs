@@ -84,6 +84,7 @@ impl Client {
         match event {
             Bridge::Prepare(seed) => {
                 let ip = link.control.local;
+                let coded = self.route.coded;
                 if ip.is_loopback() && std::mem::take(&mut self.unreachable_first_clock) {
                     let invite = Relay::bind(ip, 0)?.with_playout(seed.play).invite();
                     // The rehearsal listener is already closed. The old clock
@@ -94,11 +95,21 @@ impl Client {
                 let clips = self.clips.clone();
                 let specs = self.specs.clone();
                 self.worker(seed.ticket, move || {
-                    clock::standby(ip, seed, clips, specs).map(PreparedLink::Host)
+                    clock::standby(ip, coded, seed, clips, specs).map(PreparedLink::Host)
                 })?;
             }
             Bridge::Connect(id, code, cookie) => {
                 let route = Route::parse(&code)?;
+                ensure!(
+                    route.remote() == self.route.coded && (route.remote() || !route.coded),
+                    "Room type changed during handoff"
+                );
+                let route = self
+                    .transfer
+                    .host
+                    .as_ref()
+                    .and_then(|h| h.local)
+                    .unwrap_or(route);
                 let name = self.name.clone();
                 let profile = self.profile.clone();
                 let role = self.role;
@@ -153,7 +164,13 @@ impl Client {
                 }
                 // A planned switch keeps the same mixer, recorder, DSP,
                 // headphone controls, queue, and next sample. No reconnect.
-                self.live.lock().clock.as_mut().unwrap().through = at;
+                {
+                    let mut live = self.live.lock();
+                    let clock = live.clock.as_mut().unwrap();
+                    clock.through = at;
+                    clock.target = self.playout.frames()
+                        - self.playout.transit(next.link.control.handshake_ms);
+                }
                 self.buffer_at = at;
                 self.last_pulse = Instant::now();
                 self.route = next.route;
@@ -172,7 +189,7 @@ impl Client {
                 let mut status = self.status.lock();
                 status.invite = self.route.invite();
                 let g = status.group.as_mut().unwrap();
-                g.clock = self.route.addr.to_string();
+                g.clock = self.route.display();
                 g.network = self.route.network;
                 g.transfers.clear();
                 g.previews

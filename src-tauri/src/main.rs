@@ -186,6 +186,8 @@ fn launch() -> anyhow::Result<()> {
                     | "libraries-one"
                     | "libraries-restart"
                     | "drops-one"
+                    | "internet-one"
+                    | "internet-two"
                     | "pointers-host"
                     | "pointers-friend"
                     | "resume"

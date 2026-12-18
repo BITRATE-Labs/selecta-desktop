@@ -34,6 +34,7 @@ await Promise.all([
     "visible-audio",
     "key-names",
     "start-lines-check",
+    "room-service",
   ].map((test) => run(process.execPath, "Tests/" + test + ".mjs")),
   run(process.execPath, "Tests/selecta/vault-vector.mjs"),
   run("python", "Tests/beatport-reader.py"),
@@ -51,6 +52,7 @@ await Promise.all([
     "Scripts/*.mjs",
     "Tests/*.mjs",
     "Tests/selecta/*.mjs",
+    "Rooms/*.mjs",
   ),
   js(
     "typescript/bin/tsc",

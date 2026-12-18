@@ -1,6 +1,6 @@
 mod ready;
 use super::*;
-use crate::link::{Cipher, connect, connect_version};
+use crate::link::{Cipher, authenticate, connect, connect_version};
 use ready::Event;
 use std::{
     io::ErrorKind,
@@ -33,6 +33,7 @@ pub(super) enum Input {
     Page(u64, Bytes, Id),
 }
 pub(super) struct Port {
+    pub handshake_ms: u64,
     pub peer: Build,
     pub profile: Option<Profile>,
     pub bulk: bool,
@@ -75,7 +76,41 @@ impl Port {
 pub(super) fn pack(m: &Msg) -> Result<Bytes> {
     Ok(Arc::from(serde_json::to_vec(m)?))
 }
-type Ws = WebSocket<TcpStream>;
+trait Transport: std::io::Read + std::io::Write + Send + 'static {
+    fn tcp(&self) -> &TcpStream;
+    fn relayed(&self) -> bool {
+        false
+    }
+    fn endpoints(&self) -> Result<(Ipv4Addr, Ipv4Addr)>;
+}
+impl Transport for TcpStream {
+    fn tcp(&self) -> &TcpStream {
+        self
+    }
+    fn endpoints(&self) -> Result<(Ipv4Addr, Ipv4Addr)> {
+        let (std::net::IpAddr::V4(local), std::net::IpAddr::V4(remote)) =
+            (self.local_addr()?.ip(), self.peer_addr()?.ip())
+        else {
+            bail!("Unexpected loopback address")
+        };
+        Ok((local, remote))
+    }
+}
+impl Transport for tungstenite::stream::MaybeTlsStream<TcpStream> {
+    fn relayed(&self) -> bool {
+        true
+    }
+    fn tcp(&self) -> &TcpStream {
+        match self {
+            Self::Rustls(tls) => &tls.sock,
+            _ => unreachable!("The relay requires TLS"),
+        }
+    }
+    fn endpoints(&self) -> Result<(Ipv4Addr, Ipv4Addr)> {
+        // The actual peer address is the relay. Never dial it as a leader.
+        Ok((Ipv4Addr::LOCALHOST, Ipv4Addr::LOCALHOST))
+    }
+}
 
 pub(super) fn accept(
     listener: TcpListener,
@@ -107,18 +142,15 @@ pub(super) fn accept(
 }
 fn lane(
     bulk: bool,
-    stream: &TcpStream,
+    stream: &impl Transport,
     peer: Build,
     profile: Option<Profile>,
 ) -> Result<(Port, Receiver<Bytes>)> {
-    let (std::net::IpAddr::V4(local), std::net::IpAddr::V4(remote)) =
-        (stream.local_addr()?.ip(), stream.peer_addr()?.ip())
-    else {
-        bail!("Choose a private IPv4 address")
-    };
+    let (local, remote) = stream.endpoints()?;
     let (tx, rx) = bounded(if bulk { 16 } else { 512 });
     Ok((
         Port {
+            handshake_ms: 0,
             peer,
             profile,
             local,
@@ -138,7 +170,18 @@ fn server(s: TcpStream, route: Route, tx: Sender<Input>) -> Result<()> {
         network: route.network,
         ..Build::default()
     };
-    let (mut ws, mut cipher, peer) = connect_version(s, true, route.addr, route.key, &offered)?;
+    accept_lane(
+        connect_version(s, true, route.addr, route.key, &offered)?,
+        tx,
+    )
+}
+pub(super) fn accept_relay(ws: edge::Socket, key: [u8; 32], tx: Sender<Input>) -> Result<()> {
+    accept_lane(authenticate(ws, true, key, &Build::default())?, tx)
+}
+fn accept_lane<S: Transport>(
+    (mut ws, mut cipher, peer): (WebSocket<S>, Cipher, Build),
+    tx: Sender<Input>,
+) -> Result<()> {
     let hello: Hello = serde_json::from_slice(&cipher.open(ws.read()?)?)?;
     // Optional profile cards are part of the 2.0 baseline. connect() has
     // already negotiated the protocol before either side sends a Hello.
@@ -176,11 +219,6 @@ pub(super) fn dial(
 ) -> Result<(u64, Port, Port)> {
     let pair = u64::from_le_bytes(random());
     let open = |bulk| -> Result<Port> {
-        let s = TcpStream::connect_timeout(&route.addr.into(), Duration::from_millis(1500))?;
-        let (mut ws, mut cipher, peer) = connect(s, false, route.addr, route.key)?;
-        if route.network != peer.network {
-            return Err(Mismatch::Invalid.into());
-        }
         let hello = Hello {
             profile: profile.filter(|p| p.valid()).cloned(),
             cookie,
@@ -189,30 +227,18 @@ pub(super) fn dial(
             bulk,
             name: name.to_string(),
         };
-        ws.send(cipher.seal(&serde_json::to_vec(&hello)?)?)?;
-        let (port, rx) = lane(bulk, ws.get_ref(), peer, None)?;
-        let pump = Pump {
-            pair,
-            bulk,
-            close: port.close.clone(),
-            outbound: port.outbound.clone(),
-            rx,
-            tx: tx.clone(),
-            delay,
-        };
-        thread::Builder::new()
-            .name(
-                if bulk {
-                    "room-audio-pages"
-                } else {
-                    "room-controls"
-                }
-                .into(),
-            )
-            .spawn(move || {
-                let _ = pump.run(ws, cipher);
-            })?;
-        Ok(port)
+        if route.remote() {
+            let stream = edge::guest(route.admission)?;
+            let lane = authenticate(stream, false, route.key, &Build::default())?;
+            open_lane(lane, hello, tx.clone(), delay)
+        } else {
+            let s = TcpStream::connect_timeout(&route.addr.into(), Duration::from_millis(1500))?;
+            let lane = connect(s, false, route.addr, route.key)?;
+            if route.network != lane.2.network {
+                return Err(Mismatch::Invalid.into());
+            }
+            open_lane(lane, hello, tx.clone(), delay)
+        }
     };
     let control = open(false)?;
     let data = open(true)?;
@@ -221,6 +247,39 @@ pub(super) fn dial(
         "The clock changed while joining. Try a new invite."
     );
     Ok((pair, control, data))
+}
+fn open_lane<S: Transport>(
+    (mut ws, mut cipher, peer): (WebSocket<S>, Cipher, Build),
+    hello: Hello,
+    tx: Sender<Input>,
+    delay: Duration,
+) -> Result<Port> {
+    let (bulk, pair) = (hello.bulk, hello.pair);
+    ws.send(cipher.seal(&serde_json::to_vec(&hello)?)?)?;
+    let (mut port, rx) = lane(bulk, ws.get_ref(), peer, None)?;
+    port.handshake_ms = cipher.handshake_ms;
+    let pump = Pump {
+        pair,
+        bulk,
+        close: port.close.clone(),
+        outbound: port.outbound.clone(),
+        rx,
+        tx,
+        delay,
+    };
+    thread::Builder::new()
+        .name(
+            if bulk {
+                "room-audio-pages"
+            } else {
+                "room-controls"
+            }
+            .into(),
+        )
+        .spawn(move || {
+            let _ = pump.run(ws, cipher);
+        })?;
+    Ok(port)
 }
 struct Pump {
     outbound: Arc<Event>,
@@ -232,7 +291,7 @@ struct Pump {
     delay: Duration,
 }
 impl Pump {
-    fn run(&self, mut ws: Ws, cipher: Cipher) -> Result<()> {
+    fn run(&self, mut ws: WebSocket<impl Transport>, cipher: Cipher) -> Result<()> {
         let network = Event::new();
         let result = match &network {
             Ok(event) => self.connected(&mut ws, cipher, event),
@@ -245,22 +304,36 @@ impl Pump {
             .send_timeout(Input::End(self.pair), Duration::from_millis(250));
         result
     }
-    fn connected(&self, ws: &mut Ws, mut cipher: Cipher, network: &Event) -> Result<()> {
+    fn connected(
+        &self,
+        ws: &mut WebSocket<impl Transport>,
+        mut cipher: Cipher,
+        network: &Event,
+    ) -> Result<()> {
         if !self.bulk {
             scheduler::playback();
         }
-        ws.get_mut().set_read_timeout(None)?;
-        ws.get_mut().set_write_timeout(None)?;
-        ws.get_mut().set_nonblocking(true)?;
-        network.subscribe(ws.get_ref())?;
+        ws.get_ref().tcp().set_read_timeout(None)?;
+        ws.get_ref().tcp().set_write_timeout(None)?;
+        ws.get_ref().tcp().set_nonblocking(true)?;
+        network.subscribe(ws.get_ref().tcp())?;
         let mut backpressure = false;
         let mut buffer: VecDeque<(Instant, Bytes)> = VecDeque::new();
         let mut sent = Instant::now();
         let mut heard = sent;
+        // A late arrival needs several pages at once. Spreading that
+        // initial burst keeps the uplink available for the room clock.
+        // One 250 ms page every 36 ms still covers four running decks.
+        let pace = self.bulk && ws.get_ref().relayed();
+        let mut send_after = sent;
         while !self.close.load(Ordering::Acquire) {
             while buffer.len() < if self.bulk { 16 } else { 512 } {
                 let Ok(m) = self.rx.try_recv() else { break };
-                buffer.push_back((Instant::now() + self.delay, m));
+                let at = (Instant::now() + self.delay).max(send_after);
+                if pace && !m.is_empty() {
+                    send_after = at + Duration::from_millis(36);
+                }
+                buffer.push_back((at, m));
             }
             if sent.elapsed() > Duration::from_millis(500) && buffer.is_empty() {
                 buffer.push_back((Instant::now(), Arc::from([])))
@@ -307,13 +380,13 @@ impl Pump {
                         "Room connection lost"
                     );
                     if !backpressure && !buffer.is_empty() {
-                        // Only the fault injector schedules delayed sends.
+                        // Only relayed audio and injected faults use a delay.
                         // Keep sub-millisecond precision in that test path.
                         thread::sleep(Duration::from_micros(700));
                     } else if !backpressure && !self.rx.is_empty() {
                         continue;
                     } else {
-                        network.wait(ws.get_ref(), &self.outbound)?;
+                        network.wait(ws.get_ref().tcp(), &self.outbound)?;
                     }
                 }
                 Err(e) => return Err(e.into()),

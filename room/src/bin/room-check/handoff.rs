@@ -22,8 +22,9 @@ fn offer(source: &Desk, next: &Desk) -> Result<u64> {
     );
     Ok(p.id)
 }
-fn transfer(source: &Desk, next: &Desk, peers: &[&Desk]) -> Result<u64> {
+pub(super) fn transfer(source: &Desk, next: &Desk, peers: &[&Desk]) -> Result<u64> {
     let original = source.metrics();
+    let original_code = invite(source);
     let id = offer(source, next)?;
     next.room.lead(Lead::Accept { id })?;
     let mut at = None;
@@ -36,7 +37,8 @@ fn transfer(source: &Desk, next: &Desk, peers: &[&Desk]) -> Result<u64> {
         ensure!(
             v.timing.leader == Some(next.who())
                 && v.timing.generation == original.timing.generation + 1
-                && v.clock != original.clock
+                && (v.clock != original.clock
+                    || (v.clock.is_empty() && invite(p) != original_code))
                 && invite(p) == invite(next)
                 && p.room.status.lock().lead_ms == playout().frames() as f64 / 48.
                 && v.network.min_minor == selecta_room::version::ROOM.min_minor,
@@ -50,7 +52,7 @@ fn transfer(source: &Desk, next: &Desk, peers: &[&Desk]) -> Result<u64> {
     }
     Ok(at.unwrap())
 }
-fn rejected(code: &str) -> Result<()> {
+pub(super) fn rejected(code: &str) -> Result<()> {
     let s = Session::room(
         Library::default(),
         code,

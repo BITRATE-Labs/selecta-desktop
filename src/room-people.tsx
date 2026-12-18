@@ -93,7 +93,7 @@ function choices(r: Room, g: RoomGroup, person: Person): Choice[] {
         icon: "ballot",
         label: "Start a removal vote",
         prompt: "Vote to remove " + name + "?",
-        info: "Your vote counts as yes. More than half the other DJs must agree within 45 seconds. Removing someone replaces the invite.",
+        info: "Your vote counts as yes. More than half the other DJs must agree within 45 seconds. Removing someone changes the room code.",
         accept: "Start vote",
         danger: true,
       });
@@ -103,7 +103,7 @@ function choices(r: Room, g: RoomGroup, person: Person): Choice[] {
         icon: "remove",
         label: "Remove from room",
         prompt: "Remove " + name + "?",
-        info: "They’ll disconnect immediately. Their decks will be available to take over. The old invite will stop working.",
+        info: "They’ll disconnect immediately. Their decks will be available to take over. The old room code will stop working.",
         accept: "Remove DJ",
         danger: true,
       });

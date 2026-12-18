@@ -6,14 +6,16 @@ Open **Help → Version and updates**. The app number tells you which fixes you 
 
 ```mermaid
 flowchart TD
-    A[Paste an invite] --> B{Does the room version work here?}
+    A[Paste a room code] --> B{Does the room version work here?}
     B -->|Yes| C[Join with the features both sides support]
     B -->|I need a newer app| D[Help → Version and updates]
-    B -->|Older room or missing version| E[Ask the leader for an updated room invite]
+    B -->|Older room or missing version| E[Ask the leader for a code from an updated app]
     D --> F[Open the updated app between sets]
     F --> A
     E --> A
 ```
+
+**Room codes** need the new desktop on each computer. A code replaces the old address-based invitation. Relay version 1 handles pairing. Both encrypted connections then check the mixer protocol before any music moves.
 
 **Room 2.6** adds adjustable upward compression. Everyone in a room needs 2.6 or a compatible later mixer. Earlier versions cap the threshold at −12 dBFS and cannot reproduce the new gain settings. Update both computers and start a new room. Offline recordings and saved profiles keep their previous sound.
 
@@ -23,7 +25,7 @@ Rooms older than 2.4 lack the current master EQ and dynamics. A friend using a 2
 
 New recordings use replay format 4. This build reads formats 2 and 3 using the mixer behavior saved for those versions. Your existing recordings stay as they are.
 
-The app checks the invite, both connections, reconnects and leadership changes. A room declares its minimum compatible version. Newer software can speak an older minor version only when both sides support every required feature. App patches and room versions move independently.
+The app checks the code, both connections, reconnects and leadership changes. A room declares its minimum compatible version. Newer software can speak an older minor version only when both sides support every required feature. App patches and room versions move independently.
 
 ## How do updates work?
 

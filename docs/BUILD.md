@@ -70,6 +70,7 @@ The first run checks the desktop, controller learning, library, sampler, graphic
 | Directory | Responsibility |
 | --- | --- |
 | engine | Standalone Rust mixer, decoders, SHA-256 edit identity, synthesis, sample clock, transport, event history, WAV writer, part separation, paired transport, Color and Beat FX, source positions for continuing DSP state and isolated offline player |
+| Rooms | Cloudflare relay for outbound desktop sockets. The module, rate limits and Durable Object binding live together here. |
 | room | Shared coordinator for offline and private sessions, WebSocket, a standalone private room clock, seek-prioritized transfer, exact edit checks, ownership, network and rehearsal executables, common playlist editor and the local SelectaTool command line |
 | src-tauri | Tauri 2 Windows desktop, WASAPI and selectable ASIO routing, DDJ-FLX4, FLX6 and FLX10 input, feedback and diagnostics, device-specific MIDI Learn, local collection, optional XML import, recording and explicit isolated QA modes |
 | src | React and TypeScript decks, stacked waveform drawing, four-channel mixer, switchable pad banks, split library, saved layouts, replay and an isolated desktop test driver |
@@ -77,6 +78,15 @@ The first run checks the desktop, controller learning, library, sampler, graphic
 | Scripts | Build, licenses, artwork, checks, set rehearsal and evidence extraction |
 | outputs | Portable program, source archive, report and selected local evidence, ignored by Git |
 | work | Local registries, screenshots, independent software captures, isolated profiles and run logs, ignored by Git |
+
+The default check runs the relay pairing tests in memory. The following optional tests send generated tones over the live room service. Use a fresh output directory for each run and a built desktop folder containing both Selecta.exe and SelectaClock.exe.
+
+~~~powershell
+cargo run --release --locked -p selecta-room --bin room-check -- work/relay-check hosted
+python -B Tests/hosted.py work/desktop-code-check $app
+~~~
+
+The first checks reconnect, a change of leader, removal, code rotation and a late arrival. The second starts two isolated desktop processes with different source rates and compares their WAV files at the same room frames. Add `--inspect` to the second command to repeat the comparison without another network session. The deployed relay is separate from the updater. Changing its source does not publish the service.
 
 The 48 kHz mixer can split a block at an individual sample. The audio callback does no disk I/O. The writer receives reusable buffers from a fixed pool, retaining the original callback boundaries and level measurements. The desktop warns when the drive falls two seconds behind. Exhaustion stops the recording and leaves live audio running. An incomplete recording has no completion marker. Moves and levels use the render clock. The desktop acknowledges a displayed state after a paint opportunity. The delayed-display test checks this estimate against recorded pixels. The offline player has no room control handle.
 

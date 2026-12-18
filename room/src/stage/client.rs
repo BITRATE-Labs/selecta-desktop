@@ -67,7 +67,7 @@ pub(super) fn open(
         invite: route.invite(),
         lead_ms: BUFFER as f64 / 48.,
         group: Some(View {
-            clock: route.addr.to_string(),
+            clock: route.display(),
             network: route.network,
             phase: "Connecting".into(),
             prefetch: true,
@@ -201,6 +201,13 @@ impl Client {
                     _ => Exit::Incompatible,
                 })
             }
+            if self.route.remote()
+                && !self.connected
+                && let Err(err) = &result
+                && err.is::<edge::Missing>()
+            {
+                self.ended = Some(Exit::Expired);
+            }
             if let Some(reason) = self.ended {
                 let mut s = self.status.lock();
                 s.online = false;
@@ -244,7 +251,11 @@ impl Client {
                 self.notice(format!("Room offline. Retrying ({e})"));
                 report = Instant::now();
             }
-            thread::sleep(Duration::from_millis(180))
+            thread::sleep(Duration::from_millis(if self.route.remote() {
+                1200
+            } else {
+                180
+            }))
         }
     }
     fn phase(&self, phase: &str, online: bool) {
@@ -360,7 +371,12 @@ impl Client {
         v.buffer_ms = ahead as f64 / 48.;
         v.correction = ppm;
         if running {
-            ensure!(ahead < 4800, InterruptionKind::OutputBehind);
+            let limit = if self.playout == Playout::Internet {
+                self.playout.frames() + 4800
+            } else {
+                4800
+            };
+            ensure!(ahead < limit, InterruptionKind::OutputBehind);
             ensure!(
                 self.last_pulse.elapsed() < Duration::from_millis(500),
                 InterruptionKind::ClockPaused
@@ -498,7 +514,11 @@ impl Client {
                 let mut l = self.live.lock();
                 mix.phones = l.mix.phones;
                 let previous = std::mem::replace(&mut l.mix, mix);
-                l.clock.as_mut().unwrap().start(at, self.playout.frames());
+                let flight = self.playout.transit(link.control.handshake_ms);
+                l.clock
+                    .as_mut()
+                    .unwrap()
+                    .start(at, self.playout.frames() - flight);
                 drop(l);
                 drop(previous);
                 self.syncing = false;
@@ -558,8 +578,12 @@ impl Client {
             } => {
                 self.transfer.prune(first_seq);
                 let mut s = self.status.lock();
-                if let Some(me) = people.iter().find(|p| p.role == self.role) {
-                    s.rtt_ms = me.rtt_ms as f64;
+                let rtt = people
+                    .iter()
+                    .find(|p| p.role == self.role)
+                    .map(|p| p.rtt_ms);
+                if let Some(ms) = rtt {
+                    s.rtt_ms = ms as f64;
                 }
                 let g = s.group.as_mut().unwrap();
                 g.pointers.retain(|entry| {
@@ -573,6 +597,16 @@ impl Client {
                     g.ballot = None;
                 }
                 drop(s);
+                // Changes of path, including a leadership switch, are
+                // followed by device drift correction, never a deck seek.
+                if self.playout == Playout::Internet
+                    && let Some(ms) = rtt.filter(|ms| *ms > 0 || !self.route.remote())
+                {
+                    let mut live = self.live.lock();
+                    let clock = live.clock.as_mut().unwrap();
+                    let target = self.playout.frames() - self.playout.transit(ms.into());
+                    clock.target = (3 * clock.target + target) / 4;
+                }
                 self.note_mix();
             }
             Msg::Progress {
@@ -621,7 +655,7 @@ impl Client {
                 s.message = text;
             }
             Msg::Admission(ticket) => {
-                self.route.admission = ticket;
+                self.route.refresh(ticket);
                 self.status.lock().invite = self.route.invite();
             }
             Msg::Ended(reason) => {

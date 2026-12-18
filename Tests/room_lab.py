@@ -1,6 +1,9 @@
-"""Loopback-only packaged rehearsal helpers. Pictures use the owned test windows."""
+"""Isolated packaged rehearsal helpers. Network tests explicitly opt in. Pictures use the owned test windows."""
 
+from array import array
 import hashlib
+import math
+import wave
 import json
 import struct
 import subprocess
@@ -15,6 +18,24 @@ def read(path):
 
 def digest(data):
     return hashlib.sha256(data).hexdigest()
+
+
+# Left carries one source. Right carries the other. The two independent tones
+# stay present between beat markers, so a gap or a repeated kick is detectable.
+def source(home, side):
+    rate, frequency = ((44100, 498), (48000, 1002))[side]
+    values = array("h")
+    for n in range(rate // 2):
+        t = n / rate
+        kick = math.sin(math.pi * t / 0.050) ** 2 if t < 0.050 else 0
+        v = round(32767 * (0.09 + 0.60 * kick) * math.cos(math.tau * t * frequency))
+        values.extend((0, v) if side else (v, 0))
+    target = home / "Input/Calibrate.wav"
+    target.parent.mkdir(parents=True)
+    with wave.open(str(target), "wb") as f:
+        f.setparams((2, 2, rate, 0, "NONE", "not compressed"))
+        f.writeframes(values.tobytes() * 32)
+    return digest(target.read_bytes())
 
 
 def run_desktops(root, app, roles, prefix, shots, timeout=140, executable="Selecta.exe"):

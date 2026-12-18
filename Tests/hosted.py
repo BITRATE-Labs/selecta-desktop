@@ -1,0 +1,94 @@
+"""Explicit hosted Windows smoke test. Only fresh generated files cross the network."""
+
+from array import array
+import json
+from pathlib import Path
+import sys
+from room_lab import digest, pcm, read, run_desktops, same_audio, source
+
+
+def inspect(profile, r, side):
+    assert r["starts"] == [1, 1] and r["playing"] == [True, True]
+    assert r["cues"] == [side == 0, side == 1, False, False]
+    assert r["reconnects"] == side and r["received"] > 0
+    assert r["misses"] == 0 and r["late"] == 0 and r["duringPlay"] == 0, r
+    folder = profile / "Takes" / r["take"]
+    assert not (folder / "output-holds.json").exists(), "Physical-output hold"
+    master = pcm(folder / "master.wav")
+    origin = read(folder / "room.json")["origin"]
+    moves = [json.loads(s) for s in (folder / "moves.jsonl").read_text().splitlines()]
+
+    def event(i, action):
+        hits = [m["at"] for m in moves if m["change"]["op"] == action and m["change"]["side"] == i
+                and (action != "fader" or m["change"]["value"] == 1)]
+        assert len(hits) == 1, (action, hits)
+        return hits[0]
+
+    a, b, opened = event(0, "play"), event(1, "play"), event(1, "fader")
+    assert a < b < opened < r["switch"] - origin
+    raw = array("f", master)
+    for i, start in enumerate([a, opened]):
+        stop = event(i, "pause")
+        channel = raw[i::2]
+        assert not any(channel[:start]), "Headphone cue reached the master"
+        assert abs(channel[start]) > 0.001, "First sample missing"
+        assert not any(channel[stop:]), "Drift after pause"
+        for j in range(start, stop - 480, 480):
+            assert max(map(abs, channel[j:j+480])) > 0.01, ("Dropout", i, j)
+        # Verify the pilot pitch from crossings in the independently captured WAV.
+        # Each synthetic mix uses a different carrier and source sample rate.
+        hz = [498, 1002][i]
+        crossings = sum(channel[j] <= 0 < channel[j + 1] for j in range(start, stop-1))
+        assert abs(crossings - (stop - start) * hz / 48000) < 2, (hz, crossings)
+    return (origin, master), [n + origin for n in (a, b, opened)]
+
+
+def run(root, app):
+    root.mkdir(parents=True, exist_ok=False)
+    roles = ["one", "two"]
+    ids = [source(root / who, i) for i, who in enumerate(roles)]
+    images = {"create": "one", "join": "two", "together": "one", "handoff": "two"}
+    try:
+        results = run_desktops(root, app, roles, "internet", images, timeout=85)
+    finally:
+        (root / "handover.tmp").unlink(missing_ok=True)
+    assert results["one"]["copied"] and results["two"]["refused"]
+    verify(root, app, roles, results, ids)
+
+
+def verify(root, app, roles, results, ids):
+    waves, moves = {}, {}
+    for side, who in enumerate(roles):
+        report = results[who]
+        assert report["edits"] == [results[k]["edit"] for k in roles]
+        assert ids[side] == digest((root / who / "Input/Calibrate.wav").read_bytes())
+        waves[who], moves[who] = inspect(root / who, report, side)
+    assert ids[0] != ids[1] and moves["one"] == moves["two"]
+    assert results["one"]["switch"] == results["two"]["switch"]
+    proof = {
+        "executable": digest((app / "Selecta.exe").read_bytes()),
+        "worker": "selecta-rooms",
+        "copied_code": results["one"]["copied"],
+        "kept_local_deck_on_refusal": results["two"].get("refused"),
+        "synthetic_sources": ids,
+        "sample_rates": [44100, 48000],
+        "actions": moves["one"],
+        "handoff": results["one"]["switch"],
+        "rejoins": results["two"]["reconnects"],
+        "matches": same_audio(waves),
+        "received": [results[k]["received"] for k in roles],
+        "holds_during_play": [results[k]["duringPlay"] for k in roles],
+    }
+    print(json.dumps(proof))
+    (root / "proof.json").write_text(json.dumps(proof, indent=2), encoding="utf8")
+
+
+if __name__ == "__main__":
+    root, app = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
+    if "--inspect" in sys.argv[3:]:
+        names = ["one", "two"]
+        reports = {n: read(root / n / f"internet-{n}.json") for n in names}
+        edits = [digest((root / n / "Input/Calibrate.wav").read_bytes()) for n in names]
+        verify(root, app, names, reports, edits)
+    else:
+        run(root, app)

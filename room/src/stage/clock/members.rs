@@ -284,7 +284,13 @@ impl Clock {
         }
         // Removing someone retires every copy of the old invitation.
         // A brief outage still lets an existing member resume their slot.
-        self.members.admission = random();
+        self.members.admission = if let Some(link) = &self.registration {
+            let ticket = edge::ticket();
+            link.rotate(ticket);
+            ticket
+        } else {
+            random()
+        };
         self.broadcast(&Msg::Admission(self.members.admission), false);
         self.update(&format!(
             "{name} {}. The invite has changed.",

@@ -47,7 +47,7 @@ impl Exit {
     pub(super) fn text(self) -> &'static str {
         match self {
             Self::Removed => "You were removed from the room",
-            Self::Expired => "This invitation has expired",
+            Self::Expired => "This room is closed or the code has changed",
             Self::Incompatible => "The room version changed",
             Self::UpdateApp => "This room needs a newer app",
             Self::UpdateRoom => "This room uses an older format",

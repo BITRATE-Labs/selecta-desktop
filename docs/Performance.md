@@ -7,7 +7,7 @@ You and a friend can use different sample rates. A song recorded at 44.1 kHz has
 - The supplying computer decodes the edit once. Everyone mixes the same stereo audio on a 48 kHz clock. Room transfers preserve the decoded samples. They do not send the music through another lossy encoder. [Room audio](Rooms.md) explains the bandwidth and timing limits.
 - A deck move has one position in that shared mix. If a sound card needs a different rate, the app converts the combined output and cue for that device. The two tracks still land together. Two different computers can have different speaker and headphone delays.
 - **Record** saves a stereo WAV by default. It captures the local mix before the device conversion. It cannot tell you what made it out of someone else’s speakers. Headphone-only playback stays out of that file.
-- If a computer runs out of confirmed audio, its output may briefly wait. Start with the 20 ms [room buffer](Rooms.md). For a busy streaming setup, rehearse with Extra. It gives the room a further 20 ms to confirm audio. Everyone pays that delay on controls, even if only one computer is busy.
+- If a computer runs out of confirmed audio, its output may briefly wait. Check **B2B → Connection details** for interruptions before playing a set. [Room timing](Rooms.md#how-alignment-works) includes the path to the leader.
 
 ## Why might the screen pause while the music continues?
 

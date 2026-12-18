@@ -7,10 +7,10 @@ use std::{
 };
 impl Desk {
     // A separate clock lets the creator leave their decks without stopping the room.
-    pub(super) fn launch_clock(&self, ip: Ipv4Addr, playout: Playout) -> Result<String> {
+    pub(super) fn launch_clock(&self, ip: Option<Ipv4Addr>, playout: Playout) -> Result<String> {
         ensure!(
-            ip.is_private() || ip.is_loopback() || ip.is_link_local(),
-            "Choose the private address of this computer"
+            ip.is_none_or(|ip| ip.is_loopback()),
+            "Test sessions must use loopback"
         );
         let exe = ["SelectaClock.exe", "selecta-clock.exe"]
             .into_iter()
@@ -23,9 +23,13 @@ impl Desk {
             use std::os::windows::process::CommandExt;
             cmd.creation_flags(0x08000000);
         }
-        cmd.arg(ip.to_string()).arg("--from-desktop");
+        cmd.arg(
+            ip.map(|ip| ip.to_string())
+                .unwrap_or_else(|| "--code".into()),
+        )
+        .arg("--from-desktop");
         match playout {
-            Playout::Standard => {}
+            Playout::Internet | Playout::Standard => {}
             Playout::Short => {
                 cmd.arg("--short-buffer");
             }
@@ -49,10 +53,61 @@ impl Desk {
             let _ = child.wait();
         });
         ensure!(
-            line.starts_with("selecta2/"),
-            "The room clock could not bind that address. Choose this computer's LAN address"
+            line.starts_with(if ip.is_some() {
+                "selecta2/"
+            } else {
+                "local/selecta2/"
+            }),
+            "Could not open the room. Check your internet connection and try again."
         );
         Ok(line.trim().to_string())
+    }
+    pub(super) fn coded_room(
+        &self,
+        cmd: &str,
+        v: &Value,
+        attempt: u64,
+        faults: Faults,
+    ) -> Result<Session> {
+        let code = if cmd == "room" {
+            self.launch_clock(None, Playout::Internet)?
+        } else {
+            let invite: String = field(v, "invite")?;
+            ensure!(
+                !invite.contains('/'),
+                "Ask for a room code from the latest version of Selecta."
+            );
+            invite
+        };
+        let pending = self.shared_session(v, &code, faults)?;
+        // Welcome follows authentication on both lanes. Wait for it before
+        // switching. Music preparation and late-join catch-up can continue
+        // in the room with visible progress.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(16);
+        loop {
+            ensure!(
+                self.room_attempt.load(Ordering::Acquire) == attempt,
+                "Cancelled"
+            );
+            {
+                let state = pending.status.lock();
+                if state.group.as_ref().is_some_and(|g| g.ended.is_some()) {
+                    bail!("{}", state.message);
+                }
+                if state.role != Actor::Dj(0) {
+                    break;
+                }
+                if state.notice > 0 {
+                    bail!("Could not connect. Check your internet connection and try again.");
+                }
+            }
+            ensure!(
+                std::time::Instant::now() < deadline,
+                "Room took too long to respond. Try again."
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        Ok(pending)
     }
     pub(super) fn shared_session(
         &self,

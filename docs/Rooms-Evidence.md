@@ -2,6 +2,16 @@
 
 Run the [Windows checks](BUILD.md) to produce local evidence. Paths under `outputs/` refer to files generated for the named build. The source download omits those local results.
 
+## 0.6.5 room codes
+
+Run the [hosted checks](BUILD.md) in fresh output folders. The relay is live. Both checks generate their own test signals. They do not use your library.
+
+* The first test held audio for 3,456 frames when moving the clock. The fix gives the next leader time to prepare while the current leader keeps sending audio. In the repeat, the first two clients matched over 528,040 frames with no holds during playback. A third client joined while music was playing.
+* In a separate Windows test, two copies of Selecta each imported a different file with the same name, one at 44.1 kHz and one at 48 kHz. A guest reconnected and took over the clock at frame 381,821. Both recordings matched over all 257,140 common stereo frames. Neither player reported a hold during playback.
+* Check `proof.json` for the common recording interval, action frames and app hash. Use `--inspect` on the same folders to recheck saved files without contacting the relay. The test checks the first audible sample, silence during headphone cue, both pitches and the gap after each pause.
+
+These runs used one PC. Matching samples on the room timeline do not measure when two physical sound cards play those samples.
+
 ## 0.6.1 practice build
 
 See the local report (`outputs/v0.6.1/Check.md`) and mix comparison (`outputs/v0.6.1/Checks/Room.json`). Two copies on one computer play different files. Both record at 48 kHz. The test swaps the virtual 44.1 and 48 kHz outputs, then compares the common frames of both recordings. Use a fresh output directory for each run.

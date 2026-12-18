@@ -10,6 +10,7 @@ pub enum Playout {
     Standard,
     Short,
     Extra,
+    Internet,
 }
 impl Playout {
     pub const fn frames(self) -> u64 {
@@ -17,12 +18,24 @@ impl Playout {
             Self::Standard => 960,
             Self::Short => 576,
             Self::Extra => 1920,
+            Self::Internet => 3840,
+        }
+    }
+    /// A timing report has already spent roughly half a round trip on
+    /// the network. Hold it for the remaining part of the common delay.
+    /// Keep at least 40 ms of confirmed sound for path jitter.
+    pub fn transit(self, round_trip_ms: u64) -> u64 {
+        if self == Self::Internet {
+            round_trip_ms.min(80) * 24
+        } else {
+            0
         }
     }
     pub const fn pulse(self) -> u64 {
         match self {
             Self::Standard | Self::Extra => 192,
             Self::Short => 96,
+            Self::Internet => 384,
         }
     }
 }
@@ -126,7 +139,7 @@ impl RoomClock {
         // deadband responds. Follow sustained drift sooner in short mode.
         let (average_s, deadband, settle_s) = if self.target == Playout::Short.frames() {
             (0.4, 48., 2.5)
-        } else if self.target == Playout::Extra.frames() {
+        } else if self.target >= Playout::Extra.frames() {
             // A 20 ms device period observes every fifth 4 ms report.
             // Average for longer to keep the quantized arrival phase out of
             // the rate estimate. The larger reserve allows a slower response.
@@ -185,7 +198,7 @@ impl RoomClock {
             return 0;
         }
         if self.recovery_left == 0 {
-            if ahead < 4_800
+            if ahead < 4_800.max(self.target + 2_880)
                 || self.recent_hold > 24_000
                 || extra > self.recent_hold + self.target / 2
             {
@@ -231,6 +244,31 @@ impl Live {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn online_reserve_accounts_for_the_path_without_losing_beat_order() {
+        let mode = Playout::Internet;
+        for rtt in [0u64, 16, 38, 55, 73, 80, 165, u64::MAX] {
+            let flight = mode.transit(rtt);
+            let reserve = mode.frames() - flight;
+            assert!(reserve >= Playout::Extra.frames());
+            let mut c = RoomClock::waiting();
+            c.start(0, reserve);
+            let mut frame = 0;
+            let mut first = None;
+            for at in (0..48000u64).step_by(48) {
+                let through = at.saturating_sub(flight) / mode.pulse() * mode.pulse();
+                c.confirm(through, std::time::Duration::from_millis(1));
+                if c.can_render(frame, 48) {
+                    frame += 48;
+                    first.get_or_insert(at);
+                    assert!(frame <= through);
+                }
+            }
+            assert!(first.unwrap().abs_diff(mode.frames()) <= mode.pulse());
+            assert_eq!(c.gaps, 0);
+        }
+        assert_eq!(Playout::Extra.transit(80), 0);
+    }
     #[test]
     fn extra_playout_covers_a_delayed_confirmation_without_guessing() {
         // 5 ms callbacks. Move a 32 ms delivery interruption across every

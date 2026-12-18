@@ -179,6 +179,7 @@ export async function trial(name: string) {
             name === "libraries-one" ||
             name === "auto-empty" ||
             name.startsWith("updates-") ||
+            name.startsWith("internet-") ||
             name.startsWith("pointers-")
             ? ".emptyLibrary"
             : ".song",
@@ -202,7 +203,10 @@ export async function trial(name: string) {
       "Record must require a press",
     );
     await sleep(130);
-    if (name.startsWith("libraries-")) {
+    if (name.startsWith("internet-")) {
+      const { hosted } = await import("./hosted-test");
+      await hosted(name === "internet-one", notes, harness);
+    } else if (name.startsWith("libraries-")) {
       const { checkCollections } = await import("./collections-test");
       await checkCollections(name === "libraries-restart", notes, harness);
     } else if (name === "drops-one") {

@@ -1,6 +1,6 @@
 import { PointerToggle } from "./pointers";
 import { resolveRow, rowSource } from "./rekordbox";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import {
   type Library,
   type Role,
@@ -143,7 +143,7 @@ function Invite({ room }: { room: Room }) {
         className="inviteButton"
         disabled={!room.invite || (!!room.group && !room.online)}
         data-id="copy-invite"
-        title="Copy a private invitation"
+        aria-label="Copy room code"
         onClick={async () => {
           try {
             await navigator.clipboard.writeText(room.invite);
@@ -154,15 +154,15 @@ function Invite({ room }: { room: Room }) {
           }
         }}
       >
-        <Icon name={copied ? "check" : "link"} size={16} />
-        <span aria-live="polite">{copied ? "Copied" : "Copy invite"}</span>
+        <Icon name={copied ? "check" : "copy"} size={16} />
+        <span aria-live="polite">{copied ? "Copied" : "Copy code"}</span>
       </button>
       {manual && (
         <label className="manualInvite">
-          Press Ctrl+C to copy the selected invite
+          Press Ctrl+C to copy the code
           <input
             readOnly
-            aria-label="Select invite to copy"
+            aria-label="Room code"
             autoFocus
             onFocus={(e) => e.target.select()}
             value={room.invite}
@@ -307,8 +307,8 @@ function Details({ g, r }: Group) {
       </summary>
       <div className="techStats">
         <div>
-          <span>Clock</span>
-          <b>{g.clock}</b>
+          <span>Room leader</span>
+          <b>{g.timing.leader ? name(g.timing.leader) : "Connecting"}</b>
         </div>
         <div>
           <span>Room protocol</span>
@@ -404,8 +404,7 @@ export function RoomSetup({
   close: () => void;
 }) {
   const r = s.room!;
-  const [ip, address] = useState("127.0.0.1"),
-    [addresses, setAddresses] = useState<string[]>([]);
+  const localTrial = !!lib.qa && !lib.qa.startsWith("internet-");
   const [invite, token] = useState("");
   const [profile] = useState(getVrdexProfile);
   const [shareProfile, share] = useState(!!profile);
@@ -415,25 +414,17 @@ export function RoomSetup({
   const [err, warn] = useState(""),
     [busy, working] = useState(false),
     [confirmLeave, confirm] = useState(false);
-  const [tab, select] = useState<"room" | "join" | "host">("room");
+  const [tab, select] = useState<"room" | "join">("room");
   const [buffer, setBuffer] = useState("standard");
+  const [joining, setJoining] = useState(false);
+  const attempt = useRef(0);
+  function cancel() {
+    if (attempt.current) void send("cancel_room", { attempt: attempt.current });
+    close();
+  }
   useEffect(() => {
-    if (r.role !== "solo" || lib.qa) return;
-    let valid = true;
-    send<string[]>("room_addresses")
-      .then((options) => {
-        if (valid) {
-          setAddresses(options);
-          address((value) =>
-            value === "127.0.0.1" ? options[0] || value : value,
-          );
-        }
-      })
-      .catch(() => {});
-    return () => {
-      valid = false;
-    };
-  }, [lib.qa, r.role]);
+    if (joining && r.online && r.group) close();
+  }, [joining, r.online, r.group, close]);
   const partial = r.group?.decks.some(
     (d) => d && d.source === r.role && (!d.pages || d.prepared < d.pages),
   );
@@ -456,10 +447,12 @@ export function RoomSetup({
     try {
       if (cmd === "offline" && (confirmLeave || r.group?.ended) && s.record)
         await send("stop");
+      if (cmd !== "offline" && !localTrial) attempt.current = Date.now();
       await send(cmd, {
-        ip: ip.trim(),
-        playout:
-          buffer === "short"
+        attempt: attempt.current,
+        playout: !localTrial
+          ? undefined
+          : buffer === "short"
             ? "Short"
             : buffer === "extra"
               ? "Extra"
@@ -475,29 +468,37 @@ export function RoomSetup({
       } catch {
         /* optional */
       }
-      if (cmd !== "room" && cmd !== "host") close();
+      if (cmd === "join") setJoining(true);
+      if (cmd === "offline") close();
     } catch (e) {
       warn(String(e));
     } finally {
+      attempt.current = 0;
       working(false);
     }
   }
-  const legacy =
-    tab === "host" || (tab === "join" && invite.trim().startsWith("selecta1/"));
   return (
     <Pop
       title="B2B room"
       heading={
         r.group && !r.group.ended ? <RoomHeader r={r} g={r.group} /> : undefined
       }
-      close={close}
+      close={cancel}
     >
       {r.role === "solo" ? (
-        <div className="roomSetup">
-          <div className="roomTabs">
-            {(["room", "join", "host"] as const).map((x, i) => (
+        <form
+          className="roomSetup"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void enter(tab);
+          }}
+        >
+          <div className="roomTabs" role="group" aria-label="Room">
+            {(["room", "join"] as const).map((x) => (
               <button
                 key={x}
+                type="button"
+                disabled={busy}
                 data-room-tab={x}
                 aria-pressed={tab === x}
                 onClick={() => {
@@ -505,23 +506,44 @@ export function RoomSetup({
                   select(x);
                 }}
               >
-                {["Create room", "Join", "Matching files"][i]}
+                {x === "room" ? "Create room" : "Join with code"}
               </button>
             ))}
           </div>
-          {!legacy && (
+          <label>
+            DJ name
+            <input
+              placeholder="Optional"
+              autoComplete="nickname"
+              maxLength={28}
+              value={name}
+              disabled={busy}
+              data-id="dj-name"
+              onChange={(e) => rename(e.target.value)}
+            />
+          </label>
+          {tab === "join" && (
             <label>
-              DJ name
+              Room code
               <input
-                placeholder="Optional"
-                maxLength={28}
-                value={name}
-                data-id="dj-name"
-                onChange={(e) => rename(e.target.value)}
+                disabled={busy}
+                data-id="enter-invite"
+                className="codeEntry"
+                placeholder="Paste or type a code"
+                autoComplete="off"
+                spellCheck={false}
+                maxLength={localTrial ? 256 : 64}
+                value={invite}
+                autoFocus
+                onChange={(e) => {
+                  warn("");
+                  token(e.target.value);
+                }}
+                required
               />
             </label>
           )}
-          {!legacy && profile && (
+          {profile && (
             <label className="attachProfile">
               <input
                 data-id="share-profile"
@@ -532,98 +554,42 @@ export function RoomSetup({
               <span>Share vrdex.net/{profile.slug}</span>
             </label>
           )}
-          {tab === "join" ? (
-            <label>
-              Private invitation
-              <input
-                data-id="enter-invite"
-                type="password"
-                placeholder="Paste your invite"
-                value={invite}
-                onChange={(e) => token(e.target.value)}
-              />
-            </label>
-          ) : (
-            <div className="row">
-              <label>
-                Private IPv4 of this computer
-                <input
-                  data-id="bind-address"
-                  value={ip}
-                  list="lan-list"
-                  onChange={(e) => address(e.target.value)}
-                />
-                <datalist id="lan-list">
-                  {addresses.map((a) => (
-                    <option value={a} key={a} />
-                  ))}
-                </datalist>
-              </label>
-              {tab === "room" && (
-                <label>
-                  Room buffer
-                  <select
-                    data-id="room-buffer"
-                    value={buffer}
-                    onChange={(e) => setBuffer(e.target.value)}
-                  >
-                    <option value="standard">Standard · 20 ms</option>
-                    <option value="short">Short · 12 ms</option>
-                    <option value="extra">Extra · 40 ms</option>
-                  </select>
-                </label>
-              )}
-            </div>
+          {localTrial && tab === "room" && (
+            <select
+              hidden
+              aria-label="Test buffer"
+              data-id="room-buffer"
+              value={buffer}
+              onChange={(e) => setBuffer(e.target.value)}
+            >
+              <option value="standard">20 ms</option>
+              <option value="short">12 ms</option>
+              <option value="extra">40 ms</option>
+            </select>
           )}
-          {tab === "room" && buffer === "short" && (
-            <p className="roomHint">
-              Short responds faster on a stable link. Late messages can pause
-              the sound. Use Standard for a busy room.
-            </p>
-          )}
-          {tab === "room" && buffer === "extra" && (
-            <p className="roomHint">
-              Extra gives everyone more time to absorb delays while streaming or
-              using VR. Controls respond about 20 ms later.
-            </p>
-          )}
-          {legacy ? (
-            <p>
-              Two DJs with matching local files. Only controls and timing travel
-              between computers.
-            </p>
-          ) : (
-            <>
-              <p>
-                Bring your own tracks. The room shares deck audio and any
-                enabled library previews. Your headphones stay private.
-              </p>
-            </>
-          )}
-          {tab !== "join" && (
-            <p className="roomHint">
-              {ip.startsWith("127.")
-                ? "Only apps on this PC can join. Choose a LAN address to invite another computer."
-                : tab === "room"
-                  ? "You’ll lead first. To switch computers, pass leadership in People."
-                  : "Keep this app open while a friend is connected."}
-            </p>
-          )}
+          <p className="roomHint">
+            {tab === "room" ? "Anyone with the code can join. " : ""}
+            DJs share deck audio and enabled previews. Headphone cues stay
+            private.
+          </p>
           <div className="roomButtons">
             <button
               className="primary"
-              disabled={busy || !(tab === "join" ? invite.trim() : ip.trim())}
+              type="submit"
+              disabled={busy || (tab === "join" && !invite.trim())}
               data-id="enter-room"
-              onClick={() => enter(tab)}
             >
+              <Icon name={tab === "join" ? "people" : "plus"} size={16} />
               {busy
-                ? "Opening…"
+                ? tab === "join"
+                  ? "Joining…"
+                  : "Creating…"
                 : tab === "join"
                   ? "Join room"
-                  : "Create invite"}
+                  : "Create room"}
             </button>
           </div>
-        </div>
+        </form>
       ) : (
         <>
           {r.group?.ended ? (
@@ -632,7 +598,7 @@ export function RoomSetup({
               {s.record && <p>This computer will save your recording.</p>}
               <p>
                 {r.group.ended === "expired"
-                  ? "Ask someone in the room for a new invite."
+                  ? "Ask a DJ in the room for the current code."
                   : r.group.ended === "update_app"
                     ? "Check for updates before joining again."
                     : r.group.ended === "update_room"

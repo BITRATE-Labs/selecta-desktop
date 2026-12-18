@@ -5,9 +5,8 @@ use bridge::{Bridge, Epoch};
 pub use bridge::{Lead, Leadership, Proposal, Step};
 mod client;
 mod clock;
-mod lan;
+mod edge;
 mod media;
-pub use lan::addresses;
 mod pointers;
 mod rejoin;
 pub use pointers::{Pointer, Visible};
@@ -304,6 +303,7 @@ enum Msg {
 }
 #[derive(Clone, Copy)]
 struct Route {
+    coded: bool,
     network: Network,
     addr: SocketAddrV4,
     key: [u8; 32],
@@ -311,15 +311,22 @@ struct Route {
 }
 impl Route {
     fn parse(invite: &str) -> Result<Self> {
+        let invite = invite.trim();
+        if !invite.contains('/') {
+            return edge::route(invite);
+        }
+        // The bootstrap string travels only over a child process pipe.
+        let coded = invite.starts_with("local/");
         let (addr, secret) = invite
-            .trim()
+            .strip_prefix("local/")
+            .unwrap_or(invite)
             .strip_prefix("selecta2/")
             .context("Paste the full room invitation")?
             .split_once('/')
             .context("Incomplete room invitation")?;
         let addr: SocketAddrV4 = addr.parse()?;
         ensure!(
-            private(*addr.ip()) && addr.port() != 0,
+            private(*addr.ip()) && addr.port() != 0 && (!coded || addr.ip().is_loopback()),
             "Choose a private IPv4 address"
         );
         let (secret, ticket) = secret
@@ -331,13 +338,36 @@ impl Route {
         hex::decode_to_slice(secret, &mut key).context("Paste the full room invitation")?;
         hex::decode_to_slice(ticket, &mut admission).context("Paste the full room invitation")?;
         Ok(Self {
+            coded,
             network,
             addr,
             key,
             admission,
         })
     }
+    fn refresh(&mut self, admission: Cookie) {
+        self.admission = admission;
+        if self.remote() {
+            self.key = edge::secret(admission);
+        }
+    }
+    fn remote(self) -> bool {
+        self.coded && self.addr.port() == 0
+    }
+    fn display(self) -> String {
+        if self.coded {
+            String::new()
+        } else {
+            self.addr.to_string()
+        }
+    }
     fn invite(self) -> String {
+        if self.coded {
+            return edge::code(self.admission);
+        }
+        self.direct()
+    }
+    fn direct(self) -> String {
         format!(
             "selecta2/{}/{}/{}/{}",
             self.addr,

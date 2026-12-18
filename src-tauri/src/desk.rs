@@ -211,6 +211,7 @@ pub struct Desk {
     error: Mutex<String>,
     screens: Mutex<VecDeque<(u64, Screen)>>,
     serial: AtomicU64,
+    room_attempt: AtomicU64,
     files: Mutex<()>,
     _writer: fs::File,
     pads: Mutex<Pads>,
@@ -319,6 +320,7 @@ impl Desk {
             || qa.starts_with("beatport-")
             || qa.starts_with("updates-")
             || qa.starts_with("pointers-")
+            || qa.starts_with("internet-")
             || qa == "meters-one"
             || qa.starts_with("libraries-")
             || qa == "drops-one";
@@ -400,6 +402,7 @@ impl Desk {
             error: Mutex::new(error),
             screens: Mutex::new(VecDeque::new()),
             serial: AtomicU64::new(1),
+            room_attempt: AtomicU64::new(0),
             files: Mutex::new(()),
             _writer: writer,
         });
@@ -1228,7 +1231,6 @@ impl Desk {
                 self.preferences.change(option, on);
             }
             "build" => return Ok(json!(selecta_room::version::Build::default())),
-            "room_addresses" => return Ok(json!(selecta_room::stage::addresses())),
             "pointer" => {
                 if let Some(mode) = self.mode.try_lock()
                     && let Ok(s) = mode.session()
@@ -1372,6 +1374,14 @@ impl Desk {
                 self.practice(&mut mode, s);
                 return Ok(json!(key));
             }
+            "cancel_room" => {
+                let _ = self.room_attempt.compare_exchange(
+                    field(&v, "attempt")?,
+                    0,
+                    Ordering::AcqRel,
+                    Ordering::Acquire,
+                );
+            }
             "offline" | "host" | "room" | "join" => {
                 let mut mode = self.mode.lock();
                 if cmd == "offline" && v["endShared"] == true {
@@ -1412,25 +1422,66 @@ impl Desk {
                         .find(|t| t.path.ends_with("Selecta Lab - Thread the Rain.wav"))
                         .map(|e| e.id);
                 }
+                let local_trial = !self.qa.is_empty() && !self.qa.starts_with("internet-");
+                ensure!(local_trial || cmd != "host", "Create a room with a code");
                 let session = match cmd {
-                    "host" => Session::host(self.lib.clone(), field(&v, "ip")?, 0, faults)?,
-                    "room" => self.shared_session(
-                        &v,
-                        &self.launch_clock(
-                            field(&v, "ip")?,
-                            match v.get("playout") {
-                                Some(_) => field(&v, "playout")?,
-                                None => Playout::Standard,
-                            },
-                        )?,
-                        faults,
-                    )?,
+                    "room" | "join" if !local_trial => {
+                        let current = mode.session()?;
+                        ensure!(
+                            current.status.lock().role == Actor::Solo,
+                            "Leave the current room first"
+                        );
+                        let previous = current.live.clone();
+                        let attempt: u64 = field(&v, "attempt")?;
+                        ensure!(attempt != 0, "Try opening the room again");
+                        self.room_attempt.store(attempt, Ordering::Release);
+                        // Don't disconnect an offline mixer or lock the device
+                        // while DNS, TLS or a room admission is pending.
+                        drop(mode);
+                        let pending = self.coded_room(cmd, &v, attempt, faults)?;
+                        mode = self.mode.lock();
+                        ensure!(
+                            Arc::ptr_eq(&previous, &mode.session()?.live),
+                            "Your session changed. Try again"
+                        );
+                        mode.replaceable()?;
+                        ensure!(
+                            !self.audio.armed(),
+                            "Disconnect local line and mic inputs first"
+                        );
+                        ensure!(
+                            self.room_attempt
+                                .compare_exchange(attempt, 0, Ordering::AcqRel, Ordering::Acquire)
+                                .is_ok(),
+                            "Cancelled"
+                        );
+                        pending
+                    }
+                    // Offline regression runs keep their traffic on loopback.
+                    "host" => {
+                        Session::host(self.lib.clone(), std::net::Ipv4Addr::LOCALHOST, 0, faults)?
+                    }
+                    "room" => {
+                        let playout = if v.get("playout").is_some() {
+                            field(&v, "playout")?
+                        } else {
+                            Playout::Standard
+                        };
+                        let bootstrap =
+                            self.launch_clock(Some(std::net::Ipv4Addr::LOCALHOST), playout)?;
+                        self.shared_session(&v, &bootstrap, faults)?
+                    }
                     "join" => {
                         let invite = field::<String>(&v, "invite")?;
-                        if invite.trim().starts_with("selecta2/") {
-                            self.shared_session(&v, &invite, faults)?
+                        let invite = invite.trim();
+                        if invite.starts_with("selecta1/127.0.0.1:") {
+                            Session::join(self.lib.clone(), invite, faults)?
                         } else {
-                            Session::join(self.lib.clone(), invite.trim(), faults)?
+                            ensure!(
+                                invite.starts_with("selecta2/127.0.0.1:"),
+                                "Only loopback rooms are available in this test profile"
+                            );
+                            self.shared_session(&v, invite, faults)?
                         }
                     }
                     _ => Session::solo(self.lib.clone(), self.preferences.get().offline()),
@@ -1558,6 +1609,7 @@ impl Desk {
                     || self.qa.starts_with("mapping-")
                     || self.qa == "diagnostics-one"
                     || self.qa.starts_with("pointers-")
+                    || self.qa.starts_with("internet-")
                     || self.qa == "meters-one"
                     || self.qa.starts_with("libraries-")
                     || self.qa == "drops-one"
@@ -1586,6 +1638,33 @@ impl Desk {
                     fs::write(&path, [])?;
                 }
                 return Ok(json!(path.is_file()));
+            }
+            "qa_room_code" if self.qa.starts_with("internet-") => {
+                // The lab passes the ephemeral code once between two owned
+                // profiles. No system clipboard, logs or persistent receipt.
+                let path = self
+                    .root
+                    .parent()
+                    .context("No trial root")?
+                    .join("handover.tmp");
+                if self.qa == "internet-one" {
+                    let mode = self.mode.lock();
+                    let session = mode.session()?;
+                    let state = session.status.lock();
+                    ensure!(
+                        state.online && state.invite.len() == 24 && !state.invite.contains('/'),
+                        "No room code"
+                    );
+                    use std::io::Write;
+                    fs::File::create_new(path)?.write_all(state.invite.as_bytes())?;
+                } else if path.is_file() {
+                    let code = fs::read_to_string(&path)?;
+                    if code.len() == 24 && !code.contains('/') {
+                        fs::remove_file(&path)?;
+                        return Ok(json!(code));
+                    }
+                }
+                return Ok(Value::Null);
             }
             "qa_code" if self.qa.starts_with("circle-") || self.qa.starts_with("roles-") => {
                 let path =
@@ -1651,7 +1730,7 @@ impl Desk {
             "qa_cut"
                 if matches!(
                     self.qa.as_str(),
-                    "friend" | "duet-flx10-parts-friend" | "circle-four"
+                    "friend" | "duet-flx10-parts-friend" | "circle-four" | "internet-two"
                 ) =>
             {
                 self.mode.lock().session()?.interrupt()

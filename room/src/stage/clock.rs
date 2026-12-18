@@ -40,6 +40,7 @@ impl Drop for CloseGuard {
 }
 
 pub struct Relay {
+    edge: Option<edge::Listener>,
     listener: TcpListener,
     route: Route,
     playout: Playout,
@@ -52,16 +53,34 @@ impl Relay {
         );
         let listener = TcpListener::bind((ip, port))?;
         let route = Route {
+            coded: false,
             network: ROOM,
             addr: SocketAddrV4::new(ip, listener.local_addr()?.port()),
             key: random(),
             admission: random(),
         };
         Ok(Self {
+            edge: None,
             listener,
             route,
             playout: Playout::default(),
         })
+    }
+    pub fn coded() -> Result<Self> {
+        let mut relay = Self::bind(Ipv4Addr::LOCALHOST, 0)?;
+        relay.route.coded = true;
+        relay.route.admission = edge::ticket();
+        relay.edge = Some(edge::Listener::register(relay.route.admission)?);
+        Ok(relay)
+    }
+    /// For the parent desktop process only. The clipboard and room peers
+    /// always receive invite(), never the local listener credentials.
+    pub fn bootstrap(&self) -> String {
+        if self.route.coded {
+            format!("local/{}", self.route.direct())
+        } else {
+            self.invite()
+        }
     }
     pub fn with_playout(mut self, playout: Playout) -> Self {
         self.playout = playout;
@@ -73,9 +92,14 @@ impl Relay {
     pub fn run(self, empty_timeout: Duration) -> Result<()> {
         let (tx, rx) = bounded(1024);
         let stop = Arc::new(AtomicBool::new(false));
+        let registration = self
+            .edge
+            .map(|listener| listener.listen(tx.clone()))
+            .transpose()?;
         socket::accept(self.listener, self.route, tx, stop.clone())?;
         scheduler::playback();
         let mut clock = Clock::new();
+        clock.registration = registration;
         clock.playout = self.playout;
         clock.members.admission = self.route.admission;
         let result = clock.serve(rx, empty_timeout);
@@ -145,6 +169,7 @@ struct Aim {
 }
 #[derive(Default)]
 struct Clock {
+    registration: Option<edge::Registration>,
     samples: Vec<RoomPad>,
     playout: Playout,
     now: u64,
@@ -201,7 +226,7 @@ impl Clock {
                 thread::sleep(Duration::from_millis(450));
                 break;
             }
-            let now = base + elapsed(epoch);
+            let now = (base + elapsed(epoch)).max(self.now);
             // Confirm the shared timeline twice as often for the short buffer.
             // A client's audio thread cannot consume any later command early.
             if now >= self.last + pulse {

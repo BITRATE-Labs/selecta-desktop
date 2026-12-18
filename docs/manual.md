@@ -184,10 +184,10 @@ Inputs use MIDI notes, 7-bit control changes and 14-bit pitch bend. The built-in
 
 ## A private set with a friend
 
-1. Open **B2B → Create room**. Use a private LAN address and **Create invite**. Share **Copy invite** privately. A friend chooses **B2B → Join** and pastes it. The first computer keeps time until you pass leadership. Use 127.0.0.1 for separate copies on one PC.
+1. Open **B2B → Create room**, choose **Create room** and use **Copy code**. Send the code privately. A friend opens **B2B → Join with code**. You can each bring your own tracks from separate networks. The first computer keeps time until you pass leadership.
 2. Bring your own tracks. Selecting one for a deck shares audio with the room. Previews can send sections on hover or from the next playlist row. Turn them off in **Layout → Library** or use the lock on private tracks and playlists. Anyone who receives audio can record it.
 3. Load a free deck, wait for **Ready** and press **Play**. To pass a live deck, open **Pass deck** and choose a friend. You stay in control until they press **Accept deck**. Use **Release** to free a stopped deck. Each person starts and stops their own recording.
-4. Use **B2B → People** to pass leadership, manage access or start a vote. Before quitting as leader, wait for the next DJ to accept and get the **Leader** badge. If your connection drops, keep the window open for automatic recovery. Start a new recording after reconnecting. The [room guide](Rooms.md) covers handoffs, partial tracks, privacy and the separate **Matching files** mode.
+4. Use **B2B → People** to pass leadership, manage access or start a vote. Before quitting as leader, wait for the next DJ to accept and get the **Leader** badge. If your connection drops, keep the window open for automatic recovery. Start a new recording after reconnecting. The [room guide](Rooms.md) covers handoffs, partial tracks, shared audio and privacy.
 
 ## Review and files
 

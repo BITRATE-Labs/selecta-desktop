@@ -83,7 +83,7 @@ export async function membership(
       t = a.group!.timing;
     check(
       a.lead_ms === (extra ? 40 : 20) &&
-        a.group!.network.min_minor === 2 &&
+        a.group!.network.min_minor === 6 &&
         playing(live) &&
         a.invite !== before.invite &&
         live.record?.[1] &&
@@ -181,7 +181,7 @@ export async function membership(
   );
   check(connected.room!.lead_ms === (extra ? 40 : 20), "wrong buffer on join");
   check(
-    connected.room!.group!.network.min_minor === 2,
+    connected.room!.group!.network.min_minor === 6,
     "wrong minimum room version",
   );
   notes.bufferMs = connected.room!.lead_ms;

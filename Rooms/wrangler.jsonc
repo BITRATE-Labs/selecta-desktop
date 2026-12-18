@@ -1,0 +1,19 @@
+{
+  "name": "selecta-rooms",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-05-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": false },
+  "durable_objects": {
+    "bindings": [{ "name": "ROOMS", "class_name": "Room" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }],
+  "ratelimits": [
+    {
+      "name": "OPENS",
+      "namespace_id": "6192743",
+      "simple": { "limit": 180, "period": 60 }
+    }
+  ]
+}

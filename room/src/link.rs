@@ -77,12 +77,13 @@ pub(crate) fn random<const N: usize>() -> [u8; N] {
     x
 }
 const TIMEOUT: Duration = Duration::from_secs(3);
-fn config() -> WebSocketConfig {
+pub(crate) fn config() -> WebSocketConfig {
     WebSocketConfig::default()
         .max_message_size(Some(2 * 1024 * 1024))
         .max_frame_size(Some(2 * 1024 * 1024))
 }
 pub(crate) struct Cipher {
+    pub(crate) handshake_ms: u64,
     cipher: XChaCha20Poly1305,
     challenge: [u8; 32],
     host: bool,
@@ -156,7 +157,7 @@ pub(crate) fn connect_version(
     s.set_write_timeout(Some(TIMEOUT))?;
     s.set_nodelay(true)?;
 
-    let mut ws = if host {
+    let ws = if host {
         tungstenite::accept_with_config(s, Some(config()))
             .map_err(|_| anyhow!("WebSocket handshake failed"))?
     } else {
@@ -164,7 +165,19 @@ pub(crate) fn connect_version(
             .map_err(|_| anyhow!("Host unavailable"))?
             .0
     };
+    authenticate(ws, host, key, build)
+}
+
+/// The encrypted session, including the version check, is identical over
+/// a loopback WebSocket and the two outward TLS connections through a relay.
+pub(crate) fn authenticate<S: std::io::Read + std::io::Write>(
+    mut ws: WebSocket<S>,
+    host: bool,
+    key: [u8; 32],
+    build: &Build,
+) -> Result<(WebSocket<S>, Cipher, Build)> {
     let mut auth = Cipher {
+        handshake_ms: 0,
         cipher: XChaCha20Poly1305::new(&key.into()),
         challenge: random(),
         host,
@@ -181,17 +194,23 @@ pub(crate) fn connect_version(
         ensure!(bytes.len() == 32, "Invalid challenge");
         auth.challenge.copy_from_slice(&bytes);
         let nonce = random::<32>();
+        let before = Instant::now();
         ws.send(auth.seal(&nonce)?)?;
         ensure!(
             auth.open(ws.read()?)? == nonce,
             "Host authentication failed"
         );
+        auth.handshake_ms = before.elapsed().as_millis() as u64;
     }
 
     let other = agree(&mut ws, &mut auth, build)?;
     Ok((ws, auth, other))
 }
-fn agree(ws: &mut WebSocket<TcpStream>, auth: &mut Cipher, build: &Build) -> Result<Build> {
+fn agree<S: std::io::Read + std::io::Write>(
+    ws: &mut WebSocket<S>,
+    auth: &mut Cipher,
+    build: &Build,
+) -> Result<Build> {
     // Every lane, including reconnects and standby clocks, exchanges the
     // version after proving the invitation and before opening a mixer.
     ws.send(auth.seal(&serde_json::to_vec(build)?)?)?;
@@ -427,6 +446,7 @@ mod tests {
     #[test]
     fn encrypted_sequence_is_bound_to_peer_and_connection() {
         let mut host = Cipher {
+            handshake_ms: 0,
             cipher: XChaCha20Poly1305::new(&[42; 32].into()),
             challenge: [12; 32],
             host: true,
@@ -434,6 +454,7 @@ mod tests {
             received: 0,
         };
         let mut peer = Cipher {
+            handshake_ms: 0,
             cipher: host.cipher.clone(),
             challenge: host.challenge,
             host: false,

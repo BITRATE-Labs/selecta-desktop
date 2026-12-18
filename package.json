@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "fmt": "prettier --write src index.html \"Scripts/*.mjs\" \"Tests/*.mjs\"",
+    "fmt": "prettier --write src index.html \"Scripts/*.mjs\" \"Tests/*.mjs\" \"Rooms/*.mjs\"",
     "lint": "eslint src --max-warnings=0",
     "check": "pwsh -NoProfile -File Scripts/check.ps1",
     "tauri": "tauri"

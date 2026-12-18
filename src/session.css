@@ -8,14 +8,34 @@
   align-items: center;
   gap: 10px;
 }
+.roomSetup {
+  display: grid;
+  gap: 14px;
+}
+dialog:has(.roomSetup) {
+  width: min(440px, calc(100vw - 28px));
+}
+.roomSetup .roomHint,
+.roomSetup .roomButtons,
+.roomSetup label {
+  margin: 0;
+}
+.roomSetup .codeEntry {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.045em;
+  text-transform: uppercase;
+}
+.roomSetup .codeEntry::placeholder {
+  text-transform: none;
+  letter-spacing: normal;
+}
 .roomTabs {
-  margin: 4px 0 18px;
-  gap: 4px;
-  background: var(--dark);
-  border-radius: 7px;
-  padding: 4px;
+  gap: 0;
+  border-bottom: 1px solid var(--line);
 }
 .roomTabs button {
+  padding: 0 15px 8px;
+  border-radius: 0;
   flex: 1;
   border-color: transparent;
   background: none;
@@ -23,8 +43,7 @@
 }
 .roomTabs button[aria-pressed="true"] {
   color: var(--ink);
-  background: #2b3744;
-  border-color: #425065;
+  border-bottom: 2px solid var(--accent);
 }
 .roomButtons {
   justify-content: flex-end;
