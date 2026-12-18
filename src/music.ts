@@ -65,6 +65,10 @@ export type Playlist = {
   name: string;
   folder: string[];
   ids: string[];
+  // Beatport lists read from Rekordbox's cache: where they came from, and
+  // why rows may be missing.
+  note?: string;
+  warning?: string;
 };
 export type Fields = Record<string, string>;
 export type Imported = {

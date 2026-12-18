@@ -541,10 +541,19 @@ main:has(
   font-weight: 650;
   padding-right: 2px;
 }
-.sourceList .listLocal {
+.sourceList .listLocal,
+.sourceList .listPartial {
   flex: none;
   padding-inline: 0;
   pointer-events: none;
+}
+.sourceList .notCached:not(.chosen) > button.bare {
+  color: var(--muted);
+}
+.sourceList .listPartial {
+  display: flex;
+  color: #c9a46a;
+  padding-right: 2px;
 }
 .sourceList .playlistItem.chosen {
   background: #24403f;

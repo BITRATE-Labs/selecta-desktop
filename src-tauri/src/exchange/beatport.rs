@@ -1,5 +1,6 @@
 //! Match a provider reference with a file the DJ can actually open. Never use
 //! the catalogue ID as the engine identity. Both imports use the same rules.
+pub(crate) mod cache;
 pub(crate) mod links;
 pub(crate) mod matching;
 #[cfg(test)]
@@ -37,6 +38,12 @@ pub struct SavedList {
     pub key: String,
     pub name: String,
     pub items: Vec<TrackInfo>,
+    // Only for lists read from Rekordbox's cache: the playlist's own track
+    // count and when Rekordbox last wrote its rows (Unix seconds).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub listed: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cached: Option<u64>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct TrackInfo {

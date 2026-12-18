@@ -101,8 +101,38 @@ export function useSources(
       (lib.beatport.tracks.length || lib.discovery?.personal)
     ) {
       out.push({ kind: "beatport", key: "beatport", depth: 0 });
-      for (const list of lib.beatport.lists)
-        out.push({ kind: "bpSet", key: list.key, list, depth: 1 });
+      // Rekordbox's cached playlists fold like its own folders. Those it
+      // has never cached stay closed so they do not bury the rest.
+      const lists = lib.beatport.lists;
+      const groups = [
+        ["", lists.filter((l) => !l.key.startsWith("bp-rekordbox-"))],
+        ["From Rekordbox", lists.filter((l) => l.note)],
+        [
+          "Not cached yet",
+          lists.filter((l) => l.key.startsWith("bp-rekordbox-") && !l.note),
+        ],
+      ] as const;
+      for (const [name, group] of groups) {
+        if (!group.length) continue;
+        const key = "bp-group-" + name;
+        const open = !name || (folds.get(key) ?? name === "From Rekordbox");
+        if (name)
+          out.push({
+            kind: "branch",
+            key,
+            name: `${name} (${group.length.toLocaleString()})`,
+            depth: 1,
+            open,
+          });
+        if (open)
+          for (const list of group)
+            out.push({
+              kind: "bpSet",
+              key: list.key,
+              list,
+              depth: name ? 2 : 1,
+            });
+      }
     }
     if (connected) {
       out.push({ kind: "collection", key: "xml", depth: 0 });

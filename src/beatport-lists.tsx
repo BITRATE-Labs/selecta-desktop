@@ -88,12 +88,18 @@ export function BeatportLists({
               <Icon name="playlist" />
               <span className="bpListName">
                 <b>{list.name}</b>
-                <small>{list.path}</small>
+                <small>{list.note ?? list.path}</small>
+                {list.warning && (
+                  <small className="bpWarn">{list.warning}</small>
+                )}
               </span>
-              <span className={complete ? "bpGreen" : "bpCount"}>
-                {complete && <Icon name="check" size={14} />}
-                {list.ready.toLocaleString()} of {list.entries.toLocaleString()}
-              </span>
+              {list.entries > 0 && (
+                <span className={complete ? "bpGreen" : "bpCount"}>
+                  {complete && <Icon name="check" size={14} />}
+                  {list.ready.toLocaleString()} of{" "}
+                  {list.entries.toLocaleString()}
+                </span>
+              )}
               <Icon name="arrow" size={15} />
             </button>
           );

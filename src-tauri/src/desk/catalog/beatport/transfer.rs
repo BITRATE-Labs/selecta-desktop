@@ -280,8 +280,11 @@ impl Desk {
             sets.get(&key) == original.as_ref(),
             "The saved playlist changed. Refresh and try again."
         );
+        let before = sets.clone();
         if let Some(list) = saved {
             sets.insert(key.clone(), list);
+            // The account copy replaces the one read from Rekordbox's cache.
+            sets.remove(&format!("{}{id}", beatport::cache::PREFIX));
         } else {
             sets.remove(&key);
         }
@@ -289,15 +292,56 @@ impl Desk {
             .collection_bytes(&mut data)
             .and_then(|b| self.store_collection(b))
         {
-            if let Some(old) = original {
-                data.catalog.beatport.sets.insert(key, old);
-            } else {
-                data.catalog.beatport.sets.remove(&key);
-            }
+            data.catalog.beatport.sets = before;
             return Err(e);
         }
+        // Read the cache again next time, so a forgotten playlist returns.
+        self.beatport.cache.lock().take();
         self.generation.fetch_add(1, Ordering::Relaxed);
         Ok(json!({"count":count}))
+    }
+    // Rekordbox's own cache of the account's Beatport playlists. Local and
+    // read-only, so it does not need sign-in. Runs when the Rekordbox
+    // library is read again. A failure leaves every saved list as it was.
+    pub(in crate::desk) fn sync_bp_cache(&self) {
+        let dir = if self.qa.is_empty() && !self.root.join(".isolated").exists() {
+            exchange::snapshot::beatport_cache()
+        } else {
+            Some(self.root.join("Imports/rekordbox-beatport"))
+        };
+        let Some(dir) = dir.filter(|d| d.join("upl").is_file()) else {
+            return;
+        };
+        let Some(stamp) = beatport::cache::stamp(&dir) else {
+            return;
+        };
+        if self.beatport.cache.lock().as_ref() == Some(&stamp) {
+            return;
+        }
+        let outcome = beatport::cache::read(&dir).and_then(|lists| {
+            let _writer = self.files.lock();
+            let mut data = self.data.lock();
+            let before = data.catalog.beatport.sets.clone();
+            if !beatport::cache::apply(&mut data.catalog.beatport.sets, lists) {
+                return Ok(());
+            }
+            if let Err(e) = self
+                .collection_bytes(&mut data)
+                .and_then(|b| self.store_collection(b))
+            {
+                data.catalog.beatport.sets = before;
+                return Err(e);
+            }
+            self.generation.fetch_add(1, Ordering::Relaxed);
+            Ok(())
+        });
+        if outcome.is_err() {
+            self.warn(
+                "Couldn’t read Rekordbox’s Beatport playlists. Your lists are unchanged.".into(),
+            );
+        }
+        // Retry only after Rekordbox writes again, not on every refresh.
+        *self.beatport.cache.lock() = Some(stamp);
     }
     fn bp_scan(&self, path: &Path) -> Result<Value> {
         if !path.is_dir() {

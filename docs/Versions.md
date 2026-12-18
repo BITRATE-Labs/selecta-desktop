@@ -2,6 +2,10 @@
 
 Open **Help → Version and updates**. The app number tells you which fixes you have. The room number tells you whether you can play together. The 0.6.0 installer and 0.6.1 previews require a one-time manual upgrade. Every Windows build checks the public [GitHub releases](https://github.com/BITRATE-Labs/selecta-desktop/releases) and accepts only a release signed with the key built into it.
 
+## Next version
+
+- Your Beatport streaming playlists from Rekordbox appear under **Beatport** without signing in, with the tracks you already have on disk. Selecta reads Rekordbox's own cache, so a list can be out of date; each one says when it was cached. See [Beatport playlists from Rekordbox](Connections.md#beatport-playlists-from-rekordbox).
+
 ## What's new in 0.7.0
 
 - Download Selecta and its updates from the public [GitHub releases](https://github.com/BITRATE-Labs/selecta-desktop/releases). Each release is signed, and the app checks that signature before it installs anything.

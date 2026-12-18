@@ -15,6 +15,34 @@ export type SourceTrack = {
 export type Status =
   "matched" | "linked" | "missing" | "offline" | "separate" | "review";
 export type Recording = { id: string; state: Status };
+// `listed` and `cached` come only with lists read from Rekordbox's cache.
+type SavedSet = {
+  key: string;
+  name: string;
+  items: SourceTrack[];
+  listed?: number;
+  cached?: number;
+};
+const months = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
+// Rekordbox's copy of an account playlist can be partial or missing.
+function describe(list: SavedSet): Pick<Playlist, "note" | "warning"> {
+  if (!list.key.startsWith("bp-rekordbox-")) return {};
+  if (list.cached == null)
+    return {
+      warning:
+        "Not cached yet — open this playlist in Rekordbox’s Beatport browser",
+    };
+  const d = new Date(list.cached * 1000);
+  const note = `From Rekordbox · cached ${d.getDate()} ${months[d.getMonth()]} ${d.getFullYear()}`;
+  const n = list.items.length;
+  return list.listed != null && list.listed !== n
+    ? {
+        note,
+        warning: `${n.toLocaleString()} of ${list.listed.toLocaleString()} tracks cached — open it in Rekordbox to refresh`,
+      }
+    : { note };
+}
+export const notCached = (list: Playlist) => !!list.warning && !list.note;
 export type Shelf = {
   pinned: Record<string, string | null>;
   automatic?: Record<
@@ -33,7 +61,7 @@ export type Shelf = {
   roots?: string[];
   original_only?: boolean;
   files: Record<string, string>;
-  sets: Record<string, { key: string; name: string; items: SourceTrack[] }>;
+  sets: Record<string, SavedSet>;
   folder?: string | null;
 };
 export type View = {
@@ -118,7 +146,8 @@ export function localBeatportLists(
       const path = [source, ...list.folder.filter((n) => n !== source)].join(
         " / ",
       );
-      return [{ key: list.key, name: list.name, path, entries, ready }];
+      const { key, name, note, warning } = list;
+      return [{ key, name, path, entries, ready, note, warning }];
     }),
   );
 }
@@ -243,13 +272,22 @@ export function attachBeatport(lib: Library): Library {
     byId.set(id, row);
     songs.push(row);
   }
-  const lists = sets.map((list) => ({
+  const lists: Playlist[] = sets.map((list) => ({
     key: list.key,
     name: list.name,
     folder: ["Beatport"],
     originIds: list.items.map((row) => row.id),
     ids: list.items.map((row) => byId.get(row.id)!.id),
+    ...describe(list),
   }));
+  // By name, with playlists Rekordbox has not cached last.
+  const order = new Intl.Collator(undefined, { numeric: true }).compare;
+  lists.sort(
+    (a, b) =>
+      +notCached(a) - +notCached(b) ||
+      order(a.name, b.name) ||
+      order(a.key, b.key),
+  );
   return {
     ...lib,
     songs,

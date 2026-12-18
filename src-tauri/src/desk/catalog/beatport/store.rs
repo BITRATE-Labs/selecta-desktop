@@ -258,6 +258,8 @@ impl Desk {
             key: format!("bp-{kind}-{id}"),
             name,
             items: vec![],
+            listed: None,
+            cached: None,
         };
         let mut total = None;
         let mut previous = None;

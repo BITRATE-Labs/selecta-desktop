@@ -29,6 +29,8 @@ pub(crate) struct Runtime {
     task: Mutex<transfer::Status>,
     stop: AtomicU64,
     account: account::Account,
+    // File stamps of Rekordbox's Beatport cache at the last read.
+    cache: Mutex<Option<Vec<(String, String)>>>,
 }
 fn track_id(v: &Value) -> Result<&str> {
     v["track"]
