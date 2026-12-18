@@ -56,7 +56,18 @@ From the project root after building, use a new name for each trial.
 
 **Upgrades.** Use `python -B Tests/profile-upgrade.py work/check-profiles <old-app-folder> <new-app-folder>` with two different packaged versions. The older executable creates disposable profiles. The newer one reopens them, checks preferences, controller routes and layout, and verifies original recordings by hash. For the signed updater, run `python -B Tests/updates.py work/check-updater <app-folder>` against an extracted package beside its ZIP. This uses a disposable signing key, runs offline and leaves the installed profile alone.
 
-**Release channel.** Ordinary local builds require manual updates. For a distribution build set `SELECTA_DESKTOP_UPDATE_FEED` to the HTTPS URL ending in `/channel.json` and `SELECTA_DESKTOP_UPDATE_KEY` to the lowercase hex Ed25519 public key before building. Keep both set when preparing a release. Supply `SELECTA_DESKTOP_SIGNING_KEY_PATH` only to the signing step. After archive verification, `node Scripts/release-feed.mjs --release <package-folder> <new-folder> "Release notes"` checks the packaged desktop's version, URL and public key and produces a local signed feed. A Git push does not publish it. The versioned ZIP must be available at the feed's origin before its notice changes. The first channel-enabled copy requires a manual install.
+**Release channel.** Every build checks the public feed and key in `src-tauri/update-channel.json`: the `channel.json` and `Selecta-win-x64.zip` assets of the latest GitHub release. To test against another HTTPS feed, set `SELECTA_DESKTOP_UPDATE_FEED` and `SELECTA_DESKTOP_UPDATE_KEY` before building. `node Scripts/check-feed.mjs [folder-or-url]` verifies a feed's signature and archive the way the app does. Without an argument it checks the published release.
+
+**Publish a release.** Bump the version, merge, then push an annotated tag whose message is the one-line note shown in **Help → Version and updates**:
+
+~~~powershell
+git tag -a v0.6.7 -m 'Brief description for the version panel.'
+git push origin v0.6.7
+~~~
+
+[release.yml](../.github/workflows/release.yml) builds on windows-latest, packages the ZIP and NSIS installer, checks that `Selecta.exe` carries the committed channel, signs the notice with the `SELECTA_UPDATE_SIGNING_KEY` secret, verifies it against the committed key and creates a **draft** release with the installer, ZIP, `channel.json` and `SHA256SUMS`. Check the draft, then publish it. Publishing moves `releases/latest`, so every copy sees the update on its next check. Afterwards run `node Scripts/check-feed.mjs`.
+
+`./Scripts/stable.ps1 -Action Build` and `-Action Sign -Notes '...'` run the same steps on this PC with the protected signing key under `%LOCALAPPDATA%\Selecta Desktop Publisher`. To set up the repository secret once from that key, run `node Scripts/channel-credentials.mjs export-to-github`. It pipes the key to `gh secret set` without displaying or saving it. To rotate the key, ship the new public key in a release signed with the old one. If the key is lost, existing copies need a manual reinstall.
 
 **Room rehearsals**
 

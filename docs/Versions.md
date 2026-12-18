@@ -1,6 +1,6 @@
 # Playing together across versions
 
-Open **Help → Version and updates**. The app number tells you which fixes you have. The room number tells you whether you can play together. The 0.6.0 installer and 0.6.1 previews require a one-time manual upgrade. Windows builds from the private stable channel include a verification key. Downloads also need access for the current Windows user.
+Open **Help → Version and updates**. The app number tells you which fixes you have. The room number tells you whether you can play together. The 0.6.0 installer and 0.6.1 previews require a one-time manual upgrade. Every Windows build checks the public [GitHub releases](https://github.com/BITRATE-Labs/selecta-desktop/releases) and accepts only a release signed with the key built into it.
 
 ## Can I join this room?
 
@@ -41,4 +41,4 @@ Always open the original `Selecta.exe`. It checks the signature and installed fi
 
 Run `SelectaTool.exe version` for the versions compiled into that copy. `Verify.ps1` checks the contents of its own folder against the supplied checksums. A checksum list on its own cannot tell you who sent the ZIP.
 
-The signed update path pins a public Ed25519 key and an HTTPS channel in the executable. A signed notice names the app, platform, versions, archive digest and file list digest. The app accepts a fixed set of package files and checks each hash again when loading an installed version. An invite cannot choose the server, program or key. Stable channel access stays with the provisioned Windows user. Moving the ZIP alone does not grant access. You can still use it offline.
+The signed update path pins a public Ed25519 key and an HTTPS channel in the executable. A signed notice names the app, platform, versions, archive digest and file list digest. The app accepts a fixed set of package files and checks each hash again when loading an installed version. An invite cannot choose the server, program or key. The notice and ZIP are public release files on GitHub. Their signature, not the download address, decides whether the app accepts them. You can still use a copy offline.
