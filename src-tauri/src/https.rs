@@ -1,5 +1,6 @@
 //! Synchronous HTTPS for the explicitly requested service on a worker thread.
-//! Never follow redirects. Don't put request bodies, URLs or headers into errors.
+//! Follow redirects only for signed public files. Don't put request bodies,
+//! URLs or headers into errors.
 use anyhow::{Context, Result, ensure};
 use std::{
     io::Write,
@@ -85,11 +86,26 @@ pub fn request(
     validate(target, token)?;
     #[cfg(windows)]
     {
-        windows::send(target, body, token, max, sink, false)
+        windows::send(target, body, token, max, sink, false, false)
     }
     #[cfg(not(windows))]
     {
         let _ = (body, max, sink);
+        anyhow::bail!("HTTPS is available on Windows")
+    }
+}
+
+/// An unauthenticated GET that follows HTTPS redirects, for public release
+/// files whose integrity the caller checks against a signature.
+pub fn public_file(target: &Url, max: usize, sink: &mut dyn Write) -> Result<u32> {
+    validate(target, None)?;
+    #[cfg(windows)]
+    {
+        windows::send(target, None, None, max, sink, false, true)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (max, sink);
         anyhow::bail!("HTTPS is available on Windows")
     }
 }
@@ -101,7 +117,15 @@ pub fn beatport_form(body: &[u8]) -> Result<(u32, Vec<u8>)> {
     {
         let target = Url::parse("https://api.beatport.com/v4/auth/o/token/")?;
         let mut bytes = Vec::new();
-        let code = windows::send(&target, Some(body), None, 64 * 1024, &mut bytes, true)?;
+        let code = windows::send(
+            &target,
+            Some(body),
+            None,
+            64 * 1024,
+            &mut bytes,
+            true,
+            false,
+        )?;
         Ok((code, bytes))
     }
     #[cfg(not(windows))]
@@ -183,6 +207,7 @@ mod windows {
             body: Option<&[u8]>,
             token: Option<&str>,
             form: bool,
+            follow: bool,
         ) -> Result<(Handle, u32)> {
             let path = wide(path);
             let mut headers = Zeroizing::new(String::from("Accept: */*\r\n"));
@@ -217,7 +242,11 @@ mod windows {
                     null(),
                     WINHTTP_FLAG_SECURE,
                 ))?;
-                let policy = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
+                let policy = if follow {
+                    WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP
+                } else {
+                    WINHTTP_OPTION_REDIRECT_POLICY_NEVER
+                };
                 ensure!(
                     WinHttpSetOption(
                         request.0,
@@ -265,7 +294,9 @@ mod windows {
             Connection::open("api.beatport.com", false).map(Self)
         }
         pub(crate) fn login(&self, body: &[u8]) -> Result<u32> {
-            let (_, status) = self.0.start("/v4/auth/login/", Some(body), None, false)?;
+            let (_, status) = self
+                .0
+                .start("/v4/auth/login/", Some(body), None, false, false)?;
             Ok(status)
         }
         pub(crate) fn authorize(&self, client: &str) -> Result<(u32, Zeroizing<String>)> {
@@ -273,9 +304,13 @@ mod windows {
                 .append_pair("client_id", client)
                 .append_pair("response_type", "code")
                 .finish();
-            let (request, status) =
-                self.0
-                    .start(&format!("/v4/auth/o/authorize/?{query}"), None, None, false)?;
+            let (request, status) = self.0.start(
+                &format!("/v4/auth/o/authorize/?{query}"),
+                None,
+                None,
+                false,
+                false,
+            )?;
             if !matches!(status, 302 | 303) {
                 return Ok((status, Zeroizing::default()));
             }
@@ -310,6 +345,7 @@ mod windows {
         max: usize,
         sink: &mut dyn Write,
         form: bool,
+        follow: bool,
     ) -> Result<u32> {
         let start = Instant::now();
         let large = max >= 16 * 1024 * 1024;
@@ -317,7 +353,7 @@ mod windows {
         let connection_error = CONNECTION_ERROR;
         let conn = Connection::open(target.host_str().context("Missing service host")?, large)?;
         let path = &target[url::Position::BeforePath..url::Position::AfterQuery];
-        let (request, status) = conn.start(path, body, token, form)?;
+        let (request, status) = conn.start(path, body, token, form, follow)?;
         if !(200..300).contains(&status) {
             return Ok(status);
         }

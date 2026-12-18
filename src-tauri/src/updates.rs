@@ -1,7 +1,6 @@
 //! Optional updates for installed and portable Windows copies. Only a distributor's
 //! compiled-in HTTPS feed and public key can supply a production release.
 mod manifest;
-mod private;
 mod stage;
 #[cfg(test)]
 mod tests;
@@ -38,11 +37,18 @@ fn endpoint(url: &str, key: &str) -> Option<(Url, [u8; 32])> {
     let signer = ed25519_dalek::VerifyingKey::from_bytes(&bytes).ok()?;
     (!signer.is_weak()).then_some((parsed, bytes))
 }
+/// The public channel committed in update-channel.json. To test against
+/// another feed, set SELECTA_DESKTOP_UPDATE_FEED and _KEY for the build.
 fn production() -> Option<(Url, [u8; 32])> {
-    endpoint(
-        option_env!("SELECTA_DESKTOP_UPDATE_FEED")?,
-        option_env!("SELECTA_DESKTOP_UPDATE_KEY")?,
-    )
+    let set = |v: Option<&'static str>| v.filter(|v| !v.is_empty());
+    if let (Some(feed), Some(key)) = (
+        set(option_env!("SELECTA_DESKTOP_UPDATE_FEED")),
+        set(option_env!("SELECTA_DESKTOP_UPDATE_KEY")),
+    ) {
+        return endpoint(feed, key);
+    }
+    let channel: Value = serde_json::from_str(include_str!("../update-channel.json")).ok()?;
+    endpoint(channel["feed"].as_str()?, channel["key"].as_str()?)
 }
 
 /// Inspect the actual executable before signing a release. No profile, window
@@ -70,42 +76,27 @@ impl Feed {
         match self {
             Self::Fixture(path) => read_small(&path.join("channel.json"), MAX_ENVELOPE),
             Self::Online(url) => {
-                let token = private::access(url)?;
-                let (status, data) = crate::https::bytes(
-                    url,
-                    None,
-                    token.as_ref().map(|t| t.as_str()),
-                    MAX_ENVELOPE,
-                )?;
+                let mut data = Vec::new();
                 ensure!(
-                    !matches!(status, 401 | 403),
-                    "This Windows account needs access to the private update channel."
+                    crate::https::public_file(url, MAX_ENVELOPE, &mut data)? == 200,
+                    "Could not reach the update channel"
                 );
-                ensure!(status == 200, "Could not reach the update channel");
                 Ok(data)
             }
         }
     }
+    // The archive sits beside the notice, as assets of the same GitHub release.
     fn download(&self, r: &Release, output: &mut dyn Write) -> Result<()> {
-        let name = format!("{}/Selecta-win-x64.zip", r.release.app);
+        const NAME: &str = "Selecta-win-x64.zip";
         match self {
             Self::Fixture(path) => {
-                let file = fs::File::open(path.join(name))?;
+                let file = fs::File::open(path.join(NAME))?;
                 std::io::copy(&mut file.take((r.bytes + 1) as u64), output)?;
             }
-            Self::Online(url) => {
-                let token = private::access(url)?;
-                ensure!(
-                    crate::https::request(
-                        &url.join(&name)?,
-                        None,
-                        token.as_ref().map(|t| t.as_str()),
-                        r.bytes,
-                        output
-                    )? == 200,
-                    "The update package is unavailable"
-                )
-            }
+            Self::Online(url) => ensure!(
+                crate::https::public_file(&url.join(NAME)?, r.bytes, output)? == 200,
+                "The update package is unavailable"
+            ),
         }
         Ok(())
     }
