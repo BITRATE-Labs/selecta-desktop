@@ -176,25 +176,36 @@ pub(crate) fn synth_at(
     Ok(())
 }
 
+/// One study as the 16-bit WAV file `generate` writes, and the samples a
+/// deck decodes from it. The browser builds its crate from this, in memory.
+pub fn study(n: usize) -> Result<(Vec<u8>, Vec<Stereo>)> {
+    let frames = bars(LENGTH) as usize;
+    let spec = hound::WavSpec {
+        channels: 2,
+        sample_rate: RATE,
+        bits_per_sample: 16,
+        sample_format: hound::SampleFormat::Int,
+    };
+    let mut file = std::io::Cursor::new(Vec::with_capacity(frames * 4 + 64));
+    let mut data = Vec::with_capacity(frames);
+    let mut wav = hound::WavWriter::new(&mut file, spec)?;
+    synth(n, frames, |s| {
+        wav.write_sample(s[0])?;
+        wav.write_sample(s[1])?;
+        data.push(s.map(|x| f32::from(x) / 32768.));
+        Ok(())
+    })?;
+    wav.finalize()?;
+    Ok((file.into_inner(), data))
+}
+
 pub fn generate(dir: &Path) -> Result<()> {
     std::fs::create_dir_all(dir)?;
     let mut entries = vec![];
     for (n, name) in TITLES.iter().enumerate() {
         let file = format!("Selecta Lab - {name}.wav");
         let path = dir.join(&file);
-        let spec = hound::WavSpec {
-            channels: 2,
-            sample_rate: RATE,
-            bits_per_sample: 16,
-            sample_format: hound::SampleFormat::Int,
-        };
-        let mut wav = hound::WavWriter::create(&path, spec)?;
-        synth(n, bars(LENGTH) as usize, |s| {
-            wav.write_sample(s[0])?;
-            wav.write_sample(s[1])?;
-            Ok(())
-        })?;
-        wav.finalize()?;
+        std::fs::write(&path, study(n)?.0)?;
         let mut e = scan(&path)?;
         e.path = file.into();
         e.marks = marks(n);

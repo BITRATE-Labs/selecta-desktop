@@ -1,0 +1,65 @@
+// Practice: the desktop UI (../../src) on the browser desk. A click starts
+// the audio (browsers require one), the worklet generates the demo crate,
+// then the desktop app renders into #root as it does on Windows.
+import { StrictMode, useState } from "react";
+import { createRoot } from "react-dom/client";
+import { unsupported } from "./room";
+import { start, capture, captured, invoke, type Load } from "./tauri";
+import "./practice.css";
+
+// web/check-practice.mjs reads the desk and the audio-thread load, and
+// records the mix. It plays only through the UI.
+const hook = window as {
+  selectaLoad?: Load[];
+  selectaRead?: typeof invoke;
+  selectaCapture?: typeof capture;
+  selectaCaptured?: typeof captured;
+};
+hook.selectaLoad = [];
+hook.selectaRead = invoke;
+hook.selectaCapture = capture;
+hook.selectaCaptured = captured;
+
+function Start() {
+  const [state, set] = useState<"idle" | "preparing" | string>("idle");
+  const problem = unsupported();
+  const go = async () => {
+    set("preparing");
+    try {
+      await start((l) => hook.selectaLoad!.push(l));
+      await import("../../src/main.tsx");
+      root.unmount();
+    } catch (e) {
+      set(String(e instanceof Error ? e.message : e));
+    }
+  };
+  return (
+    <>
+      <h1>Practice</h1>
+      <p>
+        Mix the four demo tracks on Selecta’s decks, in this tab. Nothing is
+        uploaded.
+      </p>
+      {problem ? (
+        <p role="alert">{problem}</p>
+      ) : state === "idle" ? (
+        <button data-id="practice-start" autoFocus onClick={go}>
+          Start practice
+        </button>
+      ) : state === "preparing" ? (
+        <p role="status">Preparing the demo crate…</p>
+      ) : (
+        <p role="alert">{state}</p>
+      )}
+      <p>
+        <a href="./">Listen to a room instead</a>
+      </p>
+    </>
+  );
+}
+const root = createRoot(document.getElementById("start")!);
+root.render(
+  <StrictMode>
+    <Start />
+  </StrictMode>,
+);

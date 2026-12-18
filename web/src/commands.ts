@@ -1,0 +1,43 @@
+// The command table (rows of ../PARITY.md) and the commands the page answers
+// itself. Kept apart from tauri.ts so web/test can check them in Node.
+export type Kind = "desk" | "page" | "later" | "never";
+/** `| \`cmd\` | kind | reason |` rows of the command table in PARITY.md. */
+export function readTable(markdown: string) {
+  const rows = new Map<string, { kind: Kind; reason: string }>();
+  for (const line of markdown.split("\n")) {
+    const m = /^\| `(\w+)` \| (desk|page|later|never) \| (.*) \|\s*$/.exec(
+      line,
+    );
+    if (m) rows.set(m[1], { kind: m[2] as Kind, reason: m[3].trim() });
+  }
+  return rows;
+}
+
+// Each has a `page` row in PARITY.md.
+export const page: Record<string, (args: Record<string, unknown>) => unknown> =
+  {
+    log: (args) => {
+      const req = args.req as { action?: string; text?: string };
+      if (req.action === "crashed") return false;
+      if (req.text) console.info("selecta:", req.text);
+      return null;
+    },
+    display: () => ({
+      scale: devicePixelRatio,
+      text: null,
+      width: Math.round(innerWidth * devicePixelRatio),
+      height: Math.round(innerHeight * devicePixelRatio),
+    }),
+    privacy_page: () =>
+      void window.open(
+        "https://github.com/BITRATE-Labs/selecta-desktop/blob/main/docs/Privacy.md",
+        "_blank",
+        "noopener",
+      ),
+    // A tab has no window to drag, maximize or close. Its buttons are hidden.
+    caption: (args) => {
+      if (args.action === "maximized" || args.action === "minimized")
+        return false;
+      return null;
+    },
+  };

@@ -11,6 +11,7 @@ use cpal::{
 };
 use crossbeam_channel::{Receiver, Sender, bounded};
 use parking_lot::Mutex;
+use selecta_desk::Speakers;
 use selecta_engine::{
     rate::DeviceRate,
     take::{Live, Player},
@@ -615,42 +616,6 @@ fn build(
 // Small pull cache limits callback locking. Playback positions stay at 48 kHz.
 // Apply this *after* device-rate conversion. It never reaches the mixer,
 // recording, booth, headphone feed, room, spectrum or OBS tap.
-struct Speakers {
-    gain: f32,
-    target: f32,
-    step: f32,
-    frames: u32,
-    left: u32,
-}
-impl Speakers {
-    fn new(rate: u32, gain: f32) -> Self {
-        Self {
-            gain,
-            target: gain,
-            step: 0.,
-            frames: (rate / 200).max(1),
-            left: 0,
-        }
-    }
-    fn set(&mut self, gain: f32) {
-        if gain != self.target {
-            self.target = gain;
-            self.left = self.frames;
-            self.step = (gain - self.gain) / self.frames as f32;
-        }
-    }
-    fn output(&mut self, sample: Stereo) -> Stereo {
-        if self.left > 0 {
-            self.left -= 1;
-            self.gain = if self.left == 0 {
-                self.target
-            } else {
-                self.gain + self.step
-            };
-        }
-        sample.map(|v| (v * self.gain).clamp(-1., 1.))
-    }
-}
 struct Renderer {
     route: Route,
     controls: Arc<Mutex<LocalControls>>,

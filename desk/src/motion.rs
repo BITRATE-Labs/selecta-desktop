@@ -2,7 +2,7 @@
 //! snapshots and recording. No allocations, I/O or waiting under the mix lock.
 use super::*;
 #[derive(Serialize)]
-pub(crate) struct Motion {
+pub struct Motion {
     at: u64,
     decks: [Head; DECKS],
     levels: Levels,
@@ -22,11 +22,11 @@ struct Head {
     loop_out: f64,
     starts: u32,
 }
-impl Desk {
+impl Core {
     // A whole file uses at most 64,000 groups of four bytes. Return one
     // contiguous buffer instead of serializing 256,000 JSON numbers. Clone
     // the immutable source under its lock and copy bytes after releasing it.
-    pub(crate) fn waveform(&self, id: Id) -> Result<Vec<u8>> {
+    pub fn waveform(&self, id: Id) -> Result<Vec<u8>> {
         let session = {
             let mode = self.mode.lock();
             match &*mode {
@@ -72,7 +72,7 @@ impl Desk {
         Ok(clip.peaks.as_flattened().to_vec())
     }
 
-    pub(crate) fn part_window(&self, query: detail::WaveRegion) -> Result<Vec<u8>> {
+    pub fn part_window(&self, query: detail::WaveRegion) -> Result<Vec<u8>> {
         let clip = {
             let mode = self.mode.lock();
             match &*mode {
@@ -91,7 +91,7 @@ impl Desk {
         .context("Track changed")?;
         query.measure(&clip)
     }
-    pub(crate) fn motion(&self) -> Option<Motion> {
+    pub fn motion(&self) -> Option<Motion> {
         let mode = self.mode.try_lock()?;
         let (at, board, levels, review, seeks) = match &*mode {
             Mode::Active(session) => {

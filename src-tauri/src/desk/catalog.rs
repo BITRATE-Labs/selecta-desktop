@@ -183,7 +183,6 @@ pub(super) struct Catalog {
     jumps: [i16; 8],
     jumps2: [i16; 8],
 }
-pub const DEFAULT_JUMPS: [i16; 8] = [-1, 1, -4, 4, -16, 16, -64, 64];
 impl Default for Catalog {
     fn default() -> Self {
         Self {
@@ -200,8 +199,8 @@ impl Default for Catalog {
             private_lists: BTreeSet::new(),
             private_tracks: BTreeSet::new(),
             previews_off: false,
-            jumps: DEFAULT_JUMPS,
-            jumps2: [-2, 2, -8, 8, -32, 32, -128, 128],
+            jumps: selecta_desk::JUMPS[0],
+            jumps2: selecta_desk::JUMPS[1],
         }
     }
 }
@@ -402,70 +401,6 @@ impl Catalog {
     }
 }
 
-#[derive(Clone, Copy, Default, Serialize, Deserialize, Debug, PartialEq)]
-#[serde(rename_all = "snake_case")]
-pub(super) enum Bank {
-    #[default]
-    Jump,
-    Hot,
-    Loop,
-    Fx,
-    Fx2,
-    Keyboard,
-    Key,
-    Sampler,
-}
-impl Bank {
-    const MODES: [Self; 8] = [
-        Self::Hot,
-        Self::Fx,
-        Self::Jump,
-        Self::Sampler,
-        Self::Keyboard,
-        Self::Fx2,
-        Self::Loop,
-        Self::Key,
-    ];
-    pub(super) fn from_mode(n: u8) -> Result<Self> {
-        Self::MODES
-            .get(n as usize)
-            .copied()
-            .context("Unknown pad mode")
-    }
-    pub(super) fn code(self) -> u8 {
-        Self::MODES.iter().position(|v| *v == self).unwrap_or(2) as u8
-    }
-}
-#[derive(Clone, Copy)]
-pub(super) struct Repeat {
-    pub change: Change,
-    pub next: std::time::Instant,
-    pub until: std::time::Instant,
-}
-#[derive(Default, Serialize)]
-pub(super) struct Pads {
-    pub dual: [bool; 2],
-    pub layer_key: [bool; 2],
-    #[serde(skip)]
-    pub links: [(Id, u64); DECKS],
-    #[serde(skip)]
-    pub repeats: [Option<Repeat>; DECKS],
-    pub banks: [Bank; DECKS],
-    pub pages: [u8; DECKS],
-    pub flash: [u32; DECKS],
-    pub quant: [bool; DECKS],
-    pub layer: [bool; DECKS],
-    pub shift: [bool; DECKS],
-    pub bend_only: [bool; DECKS],
-    #[serde(skip)]
-    pub time: [Option<bool>; DECKS],
-    #[serde(skip)]
-    pub classic: bool,
-    #[serde(skip)]
-    pub beat_blocked: bool,
-    #[serde(skip)]
-    pub owners: [u8; DECKS],
-}
 #[derive(Clone, Copy, Default, Serialize)]
 pub(super) struct Importing {
     active: bool,
@@ -807,134 +742,33 @@ impl Desk {
         state.total = total;
         Ok(())
     }
-    pub(super) fn prepared(&self, i: usize) -> Result<Deck> {
-        ensure!(i < DECKS, "Select a deck");
-        let mode = self.mode.lock();
-        let s = mode.session()?;
-        let status = s.status.lock().clone();
-        let d = s.live.lock().mix.board.decks[i];
-        ensure!(
-            d.ready() && status.online,
-            "Wait for the selected edit to be ready"
-        );
-        ensure!(
-            d.owner.is_none() || d.owner == Some(status.role),
-            "Your friend owns this deck"
-        );
-        let next = s.planned().decks[i];
-        ensure!(
-            d.id == next.id && d.rev == next.rev,
-            "The selected track changed. Press again"
-        );
-        Ok(d)
-    }
-    pub(super) fn bank(&self, i: usize, bank: Bank, page: u8) -> Result<()> {
-        ensure!(i < DECKS && page < 2, "Unknown pad page");
-        self.mode.lock().session()?;
-        let mut p = self.pads.lock();
-        p.banks[i] = bank;
-        p.pages[i] = page;
-        self.preferences.bank(i, bank, page);
-        Ok(())
-    }
-    pub(super) fn pad(
+    /// A hot cue pad: jump to its cue, or save one at the playhead.
+    pub(super) fn hot_pad(
         &self,
         i: usize,
-        slot: usize,
-        expected: Option<(Id, u64, Bank, u8)>,
-        down: bool,
+        d: &Deck,
+        pad: usize,
         shift: bool,
-    ) -> Result<()> {
-        ensure!(slot < 8 && i < DECKS, "Unknown pad");
-        let (bank, page) = {
-            let p = self.pads.lock();
-            (p.banks[i], p.pages[i])
-        };
-        let (bank, page) = if !down && let Some((_, _, bank, page)) = expected {
-            (bank, page)
-        } else {
-            (bank, page)
-        };
-        if !down && !matches!(bank, Bank::Fx | Bank::Fx2 | Bank::Keyboard) {
-            return Ok(());
+    ) -> Result<Option<Change>> {
+        {
+            let mut data = self.data.lock();
+            if let Some(p) = data.catalog.point(d.id, pad) {
+                return Ok(Some(select_point(i, d, p)?));
+            }
+            ensure!(!shift, "No cue saved here");
+            ensure!(
+                d.pos.round() < d.length as f64,
+                "Choose a point inside the track"
+            );
+            data.catalog.local_cue(
+                d.id,
+                d.pos.round() as u64,
+                Some(pad),
+                format!("Hot cue {}", pad + 1),
+            )?;
         }
-        let d = if bank == Bank::Sampler {
-            self.mode.lock().session()?.planned().decks[i]
-        } else {
-            self.prepared(i)?
-        };
-        ensure!(
-            expected.is_none_or(|t| t == (d.id, d.rev, bank, page)) && page < 2,
-            "Deck or pad mode changed. Press again"
-        );
-        let pad = slot + page as usize * 8;
-        let signed = if down { 1. } else { -1. };
-        let action = match bank {
-            Bank::Jump => {
-                let data = self.data.lock();
-                let beats = if page == 0 {
-                    data.catalog.jumps[slot]
-                } else {
-                    data.catalog.jumps2[slot]
-                };
-                Some(
-                    Change::new(i, Op::BeatJump, (if shift { -beats } else { beats }) as f64)
-                        .on(&d),
-                )
-            }
-            Bank::Loop => {
-                let beats = (1u32 << slot) as f64 * if page == 0 { 1. } else { 1. / 16. };
-                let length = beats * beat(d.marks.bpm);
-                let active = d.looping() && ((d.loop_out - d.loop_in) - length).abs() < 0.5;
-                Some(Change::new(i, Op::Loop, if active || shift { 0. } else { beats / 4. }).on(&d))
-            }
-            Bank::Hot => {
-                let mut data = self.data.lock();
-                if let Some(p) = data.catalog.point(d.id, pad) {
-                    Some(select_point(i, &d, p)?)
-                } else {
-                    ensure!(!shift, "No cue saved here");
-                    ensure!(
-                        d.pos.round() < d.length as f64,
-                        "Choose a point inside the track"
-                    );
-                    data.catalog.local_cue(
-                        d.id,
-                        d.pos.round() as u64,
-                        Some(pad),
-                        format!("Hot cue {}", pad + 1),
-                    )?;
-                    None
-                }
-            }
-            Bank::Fx | Bank::Fx2 => {
-                let index = pad + 1 + if bank == Bank::Fx2 { 16 } else { 0 };
-                Some(Change::new(i, Op::PadFx, index as f64 * signed).on(&d))
-            }
-            Bank::Keyboard => Some(Change::new(i, Op::Keyboard, (pad + 1) as f64 * signed).on(&d)),
-            Bank::Key => Some(
-                Change::new(i, Op::Transpose, if shift { 0. } else { KEYS[pad] as f64 }).on(&d),
-            ),
-            Bank::Sampler => Some(
-                Change::new(
-                    i,
-                    Op::Sample,
-                    (pad + 1) as f64 * if shift { -1. } else { 1. },
-                )
-                .on(&d),
-            ),
-        };
-        if let Some(m) = action {
-            self.control(m)?
-        } else {
-            self.persist_library()?
-        }
-        if down {
-            let mut pads = self.pads.lock();
-            let counter = pads.flash[i] / 16;
-            pads.flash[i] = ((counter + 1) % 1000000) * 16 + slot as u32 + 1;
-        }
-        Ok(())
+        self.persist_library()?;
+        Ok(None)
     }
     pub(super) fn adjacent_cue(&self, i: usize, forward: bool, hot_only: bool) -> Result<()> {
         let d = self.prepared(i)?;

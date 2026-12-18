@@ -78,11 +78,9 @@ export class Ear {
   }
   /** Interleaved stereo, valid until the next call. */
   render(frames: number): Float32Array {
-    return new Float32Array(
-      this.x.memory.buffer,
-      this.x.render(frames),
-      frames * 2,
-    );
+    // Rendering can grow the memory, which detaches the old buffer.
+    const p = this.x.render(frames);
+    return new Float32Array(this.x.memory.buffer, p, frames * 2);
   }
   /** JSON bytes. */
   view(): Uint8Array {

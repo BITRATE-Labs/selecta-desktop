@@ -4,19 +4,20 @@ version.workspace = true
 edition.workspace = true
 publish = false
 
-# Loaded by the page's AudioWorklet. A plain C ABI keeps the build to
+# Loaded by the page's AudioWorklet: the room listener and the practice desk. A plain C ABI keeps the build to
 # `cargo build --target wasm32-unknown-unknown`, with no bindgen step.
 [lib]
 crate-type = ["cdylib"]
 
 [dependencies]
 selecta-room.workspace = true
+selecta-engine.workspace = true
+selecta-desk.workspace = true
 serde_json.workspace = true
 anyhow.workspace = true
 rand.workspace = true
-
-[dev-dependencies]
-selecta-engine.workspace = true
+parking_lot.workspace = true
+sha2.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 getrandom = { version = "0.2", features = ["custom"] }
