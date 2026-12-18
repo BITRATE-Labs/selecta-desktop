@@ -183,7 +183,6 @@ pub(super) struct Catalog {
     jumps: [i16; 8],
     jumps2: [i16; 8],
 }
-pub const DEFAULT_JUMPS: [i16; 8] = [-1, 1, -4, 4, -16, 16, -64, 64];
 impl Default for Catalog {
     fn default() -> Self {
         Self {
@@ -200,8 +199,8 @@ impl Default for Catalog {
             private_lists: BTreeSet::new(),
             private_tracks: BTreeSet::new(),
             previews_off: false,
-            jumps: DEFAULT_JUMPS,
-            jumps2: [-2, 2, -8, 8, -32, 32, -128, 128],
+            jumps: selecta_desk::JUMPS[0],
+            jumps2: selecta_desk::JUMPS[1],
         }
     }
 }

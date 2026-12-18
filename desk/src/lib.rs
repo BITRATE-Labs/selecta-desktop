@@ -180,6 +180,50 @@ pub struct Pads {
     pub owners: [u8; DECKS],
 }
 
+/// This computer's speaker level, ramped over 5 ms so a change never clicks.
+/// The output receives bounded levels.
+pub struct Speakers {
+    gain: f32,
+    target: f32,
+    step: f32,
+    frames: u32,
+    left: u32,
+}
+impl Speakers {
+    pub fn new(rate: u32, gain: f32) -> Self {
+        Self {
+            gain,
+            target: gain,
+            step: 0.,
+            frames: (rate / 200).max(1),
+            left: 0,
+        }
+    }
+    pub fn set(&mut self, gain: f32) {
+        if gain != self.target {
+            self.target = gain;
+            self.left = self.frames;
+            self.step = (gain - self.gain) / self.frames as f32;
+        }
+    }
+    pub fn output(&mut self, sample: Stereo) -> Stereo {
+        if self.left > 0 {
+            self.left -= 1;
+            self.gain = if self.left == 0 {
+                self.target
+            } else {
+                self.gain + self.step
+            };
+        }
+        sample.map(|v| (v * self.gain).clamp(-1., 1.))
+    }
+}
+/// Beat jump pad sizes until the DJ changes them, first and second page.
+pub const JUMPS: [[i16; 8]; 2] = [
+    [-1, 1, -4, 4, -16, 16, -64, 64],
+    [-2, 2, -8, 8, -32, 32, -128, 128],
+];
+
 /// What the desk asks of the computer it runs on. The defaults describe a
 /// host with one stereo output and nothing else: no line inputs, microphone,
 /// file checks or private edits.
