@@ -1,5 +1,5 @@
 import { ClipEditor } from "./clip-editor";
-import { sourceEpoch } from "./rekordbox";
+import { sourceEpoch, rowSource } from "./rekordbox";
 import { bindingName } from "./midi-targets";
 import { useState, useEffect, useRef } from "react";
 import {
@@ -859,17 +859,17 @@ export function load(i: Side, song: Song, s: Snapshot, emptyOnly = false) {
           invite: s.room.invite,
           before: d.rev,
           emptyOnly,
-          epoch: song.id.startsWith("rb:") ? sourceEpoch() : undefined,
+          epoch: rowSource(song.id) ? sourceEpoch(song.id) : undefined,
         },
       }),
     );
     return Promise.resolve();
   }
-  if (song.id.startsWith("rb:"))
+  if (rowSource(song.id))
     return send("pick_native", {
       side: i,
       key: song.id,
-      epoch: sourceEpoch(),
+      epoch: sourceEpoch(song.id),
       before: d.rev,
       emptyOnly,
     });

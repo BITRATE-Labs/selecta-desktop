@@ -2,9 +2,27 @@ import { attachBeatport } from "./beatport";
 import { invoke } from "@tauri-apps/api/core";
 import { send, type Library, type Song } from "./api";
 import type { Playlist, SourceFolder } from "./music";
-import { decorate } from "./music";
+import { decorate, links, type Provider } from "./music";
 type Shelf = { rows: Song[]; lists: Playlist[]; outline?: SourceFolder[] };
-let active: { epoch: number; pending: Promise<Shelf> } | undefined;
+type SourceName = Provider | "xml";
+const active = new Map<
+  SourceName,
+  { epoch: number; pending: Promise<Shelf> }
+>();
+export function rowSource(id: string): SourceName | undefined {
+  if (id.startsWith("rb:") || id.startsWith("rk-list-")) return "xml";
+  if (id.startsWith("serato:") || id.startsWith("serato-list-"))
+    return "serato";
+  if (id.startsWith("vdj:") || id.startsWith("vdj-list-")) return "virtualdj";
+}
+export function selectedEpoch(lib: Library, key: string) {
+  const name = rowSource(key);
+  return name === "xml"
+    ? lib.native?.epoch
+    : name
+      ? lib.collections?.[name]?.epoch
+      : undefined;
+}
 const pausedReads = new Map<string, Promise<Song>>();
 
 async function index(epoch: number): Promise<Shelf> {
@@ -34,48 +52,68 @@ async function index(epoch: number): Promise<Shelf> {
 
 export async function browse(raw: Library) {
   const lib = decorate(raw),
-    native = lib.native,
-    catalog = lib.catalog,
-    link = catalog?.linked;
-  if (!native || !link?.native) {
-    active = undefined;
+    catalog = lib.catalog;
+  if (!catalog) {
+    active.clear();
     return attachBeatport(lib);
   }
-  if (active?.epoch !== native.epoch) {
-    const epoch = native.epoch;
-    active = {
-      epoch,
-      pending: index(epoch).catch((e) => {
-        if (active?.epoch === epoch) active = undefined;
-        throw e;
-      }),
-    };
+  const current = links(catalog);
+  for (const name of active.keys()) {
+    if (!current.some((s) => s.key === name && s.link.native))
+      active.delete(name);
   }
-  const original = await active.pending;
-  const bindings = catalog?.native_ids ?? {};
-  const rebound = (key: string) => bindings[key]?.id ?? key;
-  const locked = new Set(catalog?.private_lists);
-  const privateRows = new Set<string>();
-  // Preserve the source order, including repeated playlist occurrences.
-  link.outline = original.outline;
-  link.lists = original.lists.map((list) => {
-    if (locked.has(list.key)) for (const key of list.ids) privateRows.add(key);
-    return { ...list, originIds: list.ids, ids: list.ids.map(rebound) };
-  });
+  const locked = new Set(catalog.private_lists);
   const have = new Set(lib.songs.map((s) => s.id));
-  for (const song of original.rows) {
-    if (have.has(rebound(song.id))) continue;
-    lib.songs.push(
-      privateRows.has(song.id) ? { ...song, privateList: true } : song,
-    );
+  const bindings = { ...catalog.native_ids };
+  for (const { key: name, link } of current) {
+    if (!link.native) continue;
+    const summary = name === "xml" ? lib.native : lib.collections?.[name];
+    if (!summary) {
+      active.delete(name);
+      continue;
+    }
+    const { epoch } = summary;
+    let shelf = active.get(name);
+    if (shelf?.epoch !== epoch) {
+      shelf = {
+        epoch,
+        pending: index(epoch).catch((e) => {
+          if (active.get(name)?.epoch === epoch) active.delete(name);
+          throw e;
+        }),
+      };
+      active.set(name, shelf);
+    }
+    const original = await shelf.pending;
+    if (name !== "xml")
+      Object.assign(bindings, catalog.collections?.[name]?.ids);
+    const rebound = (key: string) => bindings[key]?.id ?? key;
+    const privateRows = new Set<string>();
+    link.outline = original.outline;
+    link.lists = original.lists.map((list) => {
+      if (locked.has(list.key))
+        for (const key of list.ids) privateRows.add(key);
+      return { ...list, originIds: list.ids, ids: list.ids.map(rebound) };
+    });
+    for (const song of original.rows) {
+      const id = rebound(song.id);
+      if (have.has(id)) continue;
+      lib.songs.push(
+        privateRows.has(song.id) ? { ...song, privateList: true } : song,
+      );
+      have.add(id);
+    }
   }
+  catalog.native_ids = bindings;
   return attachBeatport(lib);
 }
-export function sourceEpoch() {
-  if (!active) throw Error("The library changed. Select the track again.");
-  return active.epoch;
+export function sourceEpoch(key = "rb:") {
+  const name = rowSource(key);
+  const current = name && active.get(name);
+  if (!current) throw Error("The library changed. Select the track again.");
+  return current.epoch;
 }
-export async function resolveRow(key: string, epoch = sourceEpoch()) {
+export async function resolveRow(key: string, epoch = sourceEpoch(key)) {
   const request = epoch + "|" + key;
   let job = pausedReads.get(request);
   if (!job) {
@@ -87,5 +125,5 @@ export async function resolveRow(key: string, epoch = sourceEpoch()) {
   return job;
 }
 export async function exactId(id: string) {
-  return id.startsWith("rb:") ? (await resolveRow(id)).id : id;
+  return rowSource(id) ? (await resolveRow(id)).id : id;
 }

@@ -40,7 +40,7 @@ impl Catalog {
     /// Resolve positions against the original keys before skipping unavailable
     /// tracks. A database row can share its exact file with another row.
     pub(super) fn copy_including_additions(&self, key: &str, originals: &[List]) -> Option<List> {
-        let source = self.linked.as_ref()?;
+        let (source, ids_by_key) = self.source_list(key)?;
         let layer = self
             .additions
             .iter()
@@ -70,7 +70,7 @@ impl Catalog {
             if let Some(raw) = list.ids.get(i) {
                 if !source.native {
                     ids.push(raw.clone());
-                } else if let Some(binding) = self.native_ids.get(raw) {
+                } else if let Some(binding) = ids_by_key.get(raw) {
                     ids.push(binding.id.to_string());
                 }
             }
@@ -91,7 +91,7 @@ impl Catalog {
             rows,
         } = change;
         let target = if let Some(file) = &source {
-            self.linked.as_ref().is_some_and(|link| {
+            self.sources().any(|link| {
                 link.file == *file
                     && Some(&link.stamp) == stamp.as_ref()
                     && link.lists.iter().any(|list| list.key == key)

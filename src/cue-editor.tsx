@@ -212,7 +212,7 @@ export function CueList({
               const info = [
                 kind,
                 c.end != null && "to " + clock(c.end, true),
-                imported && "Rekordbox",
+                imported && (c.origin ?? "Rekordbox"),
                 muted ? "hidden" : covered && "local cue on pad",
                 unavailable && "outside track",
               ]

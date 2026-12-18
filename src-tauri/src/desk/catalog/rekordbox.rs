@@ -1,6 +1,10 @@
 //! The native browser index is replaceable. Only files the DJ uses acquire
 //! audio identities in the local collection. Nothing here can start playback.
 mod connect;
+mod other;
+use other::Reader;
+pub(in crate::desk) use other::{Collection, Kind};
+use std::collections::BTreeMap;
 mod resolve;
 #[cfg(test)]
 mod tests;
@@ -12,8 +16,11 @@ use std::sync::Arc;
 pub(crate) struct Binding {
     pub id: Id,
     stamp: String,
+    #[serde(skip)]
+    enriched: Option<Arc<exchange::Exported>>,
 }
 pub(crate) struct Edition {
+    reader: Reader,
     pub epoch: u64,
     pub file: PathBuf,
     pub stamp: String,
@@ -45,6 +52,7 @@ impl LocalCopy {
 #[derive(Default)]
 pub(crate) struct Source {
     pub(super) state: Mutex<Option<Arc<Edition>>>,
+    others: Mutex<BTreeMap<Kind, Arc<Edition>>>,
     next: AtomicU64,
     pub resolving: Mutex<()>,
     pub pending: Mutex<[Option<u64>; DECKS]>,
@@ -65,12 +73,10 @@ impl Source {
         map.get(id).copied()
     }
     pub(crate) fn summary(&self) -> Value {
-        self.state.lock().as_ref().map_or(Value::Null, |e| {
-            json!({
-                "epoch":e.epoch,"records":e.index.items.len(),"folders":e.index.folders,
-                "lists":e.index.lists.len(),"missing":e.missing,"smart":e.index.smart
-            })
-        })
+        self.state
+            .lock()
+            .as_ref()
+            .map_or(Value::Null, |e| e.summary())
     }
     pub(crate) fn clear(&self) {
         self.state.lock().take();
@@ -80,6 +86,13 @@ impl Source {
             .lock()
             .clone()
             .filter(|e| e.epoch == epoch)
+            .or_else(|| {
+                self.others
+                    .lock()
+                    .values()
+                    .find(|e| e.epoch == epoch)
+                    .cloned()
+            })
             .context("The collection changed. Choose the track again.")
     }
 }
@@ -89,6 +102,17 @@ impl Desk {
     }
 }
 
+impl Edition {
+    fn summary(&self) -> Value {
+        json!({"epoch":self.epoch,"records":self.index.items.len(),"folders":self.index.folders,
+            "lists":self.index.lists.len(),"missing":self.missing,"smart":self.index.smart,"skipped":self.index.skipped_refs})
+    }
+}
+fn compressed(index: &Index) -> Result<Arc<Vec<u8>>> {
+    let mut writer = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    serde_json::to_writer(&mut writer, index)?;
+    Ok(Arc::new(writer.finish()?))
+}
 fn overlay(
     index: &Index,
     bindings: &HashMap<String, Binding>,
@@ -108,7 +132,12 @@ fn overlay(
     // row with a provider link, then source key. Keep all distinct cues.
     let mut ordered: Vec<_> = bindings
         .iter()
-        .filter_map(|(k, b)| index.items.get(k).map(|item| (k, b, item)))
+        .filter_map(|(k, b)| {
+            b.enriched
+                .as_deref()
+                .or_else(|| index.items.get(k))
+                .map(|item| (k, b, item))
+        })
         .collect();
     ordered.sort_by_key(|(k, _, item)| (!item.fields.contains_key("BeatportID"), *k));
     for (_, b, item) in ordered {

@@ -33,6 +33,7 @@ impl Desk {
         let path = Path::new(item.fields.get("Location").context("No file")?);
         ensure!(preload::local_file(path), "Not on a local disk");
         let stamp = exchange::stamp(path)?;
+        edition.validate(key, item, path, &stamp)?;
         if let Some(row) = self.native.scanned(epoch, key, path, &stamp) {
             return Ok(row);
         }
@@ -73,7 +74,10 @@ impl Desk {
         ensure!(item.issue.is_empty(), "{}", item.issue);
         let path = Path::new(item.fields.get("Location").context("No local audio file")?);
         let stamp = exchange::stamp(path)?;
-        let existing = self.data.lock().catalog.native_ids.get(&key).cloned();
+        edition.validate(&key, item, path, &stamp)?;
+        let existing = edition
+            .previous(&self.data.lock().catalog)
+            .and_then(|(_, ids)| ids.get(&key).cloned());
         if let Some(b) = existing {
             ensure!(
                 b.stamp == stamp,
@@ -95,22 +99,33 @@ impl Desk {
             "The file changed while opening. Choose it again."
         );
         exchange::beatport::check(item, &row)?;
-        snapshot::beatgrid::apply(&edition.file, &edition.index, &key, item, &mut row);
+        let enriched = edition.apply(&key, item, &mut row)?;
+        ensure!(
+            exchange::stamp(path)? == stamp,
+            "Track changed while reading its markers"
+        );
         let _select = self.native.resolving.lock();
         self.native.by_epoch(epoch)?;
         let mut bindings = {
             let data = self.data.lock();
+            let (link, ids) = edition
+                .previous(&data.catalog)
+                .context("The library changed")?;
             ensure!(
-                data.catalog
-                    .linked
-                    .as_ref()
-                    .is_some_and(|s| s.native && s.stamp == edition.stamp),
+                link.native && link.stamp == edition.stamp,
                 "The library source changed. Select this track again."
             );
-            data.catalog.native_ids.clone()
+            ids.clone()
         };
         let id = row.id;
-        bindings.insert(key, Binding { id, stamp });
+        bindings.insert(
+            key,
+            Binding {
+                id,
+                stamp,
+                enriched,
+            },
+        );
         let linked = overlay(
             &edition.index,
             &bindings,
@@ -141,7 +156,7 @@ impl Desk {
             let mut ready = HashMap::new();
             let mut added = HashMap::new();
             let mut files: HashMap<PathBuf, (Entry, String)> = HashMap::new();
-            let existing = self.data.lock().catalog.native_ids.clone();
+            let existing = edition.bindings(&self.data.lock().catalog);
             let mut skipped = 0;
             let total = list.ids.len();
             for (i, source) in list.ids.iter().enumerate() {
@@ -159,11 +174,12 @@ impl Desk {
                     continue;
                 }
                 let path = Path::new(item.fields.get("Location").context("No local file")?);
-                let (entry, stamp) = if let Some(cached) = files.get(path) {
+                let (mut entry, stamp) = if let Some(cached) = files.get(path) {
                     cached.clone()
                 } else {
                     let stamp = exchange::stamp(path)?;
-                    let mut entry = if let Some(binding) = existing.get(source) {
+                    edition.validate(source, item, path, &stamp)?;
+                    let entry = if let Some(binding) = existing.get(source) {
                         let row = self.lib.lookup(binding.id)?;
                         ensure!(
                             row.path == path && binding.stamp == stamp,
@@ -177,21 +193,21 @@ impl Desk {
                         exchange::stamp(path)? == stamp,
                         "A track changed while copying. Refresh your library first."
                     );
-                    snapshot::beatgrid::apply(
-                        &edition.file,
-                        &edition.index,
-                        source,
-                        item,
-                        &mut entry,
-                    );
                     files.insert(path.to_owned(), (entry.clone(), stamp.clone()));
                     (entry, stamp)
                 };
                 exchange::beatport::check(item, &entry)?;
+                edition.validate(source, item, path, &stamp)?;
+                let enriched = edition.apply(source, item, &mut entry)?;
+                ensure!(
+                    exchange::stamp(path)? == stamp,
+                    "Track changed while copying the playlist."
+                );
                 ready.insert(
                     source.clone(),
                     Binding {
                         id: entry.id,
+                        enriched,
                         stamp,
                     },
                 );
@@ -201,7 +217,7 @@ impl Desk {
             let _select = self.native.resolving.lock();
             self.native.by_epoch(epoch)?;
             self.advance_import(total, total)?;
-            let mut bindings = self.data.lock().catalog.native_ids.clone();
+            let mut bindings = edition.bindings(&self.data.lock().catalog);
             bindings.extend(ready);
             let linked = overlay(
                 &edition.index,

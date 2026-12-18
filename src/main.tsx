@@ -75,6 +75,8 @@ import { JumpSetup } from "./pads";
 import { CueList } from "./cue-editor";
 import { Edit } from "./track-editor";
 import { browse } from "./rekordbox";
+import { providers } from "./music";
+import { LinkedLibraries, readLinked } from "./linked-libraries";
 import { SourceSetup, readSource, readFolder, FolderSetup } from "./source";
 import { MenuBar } from "./menus";
 import {
@@ -102,6 +104,7 @@ import { ClipEditor } from "./clip-editor";
 
 type Panel =
   | "xml"
+  | "linked-libraries"
   | "folders"
   | "music"
   | "jumps"
@@ -273,7 +276,10 @@ function App() {
     if (
       autoChecked.current ||
       lib.generation == null ||
-      (lib.qa && !lib.qa.startsWith("auto-") && !lib.qa.startsWith("beatport-"))
+      (lib.qa &&
+        !lib.qa.startsWith("auto-") &&
+        !lib.qa.startsWith("beatport-") &&
+        lib.qa !== "libraries-restart")
     )
       return;
     autoChecked.current = true;
@@ -281,18 +287,27 @@ function App() {
       sourceFailed(true);
       complain("Library unchanged · " + String(e));
     };
-    if (openNative) {
-      readSource("connect").catch(report);
-    } else if (!pausedSource && lib.changed && lib.catalog?.linked) {
-      readSource("refresh").catch(report);
-    } else if (
-      !pausedSource &&
-      hasProfile &&
-      !lib.catalog?.linked &&
-      lib.discovery?.files.length
-    ) {
-      readSource("detected", 0).catch(report);
-    }
+    // Only one catalog job owns the progress indicator and save transaction.
+    // Reopen links in order, keeping every other provider usable on a failure.
+    void (async () => {
+      if (openNative) {
+        await readSource("connect").catch(report);
+      } else if (!pausedSource && lib.changed && lib.catalog?.linked) {
+        await readSource("refresh").catch(report);
+      } else if (
+        !pausedSource &&
+        hasProfile &&
+        !lib.catalog?.linked &&
+        lib.discovery?.files.length
+      ) {
+        await readSource("detected", 0).catch(report);
+      }
+      for (const name of providers) {
+        if (lib.catalog?.collections?.[name]) {
+          await readLinked(name, "reopen").catch((e) => complain(String(e)));
+        }
+      }
+    })();
   }, [lib, hasProfile, openNative, pausedSource]);
   useEffect(() => {
     if (!nativeSource || pausedSource || lib.qa) return;
@@ -777,7 +792,13 @@ function App() {
   }
   function folder() {
     if (s?.importing.active) {
-      show(s.importing.folder ? "folders" : "xml");
+      show(
+        s.importing.provider
+          ? "linked-libraries"
+          : s.importing.folder
+            ? "folders"
+            : "xml",
+      );
       return;
     }
     void readFolder().catch(complain);
@@ -1116,6 +1137,13 @@ function App() {
                     icon: "link",
                     unavailable: !!review,
                     run: () => show("xml"),
+                  },
+                  {
+                    name: "Serato & VirtualDJ…",
+                    id: "linked-libraries",
+                    icon: "library",
+                    unavailable: !!review,
+                    run: () => show("linked-libraries"),
                   },
                   {
                     name: "Beatport…",
@@ -1828,6 +1856,9 @@ function App() {
           )}
           {modal === "folders" && (
             <FolderSetup progress={s.importing} close={close} />
+          )}
+          {modal === "linked-libraries" && (
+            <LinkedLibraries lib={lib} progress={s.importing} close={close} />
           )}
           {modal === "xml" && (
             <SourceSetup lib={lib} progress={s.importing} close={close} />

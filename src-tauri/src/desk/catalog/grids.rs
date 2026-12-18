@@ -150,9 +150,8 @@ impl Desk {
         if data.catalog.local.get(&id).is_some_and(|n| n.manual)
             || data
                 .catalog
-                .linked
-                .as_ref()
-                .is_some_and(|l| l.items.contains_key(&id.to_string()))
+                .sources()
+                .any(|l| l.items.contains_key(&id.to_string()))
         {
             return Some(false);
         }

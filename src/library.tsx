@@ -26,7 +26,7 @@ import { Icon } from "./icons";
 import { hint, placeCard } from "./deck-hints";
 import { useMusicPriority } from "./music-folders";
 import type { WalkSources } from "./source-window";
-import { exactId } from "./rekordbox";
+import { exactId, selectedEpoch } from "./rekordbox";
 import { doubles } from "./demo-library";
 import { CrateRows, type Sort, type Point } from "./crate";
 import { useSongOrder } from "./use-song-order";
@@ -290,7 +290,7 @@ const WindowPane = memo(function WindowPane({
     (p.source === "beatport" && !!lib.beatport?.tracks.length) ||
     (p.source === "demo" && lib.demos.length > 0) ||
     catalog.folders.includes(p.source) ||
-    ((p.source === "xml" || p.source === "missing") && !!lib.catalog?.linked);
+    catalog.hasSource(p.source);
   // The former starter playlist in the second pane becomes the first
   // nonempty personal playlist. Saved choices stay as the DJ left them.
   const source = validSource
@@ -352,7 +352,7 @@ const WindowPane = memo(function WindowPane({
           ),
     [local, active, sorting, rows, index, selected, loaded, hovered],
   );
-  useReadAhead(local && active, lib.native?.epoch ?? 0, reading);
+  useReadAhead(local && active, lib, reading);
   const tree = useRef<HTMLDivElement>(null);
   const walk = useRef<WalkSources>(null);
   const [inTree, setTree] = useState(false);
@@ -789,27 +789,32 @@ export type BrowserApi = PaneApi & {
   stepPane: (step: number) => void;
 };
 let requestNumber = Date.now() * 1000;
-function queueRead(epoch: number, keys: string[]) {
-  void send("prepare_local", { keys, epoch, serial: ++requestNumber }).catch(
-    () => {
-      // Background reads are optional. The real load reports file errors.
-    },
-  );
+function queueRead(request: { keys: string[]; epochs: number[] }) {
+  void send("prepare_local", {
+    ...request,
+    epoch: request.epochs[0] ?? 0,
+    serial: ++requestNumber,
+  }).catch(() => {
+    // Background reads are optional. The real load reports file errors.
+  });
 }
-function useReadAhead(active: boolean, epoch: number, ids: string[]) {
-  const signature = JSON.stringify(ids);
+function useReadAhead(active: boolean, lib: Library, ids: string[]) {
+  const signature = JSON.stringify({
+    keys: ids,
+    epochs: ids.map((id) => selectedEpoch(lib, id) ?? 0),
+  });
   useEffect(() => {
     if (!active) return;
-    return () => queueRead(epoch, []);
-  }, [active, epoch]);
+    return () => queueRead({ keys: [], epochs: [] });
+  }, [active]);
   useEffect(() => {
     if (!active) return;
     const timer = window.setTimeout(
-      () => queueRead(epoch, JSON.parse(signature)),
+      () => queueRead(JSON.parse(signature)),
       135,
     );
     return () => window.clearTimeout(timer);
-  }, [active, epoch, signature]);
+  }, [active, signature]);
 }
 function usePreview(
   reason: "next" | "hover",

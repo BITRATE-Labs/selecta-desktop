@@ -932,6 +932,26 @@ dialog.libraryMenu::backdrop {
   overflow-wrap: anywhere;
 }
 
+.collectionSetup .sourceStatus + .sourceStatus {
+  margin-top: 1rem;
+}
+.collectionSetup .line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+  margin: 0.9rem 0 0;
+}
+.collectionSetup details summary {
+  color: var(--accent);
+  cursor: pointer;
+}
+.collectionSetup details > .bare {
+  margin-top: 0.65rem;
+}
+.collectionSetup .bad {
+  overflow-wrap: anywhere;
+}
 .sourceStatus {
   padding: 1rem;
   background: #101821;

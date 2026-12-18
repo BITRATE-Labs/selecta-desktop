@@ -128,13 +128,11 @@ impl Desk {
             let report = json!({"items":index.items.len(),"lists":index.lists.len(),"missing":missing,"skipped":index.skipped_refs});
             // Transfer the index over the WebView bridge once per edition.
             // A multi-megabyte uncompressed response can delay cursor reads.
-            let mut writer=flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
-            serde_json::to_writer(&mut writer,&index)?;
-            let bytes=writer.finish()?;
+            let buffer=compressed(&index)?;
             progress(1, 1)?;
             let edition = Arc::new(Edition {
                 epoch: self.native.next.fetch_add(1, Ordering::Relaxed) + 1,
-                index, references, file, stamp: key, missing, buffer: Arc::new(bytes),
+                reader: Reader::Rekordbox, index, references, file, stamp: key, missing, buffer,
                 known: Default::default(),
             });
             self.install_index(edition, matches!(method, "database" | "native"))?;
@@ -147,9 +145,9 @@ impl Desk {
             Ok(report)
         })
     }
-    fn install_index(&self, edition: Arc<Edition>, explicit: bool) -> Result<()> {
+    pub(super) fn install_index(&self, edition: Arc<Edition>, explicit: bool) -> Result<()> {
         let _select = self.native.resolving.lock();
-        let mut bindings = self.data.lock().catalog.native_ids.clone();
+        let mut bindings = edition.bindings(&self.data.lock().catalog);
         let mut entries = vec![];
         bindings.retain(|k, b| {
             let Some(item) = edition.index.items.get(k) else {
@@ -161,11 +159,15 @@ impl Desk {
             if !item.issue.is_empty()
                 || exchange::beatport::check(item, &row).is_err()
                 || item.fields.get("Location").map(Path::new) != Some(row.path.as_path())
+                || edition.validate(k, item, &row.path, &b.stamp).is_err()
                 || exchange::stamp(&row.path).ok().as_deref() != Some(&b.stamp)
             {
                 return false;
             }
-            snapshot::beatgrid::apply(&edition.file, &edition.index, k, item, &mut row);
+            let Ok(enriched) = edition.apply(k, item, &mut row) else {
+                return false;
+            };
+            b.enriched = enriched;
             entries.push(row);
             true
         });
@@ -188,7 +190,14 @@ impl Desk {
                 continue;
             };
             snapshot::beatgrid::apply(&edition.file, &edition.index, k, item, &mut row);
-            bindings.insert(k.clone(), Binding { id, stamp });
+            bindings.insert(
+                k.clone(),
+                Binding {
+                    id,
+                    stamp,
+                    enriched: None,
+                },
+            );
             entries.push(row);
         }
         let linked = overlay(
@@ -218,6 +227,14 @@ impl Desk {
             let mut library = self.lib.entries.write();
             for mut row in entries {
                 let id = row.id;
+                // A secondary source contributes cues and membership without
+                // replacing the primary grid or the DJ's own edits.
+                if let Some(kind) = edition.reader.kind()
+                    && data.catalog.earlier_than(kind, id)
+                    && let Some(old) = library.get(&id)
+                {
+                    row = old.clone();
+                }
                 if let (Some(old), Some(local)) = (library.get(&id), data.catalog.local.get(&id)) {
                     local.apply(old, &mut row)
                 }
@@ -250,8 +267,14 @@ impl Desk {
                 bp.stamps.insert(b.id, b.stamp.clone());
             }
         }
-        let old_link = data.catalog.linked.replace(linked);
-        let old_ids = std::mem::replace(&mut data.catalog.native_ids, bindings);
+        let previous = edition.install(
+            &mut data.catalog,
+            Some(Collection {
+                link: linked,
+                ids: bindings,
+                volume: edition.reader.volume(),
+            }),
+        );
         let paused = data.catalog.source_paused;
         if explicit {
             data.catalog.source_paused = false
@@ -278,8 +301,7 @@ impl Desk {
         if let Err(e) = result {
             data.catalog.beatport.stamps = previous_stamps;
             data.catalog.beatport.automatic = previous_automatic;
-            data.catalog.linked = old_link;
-            data.catalog.native_ids = old_ids;
+            edition.install(&mut data.catalog, previous);
             data.catalog.source_paused = paused;
             data.catalog.playlists.truncate(previous_lists);
             let mut library = self.lib.entries.write();
@@ -293,7 +315,11 @@ impl Desk {
             }
             return Err(e);
         }
-        *self.native.state.lock() = Some(edition);
+        if let Some(kind) = edition.reader.kind() {
+            self.native.others.lock().insert(kind, edition);
+        } else {
+            *self.native.state.lock() = Some(edition);
+        }
         self.generation.fetch_add(1, Ordering::Relaxed);
         Ok(count)
     }

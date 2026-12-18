@@ -1,5 +1,5 @@
 import { PointerToggle } from "./pointers";
-import { resolveRow } from "./rekordbox";
+import { resolveRow, rowSource } from "./rekordbox";
 import { useState, useEffect } from "react";
 import {
   type Library,
@@ -99,7 +99,7 @@ export function ConfirmShare({ s }: { s: Snapshot }) {
           className="primary"
           onClick={() => {
             close();
-            if (song.id.startsWith("rb:")) {
+            if (rowSource(song.id)) {
               void issue("pick_native", {
                 side: i,
                 key: song.id,

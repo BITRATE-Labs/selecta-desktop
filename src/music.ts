@@ -44,6 +44,7 @@ export const keyboardNotes = [
 export const alternateJumps = [-2, 2, -8, 8, -32, 32, -128, 128];
 export const standardJumps = [-1, 1, -4, 4, -16, 16, -64, 64];
 export type Cue = {
+  origin?: string;
   key: string;
   name: string;
   at: number;
@@ -80,6 +81,31 @@ export type Notes = {
   cues: Cue[];
   hidden: string[];
 };
+export type LinkedLibrary = {
+  native?: boolean;
+  file: string;
+  stamp: string;
+  items: Record<string, Imported>;
+  lists: Playlist[];
+  outline?: SourceFolder[];
+  missing: number;
+  skipped_refs: number;
+};
+export const providerNames = {
+  serato: "Serato",
+  virtualdj: "VirtualDJ",
+} as const;
+export type Provider = keyof typeof providerNames;
+export const providers = Object.keys(providerNames) as Provider[];
+export function links(catalog: Catalog | undefined) {
+  const out: { key: "xml" | Provider; link: LinkedLibrary }[] = [];
+  if (catalog?.linked) out.push({ key: "xml", link: catalog.linked });
+  for (const key of providers) {
+    const source = catalog?.collections?.[key];
+    if (source) out.push({ key, link: source.link });
+  }
+  return out;
+}
 export type Catalog = {
   additions?: import("./playlist-additions").Additions[];
   beatport?: import("./beatport").Shelf;
@@ -88,22 +114,24 @@ export type Catalog = {
   previews_off?: boolean;
   source_paused?: boolean;
   native_ids?: Record<string, { id: string; stamp: string }>;
-  linked?: {
-    native?: boolean;
-    file: string;
-    stamp: string;
-    items: Record<string, Imported>;
-    lists: Playlist[];
-    outline?: SourceFolder[];
-    missing: number;
-    skipped_refs: number;
-  } | null;
+  linked?: LinkedLibrary | null;
+  collections?: Partial<
+    Record<
+      Provider,
+      {
+        link: LinkedLibrary;
+        ids: Record<string, { id: string; stamp: string }>;
+        volume?: string | null;
+      }
+    >
+  >;
   local: Record<string, Notes>;
   playlists: Playlist[];
   jumps: number[];
   jumps2?: number[];
 };
 export type Progress = {
+  provider?: Provider;
   active: boolean;
   folder: boolean;
   completed: number;
@@ -120,12 +148,28 @@ export function hotCue(track: Song | undefined, slot: number) {
 }
 
 export function decorate(lib: Library): Library {
-  const raw = lib.catalog?.linked?.items ?? {};
+  const sources = links(lib.catalog);
+  const raw: Record<string, Imported> = {};
+  for (const { key, link } of sources) {
+    for (const [id, item] of Object.entries(link.items)) {
+      const earlier = raw[id];
+      const cues = item.cues.map((c) => ({
+        ...c,
+        origin: key === "xml" ? "Rekordbox" : providerNames[key],
+      }));
+      raw[id] = earlier
+        ? { ...earlier, cues: [...earlier.cues, ...cues] }
+        : { ...item, cues };
+    }
+  }
   const songs: Song[] = [...lib.songs];
   const locked = new Set(lib.catalog?.private_lists);
   const privateIds = new Set(lib.catalog?.private_tracks);
   const privateFromList = new Set(
-    [...(lib.catalog?.playlists ?? []), ...(lib.catalog?.linked?.lists ?? [])]
+    [
+      ...(lib.catalog?.playlists ?? []),
+      ...sources.flatMap(({ link }) => link.lists),
+    ]
       .filter((l) => locked.has(l.key))
       .flatMap((l) => l.ids),
   );

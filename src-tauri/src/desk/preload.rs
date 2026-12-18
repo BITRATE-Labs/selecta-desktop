@@ -71,7 +71,7 @@ pub(in crate::desk) fn local_file(path: &Path) -> bool {
 
 struct Plan {
     serial: u64,
-    epoch: u64,
+    epochs: Vec<u64>,
     keys: Vec<String>,
     session: Weak<Mutex<Live>>,
 }
@@ -104,7 +104,12 @@ impl Desk {
             "Invalid preview list"
         );
         let serial = field(v, "serial")?;
-        let epoch = field(v, "epoch")?;
+        let epochs: Vec<u64> = if v.get("epochs").is_some() {
+            field(v, "epochs")?
+        } else {
+            vec![field(v, "epoch")?; keys.len()]
+        };
+        ensure!(epochs.len() == keys.len(), "Incomplete library preview");
         let session = {
             let mode = self.mode.lock();
             mode.session()
@@ -119,7 +124,7 @@ impl Desk {
         self.preload.serial.store(serial, Ordering::Release);
         state.pending = session.filter(|_| !keys.is_empty()).map(|session| Plan {
             serial,
-            epoch,
+            epochs,
             keys,
             session,
         });
@@ -159,12 +164,15 @@ impl Desk {
             !stopped.get()
         };
         let mut earlier = Vec::with_capacity(3);
-        for key in &plan.keys {
+        for (key, epoch) in plan.keys.iter().zip(&plan.epochs) {
             if !current() || !check() || !headroom(1200) {
                 break;
             }
-            let row = if key.starts_with("rb:") {
-                self.preload_native(plan.epoch, key, &current)
+            let row = if ["rb:", "vdj:", "serato:"]
+                .iter()
+                .any(|p| key.starts_with(p))
+            {
+                self.preload_native(*epoch, key, &current)
             } else {
                 Id::try_from(key.clone())
                     .map_err(anyhow::Error::from)

@@ -164,6 +164,8 @@ fn cue_basis(marks: Marks, entry: &Entry, notes: Option<&Notes>, linked_grid: bo
 #[serde(default)]
 pub(super) struct Catalog {
     pub linked: Option<Linked>,
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    collections: std::collections::BTreeMap<rekordbox::Kind, rekordbox::Collection>,
     pub native_ids: HashMap<String, rekordbox::Binding>,
     pub beatport: exchange::beatport::Choices,
     // Keep the exact edit available for replay if a linked row disappears.
@@ -186,6 +188,7 @@ impl Default for Catalog {
     fn default() -> Self {
         Self {
             linked: None,
+            collections: Default::default(),
             native_ids: HashMap::new(),
             beatport: Default::default(),
             linked_only: BTreeSet::new(),
@@ -206,11 +209,30 @@ impl Catalog {
     pub(super) fn jumps(&self) -> [[i16; 8]; 2] {
         [self.jumps, self.jumps2]
     }
-    fn imported(&self, id: Id) -> &[Cue] {
+    fn sources(&self) -> impl Iterator<Item = &Linked> {
         self.linked
-            .as_ref()
-            .and_then(|s| s.items.get(&id.to_string()))
-            .map_or(&[], |item| item.cues.as_slice())
+            .iter()
+            .chain(self.collections.values().map(|c| &c.link))
+    }
+    fn earlier_than(&self, kind: rekordbox::Kind, id: Id) -> bool {
+        let key = id.to_string();
+        self.linked
+            .iter()
+            .chain(self.collections.range(..kind).map(|(_, c)| &c.link))
+            .any(|link| link.items.contains_key(&key))
+    }
+    fn source_list(&self, key: &str) -> Option<(&Linked, &HashMap<String, rekordbox::Binding>)> {
+        self.linked
+            .iter()
+            .map(|s| (s, &self.native_ids))
+            .chain(self.collections.values().map(|c| (&c.link, &c.ids)))
+            .find(|(s, _)| s.lists.iter().any(|l| l.key == key))
+    }
+    fn imported(&self, id: Id) -> impl Iterator<Item = &Cue> {
+        let key = id.to_string();
+        self.sources()
+            .filter_map(move |s| s.items.get(&key))
+            .flat_map(|i| &i.cues)
     }
     pub(super) fn point(&self, id: Id, slot: usize) -> Option<&Cue> {
         let notes = self.local.get(&id);
@@ -218,7 +240,6 @@ impl Catalog {
             return Some(c);
         }
         self.imported(id)
-            .iter()
             .find(|c| c.slot == Some(slot) && !notes.is_some_and(|n| n.hidden.contains(&c.key)))
     }
     fn local_cue(&mut self, id: Id, at: u64, slot: Option<usize>, name: String) -> Result<()> {
@@ -244,7 +265,7 @@ impl Catalog {
         Ok(())
     }
     fn style_cue(&mut self, id: Id, key: &str, style: Option<CueStyle>) -> Result<()> {
-        let external = self.imported(id).iter().any(|c| c.key == key);
+        let external = self.imported(id).any(|c| c.key == key);
         let notes = self.local.entry(id).or_default();
         ensure!(
             external || notes.cues.iter().any(|c| c.key == key),
@@ -258,7 +279,7 @@ impl Catalog {
         Ok(())
     }
     fn change_cue(&mut self, id: Id, key: &str, action: &str, name: &str) -> Result<()> {
-        let external = self.imported(id).iter().any(|c| c.key == key);
+        let external = self.imported(id).any(|c| c.key == key);
         let notes = self.local.entry(id).or_default();
         match action {
             "hide" if external => {
@@ -318,7 +339,7 @@ impl Catalog {
     fn lists(&self) -> impl Iterator<Item = &List> {
         self.playlists
             .iter()
-            .chain(self.linked.iter().flat_map(|l| &l.lists))
+            .chain(self.sources().flat_map(|l| &l.lists))
     }
     pub(super) fn protected(&self, id: Id) -> bool {
         if self.private_lists.is_empty() && self.private_tracks.is_empty() {
@@ -362,16 +383,16 @@ impl Catalog {
     fn list(&mut self, v: &Value, lib: &Library, originals: Option<&[List]>) -> Result<()> {
         use selecta_room::playlists::Edit;
         let edit: Edit = serde_json::from_value(v.clone())?;
-        let imported = self.linked.as_ref().map_or(&[][..], |s| s.lists.as_slice());
         let merged = match &edit {
-            Edit::Duplicate { key, .. } => {
-                self.copy_including_additions(key, originals.unwrap_or(imported))
-            }
+            Edit::Duplicate { key, .. } => self.source_list(key).and_then(|(s, _)| {
+                self.copy_including_additions(key, originals.unwrap_or(&s.lists))
+                    .or_else(|| s.lists.iter().find(|l| l.key == *key).cloned())
+            }),
             _ => None,
         };
         edit.apply(
             &mut self.playlists,
-            merged.as_ref().map_or(imported, std::slice::from_ref),
+            merged.as_slice(),
             lib,
             format!("mine-{:016x}", rand::random::<u64>()),
         )?;
@@ -448,6 +469,8 @@ pub(super) struct Pads {
 #[derive(Clone, Copy, Default, Serialize)]
 pub(super) struct Importing {
     active: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    provider: Option<rekordbox::Kind>,
     #[serde(skip)]
     beatport: bool,
     folder: bool,
@@ -565,7 +588,7 @@ impl Desk {
             let mut songs = self.lib.list();
             if !catalog.linked_only.is_empty() {
                 let mut inactive = catalog.linked_only.clone();
-                if let Some(source) = &catalog.linked {
+                for source in catalog.sources() {
                     for key in source.items.keys() {
                         inactive.remove(key);
                     }
@@ -592,6 +615,7 @@ impl Desk {
         }
         view["songs"] = json!(songs);
         view["native"] = self.native.summary();
+        view["collections"] = self.native.other_summary();
         view["demos"] = json!(self.demo_ids);
         view["practice"] = json!(self.practice_ids);
         view["root"] = json!(self.root);
@@ -641,9 +665,8 @@ impl Desk {
             let local = data.catalog.local.get(&id);
             let linked = data
                 .catalog
-                .linked
-                .as_ref()
-                .and_then(|l| l.items.get(&id.to_string()));
+                .sources()
+                .find_map(|l| l.items.get(&id.to_string()));
             let mut entries = self.lib.entries.write();
             let Some(e) = entries.get_mut(&id) else {
                 return Ok(Value::Null);
@@ -695,6 +718,9 @@ impl Desk {
     }
     fn import_source(&self, v: &Value) -> Result<Value> {
         self.mode.lock().session()?;
+        if v.get("provider").is_some() {
+            return self.other_library(v);
+        }
         let method = field::<String>(v, "method")?;
         if matches!(
             method.as_str(),
@@ -926,7 +952,6 @@ impl Desk {
         };
         let cue = cat
             .imported(d.id)
-            .iter()
             .filter(|c| {
                 !notes.is_some_and(|n| {
                     n.hidden.contains(&c.key)
@@ -997,7 +1022,7 @@ impl Desk {
                     .local
                     .get(&d.id)
                     .and_then(|n| n.cues.iter().find(|c| c.key == key))
-                    .or_else(|| cat.imported(d.id).iter().find(|c| c.key == key))
+                    .or_else(|| cat.imported(d.id).find(|c| c.key == key))
                     .context("Cue not found")?;
                 let m = select_point(i, &d, p)?;
                 drop(data);
@@ -1045,7 +1070,11 @@ impl Desk {
                     return self.edit_additions(v);
                 }
                 if v["action"] == "duplicate"
-                    && v["key"].as_str().is_some_and(|k| k.starts_with("rk-list-"))
+                    && v["key"].as_str().is_some_and(|k| {
+                        ["rk-list-", "serato-list-", "vdj-list-"]
+                            .iter()
+                            .any(|p| k.starts_with(p))
+                    })
                 {
                     return self.copy_playlist(v);
                 }

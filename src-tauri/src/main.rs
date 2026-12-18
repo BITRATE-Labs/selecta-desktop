@@ -183,6 +183,8 @@ fn launch() -> anyhow::Result<()> {
                 scenario.as_str(),
                 "fresh"
                     | "meters-one"
+                    | "libraries-one"
+                    | "libraries-restart"
                     | "drops-one"
                     | "pointers-host"
                     | "pointers-friend"

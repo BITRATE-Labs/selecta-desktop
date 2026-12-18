@@ -28,10 +28,10 @@ import {
 } from "./track-drag";
 import { withAdditions } from "./playlist-additions";
 import { useSources, type WalkSources } from "./source-window";
-import { exactId, sourceEpoch } from "./rekordbox";
+import { exactId, rowSource, selectedEpoch } from "./rekordbox";
 import { practiceLists } from "./demo-library";
 import { columnName, columns, type Column } from "./layout";
-import { type Playlist } from "./music";
+import { links, providerNames, type Playlist } from "./music";
 import { Icon, type Glyph } from "./icons";
 import { OpenSampler } from "./sample-editor";
 import { useContext } from "react";
@@ -43,10 +43,14 @@ const folderName = (path: string) => path.split(/[/\\]/).pop() || path;
 export function libraryIndex(lib: Library) {
   const items = songMap(lib.songs);
   const builtIn = new Set([...lib.demos, ...(lib.practice ?? [])]);
-  const link = lib.catalog?.linked;
+  const sources = links(lib.catalog);
   const layers = new Map(
     lib.catalog?.additions
-      ?.filter((l) => l.source === null || l.source === link?.file)
+      ?.filter(
+        (l) =>
+          l.source === null ||
+          sources.some(({ link }) => link.file === l.source),
+      )
       .map((l) => [l.key, l]),
   );
   const practice = practiceLists(lib).map((l) => withAdditions(l, layers));
@@ -54,8 +58,8 @@ export function libraryIndex(lib: Library) {
     ...practice,
     ...(lib.beatport?.lists ?? []).map((l) => withAdditions(l, layers)),
     ...(lib.catalog?.playlists ?? []),
-    ...(link?.lists ?? []).map((l) =>
-      withAdditions(l, layers, link ?? undefined),
+    ...sources.flatMap(({ link }) =>
+      link.lists.map((l) => withAdditions(l, layers, link)),
     ),
   ];
   const folders = new Map<string, Song[]>();
@@ -71,13 +75,29 @@ export function libraryIndex(lib: Library) {
     folders: [...folders.keys()].sort(),
     byList,
     practice,
+    hasSource(source: string) {
+      return sources.some(
+        ({ key }) =>
+          source === key ||
+          source === key + "-missing" ||
+          (key === "xml" && source === "missing"),
+      );
+    },
     pick(source: string): Song[] {
       if (source === "all") return lib.songs;
       if (source === "local")
         return lib.songs.filter((t) => !builtIn.has(t.id) && !t.unavailable);
       if (source === "beatport") return lib.beatport?.tracks ?? [];
-      if (source === "xml") return lib.songs.filter((t) => t.source);
-      if (source === "missing") return lib.songs.filter((t) => t.unavailable);
+      for (const { key, link } of sources) {
+        const missing =
+          source === (key === "xml" ? "missing" : key + "-missing");
+        if (source === key || missing)
+          return lib.songs.filter(
+            (t) =>
+              (!missing || t.unavailable) &&
+              (link.items[t.id] || rowSource(t.id) === key),
+          );
+      }
       if (source === "demo") return lib.songs.filter((t) => builtIn.has(t.id));
       return (
         folders.get(source) ??
@@ -654,10 +674,17 @@ export const SourceTree = memo(function SourceTree({
             )}
           </div>
         );
+      case "external":
+        return item(
+          row.key,
+          providerNames[row.key],
+          "library",
+          lib.catalog?.collections?.[row.key]?.link.file,
+        );
       case "collection":
         return item("xml", "Rekordbox", "RB", link?.file);
       case "missing":
-        return item("missing", "Unavailable", "warning");
+        return item(row.key, "Unavailable", "warning");
       case "setup":
         return (
           <button className="bare" onClick={xml}>
@@ -681,7 +708,10 @@ export const SourceTree = memo(function SourceTree({
     edit({
       action,
       list: menu?.list,
-      epoch: action === "duplicate" && link?.native ? sourceEpoch() : undefined,
+      epoch:
+        action === "duplicate" && menu
+          ? selectedEpoch(lib, menu.list.key)
+          : undefined,
     });
     menuAt(undefined);
   }

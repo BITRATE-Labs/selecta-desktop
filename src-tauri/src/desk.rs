@@ -320,6 +320,7 @@ impl Desk {
             || qa.starts_with("updates-")
             || qa.starts_with("pointers-")
             || qa == "meters-one"
+            || qa.starts_with("libraries-")
             || qa == "drops-one";
         discovery.personal = personal;
         if qa.starts_with("auto-") || qa.starts_with("beatport-") {
@@ -1558,6 +1559,7 @@ impl Desk {
                     || self.qa == "diagnostics-one"
                     || self.qa.starts_with("pointers-")
                     || self.qa == "meters-one"
+                    || self.qa.starts_with("libraries-")
                     || self.qa == "drops-one"
                     || self.qa.starts_with("updates-")
                     || self.qa.starts_with("group-")

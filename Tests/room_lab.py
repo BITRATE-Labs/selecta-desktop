@@ -24,7 +24,8 @@ def run_desktops(root, app, roles, prefix, shots, timeout=140, executable="Selec
     reports = {}
     try:
         for name in roles:
-            profile = root / ("one" if name == "review" else name)
+            reopen = name == "review" or (prefix == "libraries" and name == "restart")
+            profile = root / ("one" if reopen else name)
             install = app[name] if isinstance(app, dict) else app
             child = subprocess.Popen(
                 [

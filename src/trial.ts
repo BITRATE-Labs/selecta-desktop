@@ -39,7 +39,7 @@ async function click(id: string) {
   if (id === "midi-settings" && !document.querySelector(selector(id)))
     await click("menu-File");
   if (
-    ["import", "folders", "xml"].includes(id) &&
+    ["import", "folders", "xml", "linked-libraries"].includes(id) &&
     !document.querySelector(selector(id))
   )
     await click("menu-Library");
@@ -176,6 +176,7 @@ export async function trial(name: string) {
         document.querySelector(
           name === "meters-one" ||
             name === "drops-one" ||
+            name === "libraries-one" ||
             name === "auto-empty" ||
             name.startsWith("updates-") ||
             name.startsWith("pointers-")
@@ -201,7 +202,10 @@ export async function trial(name: string) {
       "Record must require a press",
     );
     await sleep(130);
-    if (name === "drops-one") {
+    if (name.startsWith("libraries-")) {
+      const { checkCollections } = await import("./collections-test");
+      await checkCollections(name === "libraries-restart", notes, harness);
+    } else if (name === "drops-one") {
       const { testDrops } = await import("./drops-test");
       await testDrops(notes, harness);
     } else if (name === "meters-one") {

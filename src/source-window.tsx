@@ -8,11 +8,12 @@ import {
   type Ref,
 } from "react";
 import type { Library } from "./api";
-import type { Playlist } from "./music";
+import { providers, type Provider, type Playlist } from "./music";
 import { useTextScale } from "./display";
 
 import { playlistRows } from "./playlist-tree";
 type Entry =
+  | { kind: "external"; key: Provider; depth: 0 }
   | {
       kind: "list" | "demo" | "bpSet";
       key: string;
@@ -53,7 +54,8 @@ export function useSources(
   const toggle = (key: string, open: boolean) =>
     fold((last) => new Map(last).set(key, !open));
   const connected = lib.catalog?.linked,
-    natives = lib.catalog?.playlists;
+    natives = lib.catalog?.playlists,
+    others = lib.catalog?.collections;
 
   const found = !!(
     lib.discovery?.installed ||
@@ -79,6 +81,8 @@ export function useSources(
       matches(practice, "demo");
       matches(lib.beatport?.lists ?? [], "bpSet");
       matches(connected?.lists ?? [], "list");
+      for (const key of providers)
+        matches(others?.[key]?.link.lists ?? [], "list");
       return out;
     }
     for (const list of natives ?? [])
@@ -107,6 +111,15 @@ export function useSources(
       for (const row of playlistRows(connected.lists, connected.outline, folds))
         out.push(row);
     } else if (found) out.push({ kind: "setup", key: "setup", depth: 0 });
+    for (const key of providers) {
+      const linked = others?.[key]?.link;
+      if (!linked) continue;
+      out.push({ kind: "external", key, depth: 0 });
+      if (linked.missing)
+        out.push({ kind: "missing", key: key + "-missing", depth: 0 });
+      for (const row of playlistRows(linked.lists, linked.outline, folds))
+        out.push(row);
+    }
     out.push(
       { kind: "heading", key: "paths", depth: 0 },
       { kind: "local", key: "local", depth: 0 },
@@ -118,6 +131,7 @@ export function useSources(
     find,
     natives,
     connected,
+    others,
     practice,
     showPractice,
     folds,

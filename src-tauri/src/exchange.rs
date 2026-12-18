@@ -1,7 +1,9 @@
 //! Read a playlist XML export or a local library snapshot without write-back.
 //! Only hashes of prepared, playable audio can become room deck identities.
 pub(crate) mod beatport;
+pub mod serato;
 pub mod snapshot;
+pub mod virtualdj;
 use anyhow::{Context, Result, bail, ensure};
 use quick_xml::{
     Reader, XmlVersion,

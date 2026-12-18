@@ -213,7 +213,17 @@ export type Song = {
   remote?: boolean;
   nativeRow?: string;
 };
+export type SourceSummary = {
+  epoch: number;
+  records: number;
+  folders: number;
+  lists: number;
+  missing: number;
+  smart: number;
+  skipped?: number;
+};
 export type Library = {
+  collections?: Partial<Record<import("./music").Provider, SourceSummary>>;
   beatport?: import("./beatport").View;
   songs: Song[];
   demos: string[];
@@ -228,14 +238,7 @@ export type Library = {
     database?: boolean;
     personal?: boolean;
   };
-  native?: {
-    epoch: number;
-    records: number;
-    folders: number;
-    lists: number;
-    missing: number;
-    smart: number;
-  } | null;
+  native?: SourceSummary | null;
   changed?: boolean;
   generation?: number;
   totals?: Record<string, number>;

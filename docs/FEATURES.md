@@ -4,6 +4,7 @@ Start with [how to play](manual.md) or the [build and test guide](BUILD.md). The
 
 | Task | Start in the code | Check |
 | --- | --- | --- |
+| Browse Serato crates and VirtualDJ lists alongside Rekordbox | [Links](../src/linked-libraries.tsx), [resolution](../src-tauri/src/desk/catalog/rekordbox/other.rs), [Serato](../src-tauri/src/exchange/serato/mod.rs), [VirtualDJ](../src-tauri/src/exchange/virtualdj.rs) | [Generated libraries and restart](../Tests/libraries.py) |
 | Load likely solo tracks in the background | [Pane order](../src/read-ahead.ts), [worker](../src-tauri/src/desk/preload.rs), [local audio cache](../room/src/library/ahead.rs) | [Ordering](../Tests/order.mjs), promotion and file change tests in the cache module |
 | Prepare parts from a playhead, see active ranges and retry a mix | [Worker](../src-tauri/src/bin/selecta-parts.rs), [storage](../src-tauri/src/desk/stems.rs), [mixer](../engine/src/mix/detail.rs), [overlay](../src/stem-wave.ts) | [Split replay](../engine/tests/parts.rs), [Windows restart](../Tests/set-pass.py) |
 | Pick a sample source, resize the view, call cues, loop and align two points | [Sampler](../src/sample-editor.tsx), [view](../src/audio-window.tsx), [deck controls](../src/mark-call.tsx), [cue icons](../src/cue-style.tsx) | [Limits](../Tests/visible-audio.mjs), [real controls](../src/set-pass-test.ts) |

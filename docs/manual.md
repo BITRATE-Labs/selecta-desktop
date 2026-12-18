@@ -83,11 +83,19 @@ Edits are identified by the entire file's SHA-256. Retagging can change the iden
 
 Use **+** beside Playlists to make your own list. Open the menu on a track to add it. You can work entirely from local files.
 
-Drag audio files from File Explorer to a playlist name to append them. Drop between tracks to insert them in that order. On a linked Rekordbox playlist, the additions stay in Selecta. Drop on a deck or its upper waveform to load the first playable track, paused. Selecta imports the other tracks too. A protected deck keeps playing. Drop elsewhere to add files to **All tracks** without loading a deck.
+Drag audio files from File Explorer to a playlist name to append them. Drop between tracks to insert them in that order. On a linked playlist, the additions stay in Selecta. Drop on a deck or its upper waveform to load the first playable track, paused. Selecta imports the other tracks too. A protected deck keeps playing. Drop elsewhere to add files to **All tracks** without loading a deck.
 
 Selecta reads the files where they are. Moving them later can break the link. Drop up to 512 files at once or use **Add music folder** for a folder.
 
 Open **Library → Rekordbox** to choose a different local database or XML file, pause automatic checks or refresh the linked collection. The link is one-way. Edits made under **Grid & cues** keep the fields you changed. Tempo and the first beat stay together as one grid. A starting cue is separate from pad assignments. On the same pad your cue takes priority. Remove it to reveal the imported cue. Hide an imported cue here and restore it later from the cue list. Make a local copy of a playlist to keep its order independent of refreshes. [Read about refresh and missing tracks](Rekordbox.md).
+
+Open **Library → Serato & VirtualDJ** to keep one collection from each alongside Rekordbox.
+
+- For Serato, choose the `_Serato_` folder, a crates folder, one `.crate` file, `database V2` or a supported closed SQLite database. Paths start at the drive root. For a backup, check **Music is on another drive or in a backup folder** and choose the folder that contains the original directory tree.
+- For VirtualDJ, choose `database.xml`. Keep the matching `MyLists`, `My Lists` or legacy `Playlists` folder next to it. A saved list can only use audio referenced by the database.
+- Selecta reopens saved links at launch. Use **Refresh** after a change. Missing files stay in place. **Copy to my playlists** keeps playable entries and repeats. **Change library → Remove link** leaves your own playlists and original files alone.
+
+A track gets an exact audio identity when used. On the same edit your own cues win, then Rekordbox, Serato and VirtualDJ in that order. You can hide an imported cue to use one beneath it. Selecta plays a straight grid. Smart crates, dynamic filters and online-only songs need the source app.
 
 **Beat jump** starts with −1, +1, −4 and +4 beats across the top. The bottom row uses 16 and 64 beats. Change any slot with the settings icon in the pad bank. On the keyboard, tab into the bank and use the arrows to move between pads. Press Enter or Space to play the selected pad. **Hot cue** stores a position on an empty pad and jumps to a filled one. **Loop** uses the length printed on the pad. Jump, cue and loop leave a paused deck paused. The page number switches between two sets of eight. Open **…** for Pad FX, Keyboard and Key Shift. Holding Keyboard can preview a paused track. Choose **Sampler** to play the 16 built-in hits or [cut your own](Library-and-pads.md#cut-a-sample) from a file or a deck. The [pad table](DDJ-FLX10.md#eight-pads-and-two-pages) covers every mode.
 
