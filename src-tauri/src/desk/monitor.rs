@@ -11,7 +11,7 @@ impl Desk {
             Mode::Active(s) => {
                 {
                     let mut live = s.live.try_lock()?;
-                    frame.levels = std::mem::take(&mut live.monitor_levels);
+                    frame.levels = live.monitor_levels.take();
                     let mix = &live.mix;
                     frame.board = mix.board;
                     frame.phones = mix.phones;

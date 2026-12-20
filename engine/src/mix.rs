@@ -1143,6 +1143,18 @@ pub struct Levels {
     pub sampler: f32,
 }
 impl Levels {
+    /// Hands over the peaks gathered since the last call and starts again.
+    /// The rider's gain stays, so a second reader between two blocks of
+    /// audio still sees it.
+    pub fn take(&mut self) -> Self {
+        std::mem::replace(
+            self,
+            Self {
+                rider: self.rider,
+                ..Self::default()
+            },
+        )
+    }
     pub fn channels(self) -> [f32; DECKS] {
         [self.a, self.b, self.c, self.d]
     }
@@ -1168,8 +1180,8 @@ impl Levels {
         self.limiting = self.limiting.max(x.limiting);
         self.compression = self.compression.max(x.compression);
         self.boost = self.boost.max(x.boost);
-        // Largest wins: the rider moves slowly, so it stays close to the latest.
-        self.rider = self.rider.max(x.rider);
+        // The rider's gain is a setting of the moment, not a peak: latest wins.
+        self.rider = x.rider;
         if let Some(next) = x.bands {
             let bands = self.bands.get_or_insert([[0.; 3]; 3]);
             for (n, v) in bands.iter_mut().flatten().zip(next.into_iter().flatten()) {

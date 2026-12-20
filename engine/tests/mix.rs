@@ -302,3 +302,26 @@ fn key_lock_preserves_tone() {
     assert!((437..=443).contains(&crossings), "{crossings} Hz");
     assert!((m.board.decks[0].pos - HZ * 1.08).abs() < 0.01);
 }
+
+#[test]
+fn a_second_reader_between_blocks_still_sees_the_rider() {
+    let block = Levels {
+        master: 0.9,
+        limiting: 1.5,
+        rider: 4.,
+        ..Levels::default()
+    };
+    let mut live = Levels::default();
+    live.merge(block);
+    let first = live.take();
+    let second = live.take();
+    assert_eq!((first.rider, first.master), (4., 0.9));
+    // Peaks are handed over once. The rider's gain is still in force.
+    assert_eq!((second.rider, second.master, second.limiting), (4., 0., 0.));
+    // It follows the rider back down instead of holding its largest value.
+    live.merge(Levels {
+        rider: 1.,
+        ..Levels::default()
+    });
+    assert_eq!(live.take().rider, 1.);
+}
