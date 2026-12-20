@@ -1,0 +1,40 @@
+{
+  "name": "simple",
+  "size": [1280, 720],
+  "background": "#05080c",
+  "deck_colors": ["#39dce2", "#ff9853", "#bd9aff", "#61e3a2"],
+  "zones": [
+    {
+      "id": "a",
+      "rect": [0, 0, 640, 300],
+      "content": "deck",
+      "deck": "loudest"
+    },
+    {
+      "id": "b",
+      "rect": [640, 0, 640, 300],
+      "content": "deck",
+      "deck": "loudest2"
+    },
+    {
+      "id": "wave",
+      "rect": [0, 300, 1280, 240],
+      "content": "waveform",
+      "deck": "loudest",
+      "beats": 16
+    },
+    {
+      "id": "eq",
+      "rect": [0, 540, 900, 180],
+      "content": "spectrum",
+      "bands": 12
+    },
+    {
+      "id": "glow",
+      "rect": [900, 540, 380, 180],
+      "content": "wash",
+      "source": "decks",
+      "band": "low"
+    }
+  ]
+}

@@ -11,6 +11,7 @@ The only list is the table in [flags.rs](../src-tauri/src/flags.rs). The fronten
 | `steamvr` | off | on | View → Headset display is hidden and OpenVR is never started. |
 | `beatport_signin` | off | on | No sign-in, saved grant, account playlist sync, connection check, catalog search or downloads. The Catalog tab is hidden. Local purchases, playlists on disk, Rekordbox's cached Beatport playlists and file matching still work. |
 | `stems` | on | on | Studio stem preparation. The instant split is not a flag. |
+| `stage` | off | on | The Stage block in Audio outputs → OBS is hidden and the `stage` request is refused, so the local stage page ([Stage.md](Stage.md)) never listens. |
 
 Off means unreachable and idle, not deleted. Settings saved by a testing build (`controller-ports.json`, a Beatport grant, ASIO output choices, headset placement) stay on disk untouched and come back when the flag does.
 
