@@ -245,6 +245,9 @@ pub struct Change {
     pub detail: Option<detail::Span>,
     #[serde(default, skip_serializing_if = "LoadOptions::empty")]
     pub load: LoadOptions,
+    /// None preserves recordings made before selections carried grid provenance.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub has_grid: Option<bool>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub empty_only: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -331,6 +334,7 @@ impl Change {
             recipient: None,
             pass_id: 0,
             load: LoadOptions::default(),
+            has_grid: None,
             empty_only: false,
             source_rev: None,
             align: None,
@@ -360,6 +364,9 @@ pub struct Deck {
     pub rev: u64,
     pub length: usize,
     pub marks: Marks,
+    /// None preserves recordings made before selections carried grid provenance.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub has_grid: Option<bool>,
     pub pos: f64,
     pub playing: bool,
     pub holding: bool,
@@ -417,6 +424,7 @@ impl Default for Deck {
             rev: 0,
             length: 0,
             marks: Marks::default(),
+            has_grid: None,
             pos: 0.,
             playing: false,
             holding: false,
@@ -626,6 +634,11 @@ impl Board {
         );
         let live = self.live_mask();
         let moving = self.jog_mask();
+        let prior_tempo = matches!(
+            m.op,
+            Op::Pitch | Op::Range | Op::ResetPitch | Op::TempoLock | Op::Grid
+        )
+        .then(|| std::array::from_fn(|i| self.bpm(i)));
         let stopped = self.mask(|_, d| !d.playing);
         let looped = self.mask(|_, d| d.looping());
         if let Some(other) = m.partner {
@@ -634,6 +647,9 @@ impl Board {
             *self = both;
         } else {
             self.apply_one(who, m)?;
+        }
+        if let Some(previous) = prior_tempo {
+            self.release_incompatible(previous);
         }
         self.complete_motion(moving, live);
         if matches!(m.op, Op::Seek | Op::CueLoop | Op::Grid | Op::TempoMaster)
@@ -845,6 +861,7 @@ impl Board {
                     assign: d.assign,
                     tempo_lock: d.tempo_lock,
                     lock: m.load.lock,
+                    has_grid: m.has_grid,
                     sync: m.load.sync,
                     leader: if m.load.sync { i } else { i ^ 1 },
                     fader: d.fader,
@@ -883,6 +900,9 @@ impl Board {
                 let grid = m.marks.unwrap_or(d.marks);
                 grid.validate(x as usize)?;
                 d.marks = grid;
+                if m.marks.is_some() && d.has_grid.is_some() {
+                    d.has_grid = Some(true);
+                }
                 d.length = x as usize;
                 d.pos = d.marks.cue;
                 self.loaded(i);
@@ -1063,6 +1083,7 @@ impl Board {
                         let marks = m.marks.context("No grid")?;
                         marks.validate(d.length)?;
                         d.marks = marks;
+                        d.has_grid = m.has_grid.or(Some(true));
                     }
                     Sync => return self.set_sync(m),
                     TempoMaster => return self.choose_master(i, x != 0.),

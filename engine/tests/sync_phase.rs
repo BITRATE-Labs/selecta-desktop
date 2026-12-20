@@ -238,3 +238,78 @@ fn synced_half_beat_exit_smooths_the_phase_jump() {
         last = frame.b[0];
     }
 }
+
+fn checked_load(b: &mut Board, i: usize, bpm: f64, grid: bool, sync: bool, detected: bool) {
+    let marks = Marks {
+        bpm,
+        grid: 0.,
+        ..Default::default()
+    };
+    let mut c = Change::select(i, Id([i as u8 + 1; 32]), marks, 1);
+    c.has_grid = Some(grid);
+    c.load.sync = sync;
+    b.apply(Actor::Solo, c).unwrap();
+    let mut ready = Change::new(i, Op::Ready, 8_000_000.).on(&b.decks[i]);
+    ready.marks = detected.then_some(marks);
+    b.apply(Actor::System, ready).unwrap();
+}
+
+#[test]
+fn planet_dust_without_a_grid_never_borrows_the_master_tempo() {
+    let mut b = Board::default();
+    checked_load(&mut b, 0, 174., true, false, false);
+    checked_load(&mut b, 1, 109., false, true, false);
+    assert!(!b.decks[1].sync);
+    assert_eq!(b.bpm(1), 109.);
+    assert_eq!(b.speed(1), 1.);
+    act(&mut b, 1, Op::Range, 100.);
+    let err = b
+        .apply(Actor::Solo, Change::new(1, Op::Sync, 1.).on(&b.decks[1]))
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("no beat grid") && err.contains("Grid & cues"));
+    assert_eq!(b.speed(1), 1.);
+    let mut edit = Change::new(1, Op::Grid, 0.).on(&b.decks[1]);
+    edit.marks = Some(b.decks[1].marks);
+    b.apply(Actor::Solo, edit).unwrap();
+    act(&mut b, 1, Op::Sync, 1.);
+    assert_eq!(b.bpm(1), 174.);
+}
+
+#[test]
+fn range_checks_joins_and_accepts_an_analyzed_grid_at_zero() {
+    let mut b = Board::default();
+    checked_load(&mut b, 0, 174., true, false, false);
+    checked_load(&mut b, 1, 160., true, true, false);
+    assert!(!b.decks[1].sync);
+    let err = b
+        .apply(Actor::Solo, Change::new(1, Op::Sync, 1.).on(&b.decks[1]))
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("160") && err.contains("174") && err.contains("6%"));
+    act(&mut b, 1, Op::Range, 12.);
+    act(&mut b, 1, Op::Sync, 1.);
+    assert_eq!(b.bpm(1), 174.);
+    checked_load(&mut b, 2, 170., false, true, true);
+    assert_eq!(b.bpm(2), 174.);
+    checked_load(&mut b, 3, 174., false, false, false);
+    let before = b;
+    act(&mut b, 3, Op::TempoMaster, 1.);
+    assert!(b.sync_notice(&before, 2).unwrap().contains("no beat grid"));
+    assert!(!b.decks[1].sync && !b.decks[2].sync);
+}
+
+#[test]
+fn crossing_the_range_releases_at_the_last_matched_tempo() {
+    let mut b = Board::default();
+    checked_load(&mut b, 0, 174., true, false, false);
+    checked_load(&mut b, 1, 174., true, true, false);
+    act(&mut b, 0, Op::Range, 16.);
+    act(&mut b, 0, Op::Pitch, 6.);
+    assert!(b.decks[1].sync);
+    let before = b;
+    act(&mut b, 0, Op::Pitch, 7.);
+    assert!(!b.decks[1].sync);
+    assert_eq!(b.bpm(1), before.bpm(1));
+    assert!(b.sync_notice(&before, 1).unwrap().contains("186.18"));
+}

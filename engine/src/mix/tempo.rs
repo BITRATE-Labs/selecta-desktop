@@ -22,6 +22,9 @@ impl Deck {
         self.held_bpm
             .map_or(self.pitch, |tempo| (tempo / self.marks.bpm - 1.) * 100.)
     }
+    fn in_range(&self, target: f64) -> bool {
+        (target - self.marks.bpm).abs() <= self.marks.bpm * self.range / 100. + 1e-8
+    }
     fn hold(&mut self, bpm: f64) {
         // Releasing sync or promoting a follower must never change the mix.
         // A non-native tempo can no longer truthfully show a locked zero.
@@ -107,6 +110,58 @@ impl Board {
                 )
             })
     }
+    /// Grid provenance travels with the selected edit. Old events without
+    /// provenance keep their original clock behavior during replay.
+    fn check_sync(&self, i: usize, source: usize) -> Result<()> {
+        let d = &self.decks[i];
+        let reference = &self.decks[source];
+        for j in [i, source] {
+            ensure!(
+                self.decks[j].has_grid != Some(false),
+                "Deck {} has no beat grid. Set the first beat in Grid & cues and save it.",
+                j + 1
+            );
+        }
+        let target = reference.own_bpm();
+        ensure!(
+            i == source || d.has_grid.is_none() || d.in_range(target),
+            "Sync off. {:.2} BPM to {:.2} BPM exceeds ±{}%. Widen the tempo range first.",
+            d.marks.bpm,
+            target,
+            d.range
+        );
+        Ok(())
+    }
+    /// Report a rejected automatic join through the same notice channel as
+    /// a rejected button press. Only control workers format the notice.
+    pub fn sync_notice(&self, before: &Board, i: usize) -> Option<String> {
+        let old = before.decks[i];
+        let d = self.decks[i];
+        if !old.sync || d.sync || !d.ready() || old.rev != d.rev {
+            return None;
+        }
+        let source = if old.explicit_sync {
+            old.leader
+        } else {
+            self.tempo_master?
+        };
+        self.check_sync(i, source).err().map(|e| e.to_string())
+    }
+    pub(super) fn release_incompatible(&mut self, previous: [f64; DECKS]) {
+        for (i, tempo) in previous.into_iter().enumerate() {
+            let d = &self.decks[i];
+            if d.follows(i)
+                && (d.has_grid == Some(false)
+                    || self.decks[d.leader].has_grid == Some(false)
+                    || (d.has_grid.is_some() && !d.in_range(self.bpm(i))))
+            {
+                let d = &mut self.decks[i];
+                d.hold(tempo);
+                d.sync = false;
+                d.explicit_sync = false;
+            }
+        }
+    }
     /// Make exactly one deck the default source. A promoted follower keeps
     /// its playing tempo. A manually matched deck keeps its own tempo.
     fn promote(&mut self, next: usize) {
@@ -115,6 +170,7 @@ impl Board {
             return;
         }
         let bpm = self.bpm(next);
+        let previous = std::array::from_fn::<_, DECKS, _>(|i| self.bpm(i));
         let new = &mut self.decks[next];
         new.hold(bpm);
         new.leader = next;
@@ -132,9 +188,13 @@ impl Board {
                 self.decks[i].explicit_sync = false;
             }
         }
+        self.release_incompatible(previous);
     }
     pub(super) fn loaded(&mut self, i: usize) {
         let source = *self.tempo_master.get_or_insert(i);
+        if self.decks[i].sync && self.check_sync(i, source).is_err() {
+            self.decks[i].sync = false;
+        }
         let d = &mut self.decks[i];
         if d.sync || source == i {
             d.leader = source;
@@ -205,6 +265,7 @@ impl Board {
             i != source || master == i,
             "Only the master can set its own tempo while synced"
         );
+        self.check_sync(i, source)?;
         if i != source {
             ensure!(
                 !(0..DECKS).any(|j| j != i && self.decks[j].sync && self.decks[j].leader == i),

@@ -345,6 +345,11 @@ impl Clock {
         for side in 0..DECKS {
             let prior = self.board.decks[side];
             let next = b.decks[side];
+            if let Some(owner) = next.owner
+                && let Some(text) = b.sync_notice(&self.board, side)
+            {
+                self.notice(owner, text);
+            }
             if next.rev != prior.rev
                 || next.owner != prior.owner
                 || (!prior.playing && (next.pos != prior.pos || next.jog.pointer))
