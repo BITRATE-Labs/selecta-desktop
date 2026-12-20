@@ -169,7 +169,6 @@ export function RoomAudience() {
               className="bare"
               data-id={"react-" + kind}
               aria-label={reactionNames[kind]}
-              title={reactionNames[kind]}
               onClick={() =>
                 withName(
                   "Choose a name before you react.",

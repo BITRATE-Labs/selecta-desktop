@@ -203,10 +203,7 @@ function Follow({ s, i, songs, disabled }: Props) {
           aria-label={"Choose tempo source for deck " + letter(i)}
           aria-haspopup="menu"
           aria-expanded={enabled}
-          {...hint(
-            "Choose tempo source",
-            why || "Pick which deck to follow by title and BPM.",
-          )}
+          {...hint("Choose tempo source", why || "")}
           onClick={() => setOpen(!open)}
           onKeyDown={(e) => {
             if (e.key === "ArrowDown") {
@@ -340,7 +337,7 @@ export function TimingTools({
                 "Key lock",
                 shift
                   ? "Shifted " + shift + " semitones. Turn off to reset."
-                  : "Keep the musical key steady when you change tempo.",
+                  : "",
               )}
             >
               <span>Key lock</span>

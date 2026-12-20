@@ -123,7 +123,7 @@ export function MenuBar({ items }: { items: Record<string, Item[]> }) {
                   role={item.selected == null ? "menuitem" : "menuitemcheckbox"}
                   aria-checked={item.selected}
                   disabled={item.unavailable || !!lacking(item)}
-                  title={lacking(item)}
+                  data-hint={lacking(item)}
                   onClick={() => {
                     close();
                     item.run();

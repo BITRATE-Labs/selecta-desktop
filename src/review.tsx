@@ -208,12 +208,11 @@ export function Timeline({
   const favorite = points.some((m) => m.at === r.cursor && m.favorite);
   const editNote = (at: number) =>
     writing({ at, note: points.find((m) => m.at === at)?.note ?? "" });
-  const title = (id: string) =>
-    (songs.get(id)?.title ??
-      meta.notes?.tracks.find((t) => t.id === id)?.title ??
-      "Missing edit") +
-    " · " +
-    id.slice(0, 8);
+  const name = (id: string) =>
+    songs.get(id)?.title ??
+    meta.notes?.tracks.find((t) => t.id === id)?.title ??
+    "Missing edit";
+  const title = (id: string) => name(id) + " · " + id.slice(0, 8);
   const [side, select] = useState<Side>(() =>
     meta.passages.some((p) => p.side === 1) ? 1 : (meta.passages[0]?.side ?? 0),
   );
@@ -322,7 +321,7 @@ export function Timeline({
             <span ref={time} data-id="replay-clock" /> / {clock(total, true)}
           </strong>
           <small className="scrubHint">Release to seek</small>
-          <small title="The deck controls above show the last screen at or before this sound.">
+          <small>
             {displayed
               ? "Controls shown at " + clock(displayed.at, true)
               : "Showing audio values"}
@@ -332,11 +331,7 @@ export function Timeline({
           <Icon name="star" size={15} fill={favorite} />
           {favorite ? "Unmark" : "Favorite here"}
         </button>
-        <button
-          data-id="notes"
-          onClick={() => editNote(r.cursor)}
-          title="Write a note here or jump to a saved moment"
-        >
+        <button data-id="notes" onClick={() => editNote(r.cursor)}>
           <Icon name="note" size={15} /> Notes
         </button>
         <button
@@ -425,6 +420,7 @@ export function Timeline({
                   type="button"
                   className="noteJump"
                   data-id={"moment" + i}
+                  data-flagged={point.flagged || undefined}
                   onClick={() => {
                     goto(point.at);
                     writing(null);
@@ -502,10 +498,10 @@ export function Timeline({
           {meta.passages.map((p, i) => (
             <span
               key={i}
-              title={
+              data-hint={
                 letter(p.side) +
                 " · " +
-                title(p.id) +
+                name(p.id) +
                 " · " +
                 clock(p.start, true) +
                 " to " +
@@ -529,7 +525,7 @@ export function Timeline({
                 " at " +
                 clock(m.at, true)
               }
-              title={
+              data-hint={
                 clock(m.at, true) +
                 (m.note
                   ? " · " + m.note
@@ -603,12 +599,7 @@ export function Timeline({
                 (!edit || p.id === edit) && (
                   <button
                     data-id={"entry" + i}
-                    title={
-                      title(p.id) +
-                      " · " +
-                      ((p.end - p.start) / 48000).toFixed(3) +
-                      "s on master"
-                    }
+                    data-hint={name(p.id)}
                     className={
                       i === focus && r.cursor < p.end
                         ? cssSide(side) + " on"
@@ -675,7 +666,7 @@ export function Timeline({
                       (x, k) => (
                         <td
                           key={k}
-                          title={
+                          data-hint={
                             d.part_eq
                               ? [
                                   "Trim",
@@ -755,7 +746,6 @@ export function Timeline({
               {nearby.map((e) => (
                 <button
                   data-id={"recorded-" + e.change.op}
-                  title={label(e)}
                   className={e.at === last.at ? "lit" : ""}
                   key={e.seq}
                   onClick={() => goto(e.at)}

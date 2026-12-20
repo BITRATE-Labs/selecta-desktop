@@ -1308,10 +1308,6 @@ function App() {
                     "bare room " + (live && room.online ? "online" : "")
                   }
                   onClick={() => show("room")}
-                  title={
-                    session?.phase ||
-                    (live ? "Room details" : "Invite or join a friend")
-                  }
                 >
                   <Icon name={live ? "people" : "room"} size={18} />
                   {!live ? (
@@ -1335,15 +1331,9 @@ function App() {
                   <button
                     className="bare roomLeader"
                     onClick={() => show("room")}
-                    title={
-                      roomLeader
-                        ? roleName(roomLeader, session) +
-                          " keeps the room in time"
-                        : "Choose a DJ to lead the room"
-                    }
                   >
                     <Icon name="clock" size={14} />
-                    <span>
+                    <span data-hint-clip>
                       {roomLeader
                         ? "Leader · " +
                           (roomLeader === room.role
@@ -1393,7 +1383,6 @@ function App() {
               <button
                 className="bare"
                 aria-label="Recordings"
-                title="Recordings"
                 data-id="takes"
                 disabled={!!active || !!busy}
                 onClick={() => show("takes")}
@@ -1405,7 +1394,6 @@ function App() {
                 className="bare"
                 data-id="audio"
                 aria-label="Audio outputs"
-                title="Audio outputs"
                 onClick={() => show("audio")}
               >
                 <Icon name="speaker" size={18} />
@@ -1424,7 +1412,6 @@ function App() {
               </button>
               <button
                 className="bare"
-                title="MIDI Learn"
                 aria-label="MIDI Learn"
                 data-id="map-decks"
                 disabled={!!review}
@@ -1435,7 +1422,8 @@ function App() {
               </button>
               <button
                 className={"bare layoutButton " + (customize ? "chosen" : "")}
-                title="Customize this layout · right-click a section to change it"
+                data-hint="Customize layout"
+                aria-description="Right-click a section to change it."
                 aria-label="Customize layout"
                 data-id="viewPrefs"
                 onClick={() => preferences(customize ? undefined : "Decks")}
@@ -1449,11 +1437,6 @@ function App() {
                 aria-pressed={layout.locked}
                 aria-label={
                   layout.locked ? "Unlock layout sizes" : "Lock layout sizes"
-                }
-                title={
-                  layout.locked
-                    ? "Unlock layout sizes"
-                    : "Lock layout sizes · Hide resize handles"
                 }
                 onClick={() => patch({ locked: !layout.locked })}
               >
@@ -1580,7 +1563,6 @@ function App() {
               <button
                 className="bare"
                 data-id="toggleLibrary"
-                title="Show or hide the library"
                 aria-pressed={layout.library}
                 onClick={() => patch({ library: !layout.library })}
               >
@@ -1598,7 +1580,6 @@ function App() {
                 room.group ? (
                   <button
                     className="bare roomStatus"
-                    title="View room and track transfers"
                     onClick={() => show("room")}
                   >
                     {room.group.gaps
@@ -1637,7 +1618,7 @@ function App() {
                   className="bare"
                   disabled={!canLink}
                   data-id="link"
-                  title="Save the two cues and drop marks"
+                  data-hint="Saves both cues and drop marks"
                   onClick={link}
                 >
                   <Icon name="link" size={14} />
@@ -1679,7 +1660,7 @@ function App() {
               <button
                 className="bare guide"
                 onClick={() => patch({ guidance: false })}
-                title="Hide countdown"
+                data-hint="Hide countdown"
               >
                 {prompt}
                 <Icon name="close" size={13} />
@@ -1691,10 +1672,7 @@ function App() {
                 className="bare"
                 data-id="grid-progress"
                 data-hint="Stop background analysis"
-                aria-description={
-                  s.grids.found +
-                  " tempos saved. You can load tracks while the rest are checked."
-                }
+                aria-description={s.grids.found + " tempos saved."}
                 onClick={() => issue("cancel_grids")}
               >
                 {s.grids.paused ? "Grid check paused" : "Finding tempos"}{" "}
@@ -1703,11 +1681,7 @@ function App() {
               </button>
             )}
             {s.importing.active && (
-              <button
-                className="bare"
-                onClick={folder}
-                title="View import progress"
-              >
+              <button className="bare" onClick={folder}>
                 {s.importing.total
                   ? s.importing.completed.toLocaleString() +
                     " / " +
@@ -1724,7 +1698,7 @@ function App() {
                 role="status"
                 data-id="writer-backlog"
                 style={{ color: "var(--amber)" }}
-                title="The drive is behind. Keep playing, leave the app open and pause other disk work."
+                data-hint="The drive is behind. Keep the app open"
               >
                 Recording buffered
               </b>
@@ -1735,7 +1709,7 @@ function App() {
                 <button
                   className="micOpen"
                   data-id="mute-mic"
-                  title="Mute microphone"
+                  data-hint="Mute microphone"
                   onClick={() =>
                     issue("local_audio", { side: 0, name: "mic", value: 0 })
                   }
@@ -1816,7 +1790,7 @@ function App() {
                 data-id="audio-settings"
                 className={"bare audioDetail " + (s.audio.error ? "bad" : "")}
                 onClick={() => show("audio")}
-                title={s.audio.error || s.audio.detail}
+                data-hint={s.audio.error ? undefined : s.audio.detail}
               >
                 <Icon name="phones" size={14} />
                 {s.audio.error ||
@@ -1829,7 +1803,7 @@ function App() {
             )}
             <button
               className="bare"
-              title="Keyboard shortcuts · ?"
+              data-hint="Keyboard shortcuts · ?"
               onClick={() => show("help")}
             >
               <Icon name="keyboard" size={17} />

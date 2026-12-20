@@ -394,7 +394,6 @@ function Room({
                       className="bare"
                       data-id={"react-" + k}
                       aria-label={reactionNames[k]}
-                      title={reactionNames[k]}
                       onClick={() => react(k)}
                     >
                       {reactionKinds[k]}

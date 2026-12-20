@@ -239,8 +239,7 @@ function useGesture({
         : signal === "level"
           ? "Headphone level"
           : name,
-    "aria-description":
-      (hint ? hint + " " : "") + "Drag to adjust. Double-click to reset.",
+    "aria-description": hint,
   };
   return {
     min,
@@ -404,7 +403,7 @@ const Rail = memo(function Rail(props: FaderProps) {
         pitch
           ? (props.pickup != null
               ? "Move to the amber mark to pick up the tempo. "
-              : "") + "Shift + drag for fine tempo. Double-click to reset."
+              : "") + "Shift + drag for fine tempo."
           : attr["aria-description"]
       }
     >

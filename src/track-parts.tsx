@@ -47,7 +47,6 @@ export function SendParts({ s }: { s: Snapshot }) {
             key={bit}
             type="button"
             data-id={"sendpart-" + bit}
-            title={"Send " + name + " through channel and beat effects"}
             aria-pressed={!!(mask & bit)}
             onClick={(e) =>
               act(
@@ -277,9 +276,6 @@ export function TrackParts({
             data-id={"part-" + i + "-" + bit}
             data-hint={name}
             data-stem={bit}
-            aria-description={
-              bits & bit ? "Mute this part." : "Bring this part back."
-            }
             aria-pressed={!!(bits & bit)}
             onClick={() => act(i, d, "toggle_part", bit)}
           >

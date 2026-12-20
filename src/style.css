@@ -438,24 +438,26 @@ header nav {
   color: var(--green);
 }
 .liveFlag {
-  color: #ffda73;
-  background: #392d1d;
-  border-color: #936b25;
+  color: var(--accent);
+  background: #12353c;
+  border-color: color-mix(in srgb, var(--accent) 45%, #12353c);
   padding-inline: 9px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 .liveFlag svg {
-  filter: drop-shadow(0 0 4px #f7ba2344);
+  filter: drop-shadow(
+    0 0 4px color-mix(in srgb, var(--accent) 27%, transparent)
+  );
 }
 .liveFlag span {
   min-width: 3.2em;
 }
 .liveFlag:hover:not(:disabled),
 .liveFlag[data-at] {
-  color: #201703;
-  background: #f7c35b;
-  border-color: #ffde73;
+  color: var(--dark);
+  background: var(--accent);
+  border-color: var(--accent);
 }
 .recordFlags,
 .recordModes {
@@ -475,7 +477,7 @@ header nav {
 }
 .recordFlags button {
   font-variant-numeric: tabular-nums;
-  color: #ffda73;
+  color: var(--accent);
   padding: 3px 6px;
 }
 @media (max-width: 1320px) {

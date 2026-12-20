@@ -339,10 +339,8 @@ export const CrateRows = memo(function CrateRows({
               data-sort={
                 active ? (sort.desc ? "descending" : "ascending") : "none"
               }
-              title={
-                names[k] +
-                (k === "plays" ? " · local plays plus imported plays" : "") +
-                " · Right-click to choose columns"
+              data-hint={
+                k === "plays" ? "Local plays plus imported plays" : undefined
               }
               onClick={() =>
                 setSort({ by: k, desc: active ? !sort.desc : first })
@@ -360,7 +358,6 @@ export const CrateRows = memo(function CrateRows({
         <button
           data-id="columns"
           aria-label="Choose columns"
-          title="Choose columns"
           className="columnButton"
           onClick={(e) => options(here(e))}
         >
@@ -416,14 +413,6 @@ export const CrateRows = memo(function CrateRows({
                 open(t);
               }}
               onContextMenu={(e) => menu(t, e, start + j)}
-              title={
-                label +
-                (t.privateList || t.privateTrack ? "Private · " : "") +
-                (t.unavailable ? t.unavailable + " · " : "") +
-                t.path +
-                " · " +
-                t.id
-              }
               draggable={!t.unavailable}
               onDragStart={(e) => {
                 grabTrack(
@@ -441,7 +430,6 @@ export const CrateRows = memo(function CrateRows({
               {numbers && (
                 <span
                   className="rowPosition"
-                  title=""
                   data-hint={added ? "Added in Selecta only" : undefined}
                 >
                   {added && <span aria-hidden="true">+</span>}
@@ -451,9 +439,8 @@ export const CrateRows = memo(function CrateRows({
               {keys.map((k) => (
                 <span
                   key={k}
-                  {...(k === "key"
-                    ? { title: "", ...keyHint(t.key, camelot) }
-                    : {})}
+                  {...(k === "key" ? keyHint(t.key, camelot) : {})}
+                  data-hint-clip={k === "title" || k === "artist" || undefined}
                   className={"cell " + k + (k === "title" ? " trackCell" : "")}
                 >
                   {k === "title" && (
@@ -473,19 +460,21 @@ export const CrateRows = memo(function CrateRows({
                       <Sleeve id={t.id} skip={!!t.unavailable || t.remote} />
                       {(t.privateList || t.privateTrack) && (
                         <span
-                          title=""
                           {...hint(
                             "Private track",
-                            "Stays on this computer. In a B2B room you are asked before it is shared. New tracks start private. Right-click the row to change it.",
+                            "Stays on this computer. A B2B room asks before sharing it.",
                           )}
                         >
                           <Icon name="lock" size={13} />
                         </span>
                       )}
-                      {t.beatport && t.unavailable ? (
-                        <Icon name="update" size={14} />
-                      ) : (
-                        t.unavailable && <Icon name="warning" size={13} />
+                      {t.unavailable && (
+                        <span data-hint={t.unavailable}>
+                          <Icon
+                            name={t.beatport ? "update" : "warning"}
+                            size={t.beatport ? 14 : 13}
+                          />
+                        </span>
                       )}
                     </>
                   )}
@@ -496,7 +485,6 @@ export const CrateRows = memo(function CrateRows({
                 type="button"
                 className="bare moreTrack"
                 aria-label={"Track actions for " + t.title}
-                title="Load or add to playlist"
                 onClick={(e) => menu(t, e, start + j)}
               >
                 <Icon name="dots" size={14} />

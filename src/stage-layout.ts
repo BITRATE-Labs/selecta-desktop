@@ -1,0 +1,229 @@
+// Stage layout files (<profile>/Stage/<name>.json). No imports, so
+// Tests/stage-layout.mjs can run this file directly under Node.
+export const contents = [
+  "deck",
+  "waveform",
+  "blank",
+  "text",
+  "image",
+  // One logical strip cut across several zones (Orbit's ring A + B).
+  "ring",
+  // A looping muted video from <profile>/Stage/media.
+  "clip",
+  // Later stages: parsed and shown as labelled placeholders.
+  "spectrum",
+  "wash",
+  "mirror",
+  "video",
+] as const;
+export type Content = (typeof contents)[number];
+/** A 0-based deck index, or the deck ranked by post-fader level. */
+export type DeckRef = number | "loudest" | "loudest2";
+export type Zone = {
+  id: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  /** Size of the content before rotation: h x w when turned a quarter. */
+  lw: number;
+  lh: number;
+  rotate: number;
+  flip: "" | "h" | "v" | "hv";
+  inset: number;
+  content: Content;
+  deck: DeckRef;
+  beats: number;
+  /** waveform: "left" (default) or "down", drawn upright in the zone. */
+  scroll: "left" | "down";
+  /** ring: which piece of the strip this zone shows, left to right. */
+  part: number;
+  parts: number;
+  titles: "audible" | "always" | "never";
+  text: string;
+  src: string;
+  color: string;
+};
+export type Layout = {
+  name: string;
+  w: number;
+  h: number;
+  background: string;
+  deckColors: string[];
+  zones: Zone[];
+};
+
+const hex = /^#(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
+const finite = (v: unknown): v is number =>
+  typeof v === "number" && Number.isFinite(v);
+const quad = (v: unknown): v is [number, number, number, number] =>
+  Array.isArray(v) && v.length === 4 && v.every(finite);
+
+/** Throws an Error listing every problem, one per line. */
+export function parseLayout(input: unknown): Layout {
+  const problems: string[] = [];
+  const bad = (s: string) => void problems.push(s);
+  if (!input || typeof input !== "object" || Array.isArray(input))
+    throw Error("The layout is not a JSON object.");
+  const o = input as Record<string, unknown>;
+  let [w, h] = [1280, 720];
+  if (o.size !== undefined) {
+    const s = o.size;
+    if (
+      Array.isArray(s) &&
+      s.length === 2 &&
+      s.every((n) => finite(n) && Number.isInteger(n) && n >= 64 && n <= 3840)
+    )
+      [w, h] = s as [number, number];
+    else bad("size must be [width, height] in whole pixels.");
+  }
+  const background = o.background ?? "#05080c";
+  if (typeof background !== "string" || !hex.test(background))
+    bad("background must be a colour like #05080c.");
+  const deckColors = o.deck_colors ?? [
+    "#39dce2",
+    "#ff9853",
+    "#bd9aff",
+    "#61e3a2",
+  ];
+  if (
+    !Array.isArray(deckColors) ||
+    !deckColors.length ||
+    !deckColors.every((c) => typeof c === "string" && hex.test(c))
+  )
+    bad("deck_colors must be a list of colours like #39dce2.");
+  const zones: Zone[] = [];
+  const ids = new Set<string>();
+  if (!Array.isArray(o.zones) || !o.zones.length || o.zones.length > 64)
+    bad("zones must be a list of 1 to 64 zones.");
+  else
+    o.zones.forEach((raw: unknown, i) => {
+      const z = (raw ?? {}) as Record<string, unknown>;
+      const id = z.id;
+      const name =
+        typeof id === "string" && /^[A-Za-z0-9_-]{1,32}$/.test(id)
+          ? id
+          : "#" + (i + 1);
+      const at = (s: string) => bad(`Zone ${name}: ${s}`);
+      if (name.startsWith("#")) at("id must be 1-32 letters, digits, - or _.");
+      else if (ids.has(name)) at("id is used twice.");
+      ids.add(name);
+      let r: [number, number, number, number] | undefined;
+      if (z.rect !== undefined && z.uv !== undefined)
+        at("give rect or uv, not both.");
+      else if (z.rect !== undefined) {
+        if (quad(z.rect)) r = z.rect;
+        else at("rect must be [x, y, width, height].");
+      } else if (z.uv !== undefined) {
+        // Unity UVs start at the bottom left.
+        if (quad(z.uv) && z.uv.every((n) => n >= 0 && n <= 1)) {
+          const [u0, v0, u1, v1] = z.uv;
+          r = [u0 * w, (1 - v1) * h, (u1 - u0) * w, (v1 - v0) * h];
+        } else at("uv must be [u0, v0, u1, v1] between 0 and 1.");
+      } else at("needs a rect or a uv.");
+      if (r) {
+        const [x, y, rw, rh] = r;
+        if (rw <= 0 || rh <= 0) at("has no area.");
+        else if (x < 0 || y < 0 || x + rw > w + 0.01 || y + rh > h + 0.01)
+          at(`lies outside the ${w}x${h} frame.`);
+      }
+      const rotate = z.rotate ?? 0;
+      if (!finite(rotate)) at("rotate must be a number of degrees.");
+      const flip = z.flip === "vh" ? "hv" : (z.flip ?? "");
+      if (!["", "h", "v", "hv"].includes(flip as string))
+        at('flip must be "h", "v" or "hv".');
+      const content = z.content as Content;
+      if (!contents.includes(content))
+        at("content must be one of " + contents.join(", ") + ".");
+      let deck: DeckRef = "loudest";
+      if (z.deck !== undefined) {
+        if (z.deck === "loudest" || z.deck === "loudest2") deck = z.deck;
+        else if (
+          finite(z.deck) &&
+          Number.isInteger(z.deck) &&
+          z.deck >= 1 &&
+          z.deck <= 16
+        )
+          deck = z.deck - 1;
+        else at('deck must be 1-16, "loudest" or "loudest2".');
+      }
+      const beats = z.beats ?? (content === "deck" ? 8 : 16);
+      if (!finite(beats) || beats < 2 || beats > 64)
+        at("beats must be between 2 and 64.");
+      const scroll = z.scroll ?? "left";
+      if (scroll !== "left" && scroll !== "down")
+        at('scroll must be "left" or "down".');
+      const parts = z.parts ?? 2,
+        part = z.part ?? 0;
+      const whole = (n: unknown): n is number =>
+        finite(n) && Number.isInteger(n) && n >= 0;
+      if (
+        !whole(parts) ||
+        parts < 1 ||
+        parts > 8 ||
+        !whole(part) ||
+        part >= parts
+      )
+        at("part must be 0 up to parts - 1 (parts 1-8).");
+      const titles = z.titles ?? "audible";
+      if (!["audible", "always", "never"].includes(titles as string))
+        at('titles must be "audible", "always" or "never".');
+      const text = z.text ?? "";
+      if (typeof text !== "string" || text.length > 80)
+        at("text must be up to 80 characters.");
+      else if (content === "text" && !text.trim()) at("needs some text.");
+      const src = z.src ?? "";
+      if (
+        content === "image" &&
+        (typeof src !== "string" ||
+          !/^[a-z0-9-]{1,40}\.(png|jpe?g|webp)$/.test(src))
+      )
+        at("src must name a .png, .jpg or .webp in the Stage folder.");
+      if (
+        content === "clip" &&
+        (typeof src !== "string" ||
+          !/^[A-Za-z0-9_-][A-Za-z0-9._-]{0,79}$/.test(src))
+      )
+        at("src must name a video file in the Stage/media folder.");
+      const color = z.color ?? "#000000";
+      if (typeof color !== "string" || !hex.test(color))
+        at("color must be like #000000.");
+      if (!r) return;
+      const turn = Math.round((finite(rotate) ? rotate : 0) / 90);
+      const quarter = Math.abs(turn) % 2 === 1;
+      const inset = z.inset ?? 6;
+      if (!finite(inset) || inset < 0 || inset * 4 > Math.min(r[2], r[3]))
+        at("inset must be at least 0 and leave room for the content.");
+      zones.push({
+        id: name,
+        x: r[0],
+        y: r[1],
+        w: r[2],
+        h: r[3],
+        lw: quarter ? r[3] : r[2],
+        lh: quarter ? r[2] : r[3],
+        rotate: finite(rotate) ? rotate : 0,
+        flip: flip as Zone["flip"],
+        inset: finite(inset) ? inset : 6,
+        content,
+        deck,
+        beats: finite(beats) ? beats : 16,
+        scroll: scroll === "down" ? "down" : "left",
+        part: whole(part) ? part : 0,
+        parts: whole(parts) && parts >= 1 ? parts : 1,
+        titles: titles as Zone["titles"],
+        text: typeof text === "string" ? text : "",
+        src: typeof src === "string" ? src : "",
+        color: typeof color === "string" ? color : "#000000",
+      });
+    });
+  if (problems.length) throw Error(problems.join("\n"));
+  return {
+    name: typeof o.name === "string" ? o.name : "layout",
+    w,
+    h,
+    background: background as string,
+    deckColors: deckColors as string[],
+    zones,
+  };
+}

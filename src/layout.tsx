@@ -254,7 +254,6 @@ export function ViewButtons({
         <button
           key={m}
           data-id={"view-" + m}
-          title={viewName[m] + " layout"}
           aria-label={viewName[m] + " layout"}
           aria-pressed={m === view}
           onClick={() => selectView(m)}
@@ -374,7 +373,6 @@ export function LayoutPanel({
         {(Object.keys(hues) as Hue[]).map((c) => (
           <button
             key={c}
-            title={c}
             aria-label={"Deck " + ("ABCD".indexOf(side) + 1) + " " + c}
             aria-pressed={layout[key] === c}
             onClick={() => patch({ [key]: c })}
@@ -397,8 +395,7 @@ export function LayoutPanel({
         <button
           className="bare"
           onClick={() => dock(!left)}
-          title="Move panel to the other side"
-          aria-label="Move panel"
+          aria-label="Move panel to the other side"
         >
           <Icon name="swap" />
         </button>

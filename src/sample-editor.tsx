@@ -406,7 +406,7 @@ export function SampleEditor({ s, lib, initial, close }: Props) {
             className={preview ? "on" : ""}
             disabled={!draft || tooLong || loading || (!listen && !preview)}
             onClick={() => void play()}
-            title={
+            data-hint={
               s.audio.separate
                 ? "Listen in headphones"
                 : "Listen on the idle stereo output"
@@ -505,7 +505,6 @@ export function SampleEditor({ s, lib, initial, close }: Props) {
                 <button
                   data-id="sample-reset"
                   className="bare"
-                  title={"Remove the sound from pad " + (index + 1)}
                   disabled={pending || !!(room && playing)}
                   onClick={() => void save(true)}
                 >
@@ -527,7 +526,6 @@ export function SampleEditor({ s, lib, initial, close }: Props) {
                     aria-pressed={index === slot}
                     onClick={() => pick(slot)}
                     className={pad ? "customHit" : ""}
-                    title={label}
                   >
                     <small>{slot + 1}</small>
                     <strong>
@@ -562,7 +560,6 @@ export function SampleEditor({ s, lib, initial, close }: Props) {
             </label>
             <div>
               <button
-                title="Sampler headphone cue"
                 aria-label="Sampler headphone cue"
                 aria-pressed={!!monitor}
                 onClick={() => issue("phones", { op: "sample" })}

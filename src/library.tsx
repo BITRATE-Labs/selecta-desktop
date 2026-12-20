@@ -23,7 +23,7 @@ import {
 } from "./api";
 import { type Layout, columns, type Column } from "./layout";
 import { Icon } from "./icons";
-import { hint, placeCard } from "./deck-hints";
+import { placeCard } from "./deck-hints";
 import { useMusicPriority } from "./music-folders";
 import type { WalkSources } from "./source-window";
 import { exactId, selectedEpoch } from "./rekordbox";
@@ -163,7 +163,7 @@ function Tolerance({
       <select
         aria-label="BPM tolerance"
         value={current}
-        title={title}
+        data-hint={title}
         onChange={(e) =>
           e.target.value === "custom" ? custom() : choose(e.target.value)
         }
@@ -450,7 +450,7 @@ const WindowPane = memo(function WindowPane({
         <button
           className="shelfNo"
           aria-label={"Search pane " + (number + 1)}
-          title={"Search pane " + (number + 1) + " · Alt + " + (number + 1)}
+          data-hint={"Search pane " + (number + 1) + " · Alt + " + (number + 1)}
           aria-pressed={active}
           onClick={() => {
             activate(number);
@@ -472,7 +472,6 @@ const WindowPane = memo(function WindowPane({
           {filtered ? (
             <button
               className="bare"
-              title="Clear this pane's filters"
               aria-label="Clear filters"
               onClick={() =>
                 update({
@@ -491,10 +490,7 @@ const WindowPane = memo(function WindowPane({
         <button
           className={"bare filtersButton " + (enabled ? "chosen" : "")}
           aria-label="Filter this pane"
-          {...hint(
-            "Filter tracks",
-            "Choose a key, tempo and range in this pane.",
-          )}
+          data-hint="Filter tracks"
           ref={filterButton}
           aria-haspopup="dialog"
           aria-expanded={showOptions}
@@ -522,7 +518,6 @@ const WindowPane = memo(function WindowPane({
                 aria-label="Target BPM"
                 placeholder="BPM"
                 step="any"
-                title="Tempo from 30 to 360 BPM"
                 min={30}
                 max={360}
                 value={p.tempo}
@@ -541,7 +536,7 @@ const WindowPane = memo(function WindowPane({
         )}
         <span
           className="rowCount"
-          title={sorting ? "Sorting tracks…" : rows.length + " matches"}
+          data-hint={sorting ? "Sorting tracks…" : "Matches"}
         >
           {rows.length}
         </span>
@@ -1072,7 +1067,6 @@ export const Browser = memo(function Browser({
           }
         }}
         onDoubleClick={() => adjust(i, 0.5)}
-        title="Drag to resize · double-click to balance"
       />
     );
   };
@@ -1129,7 +1123,6 @@ export const Browser = memo(function Browser({
                         data-id={"panes-" + n}
                         aria-pressed={mode === n}
                         aria-label={splitNames[n]}
-                        title={splitNames[n]}
                         onClick={() => resize(n)}
                       >
                         <Icon name={n} size={17} />
@@ -1145,7 +1138,6 @@ export const Browser = memo(function Browser({
                   {lib.demos.length >= 2 && (
                     <button
                       className="bare pairDemo"
-                      title="Load Glass Orchard and Daybreak Wire into decks 1 and 2"
                       data-id={n === 0 ? "demo" : undefined}
                       aria-label="Load demo pair"
                       disabled={!can[0] || !can[1]}

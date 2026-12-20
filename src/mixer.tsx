@@ -426,9 +426,7 @@ export function Mixer({
               className="fxSelector"
               data-hint={
                 inUse >= 0 && !disabled
-                  ? "Deck " +
-                    letter(inUse) +
-                    " is using Color. Ask your friend to center it to change FX."
+                  ? "Deck " + letter(inUse) + " is using Color FX"
                   : "Color FX · " + describe[b.fx]
               }
             >
@@ -475,7 +473,6 @@ export function Mixer({
               <button
                 type="button"
                 className="bare"
-                data-hint="Center crossfader"
                 aria-label="Center crossfader"
                 disabled={disabled}
                 data-midi="mix.center"

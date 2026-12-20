@@ -147,7 +147,7 @@ export function PerformancePads({
               </span>
             </button>
           ))}
-        <label className="moreBanks" data-hint="Choose a pad mode">
+        <label className="moreBanks">
           {complex && !sampler ? <span>{padNames[bank]}</span> : null}
           <Icon name={complex && !sampler ? "down" : "dots"} size={13} />
           <select

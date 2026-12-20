@@ -75,7 +75,7 @@ export function BeatFx({ s }: { s: Snapshot }) {
           ((s.view.board.beat_fx?.parts ?? 7) !== 7 ? " splitSend" : "")
         }
         aria-label={"Beat FX · " + label}
-        title={"Beat FX · " + label}
+        data-hint={label}
         popoverTarget="beatTools"
         onClick={(e) => {
           const rect = e.currentTarget.getBoundingClientRect();

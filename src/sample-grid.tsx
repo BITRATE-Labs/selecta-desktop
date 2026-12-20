@@ -358,11 +358,6 @@ export function SampleGrid({
       <div className="cutBar">
         <button
           aria-pressed={!r.free}
-          title={
-            timeOnly
-              ? "Snap to seconds"
-              : "Snap the selected edge to the beatgrid"
-          }
           data-id="cut-snap"
           onClick={() =>
             update(
@@ -389,7 +384,7 @@ export function SampleGrid({
                   center: r[r.edge],
                 })
               }
-              title={
+              data-hint={
                 timeOnly
                   ? size + " seconds per division"
                   : size + (size === 1 ? " beat" : " beats") + " per division"
@@ -412,7 +407,7 @@ export function SampleGrid({
           </button>
           <span
             className="zoomCount"
-            title={
+            data-hint={
               timeOnly || width < beat(t) ? "Time visible" : "Beats visible"
             }
           >
@@ -608,7 +603,7 @@ export function SampleGrid({
             key={edge}
             onClick={() => focus(edge)}
             aria-pressed={edge === r.edge}
-            title={clock(r[edge], true)}
+            data-hint={clock(r[edge], true)}
           >
             <span>{edge === "start" ? "In" : "Out"}</span>
             <b>{readout(t, r[edge])}</b>

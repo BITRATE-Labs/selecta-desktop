@@ -28,6 +28,7 @@ import { on } from "./flags";
 import { AsioSetup } from "./audio-routing";
 import { JumpTest } from "./jump-check";
 import { Icon } from "./icons";
+import { StageOutput } from "./stage-output";
 type Close = { close: () => void };
 const quickProbe = "probesize=64 analyzeduration=10000";
 function ObsOutput({ s }: { s: Snapshot }) {
@@ -230,6 +231,7 @@ export function AudioSetup({ s, close }: { s: Snapshot } & Close) {
         hidden={tab !== "obs"}
       >
         {tab === "obs" && <ObsOutput s={s} />}
+        {tab === "obs" && on("stage") && <StageOutput />}
       </div>
       <div
         role="tabpanel"

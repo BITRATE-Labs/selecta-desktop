@@ -346,7 +346,7 @@ export function MarkJumps(props: Props) {
           aria-pressed="true"
           data-id={"exit-loop" + i}
           aria-label="Exit loop"
-          {...hint("Exit loop", "Continue playing beyond the end.")}
+          data-hint="Exit loop"
           onClick={() => act(i, d, "loop", 0)}
         >
           <Icon name="loop" size={13} />

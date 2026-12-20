@@ -75,7 +75,7 @@ export function Address({
       <small>{label}</small>
       {input ? (
         <>
-          <strong title={device(status, input)}>{device(status, input)}</strong>
+          <strong data-hint-clip>{device(status, input)}</strong>
           <span>
             {wire(input)}
             {fine && " · 14-bit"}
@@ -180,12 +180,11 @@ export function Bindings({
             key={k}
             className="bare bindRow"
             data-id={"binding-" + k}
-            title={label + " · " + (label2 || origin)}
             aria-pressed={selected === k}
             onClick={() => select(k)}
           >
-            <span>{label}</span>
-            <span>{entry ? label2 : ""}</span>
+            <span data-hint-clip>{label}</span>
+            <span data-hint-clip>{entry ? label2 : ""}</span>
             <small className={binding ? "custom" : ""}>{origin}</small>
             <Icon name="arrow" size={14} />
           </button>

@@ -504,7 +504,9 @@ dialog .capture label {
   }
 }
 
-.lanes .savedPoint.hasNote {
+.lanes .savedPoint.hasNote,
+.lanes .savedPoint.hasFlag,
+.noteJump[data-flagged] svg {
   color: var(--accent);
 }
 .takeNotes {

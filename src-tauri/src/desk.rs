@@ -9,6 +9,7 @@ mod obs;
 mod preferences;
 mod preload;
 mod session;
+mod stage;
 mod stems;
 mod tracklist;
 use crate::{
@@ -160,6 +161,7 @@ pub struct Desk {
     stems: stems::Jobs,
     preload: preload::Queue,
     obs: Mutex<Option<obs::Link>>,
+    stage: Mutex<Option<stage::Link>>,
     rack: Mutex<cuts::Rack>,
     clip: Mutex<Option<Arc<clips::SelectionSource>>>,
     plays: Plays,
@@ -278,6 +280,7 @@ impl Desk {
             stems: stems::Jobs::new(&app_dir),
             preload: Default::default(),
             obs: Mutex::default(),
+            stage: Mutex::default(),
             root,
             plays,
             #[cfg(windows)]

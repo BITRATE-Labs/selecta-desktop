@@ -121,6 +121,15 @@ async fn request(
     if req["cmd"] == "display" {
         return display::metrics(&app).map_err(|e| format!("{e:#}"));
     }
+    if req["cmd"] == "stage" {
+        // The stage page ships inside the app; serve it from the same assets.
+        let app = app.clone();
+        let assets = Arc::new(move |path: &str| {
+            let a = app.asset_resolver().get(path.to_owned())?;
+            Some((a.bytes, a.mime_type))
+        });
+        return desk.stage(&req, assets).map_err(|e| format!("{e:#}"));
+    }
     if matches!(
         desk.qa.as_str(),
         "displays-one"
