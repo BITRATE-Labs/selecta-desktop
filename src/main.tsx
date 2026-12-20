@@ -1,5 +1,6 @@
 import "./upgrade-preferences";
 import { RoomPointers } from "./pointers";
+import { AgentFlashes } from "./agent-flash";
 import { useAnalysis } from "./auto-cues";
 import {
   Suspense,
@@ -42,7 +43,13 @@ import { DeskRefresh } from "./desk-view";
 import { followMotion, painted, wakeMotion } from "./motion";
 import { Logo, Pop } from "./widgets";
 import { MusicFolders } from "./music-folders";
-import { LiveFlag, useRecordingFormat, RecordingSettings } from "./recordings";
+import {
+  LiveFlag,
+  useRecordingFormat,
+  RecordingSettings,
+  minutesLeft,
+  RecordStopped,
+} from "./recordings";
 import { Icon } from "./icons";
 import { RoomSetup, ConfirmShare } from "./session";
 import { Usage } from "./usage";
@@ -58,6 +65,7 @@ import { Wave } from "./waves";
 import { Strip, Zoom, loadError, owned } from "./deck";
 import { hasFiles, useExplorer } from "./explorer";
 import { acceptsTrack, musicType } from "./track-drag";
+import { Settings, type SettingsSection } from "./settings";
 import { Mixer } from "./mixer";
 import {
   LayoutPanel,
@@ -185,6 +193,15 @@ function App() {
   useWaveZoom(layout, patch, maximumZoom);
   const textSize = useTextSize();
   const [customize, preferences] = useState<Pane>();
+  const [settings, setSettings] = useState<SettingsSection>();
+  const openSettings = () => {
+    if (customize)
+      document
+        .querySelector<HTMLButtonElement>('[data-id="viewPrefs"]')
+        ?.focus();
+    preferences(undefined);
+    setSettings("appearance");
+  };
   const [pairNo, pickPair] = useState(0);
   const [sample, editSample] = useState<SampleStart>();
   const [jumpPage, editPage] = useState(0);
@@ -758,21 +775,28 @@ function App() {
       s.record ? "Saving recording" : "Starting recording",
       async () => {
         if (s.record) {
-          const name = await send<string>("stop");
-          complain("Saved in Recordings · " + timeLabel(name));
+          const name = await send<string | null>("stop");
+          // Null when the recording already stopped by itself.
+          if (name) complain("Saved in Recordings · " + timeLabel(name));
         } else {
           const inputs = hasInputs(s.audio);
           const replay = recording.format !== "audio" && !inputs;
           const wav = recording.format !== "replay" || inputs;
           await send("start", { replay, wav });
+          const left = minutesLeft(s.recordings?.free, replay, wav);
+          const space =
+            left != null && left < 60
+              ? "Space for about " + left + " min of recording"
+              : "";
           if (!replay || !wav)
             complain(
-              inputs
+              (inputs
                 ? "Recording WAV only · External input connected"
                 : wav
                   ? "Recording WAV only"
-                  : "Saving replay only",
+                  : "Saving replay only") + (space && " · " + space),
             );
+          else if (space) complain(space);
         }
       },
     );
@@ -1003,6 +1027,12 @@ function App() {
             <MenuBar
               items={{
                 File: [
+                  {
+                    name: "Settings…",
+                    id: "settings",
+                    icon: "settings",
+                    run: openSettings,
+                  },
                   {
                     name: "Music folders…",
                     run: openMusic,
@@ -1420,6 +1450,17 @@ function App() {
                 <Icon name="midi" size={19} />
                 <span>MIDI</span>
               </button>
+              {s.agent_enabled && (
+                <button
+                  className="bare agentActive"
+                  onClick={() => {
+                    closePrefs();
+                    setSettings("privacy");
+                  }}
+                >
+                  Agent on
+                </button>
+              )}
               <button
                 className={"bare layoutButton " + (customize ? "chosen" : "")}
                 data-hint="Customize layout"
@@ -1523,6 +1564,7 @@ function App() {
                 {deck(order[1])}
                 {deck(order[3])}
               </div>
+              {layout.agentMoves && <AgentFlashes list={s.agent_flash} />}
             </div>
           </div>
           {(layout.library || review) && <LibraryDivider {...splitProps} />}
@@ -1693,6 +1735,17 @@ function App() {
               <b className="bad" role="alert">
                 Recording incomplete · Stop to save
               </b>
+            ) : active &&
+              (minutesLeft(s.recordings?.free, active[1], active[2]) ?? 60) <
+                60 ? (
+              <b
+                role="status"
+                data-id="record-space"
+                style={{ color: "var(--amber)" }}
+              >
+                Space for{" "}
+                {minutesLeft(s.recordings?.free, active[1], active[2])} min more
+              </b>
             ) : active && active[4] >= 2 * HZ ? (
               <b
                 role="status"
@@ -1810,14 +1863,33 @@ function App() {
               <span>Shortcuts</span>
             </button>
           </footer>
-          {customize && (
-            <LayoutPanel
-              deckSettings={s.deck_settings}
-              tab={customize}
+          {settings && (
+            <Settings
+              s={s}
+              section={settings}
+              select={setSettings}
+              close={() => setSettings(undefined)}
+              view={mode}
+              layout={layout}
+              patch={patch}
+              selectView={selectView}
+              preview={(pane) => {
+                setSettings(undefined);
+                preferences(pane);
+              }}
               preload={!lib.catalog?.previews_off}
               onPreload={(enabled) =>
                 void send("previews", { enabled }).then(reload).catch(complain)
               }
+              show={show}
+              recording={recording}
+              notice={busy || notice}
+            />
+          )}
+          {customize && (
+            <LayoutPanel
+              allSettings={openSettings}
+              tab={customize}
               go={preferences}
               close={closePrefs}
               layout={layout}
@@ -1832,6 +1904,9 @@ function App() {
               external={hasInputs(s.audio)}
               close={() => menuOpen(false)}
             />
+          )}
+          {s.recordings?.stopped && (
+            <RecordStopped text={s.recordings.stopped} />
           )}
           {busy || notice ? (
             <div className="toast" role="status" onClick={() => say("")}>

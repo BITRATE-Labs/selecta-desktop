@@ -39,6 +39,31 @@ export function LiveFlag({ disabled }: { disabled: boolean }) {
     </button>
   );
 }
+// Recording minutes left in `free` bytes. Bytes per second: 48 kHz stereo
+// 32-bit float WAV, and replay files (80–96 kB/s measured, rounded up).
+export function minutesLeft(
+  free: number | null | undefined,
+  replay: boolean,
+  wav: boolean,
+) {
+  if (free == null || !(replay || wav)) return undefined;
+  return Math.floor(free / ((wav ? 384_000 : 0) + (replay ? 100_000 : 0)) / 60);
+}
+export function RecordStopped({ text }: { text: string }) {
+  return (
+    <div className="recordStopped" role="alert" data-id="record-stopped">
+      <p>{text}</p>
+      <button
+        data-id="record-stopped-close"
+        onClick={() =>
+          void send("recordings", { action: "dismiss" }).catch(complain)
+        }
+      >
+        OK
+      </button>
+    </div>
+  );
+}
 type Format = "both" | "audio" | "replay";
 function read(): Format {
   try {

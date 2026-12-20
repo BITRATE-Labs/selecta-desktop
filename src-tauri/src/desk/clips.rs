@@ -39,7 +39,8 @@ impl Desk {
         let id = self.serial.fetch_add(1, Ordering::Relaxed) + 1;
         let (mut audio, marks, name, focus) = if let Some(key) = v["key"].as_str() {
             let dir = self.take_dir(key)?;
-            let info: Info = serde_json::from_slice(&fs::read(dir.join("take.json"))?)?;
+            let info = takes::listed(&dir)?;
+            ensure!(info.wav || info.replay, "No playable audio was saved");
             ensure!(info.frames > 0, "This recording is empty");
             let focus = v["at"].as_u64().unwrap_or(info.frames).min(info.frames);
             let review = {

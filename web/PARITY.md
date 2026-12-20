@@ -122,6 +122,7 @@ Every command the desktop UI can send, and what the practice page does with it. 
 | `phones` | desk | `Core::phones`. One stereo output, so the cue mix is not heard separately. |
 | `shown` | desk | `Core::shown`. |
 | `deck_setting` | desk | Deck preferences, saved in IndexedDB. |
+| `stem_cache` | never | Studio stems need Selecta for Windows. |
 | `edit` | desk | `Core::regrid`, `edited` and the shared cue notes: grid and track edits, saved in IndexedDB. |
 | `bank` | desk | `Core::bank`. |
 | `pad` | desk | `Core::pad`: beat jump, loop, FX, keyboard, key and hot cue pads (`catalog::hot_pad`). Sampler pads say they are not available yet. |
@@ -175,6 +176,7 @@ Every command the desktop UI can send, and what the practice page does with it. 
 | `stop` | later | Recording is not available in the browser yet. |
 | `record_flag` | later | Recording is not available in the browser yet. |
 | `takes` | later | Recording is not available in the browser yet. |
+| `recordings` | later | Recording is not available in the browser yet. |
 | `review` | later | Recording is not available in the browser yet. |
 | `listen` | later | Recording is not available in the browser yet. |
 | `seek` | later | Recording is not available in the browser yet. |
@@ -208,12 +210,14 @@ Every command the desktop UI can send, and what the practice page does with it. 
 | `audio` | never | Audio devices, ASIO and line inputs: the browser has one output. Needs Selecta for Windows. |
 | `asio_drivers` | never | Audio devices, ASIO and line inputs: the browser has one output. Needs Selecta for Windows. |
 | `asio_inspect` | never | Audio devices, ASIO and line inputs: the browser has one output. Needs Selecta for Windows. |
+| `audio_devices` | never | Audio devices, ASIO and line inputs: the browser has one output. Needs Selecta for Windows. |
 | `local_audio` | never | Audio devices, ASIO and line inputs: the browser has one output. Needs Selecta for Windows. |
 | `headset` | never | The VR headset display. Needs Selecta for Windows. |
 | `headset_state` | never | The VR headset display. Needs Selecta for Windows. |
 | `headset_pixels` | never | The VR headset display. Needs Selecta for Windows. |
 | `obs` | never | OBS. Needs Selecta for Windows. |
 | `stage` | never | The stage page for OBS. Needs Selecta for Windows. |
+| `agent` | never | Local control for AI agents. Needs Selecta for Windows. |
 | `beatport` | never | Beatport, Selecta and VRDex accounts. Needs Selecta for Windows. |
 | `selecta` | never | Beatport, Selecta and VRDex accounts. Needs Selecta for Windows. |
 | `selecta_apply` | never | Beatport, Selecta and VRDex accounts. Needs Selecta for Windows. |
@@ -287,11 +291,11 @@ Menu items that lead to a refused command. The menus show them disabled, with th
 | Decks and mixer | `control` `phones` `edit` `link` `recall` `dual` `pad` `pads` `bank` `shown` `snapshot` `speakers` `deck_setting` `spectrum`, direct `transport_view` `waveform` `part_window` | wasm desk logic plus the engine's mixer in an AudioWorklet. `snapshot` and `transport_view` become messages from the worklet, as the listener's view is. `phones` needs a second output: `AudioContext.setSinkId` (Chromium only) and a second context, which drifts from the first. |
 | Library | `library` `import` `drop_files` `prepare_local` `previews` `privacy` `playlist` `cues` `cover` `analysis` `cancel_grids` `native_resolve` `xml` `cancel_xml` `cancel_import`, direct `library_index` | Decoding (symphonia, already in the engine) and analysis in a Web Worker. Files through the File System Access API (`showDirectoryPicker`, Chromium) or `<input type=file>` elsewhere, re-granted each visit. Catalog and analysis cache in OPFS or IndexedDB instead of the profile folder. rekordbox and VirtualDJ/Serato imports read files the person picks; their database readers are platform-independent. |
 | Clips, samples, cues | `clip_open` `clip_close` `clip_preview` `clip_stop` `clip_wave` `clip_save` `clip_copy` `sample_open` `sample_wave` `sample_edit` `sample_listen` `sample_stop` `cue_listen` `cue_stop` | wasm desk logic and the worklet. `clip_copy` uses the Windows clipboard; the browser can copy a WAV blob with the async Clipboard API only where `ClipboardItem` accepts audio, so offer a download instead. |
-| Recording and review | `start` `stop` `record_flag` `takes` `review` `listen` `seek` `moment` `export` `retry` `tracklist_sources` `tracklist_preview` `tracklist_save` `tracklist_copy` | Recorder writes to OPFS from a Worker; exports become downloads. Replay review is engine code. |
+| Recording and review | `start` `stop` `record_flag` `takes` `recordings` `review` `listen` `seek` `moment` `export` `retry` `tracklist_sources` `tracklist_preview` `tracklist_save` `tracklist_copy` | Recorder writes to OPFS from a Worker; exports become downloads. Replay review is engine code. |
 | MIDI | `devices` `midi` `midi_ports` `midi_patch` `midi_check` `calibrate` `midi_options` `midi_view` `binding` | Web MIDI (Chromium, Firefox with a prompt; not Safari) behind the same port interface `midir` fills on the desktop. The FLX4/6/10 mappings and MIDI Learn are platform-independent. |
-| Audio devices and video | `audio` `asio_drivers` `asio_inspect` `local_audio` `headset` `headset_state` `obs`, direct `headset_pixels` | Not planned. ASIO, line inputs, OpenVR and OBS need the desktop. The browser has one output device per context and the system default input. |
+| Audio devices and video | `audio` `audio_devices` `asio_drivers` `asio_inspect` `local_audio` `headset` `headset_state` `obs`, direct `headset_pixels` | Not planned. ASIO, line inputs, OpenVR and OBS need the desktop. The browser has one output device per context and the system default input. |
 | Accounts and services | `beatport` `selecta` `selecta_apply` `selecta_download` `vrdex` `vrdex_picture` `vrdex_sets` | Not planned in the browser for now. Beatport sign-in and downloads need a server for OAuth and CORS; VRDex and Selecta services would need their own CORS rules. |
-| Stems | `stems`, direct `part_window` | Blocked. The desktop runs ONNX Runtime natively. The browser would need onnxruntime-web on WebGPU, a large model download per visit and storage for results. |
+| Stems | `stems` `stem_cache`, direct `part_window` | Blocked. The desktop runs ONNX Runtime natively. The browser would need onnxruntime-web on WebGPU, a large model download per visit and storage for results. |
 | App shell | `updates` `usage_settings` `usage_set` `features` `feature_set` `build` `privacy_page` `log` `diagnostics` `display` `pick_native`, direct `caption` | Mostly drop: the site updates itself and has no window chrome. `features` and `build` come from the wasm build. Diagnostics become an in-page report. |
 
 ## Parity table

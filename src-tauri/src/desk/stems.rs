@@ -54,14 +54,49 @@ fn restore(root: &Path, clip: &Clip, index: usize) -> Result<()> {
         return Ok(());
     }
     let file = slot(root, clip.id, index);
-    let stream = fs::File::open(file)?;
+    let stream = fs::File::open(&file)?;
     let mut block = Vec::with_capacity(BYTES + 32);
     stream.take((BYTES + 33) as u64).read_to_end(&mut block)?;
     ensure!(
         block.len() == 32 + BYTES && signature(clip.id, index, &block[32..]) == block[..32],
         "This saved stem segment has changed"
     );
+    // The cache removes the sections used longest ago first.
+    let _ = fs::OpenOptions::new()
+        .write(true)
+        .open(&file)
+        .and_then(|f| f.set_modified(SystemTime::now()));
     clip.detail_publish(index, &block[32..])
+}
+/// Remove the sections used longest ago until the cache fits `limit` bytes.
+/// Sections of `keep` tracks always stay. Returns the size left.
+fn trim(cache: &Path, limit: Option<u64>, keep: &std::collections::HashSet<String>) -> u64 {
+    let mut files = vec![];
+    for track in fs::read_dir(cache).into_iter().flatten().flatten() {
+        let kept = keep.contains(&*track.file_name().to_string_lossy());
+        for f in fs::read_dir(track.path()).into_iter().flatten().flatten() {
+            if let Ok(m) = f.metadata()
+                && m.is_file()
+            {
+                let used = m.modified().unwrap_or(UNIX_EPOCH);
+                files.push((used, m.len(), f.path(), kept));
+            }
+        }
+    }
+    let mut total: u64 = files.iter().map(|f| f.1).sum();
+    let Some(limit) = limit else { return total };
+    files.sort_by_key(|f| f.0);
+    for (_, len, path, kept) in files {
+        if total <= limit {
+            break;
+        }
+        if !kept && fs::remove_file(&path).is_ok() {
+            total -= len;
+            // Succeeds once the track's last section is gone.
+            let _ = fs::remove_dir(path.parent().unwrap());
+        }
+    }
+    total
 }
 pub(super) fn restore_history(
     root: &Path,
@@ -276,6 +311,34 @@ fn files(root: &Path, id: Id, n: usize) -> Vec<usize> {
     pages
 }
 impl Desk {
+    /// Fit the stems cache to the preference, or empty it, keeping every
+    /// track on a deck or being prepared. Never call from the audio thread.
+    fn trim_stems(&self, clear: bool) -> u64 {
+        let gb = self.preferences.get().stem_cache;
+        let limit = if clear {
+            Some(0)
+        } else {
+            (gb > 0).then(|| u64::from(gb) << 30)
+        };
+        let keep = {
+            let st = self.stems.state.lock();
+            st.tracks
+                .iter()
+                .filter(|t| t.clip.strong_count() > 0)
+                .map(|t| t.progress.id)
+                .chain(st.running.as_ref().map(|r| r.id))
+                .map(|id| id.to_string())
+                .collect()
+        };
+        trim(&self.root.join("Stems-v1"), limit, &keep)
+    }
+    /// The cache size in bytes, after an optional new limit or clear.
+    pub(super) fn stem_cache(&self, v: &Value) -> Result<Value> {
+        if let Some(gb) = v["limit"].as_u64() {
+            self.preferences.stem_cache(u8::try_from(gb)?)?;
+        }
+        Ok(json!(self.trim_stems(v["clear"] == true)))
+    }
     fn stem_auto(&self, c: &Clip) -> bool {
         self.stems.available && c.frames() <= LONGEST && self.preferences.get().studio
     }
@@ -497,6 +560,9 @@ impl Desk {
             .name("stem-model".into())
             .spawn(move || {
                 let mut worker: Option<Worker> = None;
+                if let Some(desk) = target.upgrade() {
+                    desk.trim_stems(false);
+                }
                 loop {
                     let t: Task = match rx.recv_timeout(Duration::from_secs(10)) {
                         Ok(t) => t,
@@ -541,6 +607,9 @@ impl Desk {
                         worker = None
                     }
                     let Some(desk) = target.upgrade() else { break };
+                    if result.is_ok() {
+                        desk.trim_stems(false);
+                    }
                     let mut state = desk.stems.state.lock();
                     state.busy = false;
                     let job = &mut state.tracks[t.side];
@@ -606,6 +675,31 @@ mod tests {
         assert_eq!(second.detail_ranges(), vec![Span { from: 3, until: 4 }]);
         fs::write(&a, "truncated")?;
         assert!(restore(dir.path(), &job(), 3).is_err());
+        Ok(())
+    }
+    #[test]
+    fn cache_removes_least_recently_used_sections_but_keeps_loaded_tracks() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let at = |s: u64| UNIX_EPOCH + Duration::from_secs(1_000_000 + s);
+        // (track, page, last used). Track "a" is on a deck and is the oldest.
+        for (track, page, used) in [("a", 0, 1), ("b", 0, 2), ("c", 0, 3), ("b", 1, 4)] {
+            let file = dir.path().join(track).join(format!("{page:04}.bin"));
+            fs::create_dir_all(file.parent().unwrap())?;
+            fs::write(&file, [0; 100])?;
+            fs::File::options()
+                .write(true)
+                .open(&file)?
+                .set_modified(at(used))?;
+        }
+        let keep = ["a".to_string()].into();
+        assert_eq!(trim(dir.path(), None, &keep), 400);
+        assert_eq!(trim(dir.path(), Some(250), &keep), 200);
+        assert!(dir.path().join("a/0000.bin").exists());
+        assert!(!dir.path().join("b/0000.bin").exists());
+        assert!(!dir.path().join("c").exists());
+        assert!(dir.path().join("b/0001.bin").exists());
+        assert_eq!(trim(dir.path(), Some(0), &keep), 100);
+        assert!(dir.path().join("a/0000.bin").exists());
         Ok(())
     }
     #[test]

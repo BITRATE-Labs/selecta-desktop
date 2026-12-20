@@ -11,7 +11,7 @@ type Rect = {
   context: string;
 };
 
-function hit(el: HTMLElement): Rect | undefined {
+export function hit(el: HTMLElement): Rect | undefined {
   const key = el.dataset.midi!;
   if (!modeOf(key)) return;
   const face = el.querySelector(".rotor, .railBase") ?? el;

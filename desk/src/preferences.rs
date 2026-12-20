@@ -12,6 +12,9 @@ struct Last {
     page: u8,
 }
 
+/// Studio stems cache sizes in GB. 0 is no limit.
+pub const STEM_CACHE: [u8; 6] = [1, 2, 4, 8, 16, 0];
+
 #[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Debug)]
 #[serde(default)]
 pub struct Settings {
@@ -21,6 +24,8 @@ pub struct Settings {
     pub live_eject: bool,
     /// Prepare Studio stems for each local track as it loads.
     pub studio: bool,
+    /// Largest Studio stems cache in GB, or 0 for no limit.
+    pub stem_cache: u8,
     pub speakers: f32,
     pub monitor: Tone,
     pub output: MasterBus,
@@ -35,6 +40,7 @@ impl Default for Settings {
             remember: true,
             live_eject: false,
             studio: true,
+            stem_cache: 4,
             speakers: 1.,
             monitor: Tone::default(),
             output: MasterBus::performance(),
@@ -48,6 +54,9 @@ impl Settings {
     pub fn parse(bytes: &[u8]) -> Result<Self> {
         let mut s: Self = serde_json::from_slice(bytes)?;
         s.speakers = s.speakers.clamp(0., 1.);
+        if !STEM_CACHE.contains(&s.stem_cache) {
+            s.stem_cache = Self::default().stem_cache;
+        }
         if !s.output.valid() || s.output.legacy {
             s.output = MasterBus::performance();
         }
@@ -198,6 +207,11 @@ impl Profile {
     }
     pub fn monitor(&self, m: Tone) {
         self.update(|s| s.monitor = m);
+    }
+    pub fn stem_cache(&self, gb: u8) -> Result<()> {
+        ensure!(STEM_CACHE.contains(&gb), "Choose a stem cache size");
+        self.update(|s| s.stem_cache = gb);
+        Ok(())
     }
     pub fn speakers(&self, value: f32) {
         self.update(|s| s.speakers = value);

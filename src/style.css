@@ -645,6 +645,27 @@ footer .state {
 footer .guide.bare {
   color: #ffda8c;
 }
+.recordStopped {
+  position: fixed;
+  z-index: 23;
+  top: 52px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: min(83vw, 750px);
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 9px 14px;
+  border: 1px solid #c4564f;
+  border-radius: 2px;
+  background: #2a1a1d;
+  box-shadow: 0 5px 18px #0008;
+  color: #f1f7fc;
+  overflow-wrap: anywhere;
+}
+.recordStopped p {
+  margin: 0;
+}
 .toast {
   position: fixed;
   z-index: 22;

@@ -53,6 +53,7 @@ export const hues = {
 };
 type Hue = keyof typeof hues;
 const defaults = {
+  agentMoves: true,
   height: 430,
   locked: false,
   mixerWidth: 390,
@@ -274,7 +275,7 @@ const choices: Record<Pane, Array<[ToggleKey, string]>> = {
   Decks: [
     ["pitch", "Tempo fader"],
     ["sync", "Show Sync and Master"],
-    ["keyLock", "Key lock"],
+    ["keyLock", "Show Key lock"],
     ["pads", "Performance pads"],
     ["parts", "Track parts and dual decks"],
     ["loop", "Separate loop control"],
@@ -332,10 +333,8 @@ const tabs: Record<Pane, Glyph> = {
   Library: "library",
   Review: "takes",
 };
-import { DeckDefaults } from "./deck-settings";
-import type { DeckSettings } from "./api";
 export function LayoutPanel({
-  deckSettings,
+  allSettings,
   view,
   layout,
   patch,
@@ -343,12 +342,8 @@ export function LayoutPanel({
   close,
   tab,
   go,
-  preload,
-  onPreload,
 }: {
-  deckSettings: DeckSettings;
-  preload: boolean;
-  onPreload: (value: boolean) => void;
+  allSettings: () => void;
   view: View;
   layout: Layout;
   patch: Update;
@@ -390,7 +385,10 @@ export function LayoutPanel({
       aria-label="Customize layout"
     >
       <div className="line prefsHead">
-        <strong>Customize</strong>
+        <button data-id="all-settings" onClick={allSettings}>
+          <Icon name="settings" size={16} />
+          All settings
+        </button>
         <span className="grow" />
         <button
           className="bare"
@@ -540,48 +538,10 @@ export function LayoutPanel({
               Right-click any column header to choose fields for that pane.
               Click the header to sort.
             </p>
-            <label>
-              Preload local tracks
-              <input
-                type="checkbox"
-                data-id="local-preload"
-                checked={layout.readAhead}
-                onChange={(e) => patch({ readAhead: e.target.checked })}
-              />
-            </label>
-            <p>
-              In solo mode, prepare tracks you select or hover over and nearby
-              tracks in the current sort order.
-            </p>
-            <label>
-              Preload tracks for B2B
-              <input
-                data-id="auto-preview"
-                type="checkbox"
-                checked={preload}
-                onChange={(e) => onPreload(e.target.checked)}
-              />
-            </label>
-            <p>
-              In a room, hovering a track shares a short audio preview. The next
-              track in your playlist can load ahead too. Private tracks stay
-              locked.
-            </p>
           </>
         )}
-        {tab === "Decks" && <DeckDefaults settings={deckSettings} />}
-        {choices[tab].map(([k, label]) => (
-          <label key={k}>
-            {label}
-            <input
-              type="checkbox"
-              data-id={"pref-" + k}
-              checked={layout[k]}
-              disabled={k === "longBars" && !layout.phrases}
-              onChange={() => patch({ [k]: !layout[k] })}
-            />
-          </label>
-        ))}
+
+        <Visibility tab={tab} layout={layout} patch={patch} />
         {tab === "Decks" && (
           <p>
             Quantize waits for the next beat after a tap on Play, Pause, a fader
@@ -623,5 +583,48 @@ export function LayoutPanel({
         </button>
       </div>
     </aside>
+  );
+}
+
+const quickKeys = new Set([
+  "keys",
+  "labels",
+  "dropCount",
+  "guidance",
+  "pads",
+  "values",
+]);
+const quickChoices = panes
+  .flatMap((p) => choices[p])
+  .filter(([key]) => quickKeys.has(key));
+export function Visibility({
+  advanced = false,
+  tab,
+  layout,
+  patch,
+}: {
+  advanced?: boolean;
+  tab?: Pane;
+  layout: Layout;
+  patch: Update;
+}) {
+  const items = tab
+    ? choices[tab].filter(([key]) => !advanced || !quickKeys.has(key))
+    : quickChoices;
+  return (
+    <>
+      {items.map(([k, label]) => (
+        <label key={k}>
+          {label}
+          <input
+            type="checkbox"
+            data-id={"pref-" + k}
+            checked={layout[k]}
+            disabled={k === "longBars" && !layout.phrases}
+            onChange={() => patch({ [k]: !layout[k] })}
+          />
+        </label>
+      ))}
+    </>
   );
 }

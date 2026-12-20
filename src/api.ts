@@ -524,6 +524,7 @@ export type DeckSettings = {
   remember: boolean;
   live_eject: boolean;
   studio: boolean;
+  stem_cache: number;
   last: Four<{
     sync: boolean | null;
     lock: boolean | null;
@@ -575,12 +576,21 @@ export type Snapshot = {
   plan?: Board;
   review?: Listen;
   record?: [number, boolean, boolean, boolean, number];
+  recordings?: {
+    folder: string;
+    custom: boolean;
+    free: number | null;
+    stopped: string | null;
+  };
   wait?: number | null;
   drop?: Four<number | null>;
   audio: Audio;
   room?: Room;
   warning: string;
   learning: [string, string] | null;
+  /** Controls an agent just changed; present only for a moment after. */
+  agent_enabled?: boolean;
+  agent_flash?: { seq: number; target: string; tint?: string | null }[];
 };
 export type Info = {
   frames: number;
@@ -591,7 +601,15 @@ export type Info = {
 export type Take = {
   name: string;
   folder: string;
-  info: Info;
+  info:
+    | (Info & { incomplete?: never })
+    | {
+        frames: number;
+        actor: null;
+        wav: boolean;
+        replay: false;
+        incomplete: string;
+      };
   favorite: number | null;
   flags?: number[];
 };

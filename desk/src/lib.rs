@@ -260,6 +260,8 @@ pub trait Platform {
     fn jumps(&self) -> [[i16; 8]; 2];
     /// The change a hot cue pad makes, or None once a new cue is saved.
     fn hot_cue(&self, i: usize, d: &Deck, pad: usize, shift: bool) -> Result<Option<Change>>;
+    /// A control change was accepted and queued, from any input.
+    fn noted(&self, _m: &Change) {}
 }
 
 pub struct Core {
@@ -664,21 +666,20 @@ impl Core {
             planned.apply(Actor::Solo, m)?;
             s.request(m)?;
             self.preferences.output(planned.output);
-            Ok(())
         } else if matches!(m.op, Op::Sync | Op::Lock | Op::Assign) {
             // Don't remember a stale press or a gesture on somebody else's deck.
             let mut planned = s.planned();
             planned.apply(s.status.lock().role, m)?;
             s.request(m)?;
             self.preferences.record(m);
-            Ok(())
         } else {
             s.request(m)?;
             if claim_grid {
                 host.claim_grid(m.id);
             }
-            Ok(())
         }
+        host.noted(&m);
+        Ok(())
     }
     pub fn pair(v: &Value) -> Result<[usize; 2]> {
         let pair = if v.get("pair").is_some() {

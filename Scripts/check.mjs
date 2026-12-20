@@ -39,6 +39,7 @@ await Promise.all([
     "room-service",
     "shell",
     "stage-layout",
+    "agent",
   ].map((test) => run(process.execPath, "Tests/" + test + ".mjs")),
   run(process.execPath, "Tests/selecta/vault-vector.mjs"),
   run("python", "Tests/beatport-reader.py"),

@@ -315,6 +315,22 @@ impl Audio {
             .join()
             .map_err(|_| anyhow::anyhow!("ASIO inspection failed"))?
     }
+    /// List the Windows outputs again, for one plugged in after launch.
+    /// The open streams are untouched.
+    pub fn refresh(&self) -> Result<()> {
+        if self.isolated {
+            return Ok(());
+        }
+        // A fresh thread, as for ASIO inspection: never the caller's COM state.
+        let found = thread::spawn(|| -> Result<Vec<DeviceInfo>> {
+            let host = cpal::host_from_id(cpal::HostId::Wasapi)?;
+            Ok(outputs(&host)?.into_iter().map(|d| d.0).collect())
+        })
+        .join()
+        .map_err(|_| anyhow::anyhow!("Could not list audio outputs"))??;
+        self.status.lock().devices = found;
+        Ok(())
+    }
     pub fn change(&self, c: Choice) -> Result<()> {
         let _guard = self.access.lock();
         if let Some(ref p) = c.asio {
@@ -443,13 +459,9 @@ fn simulate(
     }
 }
 
-fn open(
-    mut choice: Choice,
-    route: &Route,
-    state: &Arc<Mutex<Status>>,
-    controls: Arc<Mutex<LocalControls>>,
-) -> Result<Vec<cpal::Stream>> {
-    let host = cpal::host_from_id(cpal::HostId::Wasapi)?;
+fn outputs(
+    host: &cpal::Host,
+) -> Result<Vec<(DeviceInfo, cpal::Device, cpal::SupportedStreamConfig)>> {
     let mut devices = vec![];
     for d in host.output_devices()? {
         if let (Ok(name), Ok(cfg)) = (d.name(), d.default_output_config())
@@ -466,6 +478,17 @@ fn open(
             ));
         }
     }
+    Ok(devices)
+}
+
+fn open(
+    mut choice: Choice,
+    route: &Route,
+    state: &Arc<Mutex<Status>>,
+    controls: Arc<Mutex<LocalControls>>,
+) -> Result<Vec<cpal::Stream>> {
+    let host = cpal::host_from_id(cpal::HostId::Wasapi)?;
+    let devices = outputs(&host)?;
     state.lock().devices = devices.iter().map(|x| x.0.clone()).collect();
     if choice.main.is_empty() {
         choice.main = host

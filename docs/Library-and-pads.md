@@ -30,7 +30,7 @@ flowchart TD
 
 Enter a tempo to see the range menu. A search for **174** starts at **±6%**. Turn it down for closer matches or use **Custom** to choose a fractional tolerance. Each pane remembers its own range when you clear the tempo. Use the filter icon if a narrow pane only has space for search.
 
-**Layout → Library → Preload local tracks** is on by default. In solo practice, the selected track, a track you hover over and nearby tracks in the visible order can be prepared in the background. Filtering or changing the sort changes what comes next. The app keeps up to three waiting tracks in memory and checks each file again before using it. This sends nothing to a room.
+**Settings → Library & storage → Preload local tracks** is on by default. In solo practice, the selected track, a track you hover over and nearby tracks in the visible order can be prepared in the background. Filtering or changing the sort changes what comes next. The app keeps up to three waiting tracks in memory and checks each file again before using it. This sends nothing to a room.
 
 ## Where do the beats and cues go?
 
@@ -53,9 +53,9 @@ A B2B room starts with empty pads. The leader or a DJ with a deck can choose **S
 
 ## Prepare parts
 
-For an immediate split, tap **Drums**, **Vocal** or **Inst** on a deck. In offline practice, each local track starts preparing a higher-quality **Studio** split as it loads. To prepare only when you choose, clear **Layout → Decks → Prepare Studio stems**, then open the arrow beside the parts and choose **Prepare track**. You can do this with the deck paused. Seek to a section first if you need it sooner.
+For an immediate split, tap **Drums**, **Vocal** or **Inst** on a deck. In offline practice, each local track starts preparing a higher-quality **Studio** split as it loads. To prepare only when you choose, clear **Settings → Library & storage → Prepare Studio stems**, then open the arrow beside the parts and choose **Prepare track**. You can do this with the deck paused. Seek to a section first if you need it sooner.
 
-The app starts near the playhead, in six-second sections. The strip below the deck overview and the times under **Separation** show which sections are ready. **Studio here** means the prepared split is in use. Elsewhere the deck uses **Instant**. Switching to Instant changes what you hear. **Pause** stops computation and **Resume** continues. Prepared sections stay in this copy’s Data folder for the exact edit.
+The app starts near the playhead, in six-second sections. The strip below the deck overview and the times under **Separation** show which sections are ready. **Studio here** means the prepared split is in use. Elsewhere the deck uses **Instant**. Switching to Instant changes what you hear. **Pause** stops computation and **Resume** continues. Prepared sections stay in this copy’s Data folder for the exact edit, about 2.3 MB each. **Settings → Library & storage → Advanced → Studio stems cache** caps their total (4 GB unless you change it): when a new section would pass the cap, the sections used longest ago are removed first, never those of a track on a deck. **Clear cache** removes the rest. A removed section is prepared again when needed. A replay that used one plays its recorded master WAV, or asks you to prepare that track again.
 
 The stacked waveform keeps a faint outline of the full track when you remove a part. Use the deck overview to see the original throughout. Listen before relying on a soloed part. Both methods estimate sounds from a finished mix.
 

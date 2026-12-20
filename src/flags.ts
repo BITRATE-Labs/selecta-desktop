@@ -2,7 +2,7 @@ import { send, complain } from "./api";
 
 // The table lives in src-tauri/src/flags.rs. See docs/Feature-flags.md.
 export type Flag =
-  "flx" | "asio" | "steamvr" | "beatport_signin" | "stems" | "stage";
+  "flx" | "asio" | "steamvr" | "beatport_signin" | "stems" | "stage" | "agent";
 type Features = {
   kind: "release" | "testing";
   on: Partial<Record<Flag, boolean>>;

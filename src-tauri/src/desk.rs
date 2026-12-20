@@ -1,3 +1,4 @@
+mod agent;
 mod catalog;
 mod clips;
 mod cuts;
@@ -11,6 +12,7 @@ mod preload;
 mod session;
 mod stage;
 mod stems;
+mod takes;
 mod tracklist;
 use crate::{
     audio::{self, Audio, Route, Source},
@@ -159,9 +161,11 @@ pub struct Desk {
     files: Mutex<()>,
     _writer: fs::File,
     stems: stems::Jobs,
+    recordings: takes::Recordings,
     preload: preload::Queue,
     obs: Mutex<Option<obs::Link>>,
     stage: Mutex<Option<stage::Link>>,
+    agent: agent::Agent,
     rack: Mutex<cuts::Rack>,
     clip: Mutex<Option<Arc<clips::SelectionSource>>>,
     plays: Plays,
@@ -278,9 +282,11 @@ impl Desk {
             usage: Usage::new(&root, &app_dir, !qa.is_empty()),
             services: crate::services::Services::new(&root, &qa),
             stems: stems::Jobs::new(&app_dir),
+            recordings: takes::Recordings::open(&root),
             preload: Default::default(),
             obs: Mutex::default(),
             stage: Mutex::default(),
+            agent: Default::default(),
             root,
             plays,
             #[cfg(windows)]
@@ -338,7 +344,14 @@ impl Desk {
         if key == "example" && !self.qa.is_empty() && !self.demo_ids.is_empty() {
             Ok(self.app_dir.join("Example"))
         } else {
-            Ok(self.root.join("Takes").join(simple(key)?))
+            // A recording stays where it was made, in this or an earlier folder.
+            let key = simple(key)?;
+            let folders = self.take_folders();
+            Ok(folders
+                .iter()
+                .map(|f| f.join(key))
+                .find(|d| d.is_dir())
+                .unwrap_or_else(|| folders[0].join(key)))
         }
     }
     fn takes(&self) -> Result<Value> {
@@ -346,21 +359,25 @@ impl Desk {
         if !self.demo_ids.is_empty() && self.app_dir.join("Example/take.json").is_file() {
             names.push("example".to_owned());
         }
-        for p in fs::read_dir(self.root.join("Takes"))? {
-            let p = p?;
-            if p.file_type()?.is_dir() {
-                names.push(p.file_name().to_string_lossy().into_owned())
+        for folder in self.take_folders() {
+            let Ok(list) = fs::read_dir(folder) else {
+                continue;
+            };
+            for p in list {
+                let p = p?;
+                if p.file_type()?.is_dir() {
+                    names.push(p.file_name().to_string_lossy().into_owned())
+                }
             }
         }
         names.sort_by(|a, b| b.cmp(a));
+        names.dedup();
         let mut result = vec![];
         for key in names {
             let Ok(dir) = self.take_dir(&key) else {
                 continue;
             };
-            if let Ok(v) = fs::read(dir.join("take.json"))
-                && let Ok(info) = serde_json::from_slice::<Info>(&v)
-            {
+            if let Ok(info) = takes::listed(&dir) {
                 let data = self.data.lock();
                 let favorite = data.favorites.get(&key).copied();
                 let flags: Vec<_> = data
@@ -399,6 +416,7 @@ impl Desk {
         let status = s.status.lock().clone();
         ensure!(status.online, "Wait for the private connection");
         ensure!(s.live.lock().recorder.is_none(), "Already recording");
+        self.check_take_folder()?;
         let key = format!(
             "take-{}-{:04x}",
             SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis(),
@@ -567,6 +585,7 @@ impl Desk {
         }
         self.panel(&mut result);
         self.settings(&mut result);
+        self.recordings_view(&mut result);
         if self.headset.status().active {
             result["headset"] = json!(true);
         }
@@ -583,6 +602,12 @@ impl Desk {
         result["audio"]["local"] = json!(*self.audio.local.lock());
         result["warning"] = self.take_warning();
         result["learning"] = self.midi.focus();
+        if self.agent.enabled() {
+            result["agent_enabled"] = json!(true);
+        }
+        if let Some(flashes) = self.agent.flashes() {
+            result["agent_flash"] = flashes;
+        }
         if navigation {
             result["navigation"] = json!(self.midi.drain(result["review"].is_null()));
         }
@@ -717,6 +742,7 @@ impl Desk {
                 return Ok(image.map_or(Value::Null, Value::String));
             }
             "obs" => return self.obs(&v),
+            "agent" => return self.agent(&v),
             "clip_open" | "clip_close" | "clip_preview" | "clip_stop" | "clip_wave"
             | "clip_save" => return self.clip_request(cmd, &v),
             "spectrum" => {
@@ -791,6 +817,7 @@ impl Desk {
                 let on = field(&v, "on")?;
                 self.preferences.change(option, on);
             }
+            "stem_cache" => return self.stem_cache(&v),
             "build" => return Ok(json!(selecta_room::version::Build::default())),
             "features" => return Ok(crate::flags::report(&self.root)),
             "feature_set" => {
@@ -877,6 +904,7 @@ impl Desk {
                 return Ok(json!(at));
             }
             "takes" => return self.takes(),
+            "recordings" => self.recordings(&v)?,
             "review" => {
                 return self.review_open(
                     field::<String>(&v, "key")?.as_str(),
@@ -1080,6 +1108,7 @@ impl Desk {
                 }
                 self.practice(&mut mode, session);
             }
+            "audio_devices" => self.audio.refresh()?,
             "asio_drivers" => return Ok(json!(self.audio.drivers()?)),
             "asio_inspect" => return Ok(json!(self.audio.inspect(field(&v, "name")?)?)),
             "audio" => {
@@ -1389,6 +1418,9 @@ impl Platform for Desk {
     }
     fn hot_cue(&self, i: usize, d: &Deck, pad: usize, shift: bool) -> Result<Option<Change>> {
         self.hot_pad(i, d, pad, shift)
+    }
+    fn noted(&self, m: &Change) {
+        self.agent.note(m);
     }
 }
 

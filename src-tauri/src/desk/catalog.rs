@@ -112,7 +112,7 @@ impl Catalog {
         shared::change_cue(&mut self.local, external, id, key, action, name)
     }
     /// Imported cues for one edit, apart from the notes they sit under.
-    fn imported_cues(&self, id: Id) -> Vec<Cue> {
+    pub(super) fn imported_cues(&self, id: Id) -> Vec<Cue> {
         self.imported(id).cloned().collect()
     }
     fn merge(&mut self, library: &Library, mut import: Prepared) {

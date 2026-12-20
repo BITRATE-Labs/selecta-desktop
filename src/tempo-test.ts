@@ -360,7 +360,24 @@ export async function tempoTest(
   await wait(async () => (await zoomed()) === initialSize, "restore window");
   notes.restore = true;
   await click("viewPrefs");
-  await click("options-Decks");
+  await click("all-settings");
+  check(
+    document.querySelectorAll('.settingsPage [data-id^="pref-"]').length === 43,
+    "all layout switches available once",
+  );
+  const beforeVisibility = (await snap()).deck_settings;
+  await click("pref-pads");
+  await click("pref-pads");
+  check(
+    JSON.stringify((await snap()).deck_settings) ===
+      JSON.stringify(beforeVisibility),
+    "layout changes preserve deck defaults",
+  );
+  await click("settings-decks");
+  check(
+    !document.querySelector('[data-id="pref-sync"]'),
+    "load settings separate from visibility",
+  );
   await click("load-sync");
   await until(
     "sync only",
@@ -369,7 +386,7 @@ export async function tempoTest(
   await click("load-lock");
   await until("both set", (s) => s.deck_settings.sync && s.deck_settings.lock);
   await mark("deck-defaults");
-  await click("doneView");
+  await click("settings-back");
   await click("import");
   const library = await wait(async () => {
     const l = await lib();

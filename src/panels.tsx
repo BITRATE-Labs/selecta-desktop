@@ -29,9 +29,10 @@ import { AsioSetup } from "./audio-routing";
 import { JumpTest } from "./jump-check";
 import { Icon } from "./icons";
 import { StageOutput } from "./stage-output";
+import { AgentControl } from "./agent-control";
 type Close = { close: () => void };
 const quickProbe = "probesize=64 analyzeduration=10000";
-function ObsOutput({ s }: { s: Snapshot }) {
+export function ObsOutput({ s }: { s: Snapshot }) {
   const [busy, setBusy] = useState(false);
   const [copied, showCopied] = useState<"address" | "options">();
   const [error, warn] = useState("");
@@ -164,6 +165,10 @@ export function AudioSetup({ s, close }: { s: Snapshot } & Close) {
   );
   const channels = audio.devices.find((d) => d.name === main)?.channels || 2;
   const [error, warn] = useState("");
+  // Outputs plugged in after launch. The snapshot carries the new list.
+  useEffect(() => {
+    send("audio_devices").catch((e) => warn(String(e)));
+  }, []);
   async function apply() {
     const pair = cue.startsWith("pair/") ? +cue.slice(5) : 0;
     try {
@@ -232,6 +237,7 @@ export function AudioSetup({ s, close }: { s: Snapshot } & Close) {
       >
         {tab === "obs" && <ObsOutput s={s} />}
         {tab === "obs" && on("stage") && <StageOutput />}
+        {tab === "obs" && on("agent") && <AgentControl />}
       </div>
       <div
         role="tabpanel"
@@ -658,12 +664,37 @@ export function Takes({
       .then(set)
       .catch((e) => warn(String(e)));
   }, []);
+  async function folder(action: "choose" | "default") {
+    warn("");
+    try {
+      await send("recordings", { action });
+      set(await send<Take[]>("takes"));
+    } catch (e) {
+      warn(String(e));
+    }
+  }
   if (clip) return <ClipEditor {...clip} s={s} close={() => cut(undefined)} />;
   return (
     <Pop title="Recordings" close={busy ? () => {} : close}>
       {error && (
         <p role="alert" className="bad">
           {error}
+        </p>
+      )}
+      {s.recordings && !busy && !pending && (
+        <p className="takesFolder">
+          New recordings: <small>{s.recordings.folder}</small>{" "}
+          <button data-id="takes-folder" onClick={() => void folder("choose")}>
+            Change…
+          </button>
+          {s.recordings.custom && (
+            <button
+              data-id="takes-folder-default"
+              onClick={() => void folder("default")}
+            >
+              Use default
+            </button>
+          )}
         </p>
       )}
       {busy ? (
@@ -711,9 +742,11 @@ export function Takes({
                 {timeLabel(r.name)}
               </b>
               <p>
-                {clock(r.info.frames, true)} · {roleName(r.info.actor)}{" "}
+                {clock(r.info.frames, true)} ·{" "}
+                {r.info.actor === null ? "Incomplete" : roleName(r.info.actor)}
                 {r.info.wav ? " · Master WAV" : ""}
               </p>
+              {r.info.incomplete && <p>{r.info.incomplete}</p>}
               <small>{r.folder}</small>
               {!!r.flags?.length &&
                 (r.info.wav ? (
@@ -755,7 +788,7 @@ export function Takes({
                 Review
               </button>
             ) : (
-              <span>Audio only</span>
+              <span>{r.info.wav ? "Audio only" : "No playable audio"}</span>
             )}
           </div>
         ))
