@@ -670,25 +670,109 @@ fn rider_takes_sustained_limiting_off_the_limiter() {
     }
 }
 
+/// Copy of the engine's freeze: seconds of quiet before the rider gives gain back anyway.
+const RIDER_FREEZE: f32 = 20.;
+
+/// A 100 Hz tone in sections of (seconds, dB over the ceiling), `None` for
+/// silence, rendered in 10 ms blocks: one `Levels` per 10 ms.
+fn sections(rider: bool, parts: &[(usize, Option<f32>)]) -> (Vec<Output>, Vec<Levels>) {
+    let mut amps = vec![];
+    for &(seconds, over) in parts {
+        let a = over.map_or(0., |db| 10f32.powf((-1.5 + db) / 20.));
+        amps.extend(std::iter::repeat_n(a, seconds * 48000));
+    }
+    let frames = amps.len();
+    let mut m = playing(frames + 1, |i| {
+        let a = amps.get(i).copied().unwrap_or(0.);
+        let v = a * (i as f32 * std::f32::consts::TAU * 100. / 48000.).sin();
+        [v, v]
+    });
+    m.board.output.rider = rider;
+    let mut out = vec![Output::default(); frames];
+    let levels = out.chunks_mut(480).map(|c| m.render(c)).collect();
+    (out, levels)
+}
+
+/// 10 ms blocks from `from` until the rider is back at exactly unity.
+fn back_after(levels: &[Levels], from: usize) -> f32 {
+    levels[from..].iter().position(|l| l.rider == 0.).unwrap() as f32 / 100.
+}
+
 #[test]
 fn rider_returns_to_exactly_unity_at_the_release_rate() {
-    let blocks = [480; 3000];
-    let loud = 10 * 48000;
-    let (on, levels) = riding(true, 4., loud, &blocks);
-    let (off, _) = riding(false, 4., loud, &blocks);
+    // Four loud tracks, then one at full level: within 3 dB of the
+    // threshold, so the gain given back is tested and release is immediate.
+    let parts = [(10, Some(4.)), (20, Some(-3.))];
+    let (on, levels) = sections(true, &parts);
+    let (off, _) = sections(false, &parts);
     let taken = levels[999].rider;
     assert!(taken > 3., "{taken}");
-    let back = levels[1000..].iter().position(|l| l.rider == 0.).unwrap();
-    let seconds = back as f32 / 100.;
+    let seconds = back_after(&levels, 1000);
     let expected = taken / RIDER_RELEASE;
     assert!(
         (expected - 0.1..=expected + 0.1).contains(&seconds),
         "{seconds} vs {expected}"
     );
     // Once back at unity, the output is exactly the rider-off output.
-    let from = (1001 + back) * 480;
+    let from = 1001 * 480 + (seconds * 48000.) as usize;
     for (a, b) in on[from..].iter().zip(&off[from..]) {
         assert_eq!(a.master, b.master);
+    }
+}
+
+#[test]
+fn rider_holds_through_a_quiet_breakdown_so_the_return_is_not_slammed() {
+    // 18 dB under the ceiling for 12 s, then the full stack again.
+    let parts = [(10, Some(4.)), (12, Some(-18.)), (8, Some(4.))];
+    let (_, levels) = sections(true, &parts);
+    let (_, off) = sections(false, &parts);
+    let taken = levels[999].rider;
+    let held = levels[2199].rider;
+    // Only the second or so while the peak falls through the margin.
+    assert!(taken - held < 1., "{taken} -> {held}");
+    let entry = |l: &[Levels]| l[2200..2300].iter().map(|l| l.limiting).fold(0., f32::max);
+    // Rider off, the return hits the limiter by the whole 4 dB.
+    assert!(entry(&off) > 3.5, "{}", entry(&off));
+    assert!(entry(&levels) < 1.5, "{}", entry(&levels));
+    assert!(levels[2900..].iter().all(|l| (l.rider - taken).abs() < 0.3));
+}
+
+#[test]
+fn rider_gives_gain_back_after_a_long_silence_but_holds_through_a_short_one() {
+    let (_, long) = sections(true, &[(10, Some(4.)), (30, None), (5, Some(-3.))]);
+    let taken = long[999].rider;
+    // Frozen for the freeze time (counted once the peak has fallen below
+    // the loud level, about 1.4 s in), then released at the normal rate.
+    let freeze = 1000 + (RIDER_FREEZE * 100.) as usize;
+    assert!(long[freeze].rider > taken - 0.7, "{}", long[freeze].rider);
+    let seconds = back_after(&long, 1000);
+    let expected = RIDER_FREEZE + taken / RIDER_RELEASE;
+    assert!(
+        (expected..=expected + 2.).contains(&seconds),
+        "{seconds} vs {expected}"
+    );
+    // The new track starts at unity.
+    assert!(long[4000..].iter().all(|l| l.rider == 0.));
+    let (_, short) = sections(true, &[(10, Some(4.)), (5, None), (20, Some(-3.))]);
+    let held = short[1499].rider;
+    assert!(held > taken - 0.7, "{taken} -> {held}");
+    // A new track at full level takes it straight back.
+    let seconds = back_after(&short, 1500);
+    let expected = held / RIDER_RELEASE;
+    assert!(
+        (expected - 0.1..=expected + 0.1).contains(&seconds),
+        "{seconds} vs {expected}"
+    );
+}
+
+#[test]
+fn rider_leaves_a_single_track_with_its_own_breakdown_untouched() {
+    let parts = [(5, Some(-1.)), (12, Some(-18.)), (3, None), (5, Some(-1.))];
+    let (on, levels) = sections(true, &parts);
+    let (off, _) = sections(false, &parts);
+    assert!(levels.iter().all(|l| l.rider == 0.));
+    for (a, b) in on.iter().zip(&off) {
+        assert_eq!((a.master, a.booth), (b.master, b.booth));
     }
 }
 

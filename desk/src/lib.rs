@@ -346,7 +346,7 @@ impl Core {
                         sampled: mix.frame,
                         board: b,
                         phones: mix.phones,
-                        levels: std::mem::take(&mut mix.levels),
+                        levels: mix.levels.take(),
                     };
                     let leader = usize::from(b.decks[1].playing && !b.decks[0].playing);
                     let wait = b.wait_bars(leader);
