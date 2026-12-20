@@ -834,6 +834,21 @@ export function canLoad(d: Deck, s: Snapshot) {
     s.room?.online
   );
 }
+// Say why, so a refused drop is never silent.
+export function loadBlock(d: Deck, s: Snapshot, i: Side) {
+  const deck = "Deck " + letter(i);
+  return canLoad(d, s)
+    ? ""
+    : d.playing
+      ? deck + " is playing. Stop it before loading another track"
+      : d.holding
+        ? deck + " is held on Cue. Release it before loading"
+        : d.jog?.touch || d.jog?.frames || d.jog?.reverse
+          ? deck + " is still moving from the jog wheel. Try again"
+          : d.owner && d.owner !== s.room?.role
+            ? deck + " belongs to another DJ"
+            : deck + " cannot load a track right now";
+}
 // All entry points use the same rule. The desk checks again when accepting
 // a request, including reservations for files still being read.
 export function firstFreeDeck(s: Snapshot) {

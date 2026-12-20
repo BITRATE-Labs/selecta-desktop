@@ -7,6 +7,7 @@ import {
   firstAfter,
 } from "../src/transport-view.ts";
 import { DeskRefresh } from "../src/desk-view.ts";
+import { chase, SCRUB_MAX, SCRUB_MULTIPLIER } from "../src/scratch.ts";
 import { checkRoomLoad } from "./player.mjs";
 const head = {
   id: "cut",
@@ -184,6 +185,45 @@ for (const fault of [
     () => checkRoomLoad({ ...load, ...fault }, "app"),
     assert.AssertionError,
   );
+
+// The detail drag is a position target: a still pointer stops the music, and
+// every dragged pixel is paid in full, even past the speed clamp.
+{
+  const fpp = 180;
+  const run = (moves) => {
+    const travel = chase(240000, 480000, fpp, 48000);
+    let moved = 0,
+      top = 0,
+      speed = 0;
+    for (let t = 0; t < 400; t++) {
+      travel.drag(moves[t] ?? 0);
+      // The engine ran the last speed for 17 ms of a 16 ms prediction.
+      moved += (speed * 48000 * 17) / 1000;
+      speed = travel.tick(17, 20);
+      top = Math.max(top, Math.abs(speed));
+    }
+    return { moved, top, speed };
+  };
+  const slow = run(Array(50).fill(-4));
+  assert.ok(Math.abs(slow.moved + 200 * fpp * SCRUB_MULTIPLIER) < 1);
+  assert.ok(slow.top < 1 && slow.speed === 0);
+  const flick = run([300, 300, 300]);
+  assert.ok(Math.abs(flick.moved - 900 * fpp * SCRUB_MULTIPLIER) < 1);
+  assert.equal(flick.top, SCRUB_MAX);
+  assert.equal(flick.speed, 0);
+  // Held still far from the grab: nothing owed, nothing moves.
+  const held = chase(240000, 480000, fpp, 48000);
+  held.drag(-400);
+  for (let t = 0; t < 100; t++) held.tick(17, 20);
+  const still = [0, 1, 2].map(() => held.tick(17, 20));
+  assert.deepEqual(still, [0, 0, 0]);
+  // Owing past the start of the track would only leave a dead zone.
+  const edge = chase(1000, 480000, fpp, 48000);
+  edge.drag(-500);
+  assert.equal(edge.owed, -1000);
+  edge.drag(500);
+  assert.equal(edge.owed, 500 * fpp - 1000);
+}
 
 console.log(
   "Motion clock, discontinuities, loops, UI refresh and control changes passed",

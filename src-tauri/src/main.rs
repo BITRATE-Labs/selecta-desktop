@@ -187,6 +187,7 @@ fn launch() -> anyhow::Result<()> {
             matches!(
                 scenario.as_str(),
                 "fresh"
+                    | "look"
                     | "meters-one"
                     | "libraries-one"
                     | "libraries-restart"
@@ -363,6 +364,7 @@ fn launch() -> anyhow::Result<()> {
             | "tracklist-one"
             | "mapping-one"
             | "mapping-review"
+            | "look"
     );
     let desk = Desk::new(root, app_dir.clone(), qa)?;
     desk.start_music_index()?;
@@ -385,7 +387,7 @@ fn launch() -> anyhow::Result<()> {
             let w=frame.data_directory(data)
                 .decorations(false)
                 .shadow(true)
-                .title(if trial{"Selecta | isolated rehearsal"}else{"Selecta"})
+                .title(format!(concat!("Selecta ",env!("CARGO_PKG_VERSION"),"{}"),if trial{" | isolated rehearsal"}else{""}))
                 .inner_size(if small {1010.} else {1360.},if small {650.} else {900.})
                 .min_inner_size(if resize_lab {420.} else {930.},if resize_lab {300.} else {490.})
                 .background_color(tauri::window::Color(12,19,28,255))

@@ -23,6 +23,7 @@ import {
 import { type Column, columnName } from "./layout";
 import { displayKey, keyHint, djPlays, tempo, type Playlist } from "./music";
 import { Icon } from "./icons";
+import { hint } from "./deck-hints";
 import {
   acceptsPlaylist,
   grabTrack,
@@ -30,6 +31,7 @@ import {
   placeTrack,
 } from "./track-drag";
 import { playlistPositions } from "./playlist-additions";
+import { Sleeve } from "./cover";
 
 export type Sort = { by: "title" | Column | "order"; desc: boolean };
 type Field = Exclude<Sort["by"], "order">;
@@ -56,7 +58,7 @@ const tags: Partial<Record<Column, string>> = {
   colour: "Colour",
 };
 const widths: Partial<Record<Field, number>> = {
-  title: 96,
+  title: 120,
   artist: 75,
   bpm: 50,
   key: 43,
@@ -427,12 +429,11 @@ export const CrateRows = memo(function CrateRows({
                 grabTrack(
                   e.dataTransfer,
                   t,
-                  playlist && (!playlist.overlay || added)
-                    ? {
-                        list: playlist,
-                        index: slot,
-                      }
-                    : undefined,
+                  playlist && {
+                    list: playlist,
+                    index: slot,
+                    fixed: !!playlist.overlay && !added,
+                  },
                 );
                 select(t.id, start + j);
               }}
@@ -468,8 +469,18 @@ export const CrateRows = memo(function CrateRows({
                       {on.map((i) => (
                         <b key={i} className={cssSide(i)} />
                       ))}
+                      {/* Covers stay in one column; status marks follow them. */}
+                      <Sleeve id={t.id} skip={!!t.unavailable || t.remote} />
                       {(t.privateList || t.privateTrack) && (
-                        <Icon name="lock" size={13} />
+                        <span
+                          title=""
+                          {...hint(
+                            "Private track",
+                            "Stays on this computer. In a B2B room you are asked before it is shared. New tracks start private. Right-click the row to change it.",
+                          )}
+                        >
+                          <Icon name="lock" size={13} />
+                        </span>
                       )}
                       {t.beatport && t.unavailable ? (
                         <Icon name="update" size={14} />

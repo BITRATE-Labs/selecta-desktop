@@ -19,6 +19,7 @@ export function CueList({
   song,
   close,
   snapshot,
+  phrases,
 }: EditorProps & { snapshot: Snapshot }) {
   const cursor = useCursor(d);
   const [name, enter] = useState("");
@@ -73,12 +74,14 @@ export function CueList({
     <EditorWindow title="Cues and loops" i={i} song={song} close={close}>
       <div className="cueList editorCues">
         <EditorWave
+          i={i}
           d={d}
           song={song}
           marks={d.marks}
           cursor={cursor}
           snap={snap}
           toggle={() => toggle(!snap)}
+          phrases={phrases}
         />
         <form
           className="editorAdd"

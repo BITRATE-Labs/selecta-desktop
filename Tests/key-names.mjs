@@ -24,7 +24,10 @@ for (const [mode, notes] of Object.entries(expected)) {
     const code = String(j + 1) + mode;
     assert.equal(displayKey(note), code);
     assert.equal(displayKey(code, false), note);
-    assert.ok(keyHint(code)["data-hint"].startsWith(note + " ·"));
+    assert.equal(
+      keyHint(code)["data-hint"],
+      mode === "A" ? note.slice(0, -1) + " minor" : note + " major",
+    );
     assert.equal(keyHint(note)["data-hint"], code + " · Camelot");
     assert.equal(keyHint(note).title, undefined);
     for (let shift = -24; shift <= 24; shift++) {

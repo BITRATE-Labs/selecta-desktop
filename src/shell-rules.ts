@@ -20,7 +20,7 @@ export function updateButton(s: UpdateView | undefined, restarting: boolean) {
     };
   if (s.policy === "off") return null;
   return {
-    label: "Update available",
+    label: "Update to v" + version,
     version,
     restart: false,
     hint: "See what’s new and choose when to download",

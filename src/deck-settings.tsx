@@ -57,6 +57,19 @@ export function DeckDefaults({ settings }: { settings: DeckSettings }) {
         Solo mode only. Loading another track still requires pausing the deck
         first.
       </p>
+      <label>
+        Prepare Studio stems
+        <input
+          data-id="studio-stems"
+          type="checkbox"
+          checked={settings.studio}
+          onChange={(e) => change("studio", e.currentTarget.checked)}
+        />
+      </label>
+      <p>
+        Offline practice only. Each local track starts preparing as it loads and
+        uses Instant until a section is ready.
+      </p>
     </div>
   );
 }

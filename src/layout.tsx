@@ -69,6 +69,8 @@ const defaults = {
   fitQuiet: true,
   ruler: true,
   longBars: true,
+  phrases: false,
+  half: false,
   markers: true,
   autoCues: true,
   times: "both",
@@ -194,19 +196,10 @@ function read(): Book {
   return book;
 }
 export type Update = (patch: Partial<Layout>) => void;
-function roomToGrow() {
-  return Math.max(1, Math.min(1.85, innerWidth / 1660, innerHeight / 1020));
-}
+// Sizes follow text size and the saved layout, never the window. A smaller
+// window takes room from the library first, then the lanes (style.css).
+const scaled = (px: number) => "calc(" + px + "px * var(--text-scale))";
 export function useLayout() {
-  const [space, grow] = useState(() => ({
-    stretch: roomToGrow(),
-    height: innerHeight,
-  }));
-  useEffect(() => {
-    const resize = () => grow({ stretch: roomToGrow(), height: innerHeight });
-    window.addEventListener("resize", resize);
-    return () => window.removeEventListener("resize", resize);
-  }, []);
   const [book, write] = useState(read);
   useEffect(() => {
     try {
@@ -235,29 +228,17 @@ export function useLayout() {
       ) as Book["pages"],
     }));
   const selectView = (mode: View) => write((b) => ({ ...b, mode }));
-  const { stretch } = space;
-  const stacked = view === "stack" && layout.detail;
-  const vertical = stacked
-    ? Math.min(stretch, Math.max(0.76, space.height / 840))
-    : stretch;
-  // With the range and zero lock above each fader, two stacked decks
-  // need about 310 px to keep a 90 px throw at 720 logical pixels.
-  // Scale their controls separately so the lanes and divider stay in sync.
-  const deckScale =
-    stacked && layout.pitch
-      ? Math.max(vertical, Math.min(0.94, space.height / 760))
-      : vertical;
   const style = {
     "--a": hues[layout.colorA],
     "--b": hues[layout.colorB],
     "--c": hues[layout.colorC],
     "--d": hues[layout.colorD],
-    "--space-scale": stretch,
-    "--waves-h": Math.round(layout.waveHeight * vertical) + "px",
-    "--mixer-w": Math.round(layout.mixerWidth * stretch) + "px",
-    "--desk-h": Math.round(layout.height * deckScale) + "px",
+    "--space-scale": "var(--text-scale)",
+    "--waves-h": scaled(layout.waveHeight),
+    "--mixer-w": scaled(layout.mixerWidth),
+    "--desk-h": scaled(layout.height),
   } as CSSProperties;
-  return { view, layout, patch, style, vertical, selectView };
+  return { view, layout, patch, style, selectView };
 }
 
 export function ViewButtons({
@@ -313,6 +294,8 @@ const choices: Record<Pane, Array<[ToggleKey, string]>> = {
     ["overview", "Whole track"],
     ["detail", "Moving waveform"],
     ["ruler", "Beatgrid"],
+    ["half", "Upper half only"],
+    ["phrases", "Phrase lineup · 16 and 64 beats"],
     ["longBars", "Highlight 64-beat phrases"],
     ["markers", "Cue, memory and drop markers"],
     ["autoCues", "Auto cue diamonds"],
@@ -597,6 +580,7 @@ export function LayoutPanel({
               type="checkbox"
               data-id={"pref-" + k}
               checked={layout[k]}
+              disabled={k === "longBars" && !layout.phrases}
               onChange={() => patch({ [k]: !layout[k] })}
             />
           </label>

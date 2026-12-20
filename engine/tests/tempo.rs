@@ -314,9 +314,11 @@ fn parked_cues_are_safe_and_a_lost_drag_expires_at_the_same_sample() {
     assert!(buf[..4320].iter().all(|x| x.c[0] <= 0.051));
     assert!(buf[4400..].iter().any(|x| x.c[0] > 0.15));
     assert!(
-        b.apply(Actor::Solo, Change::new(2, Op::Scrub, 3.6).on(&b.decks[2]))
+        b.apply(Actor::Solo, Change::new(2, Op::Scrub, 7.1).on(&b.decks[2]))
             .is_err()
     );
+    b.apply(Actor::Solo, Change::new(2, Op::Scrub, -7.).on(&b.decks[2]))
+        .unwrap();
 }
 #[test]
 fn master_handoff_never_adopts_the_followers_parked_fader() {

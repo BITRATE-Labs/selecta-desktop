@@ -89,6 +89,7 @@ import {
   Help,
   load,
   canLoad,
+  loadBlock,
   firstFreeDeck,
 } from "./panels";
 import { LibraryDivider } from "./library-resize";
@@ -172,14 +173,7 @@ function App() {
   const recording = useRecordingFormat();
   const previousSpeakers = useRef(1);
   const [menu, menuOpen] = useState(false);
-  const {
-    view: mode,
-    layout,
-    patch,
-    selectView,
-    style,
-    vertical,
-  } = useLayout();
+  const { view: mode, layout, patch, selectView, style } = useLayout();
   const maximumZoom = waveLimit(
     Math.max(
       0,
@@ -887,8 +881,12 @@ function App() {
             (wait > 0 ? " in " : " late by ") +
             beatsText(wait);
   const can = (i: Side) => !!canLoad((s.plan || b).decks[i], s) && !review;
-  const loadTrack = (i: Side, id?: string) =>
-    put(i, id ? byId.get(id) : browser.current?.track());
+  const loadTrack = (i: Side, id?: string) => {
+    const t = id ? byId.get(id) : browser.current?.track();
+    // A dropped row can be missing while the library is refreshing.
+    if (id && !t) complain("Could not find that track. Drop it again");
+    return put(i, t);
+  };
   const stacked = mode === "stack" && layout.detail;
   const reading: Side[] = layout.mirror ? [1, 0, 3, 2] : sides;
   const order: Side[] = layout.flipRows
@@ -926,7 +924,7 @@ function App() {
       setQuant={() => issue("midi_view", { side: i, quant: !q(i) })}
     />
   );
-  const splitProps = { layout, mode, vertical, patch };
+  const splitProps = { layout, mode, patch };
   const link = () =>
     send("link", { pair })
       .then(reload)
@@ -1471,10 +1469,14 @@ function App() {
                     key={i + "-" + b.decks[i].id}
                     className={cssSide(i)}
                     onDragOver={(e) => {
-                      if (can(i) && acceptsTrack(e.dataTransfer, i)) {
+                      if (
+                        hasFiles(e.dataTransfer)
+                          ? can(i)
+                          : acceptsTrack(e.dataTransfer, i)
+                      ) {
                         e.preventDefault();
                         e.dataTransfer.dropEffect = "copy";
-                        e.currentTarget.classList.add("dropWave");
+                        if (can(i)) e.currentTarget.classList.add("dropWave");
                       }
                     }}
                     onDragLeave={(e) => {
@@ -1493,10 +1495,11 @@ function App() {
                         return;
                       }
                       const id = e.dataTransfer.getData(musicType);
-                      if (can(i) && id && acceptsTrack(e.dataTransfer, i)) {
-                        e.preventDefault();
-                        loadTrack(i, id);
-                      }
+                      if (!id || !acceptsTrack(e.dataTransfer, i)) return;
+                      e.preventDefault();
+                      if (can(i)) loadTrack(i, id);
+                      else if (!review)
+                        complain(loadBlock((s.plan || b).decks[i], s, i));
                     }}
                   >
                     <Wave
@@ -1892,6 +1895,7 @@ function App() {
               song={songs[focus]!}
               close={close}
               updated={reload}
+              phrases={layout.phrases}
             />
           )}
           {modal.startsWith("cues") && songs[focus] && (
@@ -1902,6 +1906,7 @@ function App() {
               song={songs[focus]!}
               d={b.decks[focus]}
               close={close}
+              phrases={layout.phrases}
             />
           )}
           {modal === "jumps" && (
@@ -1953,6 +1958,16 @@ function App() {
     </OpenSampler.Provider>
   );
 }
+// The browser menu offers Copy image, Inspect and Reload. Keep it only for
+// editing text. Panes and rows that have their own menu already opened it.
+document.addEventListener("contextmenu", (e) => {
+  if (
+    !(e.target instanceof Element) ||
+    (!e.target.closest("input:not([type=range]),textarea") &&
+      !getSelection()?.toString())
+  )
+    e.preventDefault();
+});
 void loadFeatures().then(() =>
   createRoot(document.getElementById("root")!).render(<App />),
 );

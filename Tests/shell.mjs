@@ -16,7 +16,7 @@ assert.equal(updateButton(undefined, false), null);
 assert.equal(updateButton(state("auto", false, null), false), null);
 assert.equal(updateButton(state("off", false), false), null);
 const known = updateButton(state("notify", false), false);
-assert.equal(known.label, "Update available");
+assert.equal(known.label, "Update to v0.7.0");
 assert.equal(known.version, "0.7.0");
 assert.equal(known.restart, false);
 const staged = updateButton(state("auto", true), false);

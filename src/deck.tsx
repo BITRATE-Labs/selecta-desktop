@@ -28,7 +28,8 @@ import { PerformancePads } from "./pads";
 import { phaseAt, displayKey, keyHint, tempo, keyboardNotes } from "./music";
 import { CueButton } from "./mixer";
 import { TrackParts } from "./track-parts";
-import { external } from "./api";
+import { external, complain } from "./api";
+import { loadBlock } from "./panels";
 import { PassDeck } from "./pass-deck";
 import { hasFiles } from "./explorer";
 import { acceptsTrack, grabTrack, musicType } from "./track-drag";
@@ -192,7 +193,10 @@ export function Strip({
       data-point={"deck" + i}
       aria-label={"Deck " + name}
       onDragOver={(e) => {
-        if (accept(e)) {
+        // Take the drop even when the deck is busy, so it can say why.
+        if (
+          hasFiles(e.dataTransfer) ? canLoad : acceptsTrack(e.dataTransfer, i)
+        ) {
           e.preventDefault();
           e.dataTransfer.dropEffect = "copy";
           highlight(true);
@@ -207,6 +211,8 @@ export function Strip({
         highlight(false);
         if (hasFiles(e.dataTransfer)) dropFiles(i, e.dataTransfer, canLoad);
         else if (accept(e)) load(i, e.dataTransfer.getData(musicType));
+        else if (acceptsTrack(e.dataTransfer, i) && !s.review)
+          complain(loadBlock((s.plan || b).decks[i], s, i));
       }}
     >
       <div className="deckBody">

@@ -63,7 +63,7 @@ function UpdateButton({
     <>
       <button
         type="button"
-        className="bare updateButton"
+        className={"updateButton" + (button.restart ? " bare" : "")}
         data-id="title-update"
         title={button.hint}
         disabled={restarting}
@@ -72,7 +72,7 @@ function UpdateButton({
         }
       >
         {button.label}
-        <span>{button.version}</span>
+        {button.restart && <span>{button.version}</span>}
       </button>
       {asking && (
         <Pop title="Restart to update?" close={() => ask("")}>
@@ -159,7 +159,10 @@ export function Caption({
         >
           <Logo />
         </button>
-        <strong data-drag>Selecta</strong>
+        <strong data-drag>
+          Selecta
+          {update && <small data-drag>{update.current.app}</small>}
+        </strong>
       </div>
       {children}
       <PlayRequests />

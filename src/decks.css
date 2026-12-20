@@ -650,8 +650,19 @@ footer .zoom button {
   color: #cedbeb;
 }
 .bank.hot small {
-  font-size: 1rem;
+  font-size: 0.74em;
   opacity: 0.75;
+  /* Center digits by their cap height, not the font's line box. */
+  text-box: trim-both cap alphabetic;
+}
+.bank.hot .bankKeys button {
+  gap: 0.3em;
+}
+.bank.hot .bankKeys button:not(.assigned) svg {
+  width: 0.62em;
+  height: 0.62em;
+  stroke-width: 3.4;
+  flex: none;
 }
 .bank.hot .assigned span {
   font-size: 1.1rem;

@@ -2,6 +2,12 @@
 
 The white line marks the sound playing now. Read the next beats to its right. Use the **−** and **+** beside the waveform icon in the bottom bar to change how many beats fit on screen. Stacked and Split remember their own zoom. In Stacked view drag either the divider below the waveforms or the one above the library. Move up for more tracks, down for larger waveforms. The decks keep their height. Double-click to reset or focus the handle and use the arrow keys. Shift makes finer steps. In Split or Browse, the lower handle adjusts the deck area. Use **Layout** for exact adjustments. The lock beside it hides and disables resize handles across all three views, including library panes and playlist columns. Click it again to unlock.
 
+The deck area keeps its size when you resize the window. A larger window gives the library more rows. A shorter one takes rows from the library first, then shortens the waveforms. The pad mode tabs read **Jump**, **Cue** and **Loop** at every size. A few secondary labels, such as the remaining time, still give way on a narrow deck.
+
+Thin lines mark every beat and brighter, wider lines with larger end marks every bar. Cue, memory, drop and loop marks run the full height with a triangle at each edge. Under **Layout → Waves**, **Upper half only** draws the moving waveform up from the bottom edge, and **Phrase lineup** colors 16- and 64-beat groups and shows their offsets in **Grid & cues**. With Phrase lineup off, those lines look like any other bar and the saved offsets are kept.
+
+The title bar shows the version you are running. When an update is available, an **Update to v…** button appears beside the window controls and opens **Version and updates**.
+
 ## Make small tempo changes
 
 The tempo rail runs down the right edge of each deck. Drag down to speed up or up to slow down. Hold **Shift** before dragging to change the tempo by 0.01 percentage points per screen step. Double-click or press **Enter** on the slider to center it. Choose the range at the top of the rail. If Sync is on, the source deck controls the shared tempo.

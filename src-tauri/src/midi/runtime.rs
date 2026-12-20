@@ -195,6 +195,41 @@ pub(super) struct Status {
     last: String,
     #[serde(skip)]
     delays: u64,
+    /// A recognized controller whose input another application holds.
+    #[serde(skip)]
+    busy: Option<String>,
+    /// Every input label in the last scan, for the log.
+    #[serde(skip)]
+    seen: Vec<String>,
+}
+/// The recognized controller as the user sees it. One toast per change.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) enum Link {
+    #[default]
+    Absent,
+    Busy(String),
+    Connected(String),
+}
+impl Link {
+    pub(super) fn announce(&self, before: &Self) -> Option<String> {
+        match (before, self) {
+            (a, b) if a == b => None,
+            (_, Self::Busy(label)) => Some(format!(
+                "{label} input unavailable. Close any application using this port."
+            )),
+            (Self::Busy(_), Self::Connected(label)) => Some(format!("{label} connected.")),
+            _ => None,
+        }
+    }
+}
+impl Status {
+    pub(super) fn link(&self) -> Link {
+        match (&self.model, &self.device, &self.busy) {
+            (Some(_), Some(device), _) => Link::Connected(device.clone()),
+            (_, _, Some(label)) => Link::Busy(label.clone()),
+            _ => Link::Absent,
+        }
+    }
 }
 impl Midi {
     pub fn prefs(&self) -> Preferences {
@@ -451,6 +486,7 @@ impl Midi {
         });
         let weak = Arc::downgrade(desk);
         thread::spawn(move || {
+            let mut link = Link::Absent;
             while let Some(desk) = weak.upgrade() {
                 let m = &desk.midi;
                 if m.runtime.lock().exiting {
@@ -461,13 +497,21 @@ impl Midi {
                     m.runtime.lock().notice = e.to_string()
                 }
                 let s = m.runtime.lock().clone();
+                let now = s.link();
+                if let Some(message) = now.announce(&link) {
+                    desk.warn(message)
+                }
+                link = now;
                 crate::logs::changed(
                     "midi",
                     &format!(
-                        "midi: {} inputs · controller {:?} · lights {} · {}",
-                        m.ports.lock().len(),
+                        "midi: controller {:?} {:?} · profiles {} · open {} · lights {} · seen [{}] · {}",
+                        link,
                         s.model,
+                        crate::flags::on(crate::flags::Flag::Flx),
+                        m.ports.lock().len(),
                         s.lights,
+                        s.seen.join(", "),
                         s.notice
                     ),
                 );
@@ -574,12 +618,15 @@ impl Midi {
         let enabled = !run.stopped && (run.manual || pref.automatic || !remembered.is_empty());
         let mut wanted = vec![];
         let mut matches = 0;
+        let mut seen = vec![];
+        let mut busy = None;
         if enabled {
             let scan = MidiInput::new("Selecta inputs")?;
             for p in scan.ports() {
                 let Ok(name) = scan.port_name(&p) else {
                     continue;
                 };
+                seen.push(name.clone());
                 let native = if pref.automatic {
                     patch.input_model(&p.id(), &name)
                 } else {
@@ -666,6 +713,9 @@ impl Midi {
                             );
                         }
                         Err(_) => {
+                            if profile.is_some() {
+                                busy = Some(label.clone())
+                            }
                             notice = format!(
                                 "{label} input unavailable. Close any application using this port."
                             );
@@ -742,6 +792,8 @@ impl Midi {
         status.model = active_model;
         status.lights = out.connection.is_some();
         status.notice = notice;
+        status.busy = busy;
+        status.seen = seen;
         Ok(())
     }
 }
