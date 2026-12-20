@@ -181,28 +181,25 @@ function Tags({ p, g }: { p: Person; g: RoomGroup }) {
   return (
     <span className="djBadges">
       {p.access === "owner" && (
-        <span className="badgeOwner" title="Manages room access and moderators">
+        <span className="badgeOwner">
           <Icon name="crown" size={14} />
           Owner
         </span>
       )}
       {p.access === "moderator" && (
-        <span className="badgeMod" title="Can remove participants">
+        <span className="badgeMod">
           <Icon name="shield" size={14} />
           Moderator
         </span>
       )}
       {p.access === "listener" && (
-        <span className="badgeMod" title="Hears the room. Can ask to play">
+        <span className="badgeMod">
           <Icon name="people" size={14} />
           Listener
         </span>
       )}
       {p.role === g.timing.leader && (
-        <span
-          className="badgeLead"
-          title="Keeps the decks in time for everyone"
-        >
+        <span className="badgeLead">
           <Icon name="clock" size={14} />
           Leader
         </span>
@@ -354,7 +351,7 @@ export function RoomPeople({ s, g, r }: LiveRoom & { s: Snapshot }) {
         <div className="focusDJ">
           <Avatar person={current} />
           <div>
-            <strong>{name(current.role)}</strong>
+            <strong data-hint-clip>{name(current.role)}</strong>
             <Tags p={current} g={g} />
           </div>
         </div>
@@ -410,7 +407,6 @@ export function RoomPeople({ s, g, r }: LiveRoom & { s: Snapshot }) {
           className="bare"
           aria-label="What do room roles mean?"
           aria-expanded={help}
-          title="Room roles"
           onClick={() => explain(!help)}
         >
           <Icon name="info" size={15} />
@@ -457,7 +453,7 @@ export function RoomPeople({ s, g, r }: LiveRoom & { s: Snapshot }) {
               <Avatar person={p} />
               <div className="djDetails">
                 <div className="djName">
-                  <b title={name(p.role)}>{name(p.role)}</b>
+                  <b data-hint-clip>{name(p.role)}</b>
                   {me && <small>You</small>}
                 </div>
                 {!p.live ? (
@@ -470,11 +466,7 @@ export function RoomPeople({ s, g, r }: LiveRoom & { s: Snapshot }) {
               </div>
               <div className="djDecks">
                 {decks.map((i) => (
-                  <span
-                    key={i}
-                    className={cssSide(i)}
-                    title={"Deck " + letter(i)}
-                  >
+                  <span key={i} className={cssSide(i)}>
                     {letter(i)}
                   </span>
                 ))}
@@ -484,7 +476,6 @@ export function RoomPeople({ s, g, r }: LiveRoom & { s: Snapshot }) {
                   className="bare moreDJ"
                   data-manage={p.role}
                   aria-label={"Actions for " + name(p.role)}
-                  title={"Actions for " + name(p.role)}
                   onClick={() => {
                     select(p.role);
                     pick(undefined);

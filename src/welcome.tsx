@@ -112,7 +112,7 @@ export function PublicRooms({
           {rooms.map((room) => (
             <li key={room.room} data-room={room.name}>
               <span>
-                <strong>{room.name}</strong>
+                <strong data-hint-clip>{room.name}</strong>
                 {room.dj} ·{" "}
                 {room.listeners === 1
                   ? "1 listening"
@@ -123,7 +123,6 @@ export function PublicRooms({
                 type="button"
                 disabled={busy || !!room.problem}
                 aria-label={"Join " + room.name}
-                title={room.problem || undefined}
                 onClick={() => join(room)}
               >
                 <Icon name="people" size={15} />

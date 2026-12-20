@@ -149,7 +149,7 @@ export async function controllerPlus(
         document.querySelectorAll<HTMLButtonElement>(".moveList button"),
       );
     const splitButton = () =>
-      moves().find((b) => b.title.includes("1 moved Drums → 3"));
+      moves().find((b) => b.textContent?.includes("1 moved Drums → 3"));
     // The filter shows a short window. Step through it to the split.
     await wait(() => el("recorded-parts"), "filtered part moves");
     for (let turn = 0; turn < 12 && !splitButton(); turn++) {
@@ -170,7 +170,7 @@ export async function controllerPlus(
       "replayed part assignment",
     );
     await wait(
-      () => moves().some((b) => b.title.includes("1 + 3 jump +4 beats")),
+      () => moves().some((b) => b.textContent?.includes("1 + 3 jump +4 beats")),
       "paired move label",
     );
     notes.partHistory = true;

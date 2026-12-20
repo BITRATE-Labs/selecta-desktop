@@ -65,7 +65,6 @@ function UpdateButton({
         type="button"
         className={"updateButton" + (button.restart ? " bare" : "")}
         data-id="title-update"
-        title={button.hint}
         disabled={restarting}
         onClick={() =>
           !button.restart ? open() : warning ? ask(warning) : void restart()

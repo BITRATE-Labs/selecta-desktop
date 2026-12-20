@@ -236,7 +236,6 @@ export function Edit({
                     type="button"
                     className="bare editorFind"
                     data-id={"find-" + id}
-                    title={"Show " + name + " in the waveform"}
                     onClick={() => cursor.move(marks[id])}
                   >
                     <Icon name={icon} size={17} />
@@ -275,7 +274,6 @@ export function Edit({
                     type="button"
                     data-id={"pin-" + id}
                     aria-label={"Set " + name.toLowerCase() + " here"}
-                    title={"Set " + name + " to " + clock(at, true)}
                     onClick={() => {
                       change(id, seconds(at));
                       cursor.move(at);
@@ -307,9 +305,7 @@ export function Edit({
             {/* Offsets are kept while phrase lineup is off. */}
             {(phrases ? groups : []).map(({ id, label, unit, anchor }) => (
               <div key={id} className={"editorOffset " + id}>
-                <strong title={"Start " + label + " after " + anchor}>
-                  {label}
-                </strong>
+                <strong>{label}</strong>
                 <div
                   role="group"
                   aria-label={label + " · " + unit + " after " + anchor}
@@ -333,7 +329,6 @@ export function Edit({
                         value={n}
                         data-id={id + "-" + n}
                         aria-label={title}
-                        title={title}
                         aria-pressed={n === fields[id]}
                         onClick={() => change(id, n)}
                       >
@@ -434,7 +429,7 @@ export function Edit({
             className="primary"
             data-id="saveEdit"
             disabled={busy}
-            title="Save in this library. The original audio stays untouched."
+            data-hint="Audio files stay untouched"
           >
             Save grid & cues
           </button>

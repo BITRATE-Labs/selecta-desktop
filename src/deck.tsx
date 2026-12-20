@@ -59,19 +59,17 @@ export function Zoom({
       <Icon name="waves" size={16} />
       <button
         data-id="zoom-out"
-        title="Show more beats"
         aria-label="Zoom out"
         disabled={layout.zoom >= maximum}
         onClick={() => patch({ zoom: changeScale(layout.zoom, true, maximum) })}
       >
         <Icon name="minus" size={14} />
       </button>
-      <span title={layout.zoom + " beats visible"} className="zoomCount">
+      <span data-hint="Beats visible" className="zoomCount">
         {layout.zoom}
       </span>
       <button
         data-id="zoom-in"
-        title="Show fewer beats"
         aria-label="Zoom in"
         disabled={layout.zoom === 4}
         onClick={() =>
@@ -104,7 +102,7 @@ function DropDistance({ d }: { d: Deck }) {
   return (
     <span
       className="distance"
-      title={delta < 0 ? "Bars past the drop" : "Bars to the drop"}
+      data-hint={delta < 0 ? "Bars past the drop" : "Bars to the drop"}
     >
       <Icon name="drop" size={12} />
       {text}
@@ -255,11 +253,7 @@ export function Strip({
                   type="button"
                   className="bare emptyLoad"
                   aria-label={"Load selection on deck " + name}
-                  data-hint={
-                    "Drop a track here or press " +
-                    name +
-                    " to load your selection"
-                  }
+                  data-hint={"Drop a track or press " + name}
                   onClick={() => load(i)}
                 >
                   <Icon name="plus" size={14} /> Load track
@@ -269,7 +263,7 @@ export function Strip({
               )
             ) : (
               <>
-                <h2 data-hint={song?.title}>
+                <h2>
                   {song?.title ||
                     (room?.group ? "Preparing track…" : "Edit missing")}
                 </h2>
@@ -329,10 +323,7 @@ export function Strip({
             data-id={"points" + i}
             disabled={readOnly}
             onClick={cues}
-            {...hint(
-              "Memory cues and loops",
-              "Save a point or loop, jump back to it, or remove it.",
-            )}
+            data-hint="Memory cues and loops"
             aria-label={"Cues and loops " + name}
           >
             <Icon name="mark" size={17} />
@@ -340,10 +331,7 @@ export function Strip({
           <button
             className="gridEdit bare gridLabel"
             aria-label={"Grid and cues " + name}
-            {...hint(
-              "Grid & cues",
-              "Set the starting cue, mark the drop or adjust the beatgrid.",
-            )}
+            data-hint="Grid & cues"
             disabled={readOnly || !!song?.remote}
             data-id={"edit" + i}
             onClick={edit}
@@ -384,13 +372,9 @@ export function Strip({
                             ? "Empty"
                             : "Wait"}
           </span>
-          {ready && layout.times !== "remaining" && (
-            <time title="Elapsed">{clock(d.pos)}</time>
-          )}
+          {ready && layout.times !== "remaining" && <time>{clock(d.pos)}</time>}
           {ready && layout.times !== "elapsed" && (
-            <time title="Remaining" className="remaining">
-              −{clock(d.length - d.pos)}
-            </time>
+            <time className="remaining">−{clock(d.length - d.pos)}</time>
           )}
           {jumpsByTime && marks}
           <span className="grow" />
@@ -544,7 +528,7 @@ export function Strip({
                 "Hold Cue · " + hotkey(i, "S", "K"),
                 d.playing && !d.holding
                   ? "Pause to listen from the saved cue."
-                  : "Hold to play from the saved cue. Release to stop and return to it.",
+                  : "Release to return to the cue.",
               )}
               disabled={readOnly || (d.playing && !d.holding)}
               onPointerDown={(e) => {
@@ -650,7 +634,7 @@ export function Strip({
               d.tempo_lock ? "Release tempo fader" : "Lock at zero",
               following
                 ? "Parks this fader at zero. Sync still follows the master."
-                : "Return to the track’s original BPM and ignore fader movement until unlocked.",
+                : "Plays at the original BPM until released.",
             )}
             onClick={() => go("tempo_lock", d.tempo_lock ? 0 : 1)}
           >

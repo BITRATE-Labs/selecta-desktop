@@ -120,12 +120,7 @@ export function CueList({
               </option>
             ))}
           </select>
-          <button
-            className="primary"
-            data-id="store-cue"
-            disabled={pending}
-            title={"Save at " + clock(at, true)}
-          >
+          <button className="primary" data-id="store-cue" disabled={pending}>
             <Icon name="plus" />
             Save here
           </button>
@@ -245,7 +240,6 @@ export function CueList({
                     className="bare editorShow"
                     disabled={unavailable}
                     data-id={"show-" + c.key}
-                    title={"Show " + label + " in the waveform"}
                     onClick={() => cursor.move(c.at)}
                   >
                     <time>{clock(c.at, true)}</time>
@@ -284,7 +278,6 @@ export function CueList({
                         type="button"
                         className="bare editorName"
                         disabled={unavailable}
-                        title={label + " · " + info}
                         onClick={() => cursor.move(c.at)}
                       >
                         <strong>{label}</strong>
@@ -311,7 +304,7 @@ export function CueList({
                               type="button"
                               className="bare"
                               data-id={"visibility-" + c.key}
-                              title="Only affects this library"
+                              data-hint="Only in this library"
                               disabled={pending}
                               onClick={() =>
                                 apply(muted ? "restore" : "hide", c.key)
@@ -335,7 +328,6 @@ export function CueList({
                                 type="button"
                                 className="bare"
                                 aria-label={"Remove " + label}
-                                title="Remove cue"
                                 disabled={pending}
                                 onClick={() => edit({ remove: c.key })}
                               >
@@ -346,7 +338,7 @@ export function CueList({
                           <button
                             type="button"
                             data-id={"go-" + c.key}
-                            title={"Jump deck " + (i + 1) + " to " + label}
+                            data-hint={"Moves deck " + (i + 1) + " to " + label}
                             disabled={unavailable || muted || pending}
                             onClick={() => apply("go", c.key)}
                           >

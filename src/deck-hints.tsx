@@ -5,6 +5,14 @@ export function hint(label: string, text: string) {
   return { "data-hint": label, "aria-description": text };
 }
 
+// data-hint-clip shows the element's own text, only while it is cut off.
+function hinted(el: Element): HTMLElement | null {
+  const found = el.closest<HTMLElement>("[data-hint],[data-hint-clip]");
+  if (!found || found.dataset.hint != null) return found;
+  if (found.scrollWidth > found.clientWidth) return found;
+  return found.parentElement && hinted(found.parentElement);
+}
+
 // Attach to the control, outside the deck's clipping boundary. Prefer the
 // space below the pointer. Never park help on the incoming detail lanes.
 export function placeCard(card: HTMLElement, anchor: HTMLElement) {
@@ -46,19 +54,14 @@ export function DeckHints() {
       active = undefined;
       show(undefined);
     };
-    const blocked = (el: HTMLElement) => {
-      const dialog = document.querySelector("dialog[open]");
-      return (
-        document.querySelector(".tempoMenu,.learning") ||
-        (dialog &&
-          (!el.matches("[data-key-hint],.editorPin") ||
-            !el.closest("dialog[open]")))
-      );
-    };
+    // An open dialog keeps hints to itself.
+    const blocked = (el: HTMLElement) =>
+      document.querySelector(".tempoMenu,.learning") ||
+      (document.querySelector("dialog[open]") && !el.closest("dialog[open]"));
     const enter = (e: Event) => {
       const t = e.target;
       if (!(t instanceof Element)) return;
-      const button = t.closest<HTMLElement>("[data-hint]");
+      const button = hinted(t);
       if (button !== suppress) suppress = null;
       if (!button || button === suppress || blocked(button)) {
         clear();
@@ -98,10 +101,7 @@ export function DeckHints() {
         clear();
     };
     function cancel(e: Event) {
-      suppress =
-        e.target instanceof Element
-          ? e.target.closest<HTMLElement>("[data-hint]")
-          : null;
+      suppress = e.target instanceof Element ? hinted(e.target) : null;
       clear();
     }
     const moved = (e: PointerEvent) => {
@@ -145,7 +145,7 @@ export function DeckHints() {
   if (!anchor) return null;
   return createPortal(
     <div ref={tip} className="deckHint" role="tooltip">
-      <strong>{anchor.dataset.hint}</strong>
+      <strong>{anchor.dataset.hint ?? anchor.textContent}</strong>
       {!anchor.hasAttribute("data-key-hint") &&
         anchor.getAttribute("aria-description")}
     </div>,

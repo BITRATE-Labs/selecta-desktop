@@ -320,7 +320,6 @@ export function AsioSetup({ s, close }: { s: Snapshot; close: () => void }) {
           </label>
           <button
             className="bare"
-            title="Refresh driver list"
             aria-label="Refresh ASIO drivers"
             onClick={() => {
               rescan((x) => x + 1);

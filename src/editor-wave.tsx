@@ -56,7 +56,7 @@ export function EditorWindow({
         <div className={"editorHeading " + cssSide(i)}>
           <b aria-label={"Deck " + letter(i)}>{letter(i)}</b>
           <h2>{title}</h2>
-          <span title={track}>{track}</span>
+          <span data-hint-clip>{track}</span>
         </div>
       }
     >
@@ -444,7 +444,6 @@ export function EditorWave({
         aria-valuemax={Math.max(0, length - 1)}
         aria-valuenow={at}
         aria-valuetext={clock(at, true)}
-        title="Click or drag to select. Scroll to zoom. Arrow keys move by a beat, Shift by a bar, Ctrl by a millisecond."
         onKeyDown={key}
         onPointerDown={(e) => {
           if (e.button !== 0 || !e.isPrimary) return;
@@ -487,7 +486,6 @@ export function EditorWave({
               className={"editorPin " + type}
               data-pin={frame}
               data-loop={end != null || undefined}
-              title=""
               data-hint={label + " · " + clock(frame, true)}
               style={{
                 left: x(frame),
@@ -520,19 +518,17 @@ export function EditorWave({
           <button
             type="button"
             aria-label="Zoom out"
-            title="Zoom out"
             disabled={view.span >= length}
             onClick={() => changeZoom(-1)}
           >
             <Icon name="minus" />
           </button>
-          <span className="zoomCount" title="Beats visible">
+          <span className="zoomCount" data-hint="Beats visible">
             {visibleBeats(view.span / beat)}
           </span>
           <button
             type="button"
             aria-label="Zoom in"
-            title="Zoom in"
             disabled={view.span <= minimum}
             onClick={() => changeZoom(1)}
           >
@@ -545,7 +541,7 @@ export function EditorWave({
               key={direction}
               type="button"
               aria-label={direction < 0 ? "Previous beat" : "Next beat"}
-              title={
+              data-hint={
                 (direction < 0 ? "Previous" : "Next") +
                 " beat · Shift for a bar · Ctrl for 1 ms"
               }
@@ -559,7 +555,6 @@ export function EditorWave({
         <div>
           <button
             type="button"
-            title="Move the editor to the deck playhead"
             aria-pressed={cursor.following}
             onClick={cursor.follow}
           >
@@ -568,7 +563,7 @@ export function EditorWave({
           </button>
           <button
             type="button"
-            title="Snap saved cues and drops to the nearest beat. First beat stays free."
+            data-hint="The first beat is never snapped"
             aria-pressed={snap}
             onClick={toggle}
           >

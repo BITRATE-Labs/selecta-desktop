@@ -394,11 +394,6 @@ export function Wave({
               load ? (
                 <button
                   className="loadTarget"
-                  title={
-                    "Drop a track or press " +
-                    letter(i) +
-                    " to load your selection"
-                  }
                   aria-label={"Load on deck " + letter(i)}
                   onClick={load}
                 >

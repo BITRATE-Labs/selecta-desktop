@@ -183,7 +183,6 @@ export function LearnDecks({ close, settings }: Props) {
               <button
                 className="bare"
                 aria-label="Connect or rescan MIDI"
-                title="Connect or rescan MIDI"
                 data-id="learn-rescan"
                 disabled={busy}
                 onClick={() => act("rescan")}
@@ -262,7 +261,7 @@ export function LearnDecks({ close, settings }: Props) {
                     <small className={"bindDeck " + zoneOf}>
                       {zoneName(zoneOf)}
                     </small>
-                    <h3 data-id="mapping-label" title={label}>
+                    <h3 data-id="mapping-label" data-hint-clip>
                       {label}
                     </h3>
                     {!awaiting && feedback && (
@@ -274,7 +273,6 @@ export function LearnDecks({ close, settings }: Props) {
                     <button
                       className="bare"
                       data-id="learn-clear"
-                      title="Clear selection"
                       aria-label="Clear selection"
                       onClick={() => select("")}
                     >

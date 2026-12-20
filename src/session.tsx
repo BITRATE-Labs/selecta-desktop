@@ -252,13 +252,7 @@ function DeckActivity({ g, s }: { g: RoomGroup; s: Snapshot }) {
           <div
             key={i}
             className={"sharingTrack " + cssSide(i)}
-            title={
-              d
-                ? [d.title, d.artist, "From " + source, extent]
-                    .filter(Boolean)
-                    .join(" · ")
-                : "No track loaded"
-            }
+            data-hint={extent || undefined}
           >
             <span className="deckToken" aria-label={"Deck " + letter(i)}>
               {letter(i)}
@@ -266,7 +260,7 @@ function DeckActivity({ g, s }: { g: RoomGroup; s: Snapshot }) {
             {d ? (
               <div className="sharedTrackInfo">
                 <div>
-                  <strong>{d.title || "Untitled"}</strong>
+                  <strong data-hint-clip>{d.title || "Untitled"}</strong>
                   <span className="shareState" data-state={state}>
                     {state === "Playing" ? (
                       <Icon name="play" size={11} fill />
@@ -345,10 +339,7 @@ function Details({ g, r }: Group) {
             {name(p.role)} · {p.connected ? p.rtt_ms + " ms" : "Offline"} · App{" "}
             {p.build.app}
             {p.profile && (
-              <small
-                className="sharedProfile"
-                title="Public link chosen by this DJ"
-              >
+              <small className="sharedProfile">
                 vrdex.net/{p.profile.slug}
               </small>
             )}
@@ -549,7 +540,6 @@ export function RoomSetup({
             className="nameLine"
             data-id="dj-name"
             aria-label="DJ name"
-            title="Change your DJ name"
             placeholder="Add your DJ name"
             autoComplete="nickname"
             spellCheck={false}
@@ -564,7 +554,6 @@ export function RoomSetup({
                 key={x}
                 type="button"
                 disabled={busy || (x === "room" && !!cantStart)}
-                title={x === "room" ? cantStart : undefined}
                 data-room-tab={x}
                 autoFocus={x === tab}
                 aria-pressed={tab === x}

@@ -21,7 +21,7 @@ flowchart TD
     G --> I[Refresh the original and keep local additions]
 ```
 
-- **My playlists** carry the music-list icon. Linked Rekordbox playlists carry a blue list-and-link icon. Hover either for a note saying which kind it is.
+- **My playlists** carry the music-list icon. Linked Rekordbox playlists carry a blue list-and-link icon. Selecta never changes the linked XML.
 - **My playlists** let you move any row. Right-click and choose **Remove this row** to remove just one occurrence.
 - **Linked playlists** show a **+** for each track you add in Selecta. Drag those rows to reposition them or right-click and choose **Remove local addition**. Your original library stays unchanged. A row from the list itself cannot be dropped back into it, so no duplicate appears. To rearrange the original rows too, choose **Copy to my playlists** from the Rekordbox playlist menu.
 - **#** shows the position in the playlist, including repeated tracks. Sorting and searching keep these numbers. Click **#** to return to playlist order. Placing a track between rows also returns that pane to playlist order and keeps its filters. Right-click the header and clear **# Position** to hide the numbers in that pane.

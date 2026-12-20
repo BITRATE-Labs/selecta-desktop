@@ -70,11 +70,6 @@ export function LibraryDivider({
       aria-valuemax={max}
       aria-valuetext={size + " px " + (stack ? "waveform stack" : "decks")}
       tabIndex={0}
-      title={
-        stack
-          ? "Drag to trade space between waveforms and tracks · Double-click to reset"
-          : "Drag to resize · Double-click to reset"
-      }
       onPointerDown={(e) => {
         if (e.button !== 0 || drag.current) return;
         const grip = e.currentTarget;

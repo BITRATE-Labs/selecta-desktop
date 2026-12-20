@@ -52,7 +52,7 @@ export function JumpTest({
                     ? ""
                     : "inspectTap"
               }
-              title={
+              data-hint={
                 t
                   ? [
                       t.presses + " pressed",
@@ -80,7 +80,7 @@ export function JumpTest({
           data-id="tap-reset"
           onClick={reset}
           disabled={!card}
-          title="Clear the tap counts for all decks. The message log stays intact."
+          data-hint="All decks. The message log stays"
         >
           Reset taps
         </button>

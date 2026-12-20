@@ -195,7 +195,7 @@ export function Graphic({
             aria-label={
               "Band " + (i + 1) + ", " + point.hz + " Hz, " + point.gain + " dB"
             }
-            data-hint="Drag to shape · Shift holds frequency · Double-click for 0 dB"
+            data-hint="Shift holds frequency · Double-click for 0 dB"
             style={{ left: x(point.hz) + "%", top: y(point.gain) + "%" }}
             onPointerDown={(e) => {
               if (e.button === 0 && !disabled) {

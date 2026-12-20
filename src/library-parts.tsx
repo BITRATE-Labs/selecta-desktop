@@ -336,7 +336,7 @@ export function TrackOptions({
             <button
               className="bare"
               data-id="private-track"
-              title="Apply this to the exact edit everywhere in your library"
+              data-hint="Applies to this edit everywhere in the library"
               onClick={() =>
                 exactId(song.id)
                   .then((id) =>
@@ -528,7 +528,6 @@ export const SourceTree = memo(function SourceTree({
   xml,
 }: SourceProps) {
   const [menu, menuAt] = useState<{ list: Playlist; at: Point }>();
-  const link = lib.catalog?.linked;
   const openBeatport = useContext(OpenBeatport);
   const [find, searchLists] = useState<string | null>(null);
   const view = useSources(lib, practice, source, folders, walk, find ?? "");
@@ -578,22 +577,18 @@ export const SourceTree = memo(function SourceTree({
           locked ? "lock" : local ? "playlist" : "linkedList",
           [
             kind === "list" &&
-              (local
-                ? "Selecta playlist. Saved in Selecta"
-                : "Rekordbox playlist. Linked to your Rekordbox XML, which Selecta never changes"),
+              !local &&
+              "Linked to your Rekordbox XML. Selecta never changes it",
             list.note,
             list.warning,
             locked
-              ? "Private · Excluded from automatic room sharing"
-              : local
-                ? "Drop here to add at the end"
-                : "Drop to add at the end in Selecta only",
+              ? "Private. Not shared to rooms automatically"
+              : !local && "Tracks you drop here stay in Selecta",
           ]
             .filter(Boolean)
             .join(" · "),
           !!list.overlay?.placed.size,
           !!list.warning && !notCached(list),
-          kind === "list",
         )}
 
         {(kind === "list" || (kind === "bpSet" && openBeatport)) && (
@@ -618,7 +613,6 @@ export const SourceTree = memo(function SourceTree({
     hint?: string,
     additions = false,
     partial = false,
-    described = false,
   ) {
     return (
       <button
@@ -627,9 +621,7 @@ export const SourceTree = memo(function SourceTree({
         data-source={value}
         key={value}
         aria-pressed={source === value}
-        {...(described && hint
-          ? card(name, hint)
-          : { title: hint ? name + " · " + hint : name })}
+        {...(hint ? card(name, hint) : {})}
         onClick={() =>
           value === "beatport" && !lib.beatport?.tracks.length && openBeatport
             ? openBeatport()
@@ -645,7 +637,7 @@ export const SourceTree = memo(function SourceTree({
         ) : (
           <Icon name={icon} size={14} />
         )}
-        <span>{name}</span>
+        <span data-hint-clip>{name}</span>
         {additions && (
           <span className="listLocal" aria-label="Includes local additions">
             +
@@ -669,12 +661,11 @@ export const SourceTree = memo(function SourceTree({
               "bare sourceBranch " +
               (row.key === "practice" ? "practiceLists" : "")
             }
-            title={row.name}
             aria-expanded={row.open}
             onClick={() => view.toggle(row.key, row.open)}
           >
             <Icon name="down" size={13} />
-            <span>{row.name}</span>
+            <span data-hint-clip>{row.name}</span>
           </button>
         );
       case "list":
@@ -702,14 +693,9 @@ export const SourceTree = memo(function SourceTree({
           </div>
         );
       case "external":
-        return item(
-          row.key,
-          providerNames[row.key],
-          "library",
-          lib.catalog?.collections?.[row.key]?.link.file,
-        );
+        return item(row.key, providerNames[row.key], "library");
       case "collection":
-        return item("xml", "Rekordbox", "RB", link?.file);
+        return item("xml", "Rekordbox", "RB");
       case "missing":
         return item(row.key, "Unavailable", "warning");
       case "setup":
@@ -728,7 +714,7 @@ export const SourceTree = memo(function SourceTree({
       case "local":
         return item("local", "My tracks", "song");
       case "folder":
-        return item(row.key, folderName(row.key), "folder", row.key);
+        return item(row.key, folderName(row.key), "folder");
     }
   }
   function change(action: EditList["action"]) {
@@ -764,7 +750,6 @@ export const SourceTree = memo(function SourceTree({
               <button
                 className="bare findLists"
                 aria-label="Find playlist"
-                data-hint="Find playlist"
                 onClick={() => searchLists("")}
               >
                 <Icon name="search" size={13} />
@@ -797,7 +782,6 @@ export const SourceTree = memo(function SourceTree({
           <button
             className="bare"
             data-id="new-list"
-            title="Create playlist"
             aria-label="Create playlist"
             onClick={() => edit({ action: "create" })}
           >

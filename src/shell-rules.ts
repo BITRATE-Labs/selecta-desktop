@@ -16,14 +16,12 @@ export function updateButton(s: UpdateView | undefined, restarting: boolean) {
       label: restarting ? "Restarting…" : "Restart to update",
       version,
       restart: true,
-      hint: "Close Selecta and open version " + version,
     };
   if (s.policy === "off") return null;
   return {
     label: "Update to v" + version,
     version,
     restart: false,
-    hint: "See what’s new and choose when to download",
   };
 }
 
