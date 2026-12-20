@@ -544,3 +544,61 @@ fn flx10_releases_the_wheel_even_if_reverse_was_released_first() -> Result<()> {
     }
     Ok(())
 }
+
+// E1 F13/F14: Beat FX CH SELECT 94 10-16, BEAT FX SELECT 94 20-2D,
+// LEVEL/DEPTH B4 02/22 and ON/OFF 94 47 reach the board through the
+// FLX10 decoder. No mic is assigned here, so the mic position must refuse.
+#[test]
+fn flx10_beat_fx_selectors_and_depth_reach_the_board() -> Result<()> {
+    use std::time::{Duration, Instant};
+    let desk = flx_decks(96_000)?;
+    let live = desk.mode.lock().session()?.live.clone();
+    let send = |msgs: Vec<[u8; 3]>| desk.midi.test_message(&desk, "lab-flx", msgs);
+    let until = |what: &str, ok: &dyn Fn(&selecta_engine::beat_fx::BeatFx) -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            if ok(&live.lock().mix.board.beat_fx) {
+                return;
+            }
+            assert!(Instant::now() < deadline, "Waiting for {what}");
+            thread::sleep(Duration::from_millis(1));
+        }
+    };
+    // Each rotary position is its own note. Leaving one sends 00.
+    let mut last = 0x14;
+    for (n, target) in [
+        (0x16, SAMPLER),
+        (0x10, 0),
+        (0x11, 1),
+        (0x12, 2),
+        (0x13, 3),
+        (0x14, DECKS),
+    ] {
+        send(vec![[0x94, last, 0], [0x94, n, 0x7f]])?;
+        until(&format!("target {target}"), &|fx| fx.target == target);
+        last = n;
+    }
+    send(vec![[0x94, 0x47, 0x7f], [0x94, 0x47, 0]])?;
+    until("on", &|fx| fx.on);
+    let err = send(vec![[0x94, last, 0], [0x94, 0x15, 0x7f]]).unwrap_err();
+    assert!(err.to_string().contains("Assign a mic"), "{err}");
+    until("mic refusal turns the send off", &|fx| {
+        !fx.on && fx.target == DECKS
+    });
+    let mut last = 0x20;
+    for n in (0x20..=0x2d).rev() {
+        send(vec![[0x94, last, 0], [0x94, n, 0x7f]])?;
+        until(&format!("effect {n:x}"), &|fx| fx.effect == n - 0x20);
+        last = n;
+    }
+    for raw in [0u16, 4223, 16383] {
+        send(vec![
+            [0xb4, 0x02, (raw >> 7) as u8],
+            [0xb4, 0x22, (raw & 127) as u8],
+        ])?;
+        until(&format!("depth {raw}"), &|fx| {
+            (fx.depth - raw as f32 / 16383.).abs() < 1e-4
+        });
+    }
+    Ok(())
+}

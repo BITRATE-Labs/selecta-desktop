@@ -20,6 +20,8 @@ fn only_an_unambiguous_flx10_name_matches() {
         "Unknown",
         "virtual DDJ-FLX10",
         "DDJ-FLX10 backup",
+        // Windows MIDI Services names a second endpoint like this.
+        "MIDIIN2 (DDJ-FLX10)",
     ] {
         assert!(!flx10::matches_port(name))
     }
@@ -836,4 +838,25 @@ fn shifted_browse_zooms_one_step_per_detent() {
         let g = s.parse("flx", &[0xb6, n, v]).unwrap();
         assert_eq!((g.target.as_str(), g.value), (target, value));
     }
+}
+#[test]
+fn flx_busy_then_released_toasts_once_each_way() {
+    use runtime::Link::{Absent, Busy, Connected};
+    let busy = Busy("DDJ-FLX10".into());
+    let live = Connected("DDJ-FLX10".into());
+    // Rekordbox holds the port at start, every rescan sees it busy.
+    let toast = busy.announce(&Absent).unwrap();
+    assert!(toast.contains("Close any application"), "{toast}");
+    assert_eq!(busy.announce(&busy), None);
+    // Rekordbox closes: the next rescan connects.
+    assert_eq!(
+        live.announce(&busy).as_deref(),
+        Some("DDJ-FLX10 connected.")
+    );
+    assert_eq!(live.announce(&live), None);
+    // Plugged in or powered on late: it simply works, no toast.
+    assert_eq!(live.announce(&Absent), None);
+    assert_eq!(Absent.announce(&live), None);
+    // Taken again after a loss (another app grabbed it on replug).
+    assert!(busy.announce(&Absent).is_some());
 }
