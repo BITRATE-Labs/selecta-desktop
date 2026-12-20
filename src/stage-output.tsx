@@ -12,6 +12,18 @@ export function StageOutput() {
   const [copied, showCopied] = useState(false);
   const [error, warn] = useState("");
   const [address, select] = useState("");
+  const [preset, choose] = useState("simple");
+  const [titles, setTitles] = useState(true);
+  const [laptop, setLaptop] = useState("dj|vj");
+  const [test, calibrate] = useState(false);
+  const query = new URLSearchParams();
+  if (preset !== "profile") query.set("preset", preset);
+  if (preset === "orbit") query.set("laptop", laptop);
+  if (!titles) query.set("titles", "off");
+  if (test) query.set("test", "1");
+  const url = stage.url
+    ? stage.url + (query.size ? "?" + query.toString() : "")
+    : "";
   // Follow the reader count while the panel is open.
   useEffect(() => {
     const read = () =>
@@ -37,11 +49,11 @@ export function StageOutput() {
     warn("");
     if (!stage.url) return;
     try {
-      await navigator.clipboard.writeText(stage.url);
+      await navigator.clipboard.writeText(url);
       showCopied(true);
       select("");
     } catch {
-      select(stage.url);
+      select(url);
     }
   }
   return (
@@ -68,20 +80,71 @@ export function StageOutput() {
           {stage.enabled ? "Stop stage" : "Start stage"}
         </button>
       </div>
-      <ol>
-        <li>
-          Add a <strong>Browser</strong> source in OBS and paste the address
-          into <strong>URL</strong>.
-        </li>
-        <li>
-          Set <code>{browserSize}</code>. Width and height follow the layout:
-          1280 × 720 for simple, 1920 × 1080 for orbit.
-        </li>
-        <li>
-          Add <code>?layout=orbit</code> for the Orbit world, or{" "}
-          <code>?test=1</code> to calibrate a layout.
-        </li>
-      </ol>
+      <div
+        onChange={() => {
+          showCopied(false);
+          select("");
+        }}
+      >
+        <label>
+          Browser source
+          <select
+            data-id="stage-layout"
+            value={preset}
+            onChange={(e) => choose(e.target.value)}
+          >
+            <option value="simple">ESRR · 1280 × 720</option>
+            <option value="orbit">Orbit · 1920 × 1080</option>
+            <option value="profile">Profile · simple.json</option>
+          </select>
+        </label>
+        {preset === "orbit" && (
+          <label>
+            Laptop
+            <select
+              data-id="stage-laptop"
+              value={laptop}
+              onChange={(e) => setLaptop(e.target.value)}
+            >
+              <option value="dj|vj">DJ and visuals</option>
+              <option value="dj">DJ only</option>
+              <option value="vj">Visuals only</option>
+              <option value="window">Selecta window via OBS</option>
+              <option value="clip">Loop laptop.webm</option>
+            </select>
+          </label>
+        )}
+        {preset === "orbit" && laptop === "window" && (
+          <p>
+            Place a Selecta Window Capture under Stage in OBS. Fit it to the
+            laptop at x 0, y 780, 512 × 300. Check that only Selecta is visible.
+          </p>
+        )}
+        <label>
+          Show track titles on Stage
+          <input
+            data-id="stage-titles"
+            type="checkbox"
+            checked={titles}
+            onChange={(e) => setTitles(e.target.checked)}
+          />
+        </label>
+        <details>
+          <summary>Advanced · calibration</summary>
+          <label>
+            Show test pattern
+            <input
+              type="checkbox"
+              checked={test}
+              onChange={(e) => calibrate(e.target.checked)}
+            />
+          </label>
+        </details>
+      </div>
+      <p>
+        Paste the new URL into your OBS Browser source after each change. Set{" "}
+        <code>{browserSize}</code>.
+      </p>
       <div className="obsHead">
         <button
           data-id="stage-copy"

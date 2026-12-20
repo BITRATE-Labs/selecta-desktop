@@ -1,6 +1,6 @@
 {
   "name": "orbit",
-  "note": "BITRATE Orbit, Advanced UV (packed) mode. Rects from orbit-video-layout.json (orbit-advanced-1080-v3, 2026-12-19). Gutters and the DMX strip stay black.",
+  "note": "BITRATE Orbit, Advanced UV (packed) mode. Rects from orbit-video-layout.json (orbit-advanced-1080-v3, 2026-12-19). Gutters and the DMX strip stay black. Laptop alternatives (clip, real window under a transparent zone) are in docs/Stage.md.",
   "size": [1920, 1080],
   "background": "#000000",
   "deck_colors": ["#39dce2", "#ff9853", "#bd9aff", "#61e3a2"],
@@ -9,52 +9,48 @@
       "id": "tv-1",
       "rect": [0, 0, 344, 774],
       "inset": 0,
-      "content": "waveform",
-      "deck": "loudest",
-      "scroll": "down",
-      "beats": 16
+      "content": "show",
+      "style": "pillar",
+      "variant": 0
     },
     {
       "id": "tv-2",
       "rect": [352, 0, 344, 774],
       "inset": 0,
-      "content": "waveform",
-      "deck": "loudest",
-      "scroll": "down",
-      "beats": 16
+      "content": "show",
+      "style": "pillar",
+      "variant": 1
     },
     {
       "id": "tv-3",
       "rect": [704, 0, 344, 774],
       "inset": 0,
-      "content": "waveform",
-      "deck": "loudest",
-      "scroll": "down",
-      "beats": 16
+      "content": "show",
+      "style": "pillar",
+      "variant": 2
     },
     {
       "id": "tv-4",
       "rect": [1056, 0, 344, 774],
       "inset": 0,
-      "content": "waveform",
-      "deck": "loudest",
-      "scroll": "down",
-      "beats": 16
+      "content": "show",
+      "style": "pillar",
+      "variant": 3
     },
     {
       "id": "tv-front",
       "rect": [1408, 0, 294, 904],
       "rotate": 90,
       "inset": 0,
-      "content": "deck",
-      "deck": "loudest"
+      "content": "show",
+      "style": "front"
     },
     {
       "id": "laptop",
       "rect": [0, 780, 512, 300],
       "inset": 0,
-      "content": "clip",
-      "src": "laptop.webm"
+      "content": "mirror",
+      "split": "dj|vj"
     },
     {
       "id": "deck-1",

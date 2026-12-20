@@ -3,6 +3,7 @@
 //   ?layout=<name>  <profile>/Stage/<name>.json (default "simple")
 //   ?test=1         every zone as a labelled box, for UV calibration
 //   ?demo=1         a built-in fixture instead of the app, for any browser
+import { analyse, music } from "./stage-music";
 import { anchor, now, position, type Anchor } from "./transport-view";
 import { parseLayout, type Layout, type Zone } from "./stage-layout";
 import { drawScene, problem, standby, type DeckView } from "./stage-draw";
@@ -22,6 +23,9 @@ type Deck = {
   bpm: number;
   beat: number;
   grid: number;
+  bar_offset?: number;
+  phrase_offset?: number;
+  drop?: number;
   cue: number;
   key: string;
   title: string;
@@ -33,6 +37,8 @@ type Packet = {
   at: number;
   review?: boolean;
   seeks?: number;
+  master?: number;
+  cross?: number;
   count: number;
   decks: Deck[];
 };
@@ -40,7 +46,9 @@ type Packet = {
 const query = new URLSearchParams(location.search);
 const demo = query.get("demo") === "1";
 const test = query.get("test") === "1";
-const name = query.get("layout") || "simple";
+const preset = query.get("preset");
+const builtIn = preset === "simple" || preset === "orbit";
+const name = builtIn ? preset : query.get("layout") || "simple";
 const canvas = document.querySelector("canvas")!;
 const ctx = canvas.getContext("2d")!;
 
@@ -190,6 +198,9 @@ function view(p: Packet, i: number, t: number): DeckView {
     bpm: d.bpm,
     beat: d.beat,
     grid: d.grid,
+    barOffset: d.bar_offset ?? 0,
+    phraseOffset: d.phrase_offset ?? 0,
+    drop: d.drop ?? 0,
     cue: d.cue,
     key: d.key,
     title: d.title,
@@ -224,7 +235,7 @@ function paint() {
   const p = packet;
   if (p) rank(p, t);
   const views = new Map<number, DeckView>();
-  const deck = (zone: Zone) => {
+  const deck = (zone: Pick<Zone, "deck">) => {
     if (!p) return;
     const i =
       zone.deck === "loudest"
@@ -237,6 +248,14 @@ function paint() {
     if (!v) views.set(i, (v = view(p, i, t)));
     return v;
   };
+  if (p && !test)
+    analyse(music, {
+      t,
+      count: p.count,
+      view: (i) => deck({ deck: i }),
+      master: p.master ?? 0,
+      cross: p.cross ?? 0.5,
+    });
   drawScene(ctx, layout, {
     frame,
     t,
@@ -250,19 +269,37 @@ function paint() {
 
 async function start() {
   try {
-    const raw = demo
-      ? ({ simple, orbit } as Record<string, unknown>)[name]
-      : await fetch("layout/" + encodeURIComponent(name)).then((r) =>
-          r.ok
-            ? r.json()
-            : Promise.reject(
-                Error(
-                  r.status === 404 ? "No such layout." : "HTTP " + r.status,
+    const raw =
+      demo || builtIn
+        ? ({ simple, orbit } as Record<string, unknown>)[name]
+        : await fetch("layout/" + encodeURIComponent(name)).then((r) =>
+            r.ok
+              ? r.json()
+              : Promise.reject(
+                  Error(
+                    r.status === 404 ? "No such layout." : "HTTP " + r.status,
+                  ),
                 ),
-              ),
-        );
+          );
     if (!raw) throw Error("No such built-in layout. Try simple or orbit.");
     layout = parseLayout(raw);
+    for (const zone of layout.zones) {
+      if (query.get("titles") === "off") zone.titles = "never";
+      if (zone.id !== "laptop") continue;
+      const laptop = query.get("laptop");
+      if (laptop === "clip") {
+        zone.content = "clip";
+        zone.src = "laptop.webm";
+      }
+      if (laptop === "window") {
+        zone.content = "blank";
+        zone.color = "transparent";
+      }
+      if (laptop === "dj" || laptop === "vj" || laptop === "dj|vj") {
+        zone.content = "mirror";
+        zone.split = laptop;
+      }
+    }
   } catch (e) {
     failure =
       e instanceof SyntaxError

@@ -23,6 +23,17 @@ const LAYOUTS: [(&str, &str); 2] = [
     ("simple", include_str!("../../../src/stage-simple.json")),
     ("orbit", include_str!("../../../src/stage-orbit.json")),
 ];
+/// FNV-1a of earlier shipped defaults (carriage returns removed). A file
+/// still byte-identical to one of these was never edited, so it is replaced.
+const OLD_DEFAULTS: [u64; 2] = [0x6be1153db0e05985, 0x2bd5bb805862f796];
+fn fnv(bytes: &[u8]) -> u64 {
+    bytes
+        .iter()
+        .filter(|&&b| b != b'\r')
+        .fold(0xcbf29ce484222325, |h, &b| {
+            (h ^ u64::from(b)).wrapping_mul(0x100000001b3)
+        })
+}
 const CSP: &str = "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'";
 
 /// What the page reads: the desk in the app, a fixture in tests.
@@ -31,6 +42,11 @@ pub(super) trait Source: Send + Sync + 'static {
     fn state(&self, prev: &mut Value);
     fn wave(&self, id: Id) -> Option<Vec<u8>>;
     fn cover(&self, id: Id) -> Option<Vec<u8>>;
+    /// Master spectrum, 30 third-octave bands in dB. Only read when a page
+    /// asks for it: the engine tap has one reader at a time.
+    fn spectrum(&self) -> Option<Vec<f32>> {
+        None
+    }
 }
 
 struct Shared {
@@ -147,7 +163,9 @@ fn serve<S: Source>(mut stream: TcpStream, shared: &Shared, source: &Weak<S>) ->
     let Some((path, range)) = read_path(&mut stream)? else {
         return missing(&mut stream);
     };
-    let path = path.split(['?', '#']).next().unwrap_or_default();
+    let path = path.split('#').next().unwrap_or_default();
+    let (path, query) = path.split_once('?').unwrap_or((path, ""));
+    let spectrum = query.split('&').any(|q| q == "spectrum=1");
     let Some(rest) = path
         .strip_prefix('/')
         .and_then(|p| p.strip_prefix(shared.token.as_str()))
@@ -170,7 +188,7 @@ fn serve<S: Source>(mut stream: TcpStream, shared: &Shared, source: &Weak<S>) ->
             }
             _ => missing(&mut stream),
         },
-        ("state", "") => events(stream, shared, source),
+        ("state", "") => events(stream, shared, source, spectrum),
         ("layout", name) if layout_name(name) => {
             match fs::read(shared.folder.join(format!("{name}.json"))) {
                 Ok(body) => reply(&mut stream, "200 OK", "application/json", &body),
@@ -251,7 +269,12 @@ fn media(stream: &mut TcpStream, path: &Path, range: Option<String>) -> Result<(
     Ok(())
 }
 /// About 30 state events a second until the page leaves or output stops.
-fn events<S: Source>(mut stream: TcpStream, shared: &Shared, source: &Weak<S>) -> Result<()> {
+fn events<S: Source>(
+    mut stream: TcpStream,
+    shared: &Shared,
+    source: &Weak<S>,
+    spectrum: bool,
+) -> Result<()> {
     stream.set_nodelay(true)?;
     stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\nretry: 1000\n\n")?;
     let mut state = Value::Null;
@@ -259,6 +282,13 @@ fn events<S: Source>(mut stream: TcpStream, shared: &Shared, source: &Weak<S>) -
         let began = Instant::now();
         let Some(desk) = source.upgrade() else { break };
         desk.state(&mut state);
+        // A busy tap keeps the last bands, like the rest of the state.
+        if spectrum
+            && !state.is_null()
+            && let Some(bands) = desk.spectrum()
+        {
+            state["spectrum"] = json!(bands);
+        }
         drop(desk);
         if !state.is_null() {
             let mut line = b"data: ".to_vec();
@@ -280,7 +310,8 @@ impl Link {
         fs::create_dir_all(folder.join("media"))?;
         for (name, body) in LAYOUTS {
             let file = folder.join(format!("{name}.json"));
-            if !file.exists() {
+            let stale = fs::read(&file).map_or(true, |old| OLD_DEFAULTS.contains(&fnv(&old)));
+            if stale {
                 fs::write(file, body)?;
             }
         }
@@ -360,7 +391,7 @@ struct Song {
     private: bool,
 }
 /// The page's view of every deck. Arrays follow the deck count.
-fn state_json(motion: &Value, board: &Board, levels: &[f32], songs: &[Song]) -> Value {
+fn state_json(motion: &Value, board: &Board, levels: &[f32], master: f32, songs: &[Song]) -> Value {
     let decks: Vec<Value> = board
         .decks
         .iter()
@@ -388,10 +419,26 @@ fn state_json(motion: &Value, board: &Board, levels: &[f32], songs: &[Song]) -> 
             v["artist"] = json!(song.artist);
             v["key"] = json!(song.key);
             v["private"] = json!(song.private);
+            // Show inputs: drop mark (frames), phrase lineup, the channel's
+            // fader, EQ (1 = flat, 0 = kill), stems mask and crossfader side.
+            v["drop"] = json!(if ready { d.marks.drop } else { 0. });
+            v["bar_offset"] = json!(d.marks.bar_offset);
+            v["phrase_offset"] = json!(d.marks.phrase_offset);
+            v["fader"] = json!(d.fader);
+            v["eq"] = json!([d.low, d.mid, d.high]);
+            v["parts"] = json!(d.parts);
+            v["assign"] = json!(d.assign);
             v
         })
         .collect();
-    let mut state = json!({"at": motion["at"], "count": decks.len(), "decks": decks});
+    let mut state = json!({
+        "at": motion["at"],
+        "count": decks.len(),
+        "decks": decks,
+        "cross": board.cross,
+        "master": master,
+        "fx": board.beat_fx.on,
+    });
     for key in ["review", "seeks"] {
         if !motion[key].is_null() {
             state[key] = motion[key].clone();
@@ -515,7 +562,7 @@ impl Source for Desk {
             })
             .collect();
         drop((entries, data));
-        *prev = state_json(&motion, &board, &levels.channels(), &songs);
+        *prev = state_json(&motion, &board, &levels.channels(), levels.master, &songs);
     }
     fn wave(&self, id: Id) -> Option<Vec<u8>> {
         self.waveform(id).ok()
@@ -523,6 +570,18 @@ impl Source for Desk {
     fn cover(&self, id: Id) -> Option<Vec<u8>> {
         let row = self.lib.lookup(id).ok()?;
         embedded_cover(&row.path).map(Vec::from)
+    }
+    /// Master only. The Output panel's headphone spectrum shares this tap;
+    /// a read with the other selection clears it, so the two fight while
+    /// both are open (see docs/Stage.md).
+    fn spectrum(&self) -> Option<Vec<f32>> {
+        let mut block = spectrum::buffer();
+        let route = self.route.try_lock()?.clone();
+        match route {
+            crate::audio::Source::Live(l) => l.try_lock()?.spectrum.read(false, &mut block),
+            crate::audio::Source::Review(r) => r.try_lock()?.spectrum.read(false, &mut block),
+        }
+        Some(spectrum::measure(&block).bands.to_vec())
     }
 }
 
@@ -543,13 +602,16 @@ mod tests {
                 title: "Shown".into(),
                 ..Song::default()
             }];
-            *prev = state_json(&motion, &board, &[0.5, 0., 0., 0.], &songs);
+            *prev = state_json(&motion, &board, &[0.5, 0., 0., 0.], 0.5, &songs);
         }
         fn wave(&self, _: Id) -> Option<Vec<u8>> {
             Some(vec![1, 2, 3, 4])
         }
         fn cover(&self, _: Id) -> Option<Vec<u8>> {
             None
+        }
+        fn spectrum(&self) -> Option<Vec<f32>> {
+            Some(vec![-20.; 30])
         }
     }
     fn assets() -> Assets {
@@ -627,8 +689,15 @@ mod tests {
         assert!(get(&link, &format!("{base}image/..%2fstage-local.json"), None).contains("404"));
         // Defaults are written once and never overwritten.
         let simple = get(&link, &format!("{base}layout/simple"), None);
-        assert!(simple.contains("200 OK") && simple.contains("\"loudest2\""));
+        assert!(simple.contains("200 OK") && simple.contains("\"show\""));
         fs::write(dir.path().join("Stage/orbit.json"), "{\"mine\":1}").unwrap();
+        // An untouched earlier default is replaced by the current one.
+        let old = "{\n  \"name\": \"x\"\n}\n";
+        assert_ne!(fnv(old.as_bytes()), fnv(b"{}"));
+        assert_eq!(
+            fnv(old.as_bytes()),
+            fnv(old.replace('\n', "\r\n").as_bytes())
+        );
         drop(link);
         let link = Link::start(dir.path(), Arc::downgrade(&fake), assets()).unwrap();
         assert!(get(&link, &format!("{base}layout/orbit"), None).ends_with("{\"mine\":1}"));
@@ -679,7 +748,7 @@ mod tests {
             .unwrap();
         write!(
             socket,
-            "GET {}state HTTP/1.1\r\nHost: {addr}\r\n\r\n",
+            "GET {}state?spectrum=1 HTTP/1.1\r\nHost: {addr}\r\n\r\n",
             url.path()
         )
         .unwrap();
@@ -705,6 +774,10 @@ mod tests {
             assert_eq!(e["decks"][0]["beat"], 24000.);
             assert_eq!(e["decks"][0]["level"], 0.5);
             assert_eq!(e["decks"][1]["title"], "");
+            assert_eq!(e["decks"][0]["fader"], 1.);
+            assert_eq!(e["decks"][0]["eq"], json!([1., 1., 1.]));
+            assert_eq!(e["master"], 0.5);
+            assert_eq!(e["spectrum"].as_array().unwrap().len(), 30);
         }
         // A fifth simultaneous reader is turned away; the four keep going.
         let mut held: Vec<TcpStream> = (0..3)
@@ -735,7 +808,7 @@ mod tests {
     fn state_arrays_follow_the_board() {
         let board = Board::default();
         let motion = json!({"at": 1, "review": true, "decks": vec![json!({}); board.decks.len()]});
-        let s = state_json(&motion, &board, &board_levels(), &[]);
+        let s = state_json(&motion, &board, &board_levels(), 0., &[]);
         assert_eq!(s["count"], board.decks.len());
         assert_eq!(s["decks"].as_array().unwrap().len(), board.decks.len());
         assert_eq!(s["review"], true);

@@ -1,6 +1,7 @@
 // Draws stage zones onto one 2D canvas. Everything here must survive a
 // 720p stream: near-white on near-black for anything read, colour only on
 // large fills, no line thinner than 6 px, text never under 29 px (20 px caps).
+import { music } from "./stage-music";
 import { Painter, type Lane } from "./wave-painter";
 import type { Anchor } from "./transport-view";
 import type { Layout, Zone } from "./stage-layout";
@@ -16,6 +17,9 @@ export type DeckView = {
   bpm: number;
   beat: number;
   grid: number;
+  barOffset: number;
+  phraseOffset: number;
+  drop: number;
   cue: number;
   key: string;
   title: string;
@@ -232,7 +236,10 @@ function ring(
 type State = { text: string; fill: string; ink: string };
 function state(d: DeckView, color: string): State | undefined {
   if (!d.id || !d.length) return;
-  if (d.playing) return { text: "PLAY", fill: color, ink: dark };
+  if (d.playing)
+    return d.level > 0.02
+      ? { text: "AIR", fill: color, ink: dark }
+      : { text: "PLAY", fill: "#3a4654", ink };
   if (Math.abs(d.pos - d.cue) < 4800)
     return { text: "CUE", fill: "#ffd060", ink: dark };
   return { text: "STOP", fill: "#3a4654", ink };
@@ -394,17 +401,10 @@ function small(ctx: Ctx, d: DeckView, color: string, w: number, h: number) {
   }
   const bpm = d.id && d.bpm > 0 ? String(Math.round(d.bpm)) : "--";
   ctx.textBaseline = "middle";
-  label(
-    ctx,
-    bpm,
-    x0,
-    pad + top / 2 + 2,
-    right - x0,
-    top * 0.95,
-    "#ffffff",
-    MIN,
-    700,
-  );
+  // A narrow state badge must never turn a three-digit tempo into "1…".
+  ctx.fillStyle = ink;
+  ctx.font = face(top * 0.86, 700);
+  ctx.fillText(bpm, x0, pad + top / 2 + 2, right - x0);
   ctx.textBaseline = "alphabetic";
   progress(ctx, d, color, x0, h - bar - pad, cw, bar);
 }
@@ -476,7 +476,8 @@ function centred(
   let size = px;
   ctx.font = face(size);
   const wide = ctx.measureText(text).width;
-  if (wide > w * 0.92) size = Math.max(floor, (size * w * 0.92) / wide);
+  if (wide > w * 0.92)
+    size = Math.max(floor, Math.floor((size * w * 0.9) / wide));
   ctx.font = face(size);
   ctx.fillStyle = color;
   ctx.fillText(fit(ctx, text, w * 0.92), w / 2, h / 2);
@@ -586,6 +587,11 @@ function content(
   layout: Layout,
 ) {
   switch (zone.content) {
+    case "show":
+    case "mirror":
+    case "spectrum":
+    case "wash":
+      return performanceView(ctx, zone, s, w, h, layout);
     case "deck":
       return deck(ctx, zone, s, w, h, layout);
     case "waveform": {
@@ -628,6 +634,7 @@ function content(
       );
     }
     case "blank":
+      if (zone.color === "transparent") return ctx.clearRect(0, 0, w, h);
       ctx.fillStyle = zone.color;
       return ctx.fillRect(0, 0, w, h);
     case "text":
@@ -702,4 +709,167 @@ export function problem(
       ctx.fillText(fit(ctx, line, w - 140), 84, 130 + i * 38),
     );
   ctx.textBaseline = "alphabetic";
+}
+
+// Use the same clock and channel colours for every surface in the room.
+function performanceView(
+  ctx: Ctx,
+  z: Zone,
+  s: Scene,
+  w: number,
+  h: number,
+  layout: Layout,
+) {
+  const lead = music.decks[music.lead],
+    v = lead?.v;
+  const accent = colorOf(layout, Math.max(0, music.lead));
+  const other = colorOf(
+    layout,
+    (Math.max(0, music.lead) + 1) % layout.deckColors.length,
+  );
+  const mirror = z.content === "mirror";
+  const split = mirror && z.split === "dj|vj";
+  const width = split ? w / 2 : w;
+  if (mirror && z.split !== "vj") {
+    ctx.fillStyle = dark;
+    ctx.fillRect(0, 0, width, h);
+    const row = h / Math.max(1, music.count);
+    music.decks.forEach(({ v: d }, i) => {
+      const color = colorOf(layout, i);
+      ctx.fillStyle = d?.playing ? color : dim;
+      ctx.font = face(Math.min(28, row * 0.4), 700);
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      ctx.fillText(String(i + 1), 8, (i + 0.5) * row);
+      if (d?.id)
+        wave(
+          ctx,
+          z.id + "-deck" + i,
+          d,
+          s,
+          36,
+          i * row + 4,
+          width - 42,
+          row - 8,
+          12,
+          color,
+        );
+    });
+    if (!split) return;
+    ctx.translate(width, 0);
+  }
+  const pillar = z.style === "pillar";
+  const time = ((lead?.beats ?? 0) * Math.PI) / 16 + (z.variant * Math.PI) / 2;
+  const cx = width * 0.5,
+    cy = h * 0.5;
+  const field = ctx.createRadialGradient(cx, cy, 0, cx, cy, Math.hypot(cx, cy));
+  field.addColorStop(0, accent);
+  field.addColorStop(0.65, "#15132b");
+  field.addColorStop(1, dark);
+  ctx.fillStyle = dark;
+  ctx.fillRect(0, 0, width, h);
+  ctx.globalAlpha =
+    z.content === "wash"
+      ? Math.min(
+          1,
+          0.14 +
+            (z.band === "all"
+              ? music.energy
+              : music[z.band === "low" ? "bass" : z.band]),
+        )
+      : music.field * 0.6;
+  ctx.fillStyle = field;
+  ctx.fillRect(0, 0, width, h);
+  ctx.globalAlpha = 1;
+  if (z.content === "wash") return;
+  if (z.content !== "spectrum") {
+    // Nested contours fold towards the centre during the build.
+    ctx.save();
+    ctx.translate(cx, cy);
+    if (pillar) ctx.rotate(Math.PI / 2);
+    const length = pillar ? h : width,
+      span = pillar ? width : h;
+    for (let k = 0; k < 20; k++) {
+      const u = k / 19;
+      ctx.beginPath();
+      for (let j = 0; j <= 100; j++) {
+        const x = j / 100;
+        const twist =
+          Math.sin(x * 5 + time + u * 1.9) * 0.26 +
+          Math.sin(x * 10 - time * 1.3 + u) * 0.09;
+        const y =
+          (twist + (u - 0.5) * (0.38 + 0.22 * Math.cos(time + x * 7))) *
+          (1 - music.tension * 0.42 + music.release * 0.38);
+        ctx.lineTo((x - 0.5) * length, y * span);
+      }
+      ctx.globalAlpha = 0.12 + 0.55 * Math.sin(u * Math.PI);
+      ctx.strokeStyle = k < 10 ? accent : other;
+      ctx.lineWidth = Math.max(2, span * 0.006);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+  const step = width / z.bands;
+  ctx.fillStyle = accent;
+  for (let k = 0; k < z.bands; k++) {
+    const energy = music.spectrum[Math.floor((k * 30) / z.bands)];
+    const height = 4 + energy * h * (z.content === "spectrum" ? 0.95 : 0.2);
+    ctx.fillRect(k * step, h - height, step * 0.72, height);
+  }
+  if (z.content === "spectrum") return;
+  if (pillar || mirror) {
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 8;
+    for (let k = 0; k < 3; k++) {
+      ctx.globalAlpha = 0.8 - k * 0.2;
+      ctx.beginPath();
+      ctx.arc(
+        cx,
+        cy,
+        Math.min(width, h) * (0.16 + k * 0.105 + music.pulse * 0.025),
+        time + k,
+        time + k + Math.PI * 1.65,
+      );
+      ctx.stroke();
+    }
+    return;
+  }
+  if (z.style === "simple") {
+    const live = music.decks.filter((d) => d.on && d.audible > 0.1);
+    const lane = Math.min(h * 0.115, (h * 0.36) / Math.max(1, live.length));
+    live.forEach(({ v: d }, i) => {
+      if (d)
+        wave(
+          ctx,
+          z.id + d.index,
+          d,
+          s,
+          width * 0.07,
+          cy + (i - live.length / 2) * lane,
+          width * 0.86,
+          lane - 3,
+          24,
+          colorOf(layout, d.index),
+        );
+    });
+  }
+  const announce = music.announce.age < 8;
+  const label = Number.isFinite(music.barsLeft)
+    ? Math.ceil(music.barsLeft) + (music.barsLeft <= 1 ? " BAR" : " BARS")
+    : v?.heard && z.titles !== "never"
+      ? title(v, z).text
+      : "SELECTA";
+  ctx.save();
+  ctx.translate(0, z.style === "simple" ? -h * 0.27 : 0);
+  ctx.shadowColor = "#030509";
+  ctx.shadowBlur = 14;
+  centred(
+    ctx,
+    label,
+    width,
+    h,
+    z.style === "front" ? h * 0.43 : h * (announce ? 0.12 : 0.075),
+    ink,
+  );
+  ctx.restore();
 }

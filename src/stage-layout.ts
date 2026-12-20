@@ -10,12 +10,18 @@ export const contents = [
   "ring",
   // A looping muted video from <profile>/Stage/media.
   "clip",
-  // Later stages: parsed and shown as labelled placeholders.
+  // A composed VJ picture driven by the decks; `style` picks which.
+  "show",
+  // Master spectrum bars, a deck-colour field, a mini DJ + VJ view.
   "spectrum",
   "wash",
   "mirror",
+  // Reserved: parsed and shown as a labelled placeholder.
   "video",
 ] as const;
+export const styles = ["simple", "pillar", "front"] as const;
+export const splits = ["dj|vj", "dj", "vj"] as const;
+export const washBands = ["low", "mid", "high", "all"] as const;
 export type Content = (typeof contents)[number];
 /** A 0-based deck index, or the deck ranked by post-fader level. */
 export type DeckRef = number | "loudest" | "loudest2";
@@ -42,7 +48,18 @@ export type Zone = {
   titles: "audible" | "always" | "never";
   text: string;
   src: string;
+  /** blank: a colour, or "transparent" so OBS can show a source below. */
   color: string;
+  /** show: which composition. */
+  style: (typeof styles)[number];
+  /** show: 0-7, shifts the look by phrase so neighbours differ. */
+  variant: number;
+  /** spectrum: bar count, 6-30. */
+  bands: number;
+  /** wash: which band drives the brightness. */
+  band: (typeof washBands)[number];
+  /** mirror: DJ view, VJ view or both side by side. */
+  split: (typeof splits)[number];
 };
 export type Layout = {
   name: string;
@@ -186,8 +203,30 @@ export function parseLayout(input: unknown): Layout {
       )
         at("src must name a video file in the Stage/media folder.");
       const color = z.color ?? "#000000";
-      if (typeof color !== "string" || !hex.test(color))
-        at("color must be like #000000.");
+      if (
+        typeof color !== "string" ||
+        !(hex.test(color) || (content === "blank" && color === "transparent"))
+      )
+        at(
+          content === "blank"
+            ? 'color must be like #000000 or "transparent".'
+            : "color must be like #000000.",
+        );
+      const style = z.style ?? "simple";
+      if (!styles.includes(style as Zone["style"]))
+        at("style must be one of " + styles.join(", ") + ".");
+      const variant = z.variant ?? 0;
+      if (!whole(variant) || variant > 7)
+        at("variant must be a whole number 0-7.");
+      const bands = z.bands ?? 30;
+      if (!whole(bands) || bands < 6 || bands > 30)
+        at("bands must be a whole number 6-30.");
+      const band = z.band ?? "low";
+      if (!washBands.includes(band as Zone["band"]))
+        at("band must be one of " + washBands.join(", ") + ".");
+      const split = z.split ?? "dj|vj";
+      if (!splits.includes(split as Zone["split"]))
+        at("split must be one of " + splits.join(", ") + ".");
       if (!r) return;
       const turn = Math.round((finite(rotate) ? rotate : 0) / 90);
       const quarter = Math.abs(turn) % 2 === 1;
@@ -215,6 +254,11 @@ export function parseLayout(input: unknown): Layout {
         text: typeof text === "string" ? text : "",
         src: typeof src === "string" ? src : "",
         color: typeof color === "string" ? color : "#000000",
+        style: style as Zone["style"],
+        variant: whole(variant) ? variant : 0,
+        bands: whole(bands) ? bands : 30,
+        band: band as Zone["band"],
+        split: split as Zone["split"],
       });
     });
   if (problems.length) throw Error(problems.join("\n"));

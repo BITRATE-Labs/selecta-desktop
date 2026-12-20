@@ -6,10 +6,10 @@ Testing builds only for now (feature flag `stage`).
 
 ## Start it
 
-1. Open **Audio outputs → OBS**. Under **Stage page for OBS**, press **Start stage**.
-2. Press **Copy stage address**. It looks like `http://127.0.0.1:PORT/TOKEN/` and stays the same on this computer.
+1. Open **File → Settings → OBS & visuals**. Under **Stage page for OBS**, press **Start stage**.
+2. Choose **ESRR** or **Orbit**, set title visibility, then press **Copy stage address**. Paste a fresh address into OBS after changing these options. Existing sources keep their previous settings.
 3. In OBS add a **Browser** source. Paste the address into **URL**, tick **Custom frame rate** and set **FPS** 30. Leave **Shutdown source when not visible** off. Set **Width** and **Height** to the layout's size: 1280 × 720 for `simple`, 1920 × 1080 for `orbit`.
-4. For the Orbit world add `?layout=orbit` to the end of the address, and turn on **ADVANCED UV** on the world's Googie board (upper deck). Without it the world expects a plain 16:9 picture, so use `simple`.
+4. For Orbit, turn on **ADVANCED UV** on the world's Googie board (upper deck). Without it the world expects a plain 16:9 picture, so use `simple`.
 
 The page only reads. It cannot change anything in Selecta, and only programs on this computer can open it. Start the stage again after restarting Selecta; until then the page shows **STAGE STANDBY** and reconnects by itself.
 
@@ -26,7 +26,7 @@ Layouts are JSON files in the `Stage` folder of your profile. Selecta writes `si
   ] }
 ```
 
-`size` sets the frame (default `[1280, 720]`); the page draws at exactly that size. `orbit.json` is Orbit's packed layout at 1920 × 1080 (`orbit-advanced-1080-v3`): four pillar TVs showing the same downward-scrolling waveform of the loudest deck, the DJ front screen (picture turned 90° clockwise into its tile), the laptop clip, the four CDJ screens (decks 1–4 from the DJ's left), the ring strip split across `ring-a` and `ring-b`, and the reserved DMX strip kept black. Gutters between tiles stay black.
+`size` sets the frame (default `[1280, 720]`); the page draws at exactly that size. `orbit.json` is Orbit's packed layout at 1920 × 1080 (`orbit-advanced-1080-v3`): four pillar TVs with beat-driven contours, the DJ front screen (picture turned 90° clockwise into its tile), the laptop view, the four CDJ screens (decks 1–4 from the DJ's left), the ring strip split across `ring-a` and `ring-b`, and the reserved DMX strip kept black. Gutters between tiles stay black.
 
 Each zone:
 
@@ -38,7 +38,7 @@ Each zone:
 | `rotate` | Degrees about the zone's centre. At 90 or 270 the content is drawn at height × width, so a `waveform` with `rotate: 270` scrolls downward. |
 | `flip` | `"h"`, `"v"` or `"hv"`, for surfaces whose UVs are mirrored. |
 | `inset` | Dark gutter inside the zone in pixels (default 6). |
-| `content` | `deck`, `waveform`, `ring`, `clip`, `text`, `image`, `blank`. `spectrum`, `wash`, `mirror` and `video` are accepted but draw a "later" placeholder for now. |
+| `content` | `deck`, `waveform`, `ring`, `clip`, `text`, `image`, `blank`. `show`, `spectrum`, `wash` and `mirror` draw music-driven graphics. `video` is reserved. |
 | `deck` | `1`–`16`, `"loudest"` or `"loudest2"` (ranked by post-fader level, with a margin so zones do not flicker). A deck number beyond the decks in use draws a dim card. |
 | `beats` | Waveform length in beats (`waveform` default 16, the strip in `deck` default 8). |
 | `scroll` | `waveform` only: `"left"` (default) or `"down"` (upright zone, music moving downward). |
@@ -50,9 +50,15 @@ Each zone:
 
 A mistake in a layout (bad JSON, a zone outside the frame, a repeated id) is shown on the page in words instead of a blank frame.
 
+## Orbit laptop
+
+The default shows generated DJ and VJ views side by side. You can choose either alone. For the real app, choose **Selecta window via OBS** and paste the updated address. Put a **Window Capture** restricted to Selecta below Stage. Fit the capture into a 512 × 300 box at x 0, y 780. Leave the rest of the background black. Check a local recording after minimizing or reopening Selecta. Any dialog in the captured window could appear on screen.
+
+The ESRR and Orbit choices use built-in layouts, leaving profile edits untouched. A URL with `?layout=orbit` continues to use the profile file. Set `titles=off` to hide automatic titles on that source. This affects the picture only. It cannot redact text in a window capture or clip.
+
 ## Clips
 
-A `clip` zone loops a video from `Stage/media`, muted (the stream's audio is the DJ mix), cropped to fill the zone. Orbit's `laptop` zone expects `laptop.webm`; until the file is there it shows "put laptop.webm in Stage/media". Selecta does not supply clips.
+A `clip` zone loops a video from `Stage/media`, muted (the stream's audio is the DJ mix), cropped to fill the zone. Orbit's optional loop expects `laptop.webm`; until the file is there it shows "put laptop.webm in Stage/media". Selecta does not supply clips.
 
 Use WebM (VP9). H.264 in OBS's browser source has not been checked. To convert a clip and drop its sound:
 

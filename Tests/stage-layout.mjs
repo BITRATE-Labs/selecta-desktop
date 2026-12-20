@@ -9,10 +9,9 @@ const read = (name) =>
     readFileSync(new URL(`../src/stage-${name}.json`, import.meta.url)),
   );
 const simple = parseLayout(read("simple"));
-assert.equal(simple.zones.length, 5);
 assert.deepEqual(
-  simple.zones.map((z) => z.deck),
-  ["loudest", "loudest2", "loudest", "loudest", "loudest"],
+  simple.zones.map((z) => [z.content, z.style, z.w, z.h]),
+  [["show", "simple", 1280, 720]],
 );
 const orbit = parseLayout(read("orbit"));
 assert.deepEqual([orbit.w, orbit.h], [1920, 1080]);
@@ -24,8 +23,8 @@ assert.deepEqual(
   [294, 904, 904, 294, 90],
 );
 assert.deepEqual(
-  [1, 2, 3, 4].map((n) => at("tv-" + n).scroll),
-  ["down", "down", "down", "down"],
+  [1, 2, 3, 4].map((n) => at("tv-" + n).style),
+  ["pillar", "pillar", "pillar", "pillar"],
 );
 assert.deepEqual(
   [1, 2, 3, 4].map((n) => at("deck-" + n).deck),
@@ -38,7 +37,9 @@ assert.deepEqual(
     [1, 2],
   ],
 );
-assert.equal(at("laptop").content, "clip");
+assert.equal(front.style, "front");
+assert.equal(at("laptop").content, "mirror");
+assert.equal(at("laptop").split, "dj|vj");
 // Spec rects are [x0, y0, x1, y1): no tile reaches the reserved DMX strip
 // at x 1712 and no two tiles overlap.
 const tiles = orbit.zones.filter((z) => z.id !== "dmx");

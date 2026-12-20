@@ -1,0 +1,390 @@
+// What the show reacts to, worked out once per frame from deck state only:
+// beat, bar and phrase phase from the grid and the projected position, band
+// energy from the waveform bins under the playhead, who is audible, bars to
+// the drop, the drop release, loops and breakdowns. No wall-clock
+// oscillators: time only enters through smoothing, so a stopped deck is
+// still and a scratch scrubs everything with it.
+import type { DeckView } from "./stage-draw";
+
+export type DeckMusic = {
+  v?: DeckView;
+  /** A track with a beat grid. */
+  on: boolean;
+  /** Beats since the grid's first beat (fractional). */
+  beats: number;
+  /** 0..1 inside the beat, 0..4 inside the bar. */
+  phase: number;
+  bar: number;
+  /** Position inside the 16-beat and 64-beat phrase, after the lineup. */
+  p16: number;
+  p64: number;
+  /** Index of the 64-beat phrase; scene changes follow it. */
+  phrase: number;
+  /** Band energy under the playhead, 0..1, before the fader. */
+  peak: number;
+  low: number;
+  mid: number;
+  high: number;
+  /** Smoothed audibility (0..1) and share of the audible picture. */
+  audible: number;
+  weight: number;
+  /** Bars to the drop mark; NaN when there is none to count to. */
+  toDrop: number;
+  /** Beats since the drop was crossed while playing; NaN otherwise. */
+  sinceDrop: number;
+  looping: boolean;
+  loopBeats: number;
+  /** How quiet the bass is around the playhead against the whole track. */
+  calm: number;
+  // Internal.
+  id: string;
+  dropAt: number;
+  lastTo: number;
+  presence: number;
+  lowPeak: number;
+};
+export type Music = {
+  decks: DeckMusic[];
+  count: number;
+  /** Index of the deck that owns the picture, -1 when none is loaded. */
+  lead: number;
+  /** Decks clearly audible together (1 solo, 2 double, ... ). */
+  stack: number;
+  playing: boolean;
+  /** Normalised, smoothed energy 0..1 (attack ~60 ms, release ~300 ms). */
+  bass: number;
+  mid: number;
+  high: number;
+  energy: number;
+  /** Lead deck's beat pulse 0..1, zero when stopped or calm. */
+  pulse: number;
+  /** Build into the lead deck's drop: 0..1 over the last 8 bars. */
+  tension: number;
+  barsLeft: number;
+  /** Drop release: 1 at the drop, falling to 0 over 16 beats. */
+  release: number;
+  /** Beats since the drop, for the shock rings; NaN when none. */
+  sinceDrop: number;
+  /** Breakdown: calm, wide, slow. */
+  calm: number;
+  /** Look index (phrase-driven) and the previous one while blending. */
+  scene: number;
+  prevScene: number;
+  blend: number;
+  /** Brightness for large fills, slew-limited so nothing flashes. */
+  field: number;
+  /** 30 bands, 0..1, from the master spectrum or the decks' bins. */
+  spectrum: Float32Array;
+  master: number;
+  cross: number;
+  /** A newly audible lead track, aged in its own beats (title card). */
+  announce: { deck: number; id: string; from: number; age: number };
+};
+
+const fresh = (): DeckMusic => ({
+  on: false,
+  beats: 0,
+  phase: 0,
+  bar: 0,
+  p16: 0,
+  p64: 0,
+  phrase: 0,
+  peak: 0,
+  low: 0,
+  mid: 0,
+  high: 0,
+  audible: 0,
+  weight: 0,
+  toDrop: NaN,
+  sinceDrop: NaN,
+  looping: false,
+  loopBeats: 0,
+  calm: 0,
+  id: "",
+  dropAt: NaN,
+  lastTo: NaN,
+  presence: 0,
+  lowPeak: 0,
+});
+
+export const music: Music = {
+  decks: [],
+  count: 0,
+  lead: -1,
+  stack: 0,
+  playing: false,
+  bass: 0,
+  mid: 0,
+  high: 0,
+  energy: 0,
+  pulse: 0,
+  tension: 0,
+  barsLeft: NaN,
+  release: 0,
+  sinceDrop: NaN,
+  calm: 0,
+  scene: 0,
+  prevScene: 0,
+  blend: 1,
+  field: 0.2,
+  spectrum: new Float32Array(30),
+  master: 0,
+  cross: 0,
+  announce: { deck: -1, id: "", from: 0, age: 99 },
+};
+
+const mod = (a: number, n: number) => ((a % n) + n) % n;
+const clamp = (x: number, lo = 0, hi = 1) => Math.max(lo, Math.min(hi, x));
+export const smoothstep = (a: number, b: number, x: number) => {
+  const t = clamp((x - a) / (b - a));
+  return t * t * (3 - 2 * t);
+};
+/** One-pole smoothing with separate attack and release times (ms). */
+const ease = (
+  v: number,
+  target: number,
+  dt: number,
+  up: number,
+  down: number,
+) => v + (target - v) * (1 - Math.exp(-dt / (target > v ? up : down)));
+
+/** Max of each band over bins [a, b), 0..1. Bins are sqrt-scaled bytes. */
+const tap = new Float32Array(4);
+export function binsAt(bins: Uint8Array, a: number, b: number) {
+  const n = bins.length >> 2;
+  let i = Math.max(0, Math.floor(a));
+  const end = Math.min(n, Math.max(i + 1, Math.ceil(b)));
+  tap.fill(0);
+  for (; i < end; i++)
+    for (let k = 0; k < 4; k++) {
+      const x = bins[i * 4 + k];
+      if (x > tap[k]) tap[k] = x;
+    }
+  for (let k = 0; k < 4; k++) tap[k] /= 255;
+  return tap;
+}
+
+// A loud-section reference per track: the 90th percentile of the bass.
+const references = new WeakMap<Uint8Array, number>();
+function lowReference(bins: Uint8Array) {
+  let r = references.get(bins);
+  if (r !== undefined) return r;
+  const n = bins.length >> 2,
+    stride = Math.max(1, Math.floor(n / 2000));
+  const values: number[] = [];
+  for (let i = 0; i < n; i += stride) values.push(bins[i * 4 + 1]);
+  values.sort((a, b) => a - b);
+  r = Math.max(24, values[Math.floor(values.length * 0.9)] ?? 0) / 255;
+  references.set(bins, r);
+  return r;
+}
+/** Mean bass over [a, b) in bins, 0..1. */
+function meanLow(bins: Uint8Array, a: number, b: number) {
+  const n = bins.length >> 2;
+  const from = Math.max(0, Math.floor(a)),
+    to = Math.min(n, Math.ceil(b));
+  if (to <= from) return 0;
+  const stride = Math.max(1, Math.floor((to - from) / 96));
+  let sum = 0,
+    count = 0;
+  for (let i = from; i < to; i += stride) {
+    sum += bins[i * 4 + 1];
+    count++;
+  }
+  return sum / count / 255;
+}
+
+const peaks = { bass: 0.3, mid: 0.3, high: 0.3, spec: 0.3 };
+const raw = new Float32Array(30);
+let lastT = NaN;
+
+export type Inputs = {
+  t: number;
+  count: number;
+  view: (i: number) => DeckView | undefined;
+  spectrum?: number[];
+  master: number;
+  cross: number;
+};
+
+export function analyse(m: Music, input: Inputs) {
+  const dt = Number.isFinite(lastT) ? clamp(input.t - lastT, 0, 200) : 0;
+  lastT = input.t;
+  m.count = input.count;
+  while (m.decks.length < input.count) m.decks.push(fresh());
+  m.decks.length = input.count;
+  m.master = input.master;
+  m.cross = input.cross;
+  let bass = 0,
+    mid = 0,
+    high = 0,
+    total = 0,
+    playing = false;
+  for (let i = 0; i < m.count; i++) {
+    const d = m.decks[i];
+    const v = input.view(i);
+    d.v = v;
+    const id = v?.id ?? "";
+    if (id !== d.id) {
+      d.id = id;
+      d.dropAt = d.lastTo = NaN;
+      d.lowPeak = 0;
+    }
+    d.on = !!(v && v.id && v.length && v.beat > 0);
+    if (!v || !d.on) {
+      d.audible = ease(d.audible, 0, dt, 60, 350);
+      d.presence = ease(d.presence, 0, dt, 150, 800);
+      d.peak = d.low = d.mid = d.high = 0;
+      d.toDrop = d.sinceDrop = NaN;
+      d.looping = false;
+      continue;
+    }
+    playing ||= v.playing;
+    d.beats = (v.pos - v.grid) / v.beat;
+    d.phase = mod(d.beats, 1);
+    d.bar = mod(d.beats, 4);
+    const lined = d.beats - 4 * v.barOffset;
+    d.p16 = mod(lined, 16);
+    d.p64 = mod(lined - 16 * v.phraseOffset, 64);
+    d.phrase = Math.floor((lined - 16 * v.phraseOffset) / 64);
+    // Band energy under the playhead: a frame's worth of bins either side.
+    if (v.bins && v.bins.length >= 4) {
+      const n = v.bins.length >> 2,
+        at = (v.pos / v.length) * n,
+        w = Math.max(1, (1600 / v.length) * n);
+      const e = binsAt(v.bins, at - w, at + w);
+      d.peak = e[0];
+      d.low = e[1];
+      d.mid = e[2];
+      d.high = e[3];
+      // Breakdown: mean bass over two bars around the playhead.
+      const span = ((8 * v.beat) / v.length) * n;
+      const ratio =
+        meanLow(v.bins, at - span * 0.5, at + span * 0.5) /
+        lowReference(v.bins);
+      d.calm = smoothstep(0.62, 0.32, ratio);
+    } else d.peak = d.low = d.mid = d.high = d.calm = 0;
+    const lv = v.level;
+    d.audible = ease(d.audible, smoothstep(0.012, 0.07, lv), dt, 60, 350);
+    d.presence = ease(d.presence, d.audible * Math.sqrt(lv), dt, 150, 800);
+    // Bars to the drop, as the deck shows it: through a loop, not past one.
+    d.looping = v.loop_out > v.loop_in;
+    d.loopBeats = d.looping ? (v.loop_out - v.loop_in) / v.beat : 0;
+    const drop = v.drop;
+    if (drop > 0 && !(d.looping && drop >= v.loop_out)) {
+      let dist = drop - v.pos;
+      if (dist < 0 && d.looping && drop >= v.loop_in)
+        dist += v.loop_out - v.loop_in;
+      d.toDrop = dist / (4 * v.beat);
+    } else d.toDrop = NaN;
+    // The release only follows a drop that was played into.
+    if (d.toDrop > 0.02) d.dropAt = NaN;
+    else if (
+      v.playing &&
+      d.lastTo > 0 &&
+      d.lastTo < 0.6 &&
+      d.toDrop <= 0.02 &&
+      Number.isNaN(d.dropAt)
+    )
+      d.dropAt = (drop - v.grid) / v.beat;
+    d.lastTo = d.toDrop;
+    d.sinceDrop = Number.isNaN(d.dropAt) ? NaN : d.beats - d.dropAt;
+    if (d.sinceDrop < 0 || d.sinceDrop > 64) d.dropAt = d.sinceDrop = NaN;
+    const g = d.audible;
+    bass += g * d.low * Math.min(1, lv * 2.2);
+    mid += g * d.mid * Math.min(1, lv * 2.2);
+    high += g * d.high * Math.min(1, lv * 2.2);
+    total += d.presence;
+  }
+  m.playing = playing;
+  let lead = m.lead >= m.count ? -1 : m.lead,
+    stack = 0;
+  for (let i = 0; i < m.count; i++) {
+    const d = m.decks[i];
+    d.weight = total > 1e-4 ? d.presence / total : 0;
+    if (d.audible > 0.5 && d.presence > 0.08) stack++;
+    // A deck must be clearly more present to take the picture over.
+    if (lead < 0 || !m.decks[lead].on) lead = d.on ? i : lead;
+    else if (d.presence > m.decks[lead].presence * 1.25 + 0.02) lead = i;
+  }
+  m.lead = lead;
+  m.stack = stack;
+  // Normalise by a slowly decaying running peak; keep a floor.
+  const norm = (x: number, key: "bass" | "mid" | "high") => {
+    peaks[key] = Math.max(x, peaks[key] * Math.exp(-dt / 9000), 0.12);
+    return clamp(x / peaks[key]);
+  };
+  m.bass = ease(m.bass, norm(bass, "bass"), dt, 60, 300);
+  m.mid = ease(m.mid, norm(mid, "mid"), dt, 60, 300);
+  m.high = ease(m.high, norm(high, "high"), dt, 60, 300);
+  m.energy = 0.55 * m.bass + 0.3 * m.mid + 0.15 * m.high;
+
+  const L = lead >= 0 ? m.decks[lead] : undefined;
+  const lv = L?.v;
+  const live = !!(L && L.on && lv?.playing && L.audible > 0.3);
+  m.calm = ease(m.calm, live ? L!.calm : 0, dt, 700, 900);
+  m.pulse = live
+    ? Math.exp(-L!.phase * 5) * (0.35 + 0.65 * m.bass) * (1 - 0.8 * m.calm)
+    : 0;
+  m.barsLeft = live && L!.toDrop > 0 && L!.toDrop <= 8 ? L!.toDrop : NaN;
+  m.tension = Number.isNaN(m.barsLeft) ? 0 : clamp(1 - m.barsLeft / 8);
+  m.sinceDrop = L && L.audible > 0.3 ? L.sinceDrop : NaN;
+  const r = m.sinceDrop >= 0 && m.sinceDrop < 16 ? 1 - m.sinceDrop / 16 : 0;
+  m.release = r * r;
+
+  // Scenes follow the lead deck's 64-beat phrase.
+  const scene = L?.on ? L.phrase : m.scene;
+  if (scene !== m.scene) {
+    m.prevScene = m.scene;
+    m.scene = scene;
+    m.blend = 0;
+  }
+  m.blend = Math.min(1, m.blend + dt / 1500);
+
+  // Large fills: target from energy, slew-limited to 1.2 per second.
+  const target = live
+    ? 0.22 + 0.42 * m.energy * (1 - 0.45 * m.tension) + 0.3 * m.release
+    : 0.16;
+  const step = (1.2 * dt) / 1000;
+  m.field += clamp(target - m.field, -step, step);
+
+  // Spectrum: the master tap when the app sends it, else from the bins.
+  if (input.spectrum && input.spectrum.length === 30)
+    for (let k = 0; k < 30; k++) raw[k] = clamp((input.spectrum[k] + 72) / 66);
+  else
+    for (let k = 0; k < 30; k++) {
+      const x = k / 29;
+      let s = 0;
+      for (let i = 0; i < m.count; i++) {
+        const d = m.decks[i];
+        if (!d.on || !d.v?.bins) continue;
+        const b = d.v.bins,
+          n = b.length >> 2;
+        // Neighbouring bins give each band its own texture.
+        const at = (d.v.pos / d.v.length) * n + (k % 5) - 2;
+        const e = binsAt(b, at, at + 1);
+        const shape =
+          e[1] * Math.max(0, 1 - x * 2.6) +
+          e[2] * Math.max(0, 1 - Math.abs(x - 0.45) * 2.4) +
+          e[3] * Math.max(0, 1 - Math.abs(x - 0.85) * 2.8);
+        s += shape * d.audible * Math.min(1, d.v.level * 2.2);
+      }
+      raw[k] = s;
+    }
+  let top = 0;
+  for (let k = 0; k < 30; k++) top = Math.max(top, raw[k]);
+  peaks.spec = Math.max(top, peaks.spec * Math.exp(-dt / 9000), 0.15);
+  for (let k = 0; k < 30; k++)
+    m.spectrum[k] = ease(m.spectrum[k], raw[k] / peaks.spec, dt, 60, 320);
+
+  // Title card: a new lead track, aged in that deck's own beats.
+  const a = m.announce;
+  if (L && L.on && L.audible > 0.6 && lv && lv.heard && L.id !== a.id) {
+    a.deck = lead;
+    a.id = L.id;
+    a.from = L.beats;
+  }
+  const owner = a.deck >= 0 && a.deck < m.count ? m.decks[a.deck] : undefined;
+  a.age = owner && owner.id === a.id ? Math.max(0, owner.beats - a.from) : 99;
+  return m;
+}
