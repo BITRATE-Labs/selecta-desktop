@@ -579,6 +579,47 @@ export function OutputPanel({
                         />
                       </>
                     )}
+                    <div className="processingHead">
+                      <h3>Soft clip</h3>
+                      <button
+                        role="switch"
+                        aria-label="Soft clip"
+                        aria-checked={m.clip}
+                        data-id="bus-clip"
+                        onClick={() => act(0, board.decks[0], "clip", +!m.clip)}
+                      >
+                        <i />
+                        {m.clip ? "On" : "Off"}
+                      </button>
+                    </div>
+                    <Strip
+                      label="Headroom"
+                      id="bus-headroom"
+                      min={0}
+                      max={12}
+                      home={5}
+                      unit=" dB down"
+                      v={m.headroom}
+                      set={send("headroom")}
+                    />
+                    <div className="processingHead">
+                      <h3>Auto gain</h3>
+                      <button
+                        role="switch"
+                        aria-label="Auto gain"
+                        aria-checked={m.rider}
+                        data-id="bus-rider"
+                        onClick={() =>
+                          act(0, board.decks[0], "rider", +!m.rider)
+                        }
+                      >
+                        <i />
+                        {m.rider ? "On" : "Off"}
+                      </button>
+                    </div>
+                    {m.rider && (
+                      <Amount label="Taking off" value={levels.rider ?? 0} />
+                    )}
                   </div>
                 )}
                 <div className="outputReset">

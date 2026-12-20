@@ -32,6 +32,8 @@ flowchart TD
 
 **Room codes** need the new desktop on each computer. A code replaces the old address-based invitation. Relay version 1 handles pairing. Both encrypted connections then check the mixer protocol before any music moves.
 
+**Room 2.10** adds master **Headroom** and **Soft clip**. Every computer in a room mixes the audio itself, so everyone needs the same master chain: a 2.9 app reports that the room needs a newer version.
+
 **Room 2.9** adds listeners from the public room list, requests to play and reactions. Everyone needs 2.9: an earlier app reports that the room needs a newer version, and a 2.9 app reports that a 2.8 room uses an older format. Relay version 2 adds the public list. It keeps the pairing that 0.6.x apps use, on both the old and the new relay address.
 
 **Room 2.8** is the first version with the revised Key Lock. Everyone needs 2.8 or a compatible later mixer. An older mixer can play the same notes at a different pitch, so the version check runs before either computer shares audio.

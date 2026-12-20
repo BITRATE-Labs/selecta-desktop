@@ -356,6 +356,9 @@ export type MasterBus = {
   makeup: number;
   ceiling: number;
   recovery_ms: number;
+  headroom: number;
+  clip: boolean;
+  rider: boolean;
   legacy?: boolean;
 };
 export type Phones = {
@@ -402,6 +405,7 @@ export type Levels = {
   limiting?: number;
   compression?: number;
   boost?: number;
+  rider?: number;
   bands?: number[][];
   sampler?: number;
   a: number;
@@ -519,6 +523,7 @@ export type DeckSettings = {
   lock: boolean;
   remember: boolean;
   live_eject: boolean;
+  studio: boolean;
   last: Four<{
     sync: boolean | null;
     lock: boolean | null;

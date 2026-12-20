@@ -175,6 +175,9 @@ pub enum Op {
     LiftAttack,
     LiftRelease,
     LiftMakeup,
+    Headroom,
+    Clip,
+    Rider,
 }
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct Alignment {
@@ -1124,6 +1127,9 @@ pub struct Levels {
     pub compression: f32,
     #[serde(default, skip_serializing_if = "performance::zero")]
     pub boost: f32,
+    /// dB the gain rider takes off ahead of the master chain.
+    #[serde(default, skip_serializing_if = "performance::zero")]
+    pub rider: f32,
     /// Three bands each report upward boost, compression and peak reduction in dB.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bands: Option<[[f32; 3]; 3]>,
@@ -1162,6 +1168,8 @@ impl Levels {
         self.limiting = self.limiting.max(x.limiting);
         self.compression = self.compression.max(x.compression);
         self.boost = self.boost.max(x.boost);
+        // Largest wins: the rider moves slowly, so it stays close to the latest.
+        self.rider = self.rider.max(x.rider);
         if let Some(next) = x.bands {
             let bands = self.bands.get_or_insert([[0.; 3]; 3]);
             for (n, v) in bands.iter_mut().flatten().zip(next.into_iter().flatten()) {
@@ -1914,6 +1922,8 @@ impl Mixer {
             }
             b.beat_fx.tick(1);
             [frame.a, frame.b, frame.c, frame.d] = channels;
+            let gain = bus.headroom * self.processors.rider();
+            let sum = sum.map(|x| x * gain);
             frame.master = self.processors.master(sum, &mut bus);
             frame.booth = sum.map(|x| (x * input.controls.booth).clamp(-1., 1.));
             let monitor = std::array::from_fn(|k| {

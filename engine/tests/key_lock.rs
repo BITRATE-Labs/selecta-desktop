@@ -563,3 +563,78 @@ fn seeking_into_a_locked_break_restores_the_overlap_without_a_wav() {
         }
     }
 }
+
+// A saturated 174 BPM kick, 138 Hz swept down to a long 48 Hz decay.
+fn kick(n: usize) -> f32 {
+    let t = (n % 16552) as f64 / HZ;
+    let x = (TAU * (48. * t + 3. * (1. - (-t * 30.).exp()))).sin() * (-t * 9.).exp();
+    (x * 3.).tanh() as f32 * 0.5
+}
+
+#[test]
+fn a_held_sub_under_kicks_keeps_its_pitch() {
+    // Freeing the kick's partials from the phase vocoder at every hit also
+    // frees the sub that shares their bins. It then follows the tempo.
+    for (hz, level) in [(55., 0.25), (98., 0.15)] {
+        let input: Vec<_> = (0..RATE as usize * 6)
+            .map(|n| [kick(n) * 0.8 + tone(n, hz) * level as f32; 2])
+            .collect();
+        for pitch in [6., -6., 2.] {
+            let out = render(input.clone(), pitch, 4);
+            let out = &out[RATE as usize..];
+            let on = amplitude(out, hz, 0) / level;
+            let off = amplitude(out, hz * (1. + pitch / 100.), 0) / level;
+            eprintln!("{hz} Hz sub under kicks {pitch:+}%: level {on:.3}, shifted {off:.3}");
+            assert!(
+                on > 0.9 && off < 0.25,
+                "{hz} Hz at {pitch:+}%: {on} vs {off}"
+            );
+        }
+    }
+}
+
+#[test]
+#[ignore = "known defect: tracked kick partials are phase-rotated through each hit"]
+fn a_lone_kick_keeps_its_shape_and_level() {
+    let input: Vec<_> = (0..RATE as usize * 8).map(|n| [kick(n); 2]).collect();
+    let source: Vec<_> = input.iter().map(|s| s[0]).collect();
+    // The first 50 ms of each hit must be the same kick at the right time.
+    // A stretcher shortens or lengthens only what comes after it.
+    const HEAD: usize = 2400;
+    let energy = |x: &[f32]| x.iter().map(|v| f64::from(*v).powi(2)).sum::<f64>();
+    let peak = |x: &[f32]| x.iter().fold(0f32, |a, b| a.max(b.abs()));
+    for pitch in [6., -6.] {
+        let rate = 1. + pitch / 100.;
+        let out: Vec<_> = render(input.clone(), pitch, 5)
+            .iter()
+            .map(|s| s[0])
+            .collect();
+        for hit in 1..5 {
+            let src = &source[hit * 16552..][..HEAD];
+            let aim = (hit as f64 * 16552. / rate).round() as usize;
+            let (lag, at) = (aim - 300..aim + 300)
+                .map(|i| {
+                    let o = &out[i..i + HEAD];
+                    let dot: f64 = o
+                        .iter()
+                        .zip(src)
+                        .map(|(a, b)| f64::from(*a) * f64::from(*b))
+                        .sum();
+                    (dot / energy(o).sqrt(), i)
+                })
+                .max_by(|a, b| a.0.total_cmp(&b.0))
+                .map(|(_, i)| (i.abs_diff(aim), i))
+                .unwrap();
+            let o = &out[at..at + HEAD];
+            let level = 10. * (energy(o) / energy(src)).log10();
+            let crest = 20. * f64::from(peak(o) / peak(src)).log10();
+            eprintln!(
+                "kick {pitch:+}% hit {hit}: lag {lag}, level {level:+.2} dB, peak {crest:+.2} dB"
+            );
+            assert!(
+                lag <= 48 && level.abs() < 0.5 && crest.abs() < 1.,
+                "{pitch:+}% hit {hit}"
+            );
+        }
+    }
+}
