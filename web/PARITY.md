@@ -213,6 +213,7 @@ Every command the desktop UI can send, and what the practice page does with it. 
 | `headset_state` | never | The VR headset display. Needs Selecta for Windows. |
 | `headset_pixels` | never | The VR headset display. Needs Selecta for Windows. |
 | `obs` | never | OBS. Needs Selecta for Windows. |
+| `stage` | never | The stage page for OBS. Needs Selecta for Windows. |
 | `beatport` | never | Beatport, Selecta and VRDex accounts. Needs Selecta for Windows. |
 | `selecta` | never | Beatport, Selecta and VRDex accounts. Needs Selecta for Windows. |
 | `selecta_apply` | never | Beatport, Selecta and VRDex accounts. Needs Selecta for Windows. |
