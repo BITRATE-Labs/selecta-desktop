@@ -119,7 +119,7 @@ impl Deck {
             // Repeated velocity commands renew a short lease. A lost pointer
             // or disconnected client cannot leave the transport moving.
             Op::Scrub => {
-                ensure!(x.abs() <= 3.5, "Invalid scrub speed");
+                ensure!(x.abs() <= 7., "Invalid scrub speed");
                 ensure!(
                     self.jog.pointer || (!self.jog.touch && !self.jog.reverse),
                     "Release the jog wheel first"

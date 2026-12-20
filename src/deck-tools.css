@@ -187,6 +187,17 @@
   flex: 2;
   max-height: 106px;
 }
+/* Line the three rows up with the pad tabs and the two pad rows. */
+.instruments.withBank:not(:has(.markPads)) .helpers {
+  padding-block: 2px;
+}
+.instruments.withBank:not(:has(.markPads)) .masterRow {
+  flex: 0.85 1 0;
+}
+.instruments.withBank:not(:has(.markPads)) .tempoToggles {
+  flex: 2.15 1 0;
+  gap: inherit;
+}
 .follow,
 .helpers .lockSwitch {
   border-radius: 2px;
@@ -338,7 +349,7 @@
   cursor: revert;
 }
 .deckHint strong,
-.tempoMenu strong {
+.tempoMenu > strong {
   display: block;
   color: var(--color, var(--accent));
   margin-bottom: 0.28em;
@@ -350,7 +361,7 @@
   max-height: calc(100vh - 26px);
   overflow: auto;
 }
-.tempoMenu strong {
+.tempoMenu > strong {
   padding: 0.25em 0.5em;
 }
 .tempoMenu button {
@@ -363,6 +374,10 @@
   background: transparent;
   box-shadow: none;
   border-color: transparent;
+}
+.tempoMenu button strong {
+  color: var(--color);
+  font-weight: 650;
 }
 .tempoMenu button[aria-checked="true"] {
   background: color-mix(in srgb, var(--color) 11%, #18202a);
@@ -377,6 +392,7 @@
 }
 .tempoMenu button span {
   overflow: hidden;
+  white-space: nowrap;
   text-overflow: ellipsis;
 }
 .tempoMenu button span:last-of-type {

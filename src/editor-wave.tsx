@@ -27,6 +27,8 @@ import { binsFor } from "./waves";
 import { drawWave } from "./wave-painter";
 import { division } from "./wave-envelope";
 import { atFrame, stepBeat, visibleRange } from "./editor-time";
+import { current } from "./motion";
+import { atScreen, now } from "./transport-view";
 import "./editor.css";
 
 export type EditorProps = {
@@ -34,6 +36,8 @@ export type EditorProps = {
   d: Deck;
   song: Song;
   close: () => void;
+  // Phrase lineup: 16- and 64-beat groups from the stored offsets.
+  phrases?: boolean;
 };
 
 export function EditorWindow({
@@ -80,6 +84,35 @@ export function useCursor(d: Deck) {
 }
 
 type Cursor = ReturnType<typeof useCursor>;
+
+// Snapshots arrive about 30 times a second with uneven spacing. While the
+// editor follows the deck, read the audio clock on every display frame like
+// the deck waveforms do. A stopped deck returns the same frame and no render.
+function usePlayhead(i: Side, d: Deck, on: boolean) {
+  const [pos, show] = useState(d.pos);
+  const fallback = useRef(d.pos);
+  const { id, rev, length } = d;
+  useLayoutEffect(() => {
+    fallback.current = d.pos;
+  });
+  useLayoutEffect(() => {
+    if (!on) return;
+    let frame = 0;
+    const tick = () => {
+      show(
+        atScreen(
+          current(),
+          { side: i, id, rev, length, pos: fallback.current, fixed: false },
+          now(),
+        ),
+      );
+      frame = requestAnimationFrame(tick);
+    };
+    tick();
+    return () => cancelAnimationFrame(frame);
+  }, [on, i, id, rev, length]);
+  return atFrame(pos, length);
+}
 type Pin = {
   at: number;
   end?: number | null;
@@ -132,12 +165,14 @@ function Plot({
   length,
   marks,
   overview,
+  phrases,
 }: {
   raw?: Uint8Array;
   range: WindowRange;
   length: number;
   marks: Marks;
   overview: boolean;
+  phrases?: boolean;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const { start, span } = range;
@@ -176,14 +211,16 @@ function Plot({
       ctx.fillRect(0, h / 2, w, 1);
       const first = Math.ceil((start - grid) / beat);
       const last = Math.floor((start + span - grid) / beat);
-      const firstGroup = (bar_offset ?? 0) * 4;
+      const firstGroup = phrases ? (bar_offset ?? 0) * 4 : 0;
       const from = overview
         ? Math.ceil((first - firstGroup) / 16) * 16 + firstGroup
         : first;
       ctx.font = "600 " + Math.min(inset - 2, text * 11) + "px Segoe UI";
       for (let n = from; n <= last; n += overview ? 16 : 1) {
         const x = Math.round(((grid + n * beat - start) / span) * w);
-        const level = division(n, bar_offset, phrase_offset);
+        const level = phrases
+          ? division(n, bar_offset, phrase_offset)
+          : (Math.min(4, division(n)) as 1 | 4);
         const color = {
           1: "#8e9db4",
           4: "#eeeffa",
@@ -239,18 +276,21 @@ function Plot({
     bar_offset,
     phrase_offset,
     text,
+    phrases,
   ]);
   return <canvas ref={canvas} aria-hidden="true" />;
 }
 
 export function EditorWave({
+  i,
   d,
   song,
   marks,
   cursor,
   snap,
   toggle,
-}: Pick<EditorProps, "d" | "song"> & {
+  phrases,
+}: Pick<EditorProps, "i" | "d" | "song" | "phrases"> & {
   marks: Marks;
   cursor: Cursor;
   snap: boolean;
@@ -261,7 +301,10 @@ export function EditorWave({
   const [windowSize, magnify] = useState(32);
   const plot = useRef<HTMLDivElement>(null);
   const { length, id } = d;
-  const { at, center, move } = cursor;
+  const { move } = cursor;
+  const head = usePlayhead(i, d, cursor.following);
+  const at = cursor.following ? head : cursor.at,
+    center = cursor.following ? head : cursor.center;
   const beat = (HZ * 60) / marks.bpm;
   const minimum = Math.min(length, Math.max(1, Math.round(beat)));
   const fixed = visibleRange(center, length, beat, windowSize);
@@ -419,6 +462,7 @@ export function EditorWave({
           length={length}
           marks={marks}
           overview={overview}
+          phrases={phrases}
         />
         {overview && length > 0 && (
           <Navigator
@@ -443,7 +487,8 @@ export function EditorWave({
               className={"editorPin " + type}
               data-pin={frame}
               data-loop={end != null || undefined}
-              title={label + " · " + clock(frame, true)}
+              title=""
+              data-hint={label + " · " + clock(frame, true)}
               style={{
                 left: x(frame),
                 color: art ? cueColors[art.ink] : undefined,

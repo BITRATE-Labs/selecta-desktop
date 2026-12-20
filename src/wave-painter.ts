@@ -16,6 +16,8 @@ export type Lane = WaveId & {
   drop: number;
   markers: boolean;
   longBars: boolean;
+  phrases?: boolean;
+  half?: boolean;
   barOffset: number;
   phraseOffset: number;
   points: { at: number; hot: boolean; auto?: boolean; art?: CueArt }[];
@@ -68,13 +70,15 @@ export function drawWave(
   fitQuiet = true,
   reference?: Bands,
   ghost = false,
+  half = false,
 ) {
   const count = data.length / 4;
   const gain = fitQuiet ? waveScale(reference ?? data) : 1;
   const step = ((span / len) * count) / w;
   const origin = (start / len) * count;
+  // Upper half rises from the bottom edge with twice the vertical reach.
   const n = Math.ceil(w),
-    center = h / 2;
+    base = half ? h : h / 2;
   const first = Math.max(0, Math.floor(-origin / step)),
     end = Math.min(n, Math.ceil((count - origin) / step));
   if (first >= end) return;
@@ -84,18 +88,19 @@ export function drawWave(
   for (let x = first; x < end; x++) {
     const a = origin + x * step;
     const { height, mid, low } = envelope(data, a, a + step, gain);
-    outer[x] = height * center;
-    body[x] = center * (spectral ? mid : height * 0.77);
-    bass[x] = center * (spectral ? low : height * 0.52);
+    outer[x] = height * base;
+    body[x] = base * (spectral ? mid : height * 0.77);
+    bass[x] = base * (spectral ? low : height * 0.52);
   }
   // Draw mirrored envelopes as continuous paths, with no per-bin DOM nodes.
   function band(points: Float32Array, paint: string, opacity: number) {
     ctx.globalAlpha = opacity;
     ctx.fillStyle = paint;
     ctx.beginPath();
-    ctx.moveTo(first, center);
-    for (let x = first; x < end; x++) ctx.lineTo(x, center - points[x]);
-    for (let x = end - 1; x >= first; x--) ctx.lineTo(x, center + points[x]);
+    ctx.moveTo(first, base);
+    for (let x = first; x < end; x++) ctx.lineTo(x, base - points[x]);
+    if (half) ctx.lineTo(end - 1, base);
+    else for (let x = end - 1; x >= first; x--) ctx.lineTo(x, base + points[x]);
     ctx.closePath();
     ctx.fill();
   }
@@ -128,6 +133,8 @@ function unchanged(a: Lane, b: Lane) {
     a.grid === b.grid &&
     a.color === b.color &&
     a.longBars === b.longBars &&
+    a.phrases === b.phrases &&
+    a.half === b.half &&
     a.barOffset === b.barOffset &&
     a.phraseOffset === b.phraseOffset &&
     a.ruler === b.ruler &&
@@ -248,18 +255,7 @@ export class Painter {
       ? this.bins.subarray(0, this.bins.length / 2)
       : this.bins;
     const fs = Math.max(span, 1) / w;
-    // Keep phrase ticks out of the waveform. At very wide zooms skip
-    // subdivisions before painting so the ruler never becomes a solid bar.
     const beatWidth = beat / fs;
-    const inset =
-      overview || !ruler ? 0 : Math.min(Math.max(4, Math.round(h * 0.14)), 12);
-    if (inset) {
-      ctx.fillStyle = "#090f18";
-      ctx.fillRect(0, 0, w, inset);
-    }
-    ctx.save();
-    ctx.translate(0, inset);
-
     if (ready && peaks.length && lane.split)
       drawWave(
         ctx,
@@ -268,13 +264,14 @@ export class Painter {
         span,
         length,
         w,
-        h - inset,
+        h,
         color,
         frequency,
         overview,
         lane.fitQuiet,
         peaks,
         true,
+        lane.half,
       );
     if (ready && peaks.length)
       drawWave(
@@ -284,47 +281,45 @@ export class Painter {
         span,
         length,
         w,
-        h - inset,
+        h,
         color,
         frequency,
         overview,
         lane.fitQuiet,
         peaks,
+        false,
+        lane.half,
       );
-    ctx.fillStyle = "#05080c52";
-    ctx.fillRect(0, (h - inset) / 2, w, 1);
-    ctx.restore();
+    if (!lane.half) {
+      ctx.fillStyle = "#05080c52";
+      ctx.fillRect(0, h / 2, w, 1);
+    }
     if (!ready || !ruler) return;
     const first = Math.floor((from - grid) / beat);
-    ctx.font =
-      "600 " +
-      Math.min(Math.round(text * 10), Math.max(9, Math.floor(h * 0.32))) +
-      "px Segoe UI";
     ctx.textBaseline = "top";
     for (let b = first; b <= first + span / beat + 1; b++) {
       const t = grid + b * beat;
       if (t < 0 || t >= length) continue;
-      const kind = division(
-        b,
-        lane.barOffset,
-        lane.phraseOffset,
-        lane.longBars,
-      );
+      // Without phrase lineup every bar looks alike. The overview still
+      // marks each fourth bar so the whole track keeps a faint grid.
+      const kind = lane.phrases
+        ? division(b, lane.barOffset, lane.phraseOffset, lane.longBars)
+        : Math.min(overview ? 16 : 4, division(b));
+      // Thin by level when zoomed out: beats need 8 px, bars 6 px.
       if (
-        kind * beatWidth < (kind === 64 ? 2 : kind === 16 ? 6 : 7) ||
+        kind * beatWidth < (kind === 64 ? 2 : kind === 1 ? 8 : 6) ||
         (overview && kind < 16)
       )
         continue;
       const x = Math.round((t - from) / fs);
-      const large = kind >= 16;
       const ink =
         kind === 64
           ? "#79f2df"
-          : kind === 16
+          : kind === 16 && lane.phrases
             ? "#ffd794"
-            : kind === 4
-              ? "#e4edf8"
-              : "#97adc6";
+            : kind === 1
+              ? "#8fa6bf"
+              : "#e4edf8";
       ctx.fillStyle = ink;
       if (overview) {
         ctx.globalAlpha = kind === 64 ? 0.65 : 0.3;
@@ -339,41 +334,41 @@ export class Painter {
         }
         continue;
       }
-      // Beat, bar, four bars, sixteen bars. Reserve triangles for landmarks.
-      const tick =
-        kind === 64
-          ? inset
-          : large
-            ? inset * 0.8
-            : kind === 4
-              ? inset * 0.6
-              : inset * 0.35;
-      const line = kind === 64 ? 3 : large || kind === 4 ? 2 : 1;
-      ctx.globalAlpha = kind === 1 ? 0.72 : 1;
-      ctx.fillRect(
-        x - (line >> 1),
-        inset - Math.ceil(tick),
-        line,
-        Math.ceil(tick),
-      );
-      if (large && beatWidth >= 1) {
-        ctx.globalAlpha = kind === 64 ? 0.48 : 0.21;
-        ctx.fillRect(x, inset, 1, h - inset);
-      }
-      if (kind === 64 && beatWidth > 1) {
-        ctx.globalAlpha = 1;
-        ctx.fillRect(x + 3, 0, 1, inset);
+      // Full-height lines, faint for beats and stronger for bars and
+      // phrases, each capped at both edges by a flat-tipped wedge.
+      const line = kind === 1 ? 1 : kind === 64 ? 3 : 2;
+      ctx.globalAlpha = kind === 1 ? 0.34 : kind === 4 ? 0.72 : 0.8;
+      ctx.fillRect(x - (line >> 1), 0, line, h);
+      const cap = kind === 1 ? 2 : kind === 4 ? 4 : 5,
+        depth = kind === 1 ? 3 : kind === 4 ? 6 : 7;
+      ctx.globalAlpha = kind === 1 ? 0.85 : 1;
+      for (const [edge, dir] of [
+        [0, 1],
+        [h, -1],
+      ]) {
+        ctx.beginPath();
+        ctx.moveTo(x - cap, edge);
+        ctx.lineTo(x + cap, edge);
+        ctx.lineTo(x + 0.5, edge + dir * depth);
+        ctx.lineTo(x - 0.5, edge + dir * depth);
+        ctx.fill();
       }
       if (
-        large &&
+        kind >= (lane.phrases ? 16 : 4) &&
         b >= 0 &&
         beatWidth * kind > 100 &&
         beatWidth > 3 &&
-        inset >= 8
+        h >= 40
       ) {
-        ctx.globalAlpha = 0.7;
-        ctx.font = Math.min(10 * text, inset + 1) + "px Segoe UI";
-        ctx.fillText(String(1 + b / 4), x + (kind === 64 ? 6 : 4), 0);
+        const size = Math.min(10 * text, h * 0.2);
+        ctx.font = "600 " + size + "px Segoe UI";
+        const label = String(1 + b / 4);
+        const left = x + cap + 2;
+        ctx.globalAlpha = 0.8;
+        ctx.fillStyle = "#090f18";
+        ctx.fillRect(left - 1, 1, ctx.measureText(label).width + 3, size + 2);
+        ctx.fillStyle = ink;
+        ctx.fillText(label, left, 2);
       }
       ctx.globalAlpha = 1;
     }
@@ -398,13 +393,17 @@ export class Painter {
       for (const [pos, dir] of [
         [l, 1],
         [r, -1],
-      ]) {
-        ctx.beginPath();
-        ctx.moveTo(pos, 0);
-        ctx.lineTo(pos + dir * 8, 0);
-        ctx.lineTo(pos, 8);
-        ctx.fill();
-      }
+      ])
+        for (const [edge, up] of [
+          [0, 1],
+          [h, -1],
+        ]) {
+          ctx.beginPath();
+          ctx.moveTo(pos, edge);
+          ctx.lineTo(pos + dir * 8, edge);
+          ctx.lineTo(pos, edge + up * 8);
+          ctx.fill();
+        }
       const width = Math.min(r, w) - Math.max(l, 0);
       if (width > 85 && h >= 30) {
         const beats = Number(((loop_out - loop_in) / lane.beat).toFixed(2));
@@ -427,24 +426,26 @@ export class Painter {
       if (px < 0 || px > w) return;
       const direction = top ? 1 : -1;
       const baseline = top ? 0 : h;
-      const size = lane.overview ? 4 : 5;
-      const y = baseline + direction * (size + 2);
+      const size = lane.overview ? 4 : 6;
       ctx.lineWidth = 1.5;
       ctx.strokeStyle = "#090c11";
+      // A dark keyline keeps the mark apart from the grid and the music.
+      ctx.fillStyle = "#090c11b0";
+      ctx.fillRect(px - 2, 0, 4, h);
       ctx.fillStyle = color;
-      ctx.beginPath();
-      ctx.moveTo(px - size, baseline);
-      ctx.lineTo(px + size, baseline);
-      ctx.lineTo(px, y);
-      ctx.closePath();
-      ctx.stroke();
-      ctx.fill();
-      ctx.fillRect(
-        px - 0.5,
-        y,
-        1,
-        direction * Math.max(0, h * 0.48 - size - 1),
-      );
+      ctx.fillRect(px - 1, 0, 2, h);
+      for (const [edge, dir] of [
+        [0, 1],
+        [h, -1],
+      ]) {
+        ctx.beginPath();
+        ctx.moveTo(px - size, edge);
+        ctx.lineTo(px + size, edge);
+        ctx.lineTo(px, edge + dir * (size + 2));
+        ctx.closePath();
+        ctx.stroke();
+        ctx.fill();
+      }
       if (tag && !lane.overview && h > 29) {
         const font = Math.min(11 * text, h * 0.29);
         ctx.font = "bold " + font + "px Segoe UI";
@@ -475,13 +476,21 @@ export class Painter {
       ctx.strokeStyle = "#0b2926";
       ctx.fillStyle = "#64ffcd";
       ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(px - 4, 0);
-      ctx.lineTo(px + 4, 0);
-      ctx.lineTo(px, 6);
-      ctx.closePath();
-      ctx.stroke();
-      ctx.fill();
+      ctx.globalAlpha = 0.4;
+      ctx.fillRect(px - 0.5, 0, 1, h);
+      ctx.globalAlpha = 1;
+      for (const [edge, dir] of [
+        [0, 1],
+        [h, -1],
+      ]) {
+        ctx.beginPath();
+        ctx.moveTo(px - 4, edge);
+        ctx.lineTo(px + 4, edge);
+        ctx.lineTo(px, edge + dir * 6);
+        ctx.closePath();
+        ctx.stroke();
+        ctx.fill();
+      }
     }
     let lastTop = -50,
       lastBase = -50;

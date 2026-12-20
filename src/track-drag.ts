@@ -13,7 +13,11 @@ const listType = (key: string) =>
   Array.from(new TextEncoder().encode(key), (b) =>
     b.toString(16).padStart(2, "0"),
   ).join("");
-type Origin = { list: Playlist; index: number } | { deck: number };
+// An imported row keeps its place. Dropping it back into its own playlist
+// would only add a second copy, so that playlist refuses the drag.
+const fixedType = (key: string) => listType(key) + "-fixed";
+type Origin =
+  { list: Playlist; index: number; fixed?: boolean } | { deck: number };
 
 export function acceptsTrack(data: DataTransfer, deck: number) {
   return (
@@ -24,7 +28,8 @@ export function acceptsTrack(data: DataTransfer, deck: number) {
 export function acceptsPlaylist(data: DataTransfer, list: Playlist) {
   return (
     (list.overlay != null || list.key.startsWith("mine-")) &&
-    (hasFiles(data) || data.types.includes(musicType))
+    (hasFiles(data) || data.types.includes(musicType)) &&
+    !data.types.includes(fixedType(list.key))
   );
 }
 export function movingRow(data: DataTransfer, list: Playlist) {
@@ -78,6 +83,8 @@ export function grabTrack(data: DataTransfer, song: Song, origin?: Origin) {
   data.effectAllowed = "copy";
   if (origin && "deck" in origin) {
     data.setData(deckType(origin.deck), "1");
+  } else if (origin?.fixed) {
+    data.setData(fixedType(origin.list.key), "1");
   } else if (origin) {
     data.effectAllowed = "copyMove";
     data.setData(listType(origin.list.key), "1");
@@ -146,6 +153,8 @@ export async function placeTrack(
     : undefined;
   if ((from !== undefined && list.ids[from] !== track) || anchor?.index === -1)
     throw Error("The playlist changed. Drop the track again.");
+  // Dropped back on itself.
+  if (from !== undefined && anchor?.index === from) return;
   const id = await exactId(track);
   if (list.overlay) await saveAddition(list, id, from, anchor);
   else

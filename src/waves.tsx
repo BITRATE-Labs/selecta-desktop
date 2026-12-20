@@ -209,6 +209,8 @@ export function Wave({
         drop,
         markers: view.markers,
         longBars: view.longBars,
+        phrases: view.phrases,
+        half: !overview && view.half,
         barOffset,
         phraseOffset,
         points,
@@ -240,6 +242,8 @@ export function Wave({
     drop,
     view.markers,
     view.longBars,
+    view.phrases,
+    view.half,
     barOffset,
     phraseOffset,
     points,
@@ -283,7 +287,7 @@ export function Wave({
         ready
           ? overview
             ? "Click or drag to a beat. Hold Shift for a free seek."
-            : "Scroll to zoom. Drag to scratch or hold further from the grab to scan."
+            : "Scroll to zoom. Drag to scratch: the music follows the pointer."
           : "Select a track to load"
       }
       aria-label={letter(i) + (overview ? " track overview" : " beat detail")}
@@ -306,6 +310,7 @@ export function Wave({
           e.pointerId,
           e.clientX,
           span / e.currentTarget.getBoundingClientRect().width,
+          startPos.current,
         );
         if (overview || preparing) move(target(e));
       }}

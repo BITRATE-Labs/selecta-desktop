@@ -58,7 +58,7 @@ function Wait-DeskLaunch([string]$Title) {
             $seen = $handle
             Write-Information -InformationAction Continue "Launch $attempt, process $($proc.Id), window $seen at $($sw.ElapsedMilliseconds) ms"
         }
-        if ($handle -eq [IntPtr]::Zero -or $proc.MainWindowTitle -ne 'Selecta') {continue}
+        if ($handle -eq [IntPtr]::Zero -or $proc.MainWindowTitle -notmatch '^Selecta [0-9.]+$') {continue}
         try {
             $window = [System.Windows.Automation.AutomationElement]::FromHandle($handle)
             # WebView can expose the toolbar before the collection and
@@ -93,7 +93,7 @@ function Close-DeskTestWindow {
     $closing = [Diagnostics.Stopwatch]::StartNew()
     while (!$proc.HasExited -and $closing.Elapsed.TotalSeconds -lt 90) {
         $proc.Refresh()
-        if ($proc.MainWindowHandle -ne [IntPtr]::Zero -and $proc.MainWindowTitle -eq 'Selecta') {
+        if ($proc.MainWindowHandle -ne [IntPtr]::Zero -and $proc.MainWindowTitle -match '^Selecta [0-9.]+$') {
             [void]$proc.CloseMainWindow()
         }
         if ($proc.WaitForExit(1000)) {break}

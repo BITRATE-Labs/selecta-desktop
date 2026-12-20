@@ -21,11 +21,12 @@
 .instruments .bankModes:not(.extra) {
   grid-template-columns: repeat(4, minmax(0, 1fr)) 19px 18px 20px;
 }
+/* One label set at every window size. The full names are in the hints. */
 .instruments .bankModes:not(.extra) button span:first-child {
-  display: inline;
+  display: none;
 }
 .instruments .bankModes:not(.extra) button span + span {
-  display: none;
+  display: inline-flex;
 }
 .bankKeys .customHit:before,
 .targetPads .customHit:before {
@@ -49,12 +50,6 @@
 @container bank (max-width:321px) or (max-width:25rem) {
   .instruments .bankModes:not(.extra) {
     grid-template-columns: repeat(4, minmax(0, 1fr)) 17px 17px 18px;
-  }
-  .instruments .bankModes:not(.extra) button span:first-child {
-    display: none;
-  }
-  .instruments .bankModes:not(.extra) button span + span {
-    display: inline-flex;
   }
 }
 @container bank (max-width:156px) {

@@ -17,6 +17,12 @@ header .brand strong {
   height: 100%;
   padding-right: 14px;
 }
+header .brand small {
+  margin: 0.25em 0 0 0.5em;
+  color: var(--muted);
+  font-size: 0.78em;
+  font-weight: 450;
+}
 header .brand button,
 header .windowTools button {
   display: grid;
@@ -59,6 +65,21 @@ header .playRequest {
   gap: 6px;
   margin-right: 6px;
   color: var(--accent);
+}
+/* An available update is a filled pill so it is seen at a glance. */
+header button.updateButton:not(.bare) {
+  flex: none;
+  height: 26px;
+  margin-right: 8px;
+  padding: 0 10px;
+  border: 1px solid color-mix(in srgb, var(--accent) 60%, transparent);
+  border-radius: 13px;
+  background: color-mix(in srgb, var(--accent) 16%, #121a22);
+  color: var(--accent);
+  font-weight: 650;
+}
+header button.updateButton:not(.bare):hover {
+  background: color-mix(in srgb, var(--accent) 28%, #121a22);
 }
 header .updateButton span,
 header .playRequest > span {

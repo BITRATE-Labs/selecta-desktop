@@ -269,9 +269,11 @@ footer,
   background: url("./selecta.svg") center / contain no-repeat;
 }
 main {
+  /* The deck band keeps its size. Short windows shrink the library to about
+     six rows first, then the lanes, then the deck controls. */
   --ceiling: clamp(
     355px,
-    calc(100vh - 240px),
+    calc(100vh - 270px),
     calc(890px * var(--space-scale))
   );
   --size: min(max(276px, var(--desk-h)), var(--ceiling));

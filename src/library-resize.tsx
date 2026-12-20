@@ -1,6 +1,11 @@
 import { useRef, useEffect } from "react";
 import { initial, type Layout, type Update, type View } from "./layout";
 
+// Stored sizes are at the default text size.
+const scale = () =>
+  Number(
+    getComputedStyle(document.documentElement).getPropertyValue("--text-scale"),
+  ) || 1;
 type Drag = {
   id: number;
   start: number;
@@ -11,13 +16,11 @@ type Drag = {
 export function LibraryDivider({
   layout,
   mode,
-  vertical,
   patch,
   upper = false,
 }: {
   layout: Layout;
   mode: View;
-  vertical: number;
   patch: Update;
   upper?: boolean;
 }) {
@@ -33,7 +36,7 @@ export function LibraryDivider({
     const panel = el
       .closest("main")
       ?.querySelector(stack ? ".stacked" : ".performance");
-    return panel ? panel.getBoundingClientRect().height / vertical : size;
+    return panel ? panel.getBoundingClientRect().height / scale() : size;
   };
   const stop = () => {
     const d = drag.current;
@@ -89,7 +92,7 @@ export function LibraryDivider({
       onPointerMove={(e) => {
         const d = drag.current;
         if (d?.id === e.pointerId && !layout.locked)
-          set(d.size + (e.clientY - d.start) / vertical);
+          set(d.size + (e.clientY - d.start) / scale());
       }}
       onPointerUp={(e) => {
         if (drag.current?.id === e.pointerId) stop();

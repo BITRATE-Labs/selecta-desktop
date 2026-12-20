@@ -292,7 +292,7 @@ export function keyHint(
     : note + " major";
   return {
     "data-key-hint": true,
-    "data-hint": camelot ? note + " · " + label : wheel + " · Camelot",
+    "data-hint": camelot ? label : wheel + " · Camelot",
     "aria-description": camelot ? label : "Camelot " + wheel,
   };
 }

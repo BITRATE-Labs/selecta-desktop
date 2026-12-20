@@ -36,6 +36,7 @@ import { Icon, type Glyph } from "./icons";
 import { OpenSampler } from "./sample-editor";
 import { useContext } from "react";
 import { Pop } from "./widgets";
+import { hint as card } from "./deck-hints";
 
 export const defaultFields: Column[] = ["artist", "key", "bpm", "plays"];
 export const folder = (path: string) => path.replace(/[/\\][^/\\]+$/, "");
@@ -546,6 +547,7 @@ export const SourceTree = memo(function SourceTree({
         data-list={list.key}
         className={
           "playlistItem " +
+          (list.overlay ? "linked " : "") +
           (source === list.key ? "chosen" : "") +
           (notCached(list) ? " notCached" : "")
         }
@@ -573,8 +575,12 @@ export const SourceTree = memo(function SourceTree({
         {item(
           list.key,
           list.name,
-          locked ? "lock" : "playlist",
+          locked ? "lock" : local ? "playlist" : "linkedList",
           [
+            kind === "list" &&
+              (local
+                ? "Selecta playlist. Saved in Selecta"
+                : "Rekordbox playlist. Linked to your Rekordbox XML, which Selecta never changes"),
             list.note,
             list.warning,
             locked
@@ -587,6 +593,7 @@ export const SourceTree = memo(function SourceTree({
             .join(" · "),
           !!list.overlay?.placed.size,
           !!list.warning && !notCached(list),
+          kind === "list",
         )}
 
         {(kind === "list" || (kind === "bpSet" && openBeatport)) && (
@@ -611,6 +618,7 @@ export const SourceTree = memo(function SourceTree({
     hint?: string,
     additions = false,
     partial = false,
+    described = false,
   ) {
     return (
       <button
@@ -619,7 +627,9 @@ export const SourceTree = memo(function SourceTree({
         data-source={value}
         key={value}
         aria-pressed={source === value}
-        title={hint ? name + " · " + hint : name}
+        {...(described && hint
+          ? card(name, hint)
+          : { title: hint ? name + " · " + hint : name })}
         onClick={() =>
           value === "beatport" && !lib.beatport?.tracks.length && openBeatport
             ? openBeatport()

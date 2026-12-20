@@ -410,6 +410,9 @@ main:has(
 .providerBadge::before {
   content: attr(data-provider);
 }
+.sourceList .playlistItem.linked > button:first-child svg {
+  color: #94c2ee;
+}
 .providerBadge[data-provider="BP"] {
   color: #89dcb4;
   background: #1c392e;
@@ -637,6 +640,17 @@ main:has(
   padding-left: 10px;
   position: relative;
 }
+.song .sleeve {
+  display: inline-block;
+  width: calc(var(--row-height) - 6px);
+  height: calc(var(--row-height) - 6px);
+  margin-right: 7px;
+  /* Center on the capitals of the title, which sit 0.35em above the baseline. */
+  vertical-align: calc(0.35em - (var(--row-height) - 6px) / 2);
+  border-radius: 2px;
+  background: #ffffff0d;
+  pointer-events: none;
+}
 .song .cell b {
   position: absolute;
   inset: 3px auto 3px 1px;
@@ -664,8 +678,8 @@ main:has(
 .song.missing .trackCell {
   color: #ffb687;
 }
-.song.missing .trackCell svg {
-  vertical-align: middle;
+.song .trackCell svg {
+  vertical-align: calc(0.35em - 7px);
   margin-right: 4px;
 }
 .song .moreTrack {

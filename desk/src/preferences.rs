@@ -19,6 +19,8 @@ pub struct Settings {
     pub lock: bool,
     pub remember: bool,
     pub live_eject: bool,
+    /// Prepare Studio stems for each local track as it loads.
+    pub studio: bool,
     pub speakers: f32,
     pub monitor: Tone,
     pub output: MasterBus,
@@ -32,6 +34,7 @@ impl Default for Settings {
             lock: false,
             remember: true,
             live_eject: false,
+            studio: true,
             speakers: 1.,
             monitor: Tone::default(),
             output: MasterBus::performance(),
@@ -105,6 +108,7 @@ impl Settings {
         match option {
             Choice::Remember => self.remember = on,
             Choice::LiveEject => self.live_eject = on,
+            Choice::Studio => self.studio = on,
             Choice::Sync => {
                 self.sync = on;
                 for deck in &mut self.last {
@@ -136,6 +140,7 @@ pub enum Choice {
     Lock,
     Remember,
     LiveEject,
+    Studio,
     Reset,
 }
 

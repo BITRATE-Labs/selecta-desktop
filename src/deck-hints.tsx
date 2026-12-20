@@ -51,7 +51,8 @@ export function DeckHints() {
       return (
         document.querySelector(".tempoMenu,.learning") ||
         (dialog &&
-          (!el.hasAttribute("data-key-hint") || !el.closest("dialog[open]")))
+          (!el.matches("[data-key-hint],.editorPin") ||
+            !el.closest("dialog[open]")))
       );
     };
     const enter = (e: Event) => {

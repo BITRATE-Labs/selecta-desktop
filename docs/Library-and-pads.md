@@ -2,7 +2,7 @@
 
 **Open a crate, pick a track and keep both hands on the mix.** Each pane has its own playlists on the left and tracks on the right. Choose one pane, side by side, top and bottom, or a grid of four. Drag the dividing lines to change the space. Right-click a column heading to choose fields. Click **DJ plays** to put the most played tracks first.
 
-Drag a track to a stopped deck, press its number for the selected row or use the row menu. A colored stripe marks a loaded track. Deck numbers match the keyboard’s number row. The existing letter shortcuts for playback still work. When a track contains a supported JPEG, PNG or WebP cover up to 2 MB, its deck shows it beside the track name if space permits. Images are read locally.
+Drag a track to a stopped deck, press its number for the selected row or use the row menu. A colored stripe marks a loaded track. Deck numbers match the keyboard’s number row. The existing letter shortcuts for playback still work. When a track contains a supported JPEG, PNG or WebP cover up to 2 MB, its deck shows it beside the track name if space permits, and library and playlist rows show a small copy beside the title once a row has stayed on screen for a moment. Images are read locally.
 
 ## Save the track that's playing
 
@@ -21,8 +21,9 @@ flowchart TD
     G --> I[Refresh the original and keep local additions]
 ```
 
+- **My playlists** carry the music-list icon. Linked Rekordbox playlists carry a blue list-and-link icon. Hover either for a note saying which kind it is.
 - **My playlists** let you move any row. Right-click and choose **Remove this row** to remove just one occurrence.
-- **Linked playlists** show a **+** for each track you add in Selecta. Drag those rows to reposition them or right-click and choose **Remove local addition**. Your original library stays unchanged. To rearrange the original rows too, choose **Copy to my playlists** from the Rekordbox playlist menu.
+- **Linked playlists** show a **+** for each track you add in Selecta. Drag those rows to reposition them or right-click and choose **Remove local addition**. Your original library stays unchanged. A row from the list itself cannot be dropped back into it, so no duplicate appears. To rearrange the original rows too, choose **Copy to my playlists** from the Rekordbox playlist menu.
 - **#** shows the position in the playlist, including repeated tracks. Sorting and searching keep these numbers. Click **#** to return to playlist order. Placing a track between rows also returns that pane to playlist order and keeps its filters. Right-click the header and clear **# Position** to hide the numbers in that pane.
 
 ## Find the next track
@@ -52,7 +53,7 @@ A B2B room starts with empty pads. The leader or a DJ with a deck can choose **S
 
 ## Prepare parts
 
-For an immediate split, tap **Drums**, **Vocal** or **Inst** on a deck. In offline practice, open the arrow beside the parts and choose **Prepare track** for higher separation quality. You can do this with the deck paused. Seek to a section first if you need it sooner.
+For an immediate split, tap **Drums**, **Vocal** or **Inst** on a deck. In offline practice, each local track starts preparing a higher-quality **Studio** split as it loads. To prepare only when you choose, clear **Layout → Decks → Prepare Studio stems**, then open the arrow beside the parts and choose **Prepare track**. You can do this with the deck paused. Seek to a section first if you need it sooner.
 
 The app starts near the playhead, in six-second sections. The strip below the deck overview and the times under **Separation** show which sections are ready. **Studio here** means the prepared split is in use. Elsewhere the deck uses **Instant**. Switching to Instant changes what you hear. **Pause** stops computation and **Resume** continues. Prepared sections stay in this copy’s Data folder for the exact edit.
 

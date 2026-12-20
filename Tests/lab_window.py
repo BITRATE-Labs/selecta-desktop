@@ -58,7 +58,7 @@ def window(pid):
         if p.value == pid:
             title = C.create_unicode_buffer(160)
             gettitle(h, title, 160)
-            if title.value in ("Selecta | isolated rehearsal", "Second Rise | isolated rehearsal"):
+            if title.value.endswith(" | isolated rehearsal") and title.value.startswith(("Selecta", "Second Rise")):
                 result.append(h)
         return True
 

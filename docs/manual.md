@@ -61,7 +61,7 @@ To save a track while it plays, drag its title or the open part of its deck head
 
 Click **#** to restore playlist order. The numbers keep their original positions when you search or sort the playlist. To hide the numbers in one pane, right-click a heading and clear **# Position**.
 
-Drag a moving waveform to scratch in either direction. Small motions give fine control. Pull further to keep scrolling at up to 3.5 times normal speed. Return to the grab point to hold still. Drag on the narrow whole-track waveform to move through the track. A click snaps to a beat. Hold **Shift** for a free click.
+Drag a moving waveform to scratch in either direction. The spot you grab follows the pointer, and the music stops when the pointer stops. A fast flick catches up at up to 7 times normal speed and stops where you let go. Drag on the narrow whole-track waveform to move through the track. A click snaps to a beat. Hold **Shift** for a free click.
 
 With Sync on, release either waveform to align all playing followers to their master. Drag a follower and the master keeps playing uninterrupted. Drag the master and it continues from where you dropped it.
 

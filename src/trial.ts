@@ -160,6 +160,8 @@ export const harness = {
   layoutCheck,
 };
 export async function trial(name: string) {
+  // Idle lab window for looking at the app by hand; never exits.
+  if (name === "look") return;
   const notes: Record<string, unknown> = { scenario: name };
   const report = async (result: Record<string, unknown>) =>
     send("qa_result", {

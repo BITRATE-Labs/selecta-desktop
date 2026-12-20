@@ -45,6 +45,9 @@ export async function setPass(
       (s) => s.view.board.decks[0].length && s.view.board.decks[1].length,
     );
   await send("qa_screen", { width: 1920, height: 1080, scale: 1.25 });
+  // Studio prepares by default. The restart must show the cache alone.
+  if (name === "set-pass-review")
+    await send("deck_setting", { setting: "studio", on: false });
   await click("demo");
   const loaded = await ready();
   const start = HZ * 45;
@@ -124,18 +127,15 @@ export async function setPass(
   // earlier real inference. The runner asserts which path actually ran.
   await sleep(330);
   if (!detailed(await snap())) {
-    await click("parts-0");
-    await click("stem-prepare-0");
-    const preparing = await until(
+    // Preparation starts on load; the seek moves the playhead section
+    // ahead of the rest of the track.
+    check((await snap()).stems?.decks[0]?.preparing, "Studio by default");
+    await wait(
+      async () => (await snap()).stems?.decks[0]?.active === page,
       "current section first",
-      (s) => s.stems?.decks[0]?.active != null,
-    );
-    check(
-      preparing.stems?.decks[0]?.active === page,
-      "wrong initial stem region",
+      60000,
     );
     notes.startedPage = page;
-    await click("parts-0");
   } else notes.reusedPage = page;
   await click("mode-0-sampler");
   await click("pad-options-0");

@@ -17,6 +17,9 @@ use std::{
 // room for live audio and the OS, even if a different application starts.
 const PREPARE_MIB: u64 = 2048;
 const ABORT_MIB: u64 = 768;
+// Bound resident memory for offline prep. This is separate from the
+// standard 90-minute limit for playback.
+const LONGEST: usize = RATE as usize * 60 * 20;
 
 fn slot(root: &Path, id: Id, page: usize) -> PathBuf {
     root.join("Stems-v1")
@@ -162,7 +165,8 @@ impl Track {
             && self.progress.rev == d.rev
             && self.clip.upgrade().is_some_and(|v| Arc::ptr_eq(c, &v))
     }
-    fn update(&mut self, d: Deck, c: &Arc<Clip>) {
+    /// A new track starts preparing when `auto` (the Studio preference).
+    fn update(&mut self, d: Deck, c: &Arc<Clip>, auto: bool) {
         if !self.matches(d, c) {
             *self = Self {
                 clip: Arc::downgrade(c),
@@ -170,6 +174,7 @@ impl Track {
                     id: d.id,
                     rev: d.rev,
                     enabled: true,
+                    preparing: auto,
                     ..Default::default()
                 },
                 ..Default::default()
@@ -271,6 +276,9 @@ fn files(root: &Path, id: Id, n: usize) -> Vec<usize> {
     pages
 }
 impl Desk {
+    fn stem_auto(&self, c: &Clip) -> bool {
+        self.stems.available && c.frames() <= LONGEST && self.preferences.get().studio
+    }
     pub(super) fn stem_request(&self, v: &Value) -> Result<()> {
         ensure!(
             crate::flags::on(crate::flags::Flag::Stems),
@@ -292,11 +300,12 @@ impl Desk {
         );
         let c = clips[side].as_ref().context("Load a local file first")?;
         ensure!(!c.remote() && c.id == d.id, "Choose a local track");
+        let auto = self.stem_auto(c);
         let mut state = self.stems.state.lock();
         state.serial += 1;
         let priority = state.serial;
         let job = &mut state.tracks[side];
-        job.update(d, c);
+        job.update(d, c, auto);
         job.priority = priority;
         match action {
             "prepare" => {
@@ -304,10 +313,8 @@ impl Desk {
                     self.stems.available,
                     "Keep the StemEngine folder beside the app"
                 );
-                // Bound resident memory for explicit offline prep. This is
-                // separate from the standard 90-minute limit for playback.
                 ensure!(
-                    c.frames() <= RATE as usize * 60 * 20,
+                    c.frames() <= LONGEST,
                     "Detailed preparation supports tracks up to 20 minutes. Instant stays available."
                 );
                 job.progress.enabled = true;
@@ -388,13 +395,14 @@ impl Desk {
             let disk = read.then(|| files(&self.root, c.id, c.detail_len()));
             let ready = c.detail_ranges();
             let at = focus(d);
+            let auto = self.stem_auto(c);
             let mut st = self.stems.state.lock();
             let busy = st.busy;
             if read {
                 st.checked[i] = Some((d.id, d.rev))
             }
             let job = &mut st.tracks[i];
-            job.update(d, c);
+            job.update(d, c, auto);
             if let Some(pages) = disk {
                 job.disk = pages;
             }
@@ -618,12 +626,16 @@ mod tests {
             rev: 1,
             ..Default::default()
         };
-        t.update(d, &source);
+        t.update(d, &source, false);
         t.progress.preparing = true;
         d.rev += 1;
         assert!(!t.matches(d, &source));
-        t.update(d, &source);
+        t.update(d, &source, false);
         assert!(!t.progress.preparing);
+        // Studio is the default: a new track starts preparing by itself.
+        d.rev += 1;
+        t.update(d, &source, true);
+        assert!(t.progress.preparing && t.progress.enabled);
         assert!(!t.matches(d, &job()));
     }
 }

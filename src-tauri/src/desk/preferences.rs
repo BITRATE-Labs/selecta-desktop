@@ -101,6 +101,19 @@ mod tests {
         assert!(!p.get().offline().mix.board.output.compressor);
     }
     #[test]
+    fn studio_stems_default_on_for_new_and_existing_profiles_and_a_saved_off_wins() {
+        let root = tempfile::tempdir().unwrap();
+        assert!(open(root.path()).unwrap().get().studio);
+        // A profile saved before the preference existed.
+        fs::write(root.path().join("decks.json"), r#"{"sync":true}"#).unwrap();
+        let p = open(root.path()).unwrap();
+        assert!(p.get().studio && p.get().sync);
+        p.change(Choice::Studio, false);
+        p.flush();
+        drop(p);
+        assert!(!open(root.path()).unwrap().get().studio);
+    }
+    #[test]
     fn independent_eq_survives_reset_without_restoring_cue_or_sending_audio() {
         let root = tempfile::tempdir().unwrap();
         let p = open(root.path()).unwrap();

@@ -40,6 +40,7 @@ export function Edit({
   d,
   close,
   updated,
+  phrases,
 }: EditorProps & { updated: () => void }) {
   const [initial] = useState(() => ({
     title: song.title,
@@ -182,12 +183,14 @@ export function Edit({
         }}
       >
         <EditorWave
+          i={i}
           d={d}
           song={shown}
           marks={marks}
           cursor={cursor}
           snap={snap}
           toggle={() => toggle(!snap)}
+          phrases={phrases}
         />
         {draft && !exact && (
           <div className="gridDraft">
@@ -301,7 +304,8 @@ export function Edit({
               />
               <span>BPM</span>
             </div>
-            {groups.map(({ id, label, unit, anchor }) => (
+            {/* Offsets are kept while phrase lineup is off. */}
+            {(phrases ? groups : []).map(({ id, label, unit, anchor }) => (
               <div key={id} className={"editorOffset " + id}>
                 <strong title={"Start " + label + " after " + anchor}>
                   {label}

@@ -3,6 +3,7 @@ import { HZ, slide, act, type Deck, type Side } from "./api";
 import type { Layout, Update } from "./layout";
 
 import { changeScale } from "./visible-audio";
+import { chase } from "./scratch";
 export function useWaveZoom(
   { zoom, detail }: Layout,
   patch: Update,
@@ -47,14 +48,6 @@ export function useWaveZoom(
   }, [detail]);
 }
 
-// Within easy reach, drag the music under the needle. Out past the soft
-// boundary, keep travelling without demanding another swipe.
-export function scratchSpeed(distance: number, motion: number) {
-  const t = Math.max(0, Math.min(1, (Math.abs(distance) - 50) / 75));
-  const fine = Math.max(-2.5, Math.min(2.5, motion));
-  return fine * (1 - t) + Math.sign(distance) * 3.5 * t * t;
-}
-
 type Grip = {
   pointer: number;
   move: (x: number, at: number) => void;
@@ -68,8 +61,13 @@ export function useScrub(
   disabled: boolean,
 ) {
   const active = useRef<Grip | undefined>(undefined);
+  // A released drag keeps paying what it owes. This stops it at once.
+  const stop = useRef<(() => void) | undefined>(undefined);
   useLayoutEffect(() => {
-    const cancel = () => active.current?.end();
+    const cancel = () => {
+      active.current?.end();
+      stop.current?.();
+    };
     window.addEventListener("blur", cancel);
     document.addEventListener("visibilitychange", cancel);
     return () => {
@@ -80,20 +78,30 @@ export function useScrub(
   }, [d.id, d.rev, i, disabled, overview]);
   return {
     active,
-    grab(pointer: number, start: number, framesPerPixel: number) {
+    grab(pointer: number, start: number, framesPerPixel: number, from: number) {
       active.current?.end();
+      stop.current?.();
       let x = start,
-        prev = start,
         when = performance.now(),
         scheduled = 0;
       let scratching = false,
-        speed = 0,
+        released = false,
         lastSent = -1,
         at = -1;
+      const travel = chase(from, d.length, framesPerPixel, HZ);
+      const halt = () => {
+        cancelAnimationFrame(scheduled);
+        if (stop.current === finish) stop.current = undefined;
+      };
+      const finish = () => {
+        halt();
+        void act(i, d, "end_scrub");
+      };
       const tick = (t: number) => {
-        if (!active.current || active.current.pointer !== pointer) return;
+        if (stop.current !== finish) return;
         if (t - when >= 15) {
-          const dt = Math.min(40, t - when);
+          // The engine lease ends a speed after 90 ms on its own.
+          const ran = Math.min(90, t - when);
           when = t;
           if (overview) {
             if (at !== lastSent) {
@@ -101,30 +109,41 @@ export function useScrub(
               lastSent = at;
             } else void slide(i, d, "scrub", 0);
           } else {
-            // Distances are CSS pixels, rates are signed source seconds per
-            // render second. A steady hand close to the grab holds still.
-            const update = ((((prev - x) * framesPerPixel) / HZ) * 1000) / dt;
-            const wanted = scratchSpeed(start - x, update);
-            speed = Math.abs(wanted) < 0.0001 ? 0 : wanted;
+            // Aim a little past the next tick so jitter undershoots
+            // instead of rocking back and forth around the target.
+            const speed = travel.tick(ran, Math.max(16, ran) * 1.25);
+            if (released && !speed) {
+              if (d.playing) return finish();
+              // A stopped deck lands exactly on the target. The paid
+              // travel can be a few pixels off at full speed.
+              halt();
+              return void act(i, d, "seek", travel.target);
+            }
             void slide(i, d, "scrub", speed);
-            prev = x;
           }
         }
         scheduled = requestAnimationFrame(tick);
       };
-      active.current = {
+      const grip: Grip = {
         pointer,
         move(next, frame) {
+          travel.drag(x - next);
           x = next;
           at = frame;
           if (passive || scratching || Math.abs(x - start) < 3) return;
           scratching = true;
           when = performance.now() - 16;
+          stop.current = finish;
           tick(performance.now());
         },
         end(target, raw) {
-          cancelAnimationFrame(scheduled);
-          active.current = undefined;
+          if (active.current === grip) active.current = undefined;
+          // Let go of the detail: finish the owed travel, then resume.
+          if (scratching && !overview && target !== undefined) {
+            released = true;
+            return;
+          }
+          halt();
           // The moving overview used to round a drag to a whole beat
           // before the mixer could resolve phase. Keep the drop exactly
           // under the pointer. Paused cue placement and clicks still snap.
@@ -138,6 +157,7 @@ export function useScrub(
           else if (scratching) void act(i, d, "end_scrub");
         },
       };
+      active.current = grip;
     },
   };
 }

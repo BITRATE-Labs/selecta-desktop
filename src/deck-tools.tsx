@@ -91,7 +91,7 @@ function Follow({ s, i, songs, disabled }: Props) {
   const choices = leaders.join(",");
   useLayoutEffect(() => {
     if (!enabled || !menu.current || !anchor.current) return;
-    placeCard(menu.current, anchor.current);
+    placeCard(menu.current, anchor.current.parentElement ?? anchor.current);
     const buttons = options();
     (
       buttons.find((el) => el.getAttribute("aria-checked") === "true") ??
