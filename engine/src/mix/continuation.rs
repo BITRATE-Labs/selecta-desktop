@@ -100,6 +100,8 @@ struct Settings {
     detail: Option<detail::Span>,
     #[serde(default = "parts::all", skip_serializing_if = "parts::full")]
     fx_parts: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    follower_loop: Option<bool>,
     #[serde(default, skip_serializing_if = "performance::zero")]
     part_eq: bool,
     eq: [f32; 4],
@@ -118,6 +120,7 @@ impl Settings {
             parts: d.parts,
             detail: d.detail,
             fx_parts: parts::ALL,
+            follower_loop: None,
             part_eq: d.part_eq,
             eq: [d.trim, d.high, d.mid, d.low],
             fx: if fx.active(d) { fx } else { ColorFx::Off },
@@ -174,6 +177,7 @@ impl Tail {
         }
         let mut params = Settings::new(d, b.fx, b.speed(i), b.effect_bpm(i));
         params.fx_parts = b.beat_fx.parts;
+        params.follower_loop = b.follower_loop(i);
         if b.beat_fx.on && b.beat_fx.target == DECKS {
             params.bus_gain = Some(d.fader * (1. + (b.cross * f32::from(d.assign)).min(0.)));
         }
@@ -357,6 +361,7 @@ impl Mixer {
                     let mut before = trace.iter().map(|s| s.n as u64).sum::<u64>();
                     for span in trace {
                         let p = span.params;
+                        d.sync = p.follower_loop.is_some();
                         d.parts = p.parts;
                         d.detail = p.detail;
                         d.part_eq = p.part_eq;
@@ -376,8 +381,14 @@ impl Mixer {
                             head.restore(v, &mut self.readers[i], strip, &d, p.fx);
                         }
                         for _ in 0..span.n {
-                            let mut feed =
-                                v.process(&d, &clip, p.speed, &mut self.readers[i], p.fx_parts);
+                            let mut feed = v.process(
+                                &d,
+                                &clip,
+                                p.speed,
+                                &mut self.readers[i],
+                                p.fx_parts,
+                                p.follower_loop.unwrap_or(false),
+                            );
                             if d.parts & p.fx_parts != 0 {
                                 feed.effects(strip, p.fx, &d, i, p.fx.active(&d));
                                 if fx.applies(i) && before <= fx.elapsed {

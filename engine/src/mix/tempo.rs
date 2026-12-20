@@ -64,6 +64,19 @@ impl Board {
     pub(super) fn live_mask(&self) -> u8 {
         (0..DECKS).fold(0, |mask, i| mask | (u8::from(self.live_tempo(i)) << i))
     }
+    pub(super) fn mask(&self, f: impl Fn(usize, &Deck) -> bool) -> u8 {
+        (0..DECKS).fold(0, |mask, i| mask | (u8::from(f(i, &self.decks[i])) << i))
+    }
+    /// Sync on this deck, or a follower takes its beat from it.
+    pub(super) fn holds_phase(&self, i: usize) -> bool {
+        self.decks[i].sync || self.mask(|j, d| d.follows(j) && d.leader == i) != 0
+    }
+    /// None for independent decks, otherwise whether either side is looping.
+    pub(super) fn follower_loop(&self, i: usize) -> Option<bool> {
+        let d = &self.decks[i];
+        d.follows(i)
+            .then(|| d.looping() || self.decks[d.leader].looping())
+    }
     pub(super) fn jog_mask(&self) -> u8 {
         (0..DECKS).fold(0, |mask, i| {
             mask | (u8::from(self.decks[i].jog.moving()) << i)

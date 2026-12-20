@@ -629,6 +629,11 @@ impl Default for Release {
     }
 }
 impl Release {
+    pub(super) fn blend_from(&mut self, tail: (Stereo, parts::Estimate)) {
+        self.stream.fill(tail);
+        self.left = RELEASE;
+    }
+
     pub(super) fn apply(&mut self, dry: &mut Stereo, estimate: &mut parts::Estimate) {
         if self.left == 0 {
             return;
