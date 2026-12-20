@@ -610,6 +610,7 @@ impl Coordinator {
             at += wait;
             board.advance(wait);
         }
+        let previous = board;
         board.apply(who, m)?;
         let side = m.side;
         if matches!(m.op, Op::Select | Op::Unload) {
@@ -630,6 +631,7 @@ impl Coordinator {
         };
         mix.queue(Prepared { event, clips })?;
         drop(live);
+        self.notify_sync(&previous, &board);
         if m.replaces_partner() {
             let dest = m.partner_side();
             self.interest[dest] = Interest::default();
@@ -646,6 +648,15 @@ impl Coordinator {
             self.begin(side, board.decks[side])?;
         }
         Ok(())
+    }
+    fn notify_sync(&self, before: &Board, after: &Board) {
+        for (i, deck) in after.decks.iter().enumerate() {
+            if deck.owner == Some(self.role)
+                && let Some(text) = after.sync_notice(before, i)
+            {
+                self.notice(text);
+            }
+        }
     }
     fn load_error(&self, i: usize, d: Deck, message: String) {
         self.status.lock().loading_error[i] = Some((d.id, d.rev, message.clone()));
@@ -924,6 +935,7 @@ impl Coordinator {
         }
         let p = Prepared { event: e, clips };
         self.live.lock().mix.queue(p)?;
+        self.notify_sync(&board, &e.board);
         self.status.lock().deltas += 1;
         for (i, d) in e.board.decks.iter().enumerate() {
             if d.rev != board.decks[i].rev && !d.ready() {
@@ -1029,6 +1041,42 @@ mod timing_tests {
 #[cfg(test)]
 mod polled_tests {
     use super::*;
+    #[test]
+    fn missing_grid_refuses_auto_sync_without_blocking_a_polled_load() {
+        let lib = Library::default();
+        let id = Id([8; 32]);
+        let marks = Marks {
+            bpm: 109.,
+            ..Default::default()
+        };
+        lib.entries.write().insert(
+            id,
+            Entry {
+                id,
+                path: "untimed.wav".into(),
+                title: String::new(),
+                artist: String::new(),
+                key: String::new(),
+                marks,
+                tagged: true,
+                has_grid: false,
+                meta: Default::default(),
+            },
+        );
+        let s = Session::polled(lib.clone(), Live::default(), Faults::default());
+        let mut change = Change::select(0, id, marks, 0);
+        change.has_grid = Some(false);
+        change.load.sync = true;
+        s.request(change).unwrap();
+        s.pump();
+        lib.remember(Arc::new(Clip::new(id, vec![[0.1; 2]; 48000])));
+        s.pump();
+        s.pump();
+        let d = s.planned().decks[0];
+        assert!(d.ready() && !d.sync);
+        assert!(s.status.lock().message.contains("no beat grid"));
+    }
+
     #[test]
     fn a_polled_load_waits_for_its_clip_or_its_refusal() {
         let lib = Library::default();

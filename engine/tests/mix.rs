@@ -176,7 +176,8 @@ fn manual_beat_buttons_share_a_boundary_and_keep_the_first_attack() {
     act(&mut m, 1, Op::Sync, 1.);
     assert_eq!(m.board.decks[1].pos, cue);
     act(&mut m, 1, Op::Play, 1.);
-    assert_eq!(m.board.decks[1].pos, cue);
+    // A synced deck starts on the master's nearest beat, not where it was pressed.
+    assert!((m.board.decks[1].pos - cue).abs() <= beat(m.board.decks[1].marks.bpm) / 2.);
     act(&mut m, 1, Op::Pause, 0.);
     for beat_index in 1..=192 {
         let wait = m.board.next_beat_delay();

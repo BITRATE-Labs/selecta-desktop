@@ -48,6 +48,7 @@ export function Edit({
     key: song.key,
     bpm: String(d.marks.bpm),
     grid: seconds(d.marks.grid),
+    gridSet: false,
     cue: seconds(d.marks.cue),
     drop: seconds(d.marks.drop),
     bar_offset: d.marks.bar_offset ?? 0,
@@ -111,7 +112,11 @@ export function Edit({
       key === "phrase_offset"
     )
       setShift(undefined);
-    update((current) => ({ ...current, [key]: value }));
+    update((current) => ({
+      ...current,
+      [key]: value,
+      gridSet: current.gridSet || key === "grid",
+    }));
     warn("");
   }
   function nudge(ms: number) {
@@ -164,6 +169,7 @@ export function Edit({
         artist,
         key,
         marks,
+        gridSet: fields.gridSet || !!beforePreview,
       });
       updated();
       close();

@@ -245,6 +245,9 @@ pub struct Change {
     pub detail: Option<detail::Span>,
     #[serde(default, skip_serializing_if = "LoadOptions::empty")]
     pub load: LoadOptions,
+    /// None preserves recordings made before selections carried grid provenance.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub has_grid: Option<bool>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub empty_only: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -331,6 +334,7 @@ impl Change {
             recipient: None,
             pass_id: 0,
             load: LoadOptions::default(),
+            has_grid: None,
             empty_only: false,
             source_rev: None,
             align: None,
@@ -360,6 +364,9 @@ pub struct Deck {
     pub rev: u64,
     pub length: usize,
     pub marks: Marks,
+    /// None preserves recordings made before selections carried grid provenance.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub has_grid: Option<bool>,
     pub pos: f64,
     pub playing: bool,
     pub holding: bool,
@@ -417,6 +424,7 @@ impl Default for Deck {
             rev: 0,
             length: 0,
             marks: Marks::default(),
+            has_grid: None,
             pos: 0.,
             playing: false,
             holding: false,
@@ -626,12 +634,22 @@ impl Board {
         );
         let live = self.live_mask();
         let moving = self.jog_mask();
+        let prior_tempo = matches!(
+            m.op,
+            Op::Pitch | Op::Range | Op::ResetPitch | Op::TempoLock | Op::Grid
+        )
+        .then(|| std::array::from_fn(|i| self.bpm(i)));
+        let stopped = self.mask(|_, d| !d.playing);
+        let looped = self.mask(|_, d| d.looping());
         if let Some(other) = m.partner {
             let mut both = *self;
             both.apply_pair(who, m, other)?;
             *self = both;
         } else {
             self.apply_one(who, m)?;
+        }
+        if let Some(previous) = prior_tempo {
+            self.release_incompatible(previous);
         }
         self.complete_motion(moving, live);
         if matches!(m.op, Op::Seek | Op::CueLoop | Op::Grid | Op::TempoMaster)
@@ -644,6 +662,12 @@ impl Board {
                 (marks.cue - m.value).abs() < 0.5 || (marks.drop - m.value).abs() < 0.5
             };
             self.align_after(1 << m.side, mark.then_some(m.side));
+        } else {
+            // A follower starting from silence takes the nearest beat of its
+            // source. Leaving a loop on either deck brings followers back.
+            let started = stopped & self.mask(|i, d| d.playing && d.follows(i));
+            let left = looped & !self.mask(|_, d| d.looping());
+            self.align_after(started | left, None);
         }
         Ok(())
     }
@@ -713,6 +737,7 @@ impl Board {
             }
             return self.output.set(m.op, x);
         }
+        let snap = m.op == LoopOut && self.holds_phase(i);
         let d = &mut self.decks[i];
         match m.op {
             Sample => return self.sampler.hit(x, m.cut),
@@ -836,6 +861,7 @@ impl Board {
                     assign: d.assign,
                     tempo_lock: d.tempo_lock,
                     lock: m.load.lock,
+                    has_grid: m.has_grid,
                     sync: m.load.sync,
                     leader: if m.load.sync { i } else { i ^ 1 },
                     fader: d.fader,
@@ -874,6 +900,9 @@ impl Board {
                 let grid = m.marks.unwrap_or(d.marks);
                 grid.validate(x as usize)?;
                 d.marks = grid;
+                if m.marks.is_some() && d.has_grid.is_some() {
+                    d.has_grid = Some(true);
+                }
                 d.length = x as usize;
                 d.pos = d.marks.cue;
                 self.loaded(i);
@@ -1013,7 +1042,7 @@ impl Board {
                         d.pos = x;
                     }
                     Wheel | Scrub | Touch | Reverse | Slip | LetGo => d.wheel(m.op, x)?,
-                    LoopIn | LoopOut | ResizeLoop => d.loop_edge(m.op, x)?,
+                    LoopIn | LoopOut | ResizeLoop => d.loop_edge(m.op, x, snap)?,
                     Seek | AlignPoint => d.seek(x)?,
                     Nudge => d.seek(
                         (d.pos + x.clamp(-0.25, 0.25) * beat(d.marks.bpm))
@@ -1054,6 +1083,7 @@ impl Board {
                         let marks = m.marks.context("No grid")?;
                         marks.validate(d.length)?;
                         d.marks = marks;
+                        d.has_grid = m.has_grid.or(Some(true));
                     }
                     Sync => return self.set_sync(m),
                     TempoMaster => return self.choose_master(i, x != 0.),
@@ -1348,6 +1378,7 @@ struct Voice {
     bypass: Equalizer,
     route: Option<(u8, u8, bool)>,
     expected: f64,
+    loop_tail: Option<(Stereo, parts::Estimate)>,
     spectral: Option<stretch::Head>,
     grain: f64,
     next: f64,
@@ -1436,6 +1467,7 @@ impl Voice {
         speed: f64,
         reader: &mut stretch::Bank,
         fx_parts: u8,
+        synced_loop: bool,
     ) -> Routed {
         if !d.sounding() || speed == 0. {
             self.active = false;
@@ -1452,7 +1484,25 @@ impl Voice {
         let route = Some((d.parts, fx_parts, d.part_eq));
         if !continuous || self.locked != locked || self.shift != shift {
             let smooth = continuous && self.route == route && !reader.legacy && !d.jog.moving();
-            reader.transition(c, d.pos, smooth && self.spectral.is_some());
+            // A fractional loop can leave the follower half a beat away.
+            // Blend from its last rendered sample over the existing 5 ms
+            // release, without changing the shared transport clock.
+            let exiting = self.active
+                && !continuous
+                && !synced_loop
+                && self.id == d.id
+                && self.rev == d.rev
+                && self.route == route
+                && !reader.legacy
+                && !d.jog.moving()
+                && d.sync
+                && self.loop_tail.is_some();
+            if let Some(tail) = self.loop_tail.filter(|_| exiting) {
+                reader.fade.blend_from(tail);
+            } else {
+                reader.transition(c, d.pos, smooth && self.spectral.is_some());
+            }
+            let smooth = smooth || exiting;
             let ratio = 2f64.powf(shift as f64 / 12.);
             *self = Self {
                 wet: if smooth {
@@ -1521,6 +1571,7 @@ impl Voice {
             self.bypass = Equalizer::default();
             self.route = route;
         }
+        self.loop_tail = synced_loop.then_some((dry, est));
         if d.parts == 0 {
             return Routed::default();
         }
@@ -1865,6 +1916,7 @@ impl Mixer {
                         rates[i],
                         &mut self.readers[i],
                         fx_parts,
+                        b.follower_loop(i).unwrap_or(false),
                     )
                 };
                 let routed = line || d.sounding() && d.parts & fx_parts != 0;

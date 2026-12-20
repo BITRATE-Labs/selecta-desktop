@@ -174,12 +174,14 @@ impl Deck {
             };
         }
     }
-    pub(super) fn loop_edge(&mut self, op: Op, x: f64) -> Result<()> {
+    /// With `snap`, a hand-set loop takes the nearest pad length (1/16 to
+    /// 128 beats, doubling) so its passes cannot drift against the master.
+    pub(super) fn loop_edge(&mut self, op: Op, x: f64, snap: bool) -> Result<()> {
         let step = beat(self.marks.bpm);
         match op {
             Op::LoopIn => {
                 if self.looping() {
-                    return self.loop_edge(Op::ResizeLoop, 0.5);
+                    return self.loop_edge(Op::ResizeLoop, 0.5, false);
                 }
                 ensure!(
                     self.pos < self.length as f64,
@@ -189,11 +191,19 @@ impl Deck {
             }
             Op::LoopOut => {
                 if self.looping() {
-                    return self.loop_edge(Op::ResizeLoop, 2.);
+                    return self.loop_edge(Op::ResizeLoop, 2., false);
                 }
                 let start = self.jog.pin.context("Press Loop In first")?;
                 ensure!(self.pos - start >= step / 16., "Move past the loop start");
-                let end = self.pos;
+                let end = if snap {
+                    (-4..=7)
+                        .map(|power| start + step * 2f64.powi(power))
+                        .take_while(|&end| end <= self.length as f64)
+                        .min_by(|a, b| (a - self.pos).abs().total_cmp(&(b - self.pos).abs()))
+                        .context("No beat division fits before the end of the track")?
+                } else {
+                    self.pos
+                };
                 self.set_loop(start, end)?;
             }
             Op::ResizeLoop => {

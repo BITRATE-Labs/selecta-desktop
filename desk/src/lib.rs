@@ -274,9 +274,15 @@ pub struct Core {
     pub practice_ids: Vec<Id>,
 }
 
+// A first beat at frame zero is valid. Editing a title, cue or BPM alone
+// does not confirm that zero is the first beat.
+fn sets_grid(before: Marks, marks: Marks, v: &Value) -> bool {
+    before.grid != marks.grid || v.get("gridSet").and_then(Value::as_bool) == Some(true)
+}
+
 /// Grid and track details from the editor, applied to a library row.
 pub fn edited(e: &mut Entry, marks: Marks, v: &Value) {
-    e.has_grid |= !e.tagged || e.marks.bpm != marks.bpm || e.marks.grid != marks.grid;
+    e.has_grid |= sets_grid(e.marks, marks, v);
     e.marks = marks;
     e.tagged = true;
     if let Ok(title) = field::<String>(v, "title") {
@@ -522,11 +528,18 @@ impl Core {
             // Browser rows can be one library refresh behind. Resolve the
             // exact edit under the mode lock shared with the idle worker.
             // A saved pair or an explicitly supplied grid is authoritative.
+            let entry = self.lib.lookup(m.id)?;
             if m.marks.is_none() {
-                let entry = self.lib.lookup(m.id)?;
                 m.marks = Some(entry.marks);
                 claim_grid = !entry.tagged && s.status.lock().role == Actor::Solo;
             }
+            let marks = m.marks.unwrap_or(entry.marks);
+            m.has_grid = Some(
+                marks.grid != 0.
+                    || (entry.has_grid
+                        && marks.grid == entry.marks.grid
+                        && marks.bpm == entry.marks.bpm),
+            );
             if m.empty_only {
                 ensure!(
                     !host.checking(m.side) && !host.line(m.side),
@@ -701,6 +714,7 @@ impl Core {
         marks.validate(d.length)?;
         let mut change = Change::new(side, Op::Grid, 0.).on(&d);
         change.marks = Some(marks);
+        change.has_grid = Some(d.has_grid == Some(true) || sets_grid(d.marks, marks, v));
         s.request(input::tag(change))?;
         Ok((id, marks))
     }
@@ -844,4 +858,23 @@ impl Core {
         }
         Ok(())
     }
+}
+
+#[test]
+fn only_a_grid_edit_confirms_a_first_beat_at_zero() {
+    let marks = Marks::default();
+    let mut tempo = marks;
+    tempo.bpm = 109.;
+    assert!(!sets_grid(
+        marks,
+        tempo,
+        &serde_json::json!({"title":"Planet Dust"})
+    ));
+    assert!(sets_grid(
+        marks,
+        marks,
+        &serde_json::json!({"gridSet":true})
+    ));
+    tempo.grid = 480.;
+    assert!(sets_grid(marks, tempo, &Value::Null));
 }
