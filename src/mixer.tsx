@@ -184,6 +184,13 @@ export function Mixer({
   const [bus, selectBus] = useState<Bus>("master");
   const reduction = (levels.limiting ?? 0) + (levels.compression ?? 0);
   const bypass = b.output?.limiter === false;
+  // Upward lift in dB, 0 to 12. Hidden with the processing off, like the
+  // reduction readout. It keeps to the room reduction leaves on the 24 dB
+  // strip, so the two fills never cross.
+  const boost = bypass || !b.output?.upward ? 0 : (levels.boost ?? 0);
+  const lifting = boost >= 0.05;
+  const reducing = reduction >= 0.05 && !bypass;
+  const boostText = "+" + boost.toFixed(1) + " dB";
   const outputLabel = (value: Bus) => {
     const main = value === "master";
     return (
@@ -253,7 +260,36 @@ export function Mixer({
               on={(n) => slide(0, b.decks[0], "master", n)}
             />
             <div className="masterScale">
-              <Reduction value={reduction} />
+              <div
+                className="lift"
+                data-hint={
+                  "Gain reduction · " +
+                  (reduction >= 0.05
+                    ? "−" + reduction.toFixed(1) + " dB"
+                    : "0 dB") +
+                  (lifting ? " · Upward boost · " + boostText : "")
+                }
+              >
+                <Reduction value={reduction} />
+                <div
+                  className="reduction boost"
+                  role="meter"
+                  aria-label="Master upward boost"
+                  aria-valuemin={0}
+                  aria-valuemax={24}
+                  aria-valuenow={boost}
+                  aria-valuetext={lifting ? boostText : "0 dB"}
+                >
+                  <i
+                    style={{
+                      transform:
+                        "scaleY(" +
+                        Math.max(0, Math.min(boost, 24 - reduction)) / 24 +
+                        ")",
+                    }}
+                  />
+                </div>
+              </div>
               <Meter
                 bus={s.review ? undefined : "master"}
                 label="Master peak"
@@ -271,24 +307,39 @@ export function Mixer({
               className={
                 bypass && levels.master >= 1
                   ? "bad"
-                  : reduction >= 0.05
+                  : reducing
                     ? "reducing"
-                    : levels.master >= 1
-                      ? "bad"
-                      : ""
+                    : lifting
+                      ? "boosting"
+                      : levels.master >= 1
+                        ? "bad"
+                        : ""
               }
               data-id="reduction-db"
               data-hint={
                 bypass
                   ? "Master peak · Limiter off"
-                  : reduction >= 0.05
-                    ? "Gain reduction"
-                    : "Master peak"
+                  : reducing && lifting
+                    ? "Gain reduction · Upward boost, in dB"
+                    : reducing
+                      ? "Gain reduction"
+                      : lifting
+                        ? "Upward boost"
+                        : "Master peak"
               }
             >
-              {reduction >= 0.05 && !bypass
-                ? "−" + reduction.toFixed(1) + " dB"
-                : db(levels.master)}
+              {reducing && lifting ? (
+                // Both fit the column only without the unit.
+                <>
+                  −{reduction.toFixed(1)} <b>+{boost.toFixed(1)}</b>
+                </>
+              ) : reducing ? (
+                "−" + reduction.toFixed(1) + " dB"
+              ) : lifting ? (
+                boostText
+              ) : (
+                db(levels.master)
+              )}
             </output>
           </div>
           {layout.swap && (

@@ -558,6 +558,33 @@
 .masterScale .vu {
   width: 17px;
 }
+/* Upward boost shares the gain reduction strip, filling from the bottom. */
+.masterScale .lift {
+  display: flex;
+  position: relative;
+}
+.masterScale .lift .reduction {
+  pointer-events: none;
+}
+.monitor .masterScale .reduction.boost {
+  position: absolute;
+  inset: 0;
+  width: auto;
+  background: none;
+}
+.reduction.boost i {
+  background: #77afff;
+  transform-origin: center bottom;
+}
+.master > output.boosting,
+.master > output b {
+  color: #77afff;
+}
+.master > output.boosting {
+  font-weight: 700;
+  font-size: min(3cqw, 1.12rem);
+  white-space: nowrap;
+}
 .masterScale .decibels {
   position: relative;
   width: 2.05em;
@@ -740,7 +767,7 @@
 main:not(.values) .dial output,
 main:not(.values) .rail output,
 main:not(.values) .channel .chHeading output,
-main:not(.values) .master > output:not(.bad, .reducing) {
+main:not(.values) .master > output:not(.bad, .reducing, .boosting) {
   visibility: hidden;
 }
 main:not(.values) .dial .dialTitle {
