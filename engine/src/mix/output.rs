@@ -75,6 +75,15 @@ pub struct MasterBus {
     pub makeup: f32,
     pub ceiling: f32,
     pub recovery_ms: f32,
+    /// dB taken off the summed mix before the master chain and the booth.
+    #[serde(default = "performance_headroom")]
+    pub headroom: f32,
+    /// Smooth limiter attack plus a soft clipper that guarantees the ceiling.
+    #[serde(default = "performance_clip")]
+    pub clip: bool,
+    /// Slow automatic attenuation ahead of the chain while the limiter stays busy.
+    #[serde(default = "performance_rider")]
+    pub rider: bool,
     // Used only when listening to a recording from before the output strip.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub legacy: bool,
@@ -101,6 +110,9 @@ impl Default for MasterBus {
             makeup: 0.,
             ceiling: -1.5,
             recovery_ms: 120.,
+            headroom: 0.,
+            clip: false,
+            rider: false,
             legacy: false,
         }
     }
@@ -113,6 +125,9 @@ impl MasterBus {
             compressor: true,
             makeup: 2.5,
             attack_ms: 8.,
+            headroom: 5.,
+            clip: true,
+            rider: true,
             ..Self::default()
         }
     }
@@ -137,6 +152,7 @@ impl MasterBus {
             && (0.0..=12.).contains(&self.makeup)
             && (-9.0..=-0.5).contains(&self.ceiling)
             && (20.0..=800.).contains(&self.recovery_ms)
+            && (0.0..=12.).contains(&self.headroom)
     }
     pub fn set(&mut self, op: Op, value: f64) -> Result<()> {
         ensure!(value.is_finite(), "Invalid output setting");
@@ -163,6 +179,9 @@ impl MasterBus {
             Op::Makeup => self.makeup = v.clamp(0., 12.),
             Op::Ceiling => self.ceiling = v.clamp(-9., -0.5),
             Op::Recovery => self.recovery_ms = v.clamp(20., 800.),
+            Op::Headroom => self.headroom = v.clamp(0., 12.),
+            Op::Clip => self.clip = v != 0.,
+            Op::Rider => self.rider = v != 0.,
             Op::ResetOutput => *self = Self::performance(),
             _ => bail!("Unknown output control"),
         }
@@ -196,9 +215,34 @@ impl Op {
                 | Self::Makeup
                 | Self::Ceiling
                 | Self::Recovery
+                | Self::Headroom
+                | Self::Clip
+                | Self::Rider
                 | Self::ResetOutput
         )
     }
+}
+
+// Settings saved before these fields existed come up with the performance values.
+fn performance_headroom() -> f32 {
+    MasterBus::performance().headroom
+}
+fn performance_clip() -> bool {
+    MasterBus::performance().clip
+}
+fn performance_rider() -> bool {
+    MasterBus::performance().rider
+}
+/// Linear up to the knee, then a tanh curve that approaches the ceiling.
+fn soft_clip(x: f32, knee: f32, ceiling: f32) -> f32 {
+    let a = x.abs();
+    if a <= knee {
+        return x;
+    }
+    let room = ceiling - knee;
+    (knee + room * ((a - knee) / room).tanh())
+        .min(ceiling)
+        .copysign(x)
 }
 
 fn linear(db: f32) -> f32 {
@@ -272,7 +316,7 @@ impl Limiter {
     #[inline]
     fn process(&mut self, x: Stereo, strip: &Block) -> Stereo {
         if strip.params.limiter {
-            self.apply(x, strip.ceiling, strip.recovery)
+            self.apply(x, strip.threshold, strip.recovery, strip.limit_attack)
         } else {
             // Preserve float headroom for the WAV. Only the physical sample
             // converter clamps. Re-enabling starts without stale reduction.
@@ -287,8 +331,10 @@ impl Limiter {
             && (0. ..=1.).contains(&self.gain)
             && self.previous.iter().all(|p| p.is_finite() && p.abs() < 1e7)
     }
+    /// `attack` 1 is the instant step. Below 1 the gain glides toward the
+    /// target and a soft clipper after this stage holds the ceiling.
     #[inline]
-    fn apply(&mut self, s: Stereo, ceiling: f32, recovery: f32) -> Stereo {
+    fn apply(&mut self, s: Stereo, ceiling: f32, recovery: f32, attack: f32) -> Stereo {
         // The difference term leaves extra room at high slew rates. The
         // guaranteed ceiling applies to rendered samples, not DAC true peaks.
         let slew = (s[0] - self.previous[0])
@@ -305,10 +351,53 @@ impl Limiter {
             }
         }
         if level * self.gain > ceiling {
-            self.gain = ceiling / level;
+            let target = ceiling / level;
+            self.gain = if attack < 1. {
+                self.gain + (target - self.gain) * attack
+            } else {
+                target
+            };
             self.hold = RATE / 200;
         }
         s.map(|v| v * self.gain)
+    }
+}
+
+/// dB of limiter reduction the rider tolerates before it takes level off.
+const RIDER_TARGET_DB: f32 = 0.3;
+/// Seconds to take off 1 dB per dB of limiting above the target.
+const RIDER_ATTACK_S: f32 = 0.75;
+/// dB per second given back while the limiter is under the target.
+const RIDER_RELEASE_DB: f32 = 0.5;
+/// Most the rider ever takes off, in dB.
+const RIDER_MAX_DB: f32 = 12.;
+/// Per-sample fraction taken off per unit of linear excess.
+const RIDER_STEP: f32 = 1. / (RIDER_ATTACK_S * RATE as f32);
+
+/// Rider gain, linear in (0, 1], applied to the summed mix ahead of the chain.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(transparent)]
+struct Rider(f32);
+impl Default for Rider {
+    fn default() -> Self {
+        Self(1.)
+    }
+}
+impl Rider {
+    /// Once per sample, after the limiter. Linear domain: the step down is
+    /// proportional to how far the limiter gain sits under the target.
+    #[inline]
+    fn ride(&mut self, limiter: f32, strip: &mut Block) {
+        let p = &strip.params;
+        self.0 = if !(p.rider && p.limiter) {
+            1.
+        } else if limiter < strip.rider_target {
+            let excess = 1. - limiter / strip.rider_target;
+            (self.0 * (1. - excess * RIDER_STEP)).max(strip.rider_floor)
+        } else {
+            (self.0 * strip.rider_rise).min(1.)
+        };
+        strip.rider = self.0;
     }
 }
 
@@ -327,6 +416,8 @@ pub(crate) struct Processors {
     monitor: ToneState,
     compression: f32,
     limiter: Limiter,
+    #[serde(default)]
+    rider: Rider,
     #[serde(skip)]
     phones: Limiter,
 }
@@ -340,14 +431,20 @@ impl Processors {
             split: self.split,
             compression: self.compression,
             limiter: self.limiter,
+            rider: self.rider,
             ..Self::default()
         }
+    }
+    pub(super) fn rider(&self) -> f32 {
+        self.rider.0
     }
     pub(super) fn valid(&self) -> bool {
         self.master.valid()
             && self.monitor.valid()
             && (0.0..=180.).contains(&self.compression)
             && self.limiter.valid()
+            && self.rider.0 > 0.
+            && self.rider.0 <= 1.
             && self.phones.valid()
             && self.curve.valid()
             && self.headphones.valid()
@@ -364,6 +461,7 @@ impl Processors {
     pub(super) fn master(&mut self, src: Stereo, strip: &mut Block) -> Stereo {
         let opt = &strip.params;
         if opt.legacy {
+            self.rider = Rider::default();
             return src.map(|x| (x * strip.level).clamp(-1., 1.));
         }
         let basic = self.master.process(src, strip.master);
@@ -378,7 +476,12 @@ impl Processors {
         };
         let y = self.limiter.process(x, strip);
         strip.reduction = strip.reduction.min(self.limiter.gain);
-        y
+        self.rider.ride(self.limiter.gain, strip);
+        if strip.params.clip {
+            y.map(|v| soft_clip(v, strip.threshold, strip.ceiling))
+        } else {
+            y
+        }
     }
     #[inline]
     pub(super) fn phones(&mut self, v: Stereo, strip: &Block) -> Stereo {
@@ -387,7 +490,7 @@ impl Processors {
         }
         let x = self.monitor.process(v, strip.phones);
         let x = self.headphones.blend(v, x, strip.phone_curve);
-        self.phones.apply(x, 0.8912509, strip.monitor_release)
+        self.phones.apply(x, 0.8912509, strip.monitor_release, 1.)
     }
 }
 
@@ -410,10 +513,19 @@ pub(super) struct Block {
     release: f32,
     slope: f32,
     ceiling: f32,
+    /// Limiter target: the ceiling, or the soft clip knee 1.5 dB below it.
+    threshold: f32,
+    limit_attack: f32,
+    pub(super) headroom: f32,
     recovery: f32,
     monitor_release: f32,
     reduction: f32,
     compression: f32,
+    rider_target: f32,
+    rider_rise: f32,
+    rider_floor: f32,
+    /// Rider gain after the last sample.
+    rider: f32,
 }
 impl Block {
     pub(super) fn new(b: &Board, h: &Phones) -> Self {
@@ -435,10 +547,19 @@ impl Block {
             release: time(p.release_ms),
             slope: 1. - p.ratio.recip(),
             ceiling: linear(p.ceiling),
+            threshold: linear(if p.clip { p.ceiling - 1.5 } else { p.ceiling }),
+            // 1 ms ducked a lone 6 dB spike by 0.15 dB for the hold and
+            // recovery: the slew detector also fires on its trailing edge.
+            limit_attack: if p.clip { time(2.) } else { 1. },
+            headroom: linear(-p.headroom),
             recovery: time(p.recovery_ms),
             monitor_release: time(120.),
             reduction: 1.,
             compression: 0.,
+            rider_target: linear(-RIDER_TARGET_DB),
+            rider_rise: linear(RIDER_RELEASE_DB / RATE as f32),
+            rider_floor: linear(-RIDER_MAX_DB),
+            rider: 1.,
         }
     }
     pub(super) fn meter(self, levels: &mut Levels) {
@@ -449,6 +570,11 @@ impl Block {
         };
         levels.compression = self.compression;
         levels.boost = self.boost;
+        levels.rider = if self.rider < 1. {
+            -20. * self.rider.log10()
+        } else {
+            0.
+        };
         levels.bands = self.params.multiband.then_some(self.bands);
     }
 }

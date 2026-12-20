@@ -9,8 +9,10 @@ pub const ROOM: Network = Network {
     major: 2,
     // 2.9 adds listeners from the public room list. Their access role,
     // requests and reactions would fail to parse in a 2.8 roster.
-    minor: 9,
-    min_minor: 9,
+    // 2.10 adds master headroom and soft clip. Every DJ must run the same
+    // master chain, including after a handoff.
+    minor: 10,
+    min_minor: 10,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

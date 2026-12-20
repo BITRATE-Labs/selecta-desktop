@@ -517,6 +517,250 @@ fn stereo_linked_transient_starts_on_frame_zero_and_recovers_smoothly() {
 }
 
 #[test]
+fn headroom_lowers_master_and_booth_but_not_the_channels() {
+    let render = |headroom: f64| {
+        let mut m = playing(9600, |_| [0.3, -0.2]);
+        m.board
+            .apply(Actor::Solo, Change::new(0, Op::Headroom, headroom))
+            .unwrap();
+        let mut buf = vec![Output::default(); 4800];
+        m.render(&mut buf);
+        buf[4000]
+    };
+    let (open, down) = (render(0.), render(6.));
+    let gain = 10f32.powf(-6. / 20.);
+    for k in 0..2 {
+        close(down.master[k], open.master[k] * gain);
+        close(down.booth[k], open.booth[k] * gain);
+        assert_eq!(down.a[k], open.a[k]);
+    }
+    assert!(open.booth[0] > 0.1 && open.master[0] > 0.29);
+}
+
+fn spike_input(clip: bool) -> Vec<Output> {
+    // One sample 6 dB over the ceiling on a steady level well below it.
+    let ceiling = 10f32.powf(-1.5 / 20.);
+    let mut m = playing(9600, |i| {
+        let v = if i == 2400 { 2. * ceiling } else { 0.3 };
+        [v, v]
+    });
+    m.board.output.clip = clip;
+    let mut buf = vec![Output::default(); 4800];
+    m.render(&mut buf);
+    buf
+}
+
+#[test]
+fn soft_clip_catches_a_single_sample_spike_without_ducking() {
+    let ceiling = 10f32.powf(-1.5 / 20.);
+    let buf = spike_input(true);
+    assert!(buf.iter().all(|o| o.master[0].abs() <= ceiling));
+    assert!(buf[2400].master[0] > 0.8);
+    let later = 20. * (buf[2400 + 480].master[0] / 0.3).log10();
+    assert!(later.abs() < 0.1, "{later} dB");
+    // Without soft clip the instant limiter ducks the whole mix.
+    let buf = spike_input(false);
+    let later = 20. * (buf[2400 + 480].master[0] / 0.3).log10();
+    assert!(later < -1., "{later} dB");
+}
+
+#[test]
+fn soft_clip_settles_a_sustained_over_with_low_distortion() {
+    let ceiling = 10f32.powf(-1.5 / 20.);
+    let hz = 440.;
+    let amp = 2. * ceiling;
+    let mut m = playing(48000, |i| {
+        let v = amp * (i as f32 * std::f32::consts::TAU * hz / 48000.).sin();
+        [v, v]
+    });
+    m.board.output.clip = true;
+    let mut buf = vec![Output::default(); 24000];
+    m.render(&mut buf);
+    assert!(buf.iter().all(|o| o.master[0].abs() <= ceiling));
+    // Fundamental power share after the first 20 ms.
+    let x: Vec<f64> = buf[960..].iter().map(|o| f64::from(o.master[0])).collect();
+    let w = std::f64::consts::TAU * f64::from(hz) / 48000.;
+    let (c, s) = x.iter().enumerate().fold((0., 0.), |(c, s), (i, v)| {
+        (c + v * (w * i as f64).cos(), s + v * (w * i as f64).sin())
+    });
+    let fundamental = 2. * (c * c + s * s) / x.len() as f64;
+    let total = x.iter().map(|v| v * v).sum::<f64>();
+    assert!(fundamental / total >= 0.99, "{}", fundamental / total);
+}
+
+#[test]
+fn soft_clip_holds_the_ceiling_on_long_noise_with_and_without_the_limiter() {
+    for limiter in [true, false] {
+        let mut seed = 99u32;
+        let noise: Vec<Stereo> = (0..240_000)
+            .map(|_| {
+                let mut r = || {
+                    seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                    (seed >> 8) as f32 / 8388608. - 1.
+                };
+                [r() * 1.6, r() * 1.6]
+            })
+            .collect();
+        let mut m = playing(noise.len(), |i| noise[i]);
+        m.board.output.clip = true;
+        m.board.output.limiter = limiter;
+        m.board.output.ceiling = -3.;
+        let ceiling = 10f32.powf(-3. / 20.);
+        let mut buf = vec![Output::default(); 200_000];
+        m.render(&mut buf);
+        assert!(
+            buf.iter()
+                .all(|o| o.master.iter().all(|v| v.abs() <= ceiling))
+        );
+        assert!(buf.iter().any(|o| o.master[0].abs() > ceiling * 0.95));
+    }
+}
+
+#[test]
+fn old_settings_get_performance_headroom_and_soft_clip() {
+    let opt: MasterBus = serde_json::from_str(r#"{"limiter":true}"#).unwrap();
+    assert_eq!((opt.headroom, opt.clip), (5., true));
+    let text = serde_json::to_string(&MasterBus::default()).unwrap();
+    assert!(text.contains(r#""headroom":0.0"#) && text.contains(r#""clip":false"#));
+    let p = MasterBus::performance();
+    assert_eq!((p.headroom, p.clip), (5., true));
+    let mut opt = MasterBus::default();
+    assert!(opt.set(Op::Headroom, f64::NAN).is_err());
+    opt.set(Op::Headroom, 20.).unwrap();
+    opt.set(Op::Clip, 1.).unwrap();
+    assert!(opt.valid() && opt.headroom == 12. && opt.clip);
+    opt.headroom = -1.;
+    assert!(!opt.valid());
+}
+
+/// Copy of the engine's rider release, dB given back per second.
+const RIDER_RELEASE: f32 = 0.5;
+
+/// A 100 Hz tone `over` dB above the ceiling for `loud` frames, then -20 dBFS.
+fn riding(rider: bool, over: f32, loud: usize, blocks: &[usize]) -> (Vec<Output>, Vec<Levels>) {
+    let amp = 10f32.powf((-1.5 + over) / 20.);
+    let frames: usize = blocks.iter().sum();
+    let mut m = playing(frames + 1, |i| {
+        let a = if i < loud { amp } else { 0.1 };
+        let v = a * (i as f32 * std::f32::consts::TAU * 100. / 48000.).sin();
+        [v, v]
+    });
+    m.board.output.rider = rider;
+    let mut out = vec![Output::default(); frames];
+    let mut levels = vec![];
+    let mut at = 0;
+    for &n in blocks {
+        levels.push(m.render(&mut out[at..at + n]));
+        at += n;
+    }
+    (out, levels)
+}
+
+#[test]
+fn rider_takes_sustained_limiting_off_the_limiter() {
+    let blocks = [480; 2000];
+    let (_, on) = riding(true, 4., usize::MAX, &blocks);
+    let (_, off) = riding(false, 4., usize::MAX, &blocks);
+    for l in &on[1900..] {
+        assert!(l.limiting < 0.5, "{}", l.limiting);
+        assert!((l.rider - 3.7).abs() < 0.3, "{}", l.rider);
+    }
+    for l in &off[1900..] {
+        assert!(l.limiting > 3.5 && l.rider == 0.);
+    }
+}
+
+#[test]
+fn rider_returns_to_exactly_unity_at_the_release_rate() {
+    let blocks = [480; 3000];
+    let loud = 10 * 48000;
+    let (on, levels) = riding(true, 4., loud, &blocks);
+    let (off, _) = riding(false, 4., loud, &blocks);
+    let taken = levels[999].rider;
+    assert!(taken > 3., "{taken}");
+    let back = levels[1000..].iter().position(|l| l.rider == 0.).unwrap();
+    let seconds = back as f32 / 100.;
+    let expected = taken / RIDER_RELEASE;
+    assert!(
+        (expected - 0.1..=expected + 0.1).contains(&seconds),
+        "{seconds} vs {expected}"
+    );
+    // Once back at unity, the output is exactly the rider-off output.
+    let from = (1001 + back) * 480;
+    for (a, b) in on[from..].iter().zip(&off[from..]) {
+        assert_eq!(a.master, b.master);
+    }
+}
+
+#[test]
+fn rider_is_inert_when_the_limiter_is_not_pushed() {
+    let blocks = [480; 500];
+    let (on, levels) = riding(true, -1., usize::MAX, &blocks);
+    let (off, _) = riding(false, -1., usize::MAX, &blocks);
+    assert!(levels.iter().all(|l| l.rider == 0.));
+    for (a, b) in on.iter().zip(&off) {
+        assert_eq!((a.master, a.booth), (b.master, b.booth));
+    }
+}
+
+#[test]
+fn rider_output_does_not_depend_on_block_size() {
+    let loud = 3 * 48000;
+    let even = vec![4800; 60];
+    let mut odd = vec![];
+    let mut left = 288_000;
+    for n in [1, 37, 997, 4800, 64].into_iter().cycle() {
+        let n = n.min(left);
+        odd.push(n);
+        left -= n;
+        if left == 0 {
+            break;
+        }
+    }
+    let (a, la) = riding(true, 6., loud, &even);
+    let (b, _) = riding(true, 6., loud, &odd);
+    assert!(la[29].rider > 1.);
+    for (x, y) in a.iter().zip(&b) {
+        assert_eq!((x.master, x.booth), (y.master, y.booth));
+    }
+}
+
+#[test]
+fn rider_resets_with_its_switch_or_the_limiter_and_old_settings_ride() {
+    for limiter in [false, true] {
+        let mut m = playing(480_000, |i| {
+            let v = 1.5 * (i as f32 * std::f32::consts::TAU * 100. / 48000.).sin();
+            [v, v]
+        });
+        m.board.output.rider = true;
+        let mut buf = vec![Output::default(); 48000];
+        assert!(m.render(&mut buf).rider > 1.);
+        if limiter {
+            m.board
+                .apply(Actor::Solo, Change::new(0, Op::Limiter, 0.))
+                .unwrap();
+        } else {
+            m.board
+                .apply(Actor::Solo, Change::new(0, Op::Rider, 0.))
+                .unwrap();
+        }
+        assert_eq!(m.render(&mut buf[..1]).rider, 0.);
+        m.board.output.limiter = true;
+        m.board.output.rider = true;
+        // Starts again from unity, not from the earlier attenuation.
+        assert!(m.render(&mut buf[..4800]).rider < 1.);
+    }
+    let opt: MasterBus = serde_json::from_str(r#"{"limiter":true}"#).unwrap();
+    assert!(opt.rider);
+    assert!(!MasterBus::default().rider && MasterBus::performance().rider);
+    let text = serde_json::to_string(&MasterBus::default()).unwrap();
+    assert!(text.contains(r#""rider":false"#));
+    let mut opt = MasterBus::default();
+    opt.set(Op::Rider, 1.).unwrap();
+    assert!(opt.rider && Op::Rider.output_setting());
+}
+
+#[test]
 fn compressor_and_pre_eq_follow_the_static_curve_without_monitor_bleed() {
     let mut m = playing(50000, |_| [0.32, 0.08]);
     m.board.output = MasterBus {

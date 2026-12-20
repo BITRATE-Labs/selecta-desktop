@@ -137,7 +137,9 @@ Hold still over a control for help. Pressing it dismisses the hint. Use **Layout
 
 Click **Master** in the center of the mixer for the spectrum, three-band or eight-point EQ, compressor, upward compression and peak limiter. Switch to **Headphones** to adjust the private EQ. A deck’s **Master** button controls timing. The amber meter shows how much gain is being removed. If it stays high throughout a double, lower channel trim or the master level. See [what the meters measure](Performance.md).
 
-The compressor starts on in new profiles. Existing settings are preserved. Lower its threshold to compress more often. A higher ratio reduces loud passages more. Attack and release control how quickly the gain changes. Makeup gain raises the level again before limiting. The stereo limiter starts with a ceiling of −1.5 dBFS. It limits digital samples. Leave extra headroom if you will encode or resample the output.
+The compressor starts on in new profiles. Existing settings are preserved. Lower its threshold to compress more often. A higher ratio reduces loud passages more. Attack and release control how quickly the gain changes. Makeup gain raises the level again before limiting. The stereo limiter starts with a ceiling of −1.5 dBFS. It limits digital samples. Leave extra headroom if you will encode or resample the output. New profiles also take 5 dB of **Headroom** off the summed mix before the master chain and the booth output, and turn on **Soft clip**. Soft clip lets the limiter react over about 2 ms instead of instantly, then rounds off brief peaks above a knee 1.5 dB under the ceiling. Single-sample peaks no longer duck the whole mix. Set Headroom to 0 and turn Soft clip off for the previous behavior.
+
+New profiles also turn on **Auto gain**. When you layer several loud tracks and the limiter keeps working, Auto gain slowly turns the whole mix down at the same point as Headroom, so the limiter stops ducking every kick. It settles within about 6 seconds and gives the level back at 0.5 dB per second once the limiter has nothing to do, so a track left playing after a stack returns to full level within a few seconds. It never turns the mix up, and it does not move Level, Headroom or trim. The readout beside the switch shows how much it is taking off. It needs the peak limiter on.
 
 Click **Phones** to adjust lows, mids and highs for your headphones. This affects only your monitor mix. Master processing changes what reaches the WAV and, in a room, the mix everyone hears.
 
@@ -162,7 +164,7 @@ The effect follows the EQ. You can preview it privately with the fader closed. *
 
 ## Parts and layers
 
-Use **Instant** for live separation. In solo practice, [prepare the track](Library-and-pads.md#prepare-parts) for a more detailed split, starting near the playhead. You can use any finished section immediately.
+Use **Instant** for live separation. In solo practice, each track [prepares a more detailed split](Library-and-pads.md#prepare-parts) as it loads, starting near the playhead. You can use any finished section immediately.
 
 Use the three part icons in a loaded deck’s title bar for drums, vocal and instruments. Open their arrow for more controls. **Part EQ** gives the three EQ knobs a new job. From top to bottom they set vocal, instrument and drum levels. **Beat FX > Deck FX** lets you choose which parts receive deck effects. These are local estimates, so listen for bleed.
 
