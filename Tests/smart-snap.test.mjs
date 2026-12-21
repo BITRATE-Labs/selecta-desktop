@@ -108,3 +108,15 @@ test("only one other playing deck can anchor a moving master", () => {
   decks[2].playing = decks[3].playing = false;
   assert.equal(snapLeader(decks, 0, 0), undefined);
 });
+
+test("nearby manual cues outrank automatic matches on either deck", () => {
+  const auto = { at: 15, role: "drop" };
+  for (const pad of [{ key: "memory" }, { key: "hot", slot: 0 }]) {
+    const choices = [auto, { at: 15.5, ...pad }];
+    assert.deepEqual(snap([auto], choices).index, [0, 1]);
+    assert.deepEqual(snap(choices, [auto]).index, [1, 0]);
+    assert.deepEqual(snap(choices, choices).index, [1, 1]);
+    choices[1].at = 100;
+    assert.deepEqual(snap(choices, choices).index, [0, 0]);
+  }
+});

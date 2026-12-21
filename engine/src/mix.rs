@@ -657,11 +657,11 @@ impl Board {
     }
     pub fn apply(&mut self, who: Actor, m: Change) -> Result<()> {
         ensure!(
-            m.destination.is_none_or(|j| m.op == Op::Split
+            m.destination.is_none_or(|j| m.replaces_partner()
                 && m.partner.is_some()
                 && j < DECKS
                 && j != m.side),
-            "Choose another deck for this part"
+            "Choose another destination deck"
         );
         let live = self.live_mask();
         let moving = self.jog_mask();

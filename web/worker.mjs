@@ -2,7 +2,27 @@
 export default {
   async fetch(request, env) {
     const { origin, pathname, search } = new URL(request.url);
-    if (!pathname.startsWith("/api/vault/")) return env.ASSETS.fetch(request);
+    if (!pathname.startsWith("/api/vault/")) {
+      const asset = await env.ASSETS.fetch(request);
+      // Old tabs can request an entry file removed by an atomic deployment.
+      // Never send a login page or SPA fallback as a JavaScript module.
+      if (
+        /^\/assets\/(app|listen)-[\w-]+\.js$/.test(pathname) &&
+        (asset.status === 404 ||
+          asset.headers.get("content-type")?.includes("text/html"))
+      ) {
+        return new Response(
+          `const url=new URL(location.href);if(!url.searchParams.has("refresh")){url.searchParams.set("refresh","1");location.replace(url.href)}else{document.body.textContent="Selecta could not load. Please reload the page."}`,
+          {
+            headers: {
+              "Content-Type": "text/javascript",
+              "Cache-Control": "no-store",
+            },
+          },
+        );
+      }
+      return asset;
+    }
     const headers = {
       "Cache-Control": "no-store",
       "Content-Type": "application/json",

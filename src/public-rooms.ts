@@ -4,12 +4,8 @@ import { useSyncExternalStore } from "react";
 import { complain, issue, send, type PublicRoom, type Room } from "./api";
 import { djName, outside, readRoom, type Feed } from "./shell-rules";
 
-export type Listing = {
-  name: string;
-  listed: boolean;
-  requests: boolean;
-  reactions: boolean;
-};
+import type { Listing } from "./room-preferences";
+export type { Listing } from "./room-preferences";
 export type Bubble = { kind: string; from: string };
 
 export const listPublicRooms = () => send<PublicRoom[]>("public_rooms");
@@ -52,14 +48,6 @@ export function onReaction(show: (r: Bubble) => void) {
 }
 
 // Start-a-room choices wait until the new owner is live in the room.
-const roomTitleKey = "selecta-last-room-title";
-export function lastRoomTitle() {
-  try {
-    return localStorage.getItem(roomTitleKey)?.slice(0, 40) ?? "";
-  } catch {
-    return "";
-  }
-}
 let start: Listing | undefined;
 export const startWith = (l: Listing) => void (start = l);
 // The public invitation this computer joined with. A listener's name is fixed
@@ -84,11 +72,8 @@ export function roomSnapshot(r: Room | undefined) {
   if (start && next.access === "owner") {
     const l = start;
     start = undefined;
-    try {
-      localStorage.setItem(roomTitleKey, l.name.trim());
-    } catch {
-      /* Optional on shared computers. */
-    }
+    if (!l.openControl && next.settings?.open_control != null)
+      void setOpenControl(false);
     if (l.listed) void setListing(djName(l.name) || next.name);
     if (!l.requests || !l.reactions) void setSettings(l.requests, l.reactions);
   }

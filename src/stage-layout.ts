@@ -17,6 +17,8 @@ export const contents = [
   "wash",
   "mirror",
   "window",
+  "badge",
+  "chrome",
   // Reserved: parsed and shown as a labelled placeholder.
   "video",
 ] as const;
@@ -29,7 +31,15 @@ export const defaultIntensity = 0.65;
 export type Content = (typeof contents)[number];
 /** A 0-based deck index, or the deck ranked by post-fader level. */
 export type DeckRef = number | "loudest" | "loudest2";
+export const passes = ["bloom", "zoom", "radial", "mirror", "mono"] as const;
+export const blends = ["normal", "screen", "add", "multiply"] as const;
 export type Zone = {
+  blend: (typeof blends)[number];
+  stack: (typeof passes)[number][];
+  mask: string;
+  invertMask: boolean;
+  opacity: number;
+  overlay: boolean;
   id: string;
   x: number;
   y: number;
@@ -226,6 +236,27 @@ export function parseLayout(input: unknown): Layout {
             : "color must be like #000000.",
         );
       const style = z.style ?? "simple";
+      const blend = z.blend ?? "normal",
+        opacity = z.opacity ?? 1,
+        mask = z.mask ?? "",
+        stack = z.stack ?? [];
+      if (!blends.includes(blend as Zone["blend"]))
+        at("blend must be normal, screen, add or multiply.");
+      if (!finite(opacity) || opacity < 0 || opacity > 1)
+        at("opacity must be between 0 and 1.");
+      if (
+        typeof mask !== "string" ||
+        (mask !== "" &&
+          !/^[a-z0-9-]{1,40}\.(png|webp)$/.test(mask) &&
+          !/^[A-Za-z0-9_-][A-Za-z0-9._-]{0,73}\.webm$/.test(mask))
+      )
+        at("Choose a PNG, WebP or WebM mask.");
+      if (
+        !Array.isArray(stack) ||
+        stack.length > 6 ||
+        stack.some((v) => !passes.includes(v))
+      )
+        at("stack must contain up to six supported effects.");
       const effects = z.effects ?? "off";
       if (!visualEffects.includes(effects as VisualEffect))
         at("effects must be one of " + visualEffects.join(", ") + ".");
@@ -275,6 +306,12 @@ export function parseLayout(input: unknown): Layout {
         display: display as Zone["display"],
         text: typeof text === "string" ? text : "",
         src: typeof src === "string" ? src : "",
+        blend: blend as Zone["blend"],
+        opacity: opacity as number,
+        mask: mask as string,
+        invertMask: z.invertMask === true,
+        stack: stack as Zone["stack"],
+        overlay: z.overlay === true,
         effects: effects as VisualEffect,
         intensity: finite(intensity) ? intensity : defaultIntensity,
         flashes: flashes === true,

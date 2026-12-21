@@ -113,12 +113,17 @@ export function smartSnap(
       const role = a.role && a.role === b.role;
       const slot = a.slot != null && a.slot === b.slot;
       const saved = a.key != null && b.key != null;
+      // Reward each saved marker independently, even if the other deck
+      // only has analysis. Automatic role matches break close ties.
+      const manual = Number(a.key != null) + Number(b.key != null);
       const bonus = named
         ? 6
         : role
           ? a.role === "change"
             ? 2
-            : 5
+            : manual
+              ? 5
+              : 3
           : slot
             ? 3
             : saved
@@ -129,7 +134,11 @@ export function smartSnap(
       const rush =
         master.playing && Math.min(lead, follow) * beat < hz * 1.5 ? 12 : 0;
       const cost =
-        Math.abs(lead - follow) + (lead + follow) * 0.2 + rush - bonus;
+        Math.abs(lead - follow) +
+        (lead + follow) * 0.2 +
+        rush -
+        bonus -
+        4.5 * manual;
       if (!best || cost < best.cost) {
         const reason = named
           ? "Matching cue names"

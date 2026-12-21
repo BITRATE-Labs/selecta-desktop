@@ -338,7 +338,7 @@ export function Mixer({
                 >
                   <i
                     style={{
-                      transform: "scaleY(" + Math.min(boost, 12) / 12 + ")",
+                      height: (Math.min(boost, 12) / 12) * 100 + "%",
                     }}
                   />
                 </div>

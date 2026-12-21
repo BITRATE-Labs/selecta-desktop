@@ -221,11 +221,6 @@
 .splitReadings > div {
   display: contents;
 }
-.splitReadings > small {
-  grid-column: 1/-1;
-  color: var(--muted);
-  font-size: 1.05rem;
-}
 .splitReadings output {
   font: 1.08rem var(--mono);
 }
@@ -515,36 +510,19 @@
   color: inherit;
 }
 
-.bandHistory {
-  grid-column: 1/-1;
-  display: grid;
-  gap: 0.4rem;
+/* Fix the painted edges at the track bounds, even at fractional UI scale. */
+.masterScale .lift {
+  flex: 0 0 5px;
 }
-.bandHistory .busChoices {
-  justify-self: end;
+.monitor .masterScale .reduction {
+  border-radius: 0;
 }
-.bandPlot {
-  display: grid;
-  grid-template-columns: 4.5rem minmax(0, 1fr);
-  grid-template-rows: repeat(3, 3.2rem);
-  align-items: center;
+.masterScale .reduction i {
+  position: absolute;
+  inset: 0 0 auto;
+  transition: height 75ms linear;
 }
-.bandPlot canvas {
-  grid-column: 2;
-  grid-row: 1/4;
-  width: 100%;
-  height: 100%;
-  background: repeating-linear-gradient(90deg, #263443 0 1px, #0b121b 1px 20%);
-}
-.bandHistory small {
-  display: flex;
-  gap: 1rem;
-  justify-content: flex-end;
-  color: var(--muted);
-}
-.bandHistory small span:first-child {
-  color: #55e6cc;
-}
-.bandHistory small span:nth-child(2) {
-  color: #ff845f;
+.masterScale .reduction.boost i {
+  top: auto;
+  bottom: 0;
 }

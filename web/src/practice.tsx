@@ -1,7 +1,8 @@
 // Practice: the desktop UI (../../src) on the browser desk. A click starts
 // the audio (browsers require one) and the worklet's desk, then the desktop
 // app renders into #root as it does on Windows.
-import { StrictMode, useState } from "react";
+import { djInvite } from "../../src/room-link";
+import { useEffect, useCallback, useRef, StrictMode, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { unsupported } from "./room";
 import {
@@ -42,7 +43,11 @@ hook.selectaProofs = proofs;
 function Start() {
   const [state, set] = useState<"idle" | "preparing" | string>("idle");
   const problem = unsupported();
-  const go = async () => {
+  const started = useRef(false);
+  const invitation = djInvite(location.hash);
+  const go = useCallback(async () => {
+    if (started.current) return;
+    started.current = true;
     set("preparing");
     try {
       hook.selectaContext = await start((l) => hook.selectaLoad!.push(l));
@@ -51,7 +56,10 @@ function Start() {
     } catch (e) {
       set(String(e instanceof Error ? e.message : e));
     }
-  };
+  }, []);
+  useEffect(() => {
+    if (invitation && !problem) void go();
+  }, [invitation, problem, go]);
   return (
     <>
       <h1>Selecta</h1>

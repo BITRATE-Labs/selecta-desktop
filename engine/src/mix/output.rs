@@ -126,6 +126,11 @@ impl MasterBus {
     pub fn performance() -> Self {
         Self {
             compressor: true,
+            upward: true,
+            lift_threshold: -36.,
+            lift_max: 2.,
+            lift_ratio: 1.5,
+            lift_attack_ms: 300.,
             multiband: true,
             makeup: 2.5,
             attack_ms: 8.,

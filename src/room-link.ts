@@ -1,4 +1,34 @@
-// Only the public directory identifier travels in a shared link.
+// Public listener links never carry an admission code. A private DJ invitation
+// stays in the fragment so it never enters a web request or a referrer.
+export function djCode(raw: string) {
+  const value = raw.toUpperCase().replace(/[\s-]/g, "");
+  return /^[0-9A-HJKMNP-TV-Z]{20}$/.test(value)
+    ? value.match(/.{4}/g)!.join("-")
+    : undefined;
+}
+export function djInvite(hash: string) {
+  return hash.startsWith("#join=") ? djCode(hash.slice(6)) : undefined;
+}
+export function djLink(code: string) {
+  const value = djCode(code);
+  return value ? "https://selecta.basicbit.net/app#join=" + value : undefined;
+}
+export function publicCode(id: string) {
+  if (!/^[a-f0-9]{64}$/.test(id)) return undefined;
+  return (parseInt(id.slice(0, 10), 16) % 36 ** 6)
+    .toString(36)
+    .toUpperCase()
+    .padStart(6, "0");
+}
+export function findPublic<T extends { room: string }>(
+  rooms: T[],
+  text: string,
+) {
+  const matches = rooms.filter(
+    (r) => publicCode(r.room) === text.trim().toUpperCase(),
+  );
+  return matches.length === 1 ? matches[0] : undefined;
+}
 export function listenerLink(
   id: string,
   origin = "https://selecta.basicbit.net",

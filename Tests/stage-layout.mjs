@@ -131,3 +131,33 @@ assert.equal(
   false,
 );
 fails({ ...cards, zones: [{ ...cards.zones[0], display: "bad" }] }, "display");
+
+const logo = {
+  id: "logo",
+  rect: [8, 8, 160, 80],
+  content: "image",
+  src: "logo.png",
+  mask: "cutout.png",
+  blend: "screen",
+  opacity: 0.75,
+  stack: ["bloom", "zoom", "radial"],
+};
+const layers = { ...read("simple"), zones: [...read("simple").zones, logo] };
+const overlay = parseLayout(layers).zones[1];
+assert.deepEqual(overlay.stack, logo.stack);
+assert.equal(overlay.mask, logo.mask);
+assert.equal(
+  parseLayout(
+    zone({ content: "clip", src: "fill.webm", mask: "mask-rings.webm" }),
+  ).zones[0].mask,
+  "mask-rings.webm",
+);
+fails(zone({ content: "clip", src: "fill.webm", mask: "../bad.webm" }), "mask");
+assert.equal(overlay.opacity, 0.75);
+for (const [field, value] of [
+  ["mask", "../out.png"],
+  ["opacity", 1.1],
+  ["stack", ["fake"]],
+  ["blend", "unknown"],
+])
+  fails({ ...layers, zones: [{ ...logo, [field]: value }] }, field);

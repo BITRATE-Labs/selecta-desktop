@@ -47,6 +47,8 @@ import {
   type EditList,
   libraryIndex,
 } from "./library-parts";
+import { MixContext } from "./mix-context";
+import { rank } from "./mix-marks";
 import { displayKey, keyHint } from "./music";
 export const splits = ["one", "splitX", "splitY", "quad"] as const;
 type Split = (typeof splits)[number];
@@ -305,7 +307,10 @@ const WindowPane = memo(function WindowPane({
         source,
         selected: "",
         sort: {
-          by: catalog.byList.has(source) ? "order" : "title",
+          by:
+            source === "recommended" || catalog.byList.has(source)
+              ? "order"
+              : "title",
           desc: false,
         },
       }),
@@ -324,7 +329,8 @@ const WindowPane = memo(function WindowPane({
   }, [cached, p.source, sets, update]);
   const validSource =
     catalog.byList.has(p.source) ||
-    ["all", "local"].includes(p.source) ||
+    (p.source === "other-copies" && catalog.hasCopies) ||
+    ["all", "local", "recommended"].includes(p.source) ||
     (p.source === "beatport" && !!lib.beatport?.tracks.length) ||
     (p.source === "demo" && lib.demos.length > 0) ||
     catalog.folders.includes(p.source) ||
@@ -351,7 +357,22 @@ const WindowPane = memo(function WindowPane({
         <Icon name="reset" size={14} /> Sync from Beatport
       </button>
     ) : null;
-  const sourceRows = useMemo(() => catalog.pick(source), [catalog, source]);
+  const mix = useContext(MixContext);
+  const sourceRows = useMemo(
+    () =>
+      source === "recommended"
+        ? rank(
+            catalog.pick("all"),
+            mix.ids,
+            mix.key,
+            mix.tempo,
+            mix.artist,
+            mix.groups,
+            (t) => displayKey(t.key),
+          )
+        : catalog.pick(source),
+    [catalog, source, mix],
+  );
   const { ordered, sorting } = useSongOrder(
     sourceRows,
     source,
@@ -757,6 +778,7 @@ const WindowPane = memo(function WindowPane({
         <SourceTree
           id={"sources-" + number}
           hidden={p.sideHidden}
+          hasCopies={catalog.hasCopies}
           byList={catalog.byList}
           walk={walk}
           lib={lib}
@@ -1177,15 +1199,19 @@ export const Browser = memo(function Browser({
     const pane = state.panes[i];
     const name =
       catalog.byList.get(pane.source)?.name ??
-      (pane.source === "all"
-        ? "All tracks"
-        : pane.source === "local"
-          ? "Local"
-          : pane.source === "demo"
-            ? "Practice"
-            : pane.source === "beatport"
-              ? "Beatport"
-              : pane.source);
+      (pane.source === "other-copies"
+        ? "Other copies"
+        : pane.source === "recommended"
+          ? "Recommended"
+          : pane.source === "all"
+            ? "All tracks"
+            : pane.source === "local"
+              ? "Local"
+              : pane.source === "demo"
+                ? "Practice"
+                : pane.source === "beatport"
+                  ? "Beatport"
+                  : pane.source);
     return [
       name,
       pane.search,

@@ -16,6 +16,7 @@ export type Lane = WaveId & {
   cue: number;
   drop: number;
   markers: boolean;
+  mixTags?: { at: number; color: string }[];
   longBars: boolean;
   phrases?: boolean;
   half?: boolean;
@@ -171,6 +172,7 @@ export class Painter {
             p.hot !== this.current!.points[i].hot ||
             p.auto !== this.current!.points[i].auto,
         ) ||
+        lane.mixTags !== this.current.mixTags ||
         lane.markers !== this.current.markers ||
         lane.loop_in !== this.current.loop_in ||
         lane.loop_out !== this.current.loop_out)
@@ -501,5 +503,29 @@ export class Painter {
     }
     if (drop > 0 && drop !== cue) pip(drop, "#ccacff", false, "DROP");
     pip(cue, "#ffc354", false, "Cue");
+    // Separate diamonds leave the original cue flag and its color intact.
+    if (lane.mixTags?.length) {
+      const radius = lane.overview ? 3.5 : 5;
+      const occupied = new Map<number, number>();
+      for (const { at, color } of lane.mixTags) {
+        const px = x(at);
+        if (px < 0 || px > w) continue;
+        const row = occupied.get(at) ?? 0;
+        occupied.set(at, row + 1);
+        const py =
+          h / 2 + (row % 2 ? 1 : -1) * Math.ceil(row / 2) * (radius * 2 + 1);
+        ctx.beginPath();
+        ctx.moveTo(px, py - radius);
+        ctx.lineTo(px + radius, py);
+        ctx.lineTo(px, py + radius);
+        ctx.lineTo(px - radius, py);
+        ctx.closePath();
+        ctx.fillStyle = color;
+        ctx.strokeStyle = "#080b10";
+        ctx.lineWidth = 1.5;
+        ctx.fill();
+        ctx.stroke();
+      }
+    }
   }
 }

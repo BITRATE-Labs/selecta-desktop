@@ -137,9 +137,21 @@ Hold still over a control for help. Pressing it dismisses the hint. Use **Layout
 
 **Quantize is off by default.** You choose when to press Play. To have a deck wait for a beat, show **Quantize** under **Layout** > **Decks** and turn it on for that deck. For example, while deck 1 is playing, press Play on deck 2 during beat 4 to start on beat 1. A playing tempo master supplies the grid when available. Pause, the fader keys and X follow the same rule. With Sync on, Play lines the deck up with the master even with Quantize off. In a shared set, leave time for your press to reach the other computer. A late press can land a beat later. Hold Cue and continuous faders stay direct. The controller's Quantize button uses that same per-deck switch for Play and Pause.
 
+## OBS layers
+
+In the visual layout editor, use **Add layer** on a single-screen layout. **DJed with Selecta** adds a small corner badge. **Logo** places a transparent image. **3D logo** uses the local chrome mesh and artwork when installed. It reflects the layers behind it, so put footage first. Drag a layer to position it, resize it, or use **Forward** and **Backward** to change the order.
+
+**Waveform** follows the loudest deck by default. **Track** shows its art and title after it has been heard. Private tracks stay hidden. Choose a specific deck to keep a layer fixed to it. Use **Alpha mask** with a transparent PNG or WebP. Stack effects in the order you want them applied, then use **Take** to send the preview to OBS.
+
+## Mark a mix
+
+Click **Mark mix** while tracks are playing. Selecta links the last cue on each playing deck, including muted decks. If there is no earlier cue, it marks the start. Load those tracks together to see matching diamonds on their waveforms. Cue names and colors stay intact. Marks stay on this device.
+
+**Recommended** puts past combinations first and also considers the master key, tempo and artist. To save a track, right-click its deck title, choose **Add to playlists**, then search or pin a playlist. **Other copies** lists alternate files hidden from **All tracks**. Original files and playlist entries stay where they are.
+
 ## Master and headphone sound
 
-New profiles and new rooms start with **3 bands**. In **Master → Dynamics**, compare the last five seconds of low, mid and high peaks. Choose **All** for the whole band chain or **Lift**, **Comp** or **Limit** for one stage. Teal shows added level and orange shows cuts. The final limiter acts on the combined signal after these traces.
+New profiles and new rooms start with **3 bands**. On the Master spectrum, teal shows lift above the curve and orange shows compression and limiting below it. The table gives the readings in dB.
 
 Click **Master** in the center of the mixer for the spectrum, three-band or eight-point EQ, compressor, upward compression and peak limiter. Switch to **Headphones** to adjust the private EQ. A deck’s **Master** button controls timing. The amber meter shows how much gain is being removed. If it stays high throughout a double, lower channel trim or the master level. See [what the meters measure](Performance.md).
 
@@ -147,7 +159,7 @@ The compressor starts on in new profiles. Existing settings are preserved. Lower
 
 **Auto gain** starts on and needs **Peak limiter**. The meter starts at zero. Left means a cut, right means a lift. On the master strip, cuts go down and boosts go up. Those bars also include the compressor and limiter.
 
-When loud tracks overlap, Auto gain cuts up to 12 dB from master and booth. An existing cut can hold through a breakdown for up to 20 seconds. Once three seconds of music have played, slow lift follows the average level without a fixed wait after loud passages. It rises at 0.5 dB per second, up to 6 dB by default. In **Settings > Audio > Advanced · sound processing**, adjust **Max boost** from 0 to 12 dB. Zero keeps cuts active. Double-click the slider to restore 6 dB. Silence and isolated hits cannot start a lift. You can turn on **Upward compression** alongside Auto gain. Slow gain uses the lift limit first. Upward compression can use the remaining amount. Its Boost meter shows that extra gain. The Slow gain meter explains when it is measuring, lifting or protecting peaks.
+When loud tracks overlap, Auto gain cuts up to 12 dB from master and booth. An existing cut can hold through a breakdown for up to 20 seconds. Once three seconds of music have played, slow lift follows the average level without a fixed wait after loud passages. It rises at 0.5 dB per second, up to 6 dB by default. In **Settings > Audio > Advanced · sound processing**, adjust **Max boost** from 0 to 12 dB. Zero keeps cuts active. Double-click the slider to restore 6 dB. Silence and isolated hits cannot start a lift. **Upward compression** starts on alongside Auto gain. It adds up to 2 dB below -36 dBFS at a 1.5:1 ratio. Slow gain uses the lift limit first. Upward compression can use the remaining amount. Its Boost meter shows that extra gain. The Slow gain meter explains when it is measuring, lifting or protecting peaks.
 
 Click **Phones** to adjust lows, mids and highs for your headphones. This affects only your monitor mix. Master processing changes what reaches the WAV and, in a room, the mix everyone hears.
 

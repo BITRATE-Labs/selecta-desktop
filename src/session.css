@@ -156,25 +156,78 @@ dialog:has(.inRoom) .popHead > button:hover {
   background: var(--green);
   box-shadow: 0 0 7px #61efab44;
 }
-.roomInvite {
-  display: flex;
+dialog:has(.inRoom) {
+  overflow-y: auto;
+  clip-path: inset(0 round 13px);
+  scrollbar-gutter: stable;
+}
+.roomHeading {
+  min-width: 0;
   flex-wrap: wrap;
-  gap: 6px;
-  position: relative;
+}
+.roomHeading h2,
+.roomHealth > span {
+  white-space: nowrap;
+}
+.roomHeading .roomPointerToggle {
   margin-left: auto;
 }
-.roomInvite button.inviteButton {
-  padding: 0 13px;
-  min-height: 34px;
-  font-size: 1.3rem;
-  gap: 8px;
-  background: #2a3644;
-  border-color: #455260;
-  min-width: 121px;
-  border-radius: 6px;
+.roomInvite {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+  position: relative;
+  margin: 0 0 18px;
+  padding: 11px 0;
+  border-block: 1px solid #34404d;
 }
-.roomInvite button.inviteButton:hover {
-  background: #344454;
+.roomInvite button.inviteButton {
+  min-height: 32px;
+  font-size: 1.28rem;
+  gap: 7px;
+  padding: 0 12px;
+  white-space: nowrap;
+  border-radius: 5px;
+}
+.roomInvite .codeGroup {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  background: #111922;
+  border: 1px solid #354251;
+  border-radius: 5px;
+  padding-left: 6px;
+}
+.roomInvite .codeGroup button {
+  border: 0;
+  border-left: 1px solid #354251;
+  border-radius: 0 4px 4px 0;
+  padding: 0 9px;
+  background: transparent;
+  color: #b8cadb;
+}
+.roomInvite .codeGroup button:hover {
+  background: #293745;
+  color: var(--accent);
+}
+.roomInvite .listenerInvite {
+  margin-left: auto;
+  background: transparent;
+  color: #c4d1de;
+}
+.roomInvite .listenerInvite code {
+  letter-spacing: 0.06em;
+  color: var(--accent);
+}
+@media (max-width: 720px) {
+  .roomInvite .listenerInvite {
+    margin-left: 0;
+  }
+  .roomInvite .codeAction {
+    display: none;
+  }
 }
 .roomInvite .manualInvite {
   position: absolute;
@@ -355,8 +408,8 @@ dialog:has(.inRoom) .popHead > button:hover {
 }
 .djDecks {
   gap: 4px;
-  flex-wrap: wrap;
-  max-width: 86px;
+  flex: none;
+  flex-wrap: nowrap;
   justify-content: flex-end;
 }
 .deckToken,
@@ -642,4 +695,22 @@ button.bare.roomBack {
   letter-spacing: 0.02em;
   color: var(--muted);
   z-index: 1;
+}
+
+.roomInvite .roomCode {
+  user-select: all;
+  letter-spacing: 0.035em;
+  font: 600 1.22rem monospace;
+  padding: 5px;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+.roomInvite button.inviteButton.primaryLink {
+  background: var(--accent);
+  color: #0b2022;
+  border-color: transparent;
+  font-weight: 700;
+}
+.roomInvite button.inviteButton.primaryLink:hover {
+  filter: brightness(1.1);
 }

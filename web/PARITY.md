@@ -142,8 +142,8 @@ Every command the desktop UI can send, and what the practice page does with it. 
 | `drop_files` | never | Drop files or folders anywhere on the page: the browser reads them itself. |
 | `prepare_local` | later | Reading ahead on hover is not in the browser yet: a track is read when you load it. |
 | `previews` | desk | Previews of your next or hovered track for the room, off with Library → previews, as on the desktop. |
-| `privacy` | desk | Private tracks: never previewed to a room, and loading one asks first. Saved in IndexedDB. Playlists are not in the browser yet. |
-| `playlist` | later | Playlists are not in the browser yet. |
+| `privacy` | desk | Private tracks: never previewed to a room, and loading one asks first. Saved in IndexedDB. |
+| `playlist` | desk | Local playlists use the shared editor and persist in this browser. |
 | `cover` | later | Cover art is not shown in the browser yet. |
 | `analysis` | desk | Tempo, grid and cue suggestions for a loaded track, measured by the Worker that decoded it. |
 | `cancel_grids` | desk | Stops filling in missing tempos. |

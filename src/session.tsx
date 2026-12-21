@@ -1,4 +1,11 @@
-import { listenerLink } from "./room-link";
+import {
+  djLink,
+  djInvite,
+  listenerLink,
+  publicCode,
+  findPublic,
+} from "./room-link";
+import { roomDefaults, rememberRoom } from "./room-preferences";
 import { PointerToggle } from "./pointers";
 import { resolveRow, rowSource } from "./rekordbox";
 import { useState, useEffect, useRef } from "react";
@@ -24,7 +31,7 @@ import { getVrdexProfile } from "./vrdex-data";
 import { djName, nameLimit } from "./shell-rules";
 import {
   joinedWith,
-  lastRoomTitle,
+  listPublicRooms,
   startWith,
   type Listing,
 } from "./public-rooms";
@@ -160,6 +167,7 @@ function Invite({ room }: { room: Room }) {
       show(value);
     }
   }
+  const invitation = djLink(room.invite);
   const link = room.public_id && listenerLink(room.public_id);
   useEffect(() => {
     if (!copied) return;
@@ -168,27 +176,43 @@ function Invite({ room }: { room: Room }) {
   }, [copied]);
   return (
     <div className="roomInvite">
-      <button
-        className="inviteButton"
-        disabled={!room.invite || (!!room.group && !room.online)}
-        data-id="copy-invite"
-        aria-label="Copy room code"
-        onClick={() => void share(room.invite)}
-      >
-        <Icon name={copied === room.invite ? "check" : "copy"} size={16} />
-        <span aria-live="polite">
-          {copied === room.invite ? "Copied" : "Copy code"}
-        </span>
-      </button>
-      {link && (
+      {invitation && (
+        <button
+          className="inviteButton primaryLink"
+          data-id="copy-link"
+          disabled={!room.online}
+          data-hint="Anyone with this link can join as a DJ."
+          onClick={() => void share(invitation)}
+        >
+          <Icon name={copied === invitation ? "check" : "copy"} size={16} />
+          {copied === invitation ? "Copied" : "Copy link"}
+        </button>
+      )}
+      <div className="codeGroup">
+        <code className="roomCode">{room.invite}</code>
         <button
           className="inviteButton"
+          disabled={!room.invite || (!!room.group && !room.online)}
+          data-id="copy-invite"
+          aria-label="Copy room code"
+          onClick={() => void share(room.invite)}
+        >
+          <Icon name={copied === room.invite ? "check" : "copy"} size={16} />
+          <span aria-live="polite" className="codeAction">
+            {copied === room.invite ? "Copied" : "Copy code"}
+          </span>
+        </button>
+      </div>
+      {link && (
+        <button
+          className="inviteButton listenerInvite"
           data-id="copy-listener"
           data-hint="Anyone with this link can listen while the room is public."
           onClick={() => void share(link)}
         >
           <Icon name={copied === link ? "check" : "copy"} size={16} />
-          {copied === link ? "Copied" : "Copy listener link"}
+          {copied === link ? "Copied" : "Listener link"}
+          <code>{publicCode(room.public_id!)}</code>
         </button>
       )}
       {manual && (
@@ -229,7 +253,6 @@ function RoomHeader({ r, g }: Group) {
         </div>
       </div>
       {g.network.minor >= 5 && <PointerToggle />}
-      {r.invite && <Invite key={r.invite} room={r} />}
     </div>
   );
 }
@@ -430,21 +453,16 @@ export function RoomSetup({
 }) {
   const r = s.room!;
   const localTrial = !!lib.qa && !lib.qa.startsWith("internet-");
-  const [invite, token] = useState("");
+  const [invite, token] = useState(() => djInvite(location.hash) ?? "");
   const [profile] = useState(getVrdexProfile);
   const [shareProfile, share] = useState(!!profile);
   const [name, rename] = useState(savedName);
   // Welcome with the big name field once. Lab runs keep the original form.
   const [step, go] = useState<"name" | "rooms">(
-    name || lib.qa ? "rooms" : "name",
+    name || lib.qa || invite ? "rooms" : "name",
   );
   const [after, then] = useState<"room" | "join">();
-  const [listing, list] = useState<Listing>(() => ({
-    name: lastRoomTitle(),
-    listed: false,
-    requests: true,
-    reactions: true,
-  }));
+  const [listing, list] = useState<Listing>(roomDefaults);
   const [pending, setPending] = useState<{
     cmd: string;
     code: string;
@@ -461,7 +479,13 @@ export function RoomSetup({
   const cantStart = (
     globalThis as { selectaUnavailable?: (item: string) => string | undefined }
   ).selectaUnavailable?.("start-room");
-  const [tab, select] = useState<"room" | "join">(cantStart ? "join" : "room");
+  const [tab, select] = useState<"room" | "join">(
+    cantStart || invite ? "join" : "room",
+  );
+  useEffect(() => {
+    if (djInvite(location.hash))
+      history.replaceState(null, "", location.pathname);
+  }, []);
   const [buffer, setBuffer] = useState("standard");
   const [joining, setJoining] = useState(false);
   const attempt = useRef(0);
@@ -528,6 +552,12 @@ export function RoomSetup({
       if (cmd === "offline" && (confirmLeave || r.group?.ended) && s.record)
         await send("stop");
       if (cmd !== "offline" && !localTrial) attempt.current = Date.now();
+      if (cmd === "join" && /^[a-z0-9]{6}$/i.test(code.trim())) {
+        const match = findPublic(await listPublicRooms(), code);
+        if (!match)
+          throw Error("No unique public room found. Ask for the link.");
+        code = match.invite;
+      }
       await send(cmd, {
         attempt: attempt.current,
         replaceDecks: confirmed?.decks,
@@ -561,11 +591,23 @@ export function RoomSetup({
   return (
     <Pop
       title="B2B room"
+      dismissOutside={
+        !busy &&
+        !joining &&
+        !pending &&
+        !confirmLeave &&
+        step !== "name" &&
+        (!invite || r.role !== "solo") &&
+        (r.role !== "solo" || name === savedName())
+      }
       heading={
         r.group && !r.group.ended ? <RoomHeader r={r} g={r.group} /> : undefined
       }
       close={step === "name" && after ? () => go("rooms") : cancel}
     >
+      {r.group && !r.group.ended && r.invite && (
+        <Invite key={r.invite} room={r} />
+      )}
       {r.role === "solo" && step === "name" ? (
         <NameStep
           lead={
@@ -668,7 +710,14 @@ export function RoomSetup({
           </div>
           {cantStart && <p className="roomHint">{cantStart}</p>}
           {tab === "room" && (
-            <StartOptions value={listing} change={list} disabled={busy} />
+            <StartOptions
+              value={listing}
+              change={(next) => {
+                list(next);
+                rememberRoom(next);
+              }}
+              disabled={busy}
+            />
           )}
           {tab === "join" && (
             <label>

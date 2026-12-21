@@ -230,3 +230,40 @@ dialog .startOptions .check input:disabled {
     display: none;
   }
 }
+
+#room-reactions:popover-open {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  position: fixed;
+  margin: 0;
+  inset: auto;
+  width: 220px;
+  padding: 8px;
+  background: #19232e;
+  border: 1px solid #425063;
+  border-radius: 12px;
+  box-shadow: 0 8px 32px #0007;
+}
+#room-reactions button.bare {
+  display: grid;
+  place-items: center;
+  font-size: 26px;
+  min-height: 49px;
+  border-radius: 8px;
+  padding: 0;
+}
+#room-reactions button.bare:is(:hover, :focus-visible) {
+  background: #304455;
+}
+@media (prefers-reduced-motion: no-preference) {
+  #room-reactions button {
+    transition: transform 0.12s ease-out;
+  }
+  #room-reactions button:hover {
+    transform: scale(1.14);
+  }
+  #room-reactions button:active {
+    transform: scale(0.96);
+  }
+}

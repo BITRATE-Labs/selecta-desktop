@@ -1,3 +1,4 @@
+import { MixContext } from "./mix-context";
 import { useTextScale } from "./display";
 import { useScrub } from "./wave-gesture";
 import { StemCoverage } from "./track-parts";
@@ -11,6 +12,7 @@ import type { Bands } from "./wave-painter";
 import { current, listen } from "./motion";
 import { atScreen, now } from "./transport-view";
 import {
+  useContext,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -30,6 +32,7 @@ import {
   blank,
   HZ,
   complain,
+  send,
   letter,
   clock,
 } from "./api";
@@ -102,6 +105,7 @@ export function Wave({
     bar_offset: barOffset = 0,
     phrase_offset: phraseOffset = 0,
   } = d.marks;
+  const mixTags = useContext(MixContext).tags.get(d.id);
   const points = useMemo(() => {
     const mine = song?.mine?.cues ?? [];
     const hidden = new Set(song?.mine?.hidden);
@@ -223,6 +227,7 @@ export function Wave({
         barOffset,
         phraseOffset,
         points,
+        mixTags,
         ruler,
         frequency,
         fitQuiet,
@@ -256,6 +261,7 @@ export function Wave({
     barOffset,
     phraseOffset,
     points,
+    mixTags,
     ruler,
     frequency,
     fitQuiet,
@@ -366,11 +372,45 @@ export function Wave({
       aria-description={
         ready
           ? overview
-            ? "Drag to scrub. Click to line up upcoming cues with the playing deck. Shift-click to seek freely."
+            ? "Drag to scrub. Click to line up upcoming cues with the playing deck. Shift-click to seek freely. Right-click an auto cue to save it."
             : "Scroll to zoom. Drag to scratch. Click a marker flag to seek."
           : "Select a track to load"
       }
       aria-label={letter(i) + (overview ? " track overview" : " beat detail")}
+      onContextMenu={(e) => {
+        if (
+          !overview ||
+          readonly ||
+          !ready ||
+          preparing ||
+          song?.remote ||
+          !view.markers ||
+          !view.autoCues
+        )
+          return;
+        const box = e.currentTarget.getBoundingClientRect();
+        const pointer = e.clientX - box.left;
+        const nearest = points
+          .filter((p) => "auto" in p && p.auto)
+          .map((p) => ({
+            at: p.at,
+            px: Math.abs((p.at / d.length) * box.width - pointer),
+          }))
+          .sort((a, b) => a.px - b.px)[0];
+        if (!nearest || nearest.px > 9) return;
+        e.preventDefault();
+        e.stopPropagation();
+        void send("cues", {
+          action: "store",
+          side: i,
+          id: d.id,
+          rev: d.rev,
+          at: nearest.at,
+          name: "",
+        })
+          .then(() => complain("Memory cue saved · " + clock(nearest.at)))
+          .catch(complain);
+      }}
       onPointerDown={(e) => {
         if (readonly || !ready || e.button !== 0 || active.current) return;
         e.currentTarget.setPointerCapture(e.pointerId);

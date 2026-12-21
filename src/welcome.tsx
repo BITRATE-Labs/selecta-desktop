@@ -35,7 +35,10 @@ export function StartOptions({
   change: (next: Listing) => void;
   disabled: boolean;
 }) {
-  const check = (key: "listed" | "requests" | "reactions", label: string) => (
+  const check = (
+    key: "listed" | "requests" | "reactions" | "openControl",
+    label: string,
+  ) => (
     <label className="check">
       <input
         type="checkbox"
@@ -60,6 +63,7 @@ export function StartOptions({
         />
       </label>
       {check("listed", "List publicly")}
+      {check("openControl", "Let all DJs control every deck")}
       {check("requests", "Allow requests to play")}
       {check("reactions", "Allow reactions")}
     </fieldset>

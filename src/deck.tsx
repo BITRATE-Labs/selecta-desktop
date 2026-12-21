@@ -1,6 +1,9 @@
 import { startRowDrag } from "./row-drag";
 import { useRef, useState } from "react";
 import {
+  issue,
+  sides,
+  listening,
   type Deck,
   type Side,
   type Snapshot,
@@ -119,6 +122,7 @@ export function Strip({
   layout,
   stacked,
   load,
+  trackActions,
   dropFiles,
   quant,
   setQuant,
@@ -136,6 +140,7 @@ export function Strip({
   layout: Layout;
   stacked: boolean;
   load: (i: Side, id?: string) => void;
+  trackActions: (song: Song, at: { x: number; y: number }) => void;
   dropFiles: (i: Side, data: DataTransfer, available: boolean) => void;
   quant: boolean;
   setQuant: () => void;
@@ -232,7 +237,25 @@ export function Strip({
             grabTrack(e.dataTransfer, draggableSong, { deck: i });
           }}
         >
-          <div
+          <button
+            type="button"
+            data-id={"clone-" + i}
+            disabled={
+              !ready ||
+              !!s.review ||
+              !!listening(s) ||
+              external(s.audio, i) ||
+              !!s.checking?.[i]
+            }
+            popoverTarget={"clone-to-" + i}
+            aria-label={"Clone deck " + name}
+            onClick={(e) => {
+              const menu = document.getElementById("clone-to-" + i)!;
+              const b = e.currentTarget.getBoundingClientRect();
+              menu.style.left =
+                Math.max(4, Math.min(innerWidth - 236, b.left)) + "px";
+              menu.style.top = Math.min(innerHeight - 114, b.bottom + 4) + "px";
+            }}
             className={
               "deckNo" +
               (s.pads.layer[i] && !s.review ? " activeLayer" : "") +
@@ -242,13 +265,82 @@ export function Strip({
               s.pads.layer[i] && !s.review
                 ? "Jog · " +
                   (s.pads.bend_only[i] ? "Pitch bend only" : "Vinyl touch")
-                : "Deck " + name
+                : "Clone deck " + name
             }
           >
             {name}
+          </button>
+          <div
+            className="cloneDeck"
+            id={"clone-to-" + i}
+            popover="auto"
+            role="group"
+            aria-label={"Clone deck " + name + " to"}
+          >
+            <strong>Clone deck {name} to</strong>
+            <div>
+              {sides
+                .filter((j) => j !== i)
+                .map((j) => {
+                  const other = b.decks[j],
+                    plan = s.plan?.decks[j];
+                  const blocked =
+                    other.playing ||
+                    plan?.playing ||
+                    other.holding ||
+                    other.offered ||
+                    other.jog?.touch ||
+                    other.jog?.reverse ||
+                    s.checking?.[j] ||
+                    external(s.audio, j) ||
+                    (!other.length && other.id !== blank) ||
+                    (!!other.owner && !mayUse(other, s)) ||
+                    b.decks.some((x, k) => k !== j && x.sync && x.leader === j);
+                  return (
+                    <button
+                      type="button"
+                      key={j}
+                      disabled={!!blocked}
+                      className={cssSide(j)}
+                      data-id={"clone-" + i + "-to-" + j}
+                      aria-label={"Clone to deck " + letter(j)}
+                      onClick={(e) => {
+                        e.currentTarget
+                          .closest<HTMLElement>(".cloneDeck")
+                          ?.hidePopover();
+                        void issue("control", {
+                          change: {
+                            side: i,
+                            op: "copy_deck",
+                            value: 0,
+                            id: d.id,
+                            rev: d.rev,
+                            ...(j === (i ^ 1) ? {} : { destination: j }),
+                            partner: { id: other.id, rev: other.rev },
+                          },
+                        });
+                      }}
+                    >
+                      {letter(j)}
+                    </button>
+                  );
+                })}
+            </div>
           </div>
           {ready && draggableSong && <Cover key={d.id} id={d.id} />}
-          <div className="trackInfo" data-midi={"abcd"[i] + ".load"}>
+          <div
+            className="trackInfo"
+            onContextMenu={
+              song && !empty
+                ? (e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    trackActions(song, { x: e.clientX, y: e.clientY });
+                  }
+                : undefined
+            }
+            data-midi={"abcd"[i] + ".load"}
+          >
             {empty ? (
               canLoad ? (
                 <button

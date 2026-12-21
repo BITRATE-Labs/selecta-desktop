@@ -1246,3 +1246,33 @@ dialog:has(.duplicateTracks) {
 .duplicateTracks p {
   overflow-wrap: anywhere;
 }
+
+.trackOptions .playlistPicker > summary {
+  font-size: 1.2rem;
+  color: var(--accent);
+  padding: 6px;
+  cursor: pointer;
+}
+.playlistPicker input {
+  width: 100%;
+  margin-bottom: 4px;
+}
+.playlistMatches {
+  max-height: min(30vh, 230px);
+  overflow: auto;
+}
+.playlistMatches > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 30px;
+}
+.playlistMatches span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.playlistMatches svg {
+  flex: none;
+}
+.playlistMatches button[aria-pressed="true"] {
+  color: var(--accent);
+}

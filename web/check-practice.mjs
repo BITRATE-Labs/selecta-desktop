@@ -106,6 +106,12 @@ const watchdog = setTimeout(() => {
 async function open() {
   await call("Page.navigate", { url });
   await delay(1200);
+  if (
+    await evaluate(
+      "document.documentElement.scrollHeight > innerHeight || document.querySelector('#start').getBoundingClientRect().left !== 0",
+    )
+  )
+    throw Error("Start screen exceeds the viewport");
   const t = performance.now();
   await click("[data-id=practice-start]");
   while (!(await evaluate(`!!document.querySelector("#root .deck")`))) {

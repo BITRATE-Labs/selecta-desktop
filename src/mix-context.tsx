@@ -1,0 +1,124 @@
+import {
+  createContext,
+  useContext,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
+import { bpm, complain, type Board, type Song, type Side } from "./api";
+import { displayKey, keyboardNotes } from "./music";
+import { capture, activeTags, type Group } from "./mix-marks";
+const storage = "selecta-mix-marks-v1";
+function read(): Group[] {
+  const groups = JSON.parse(localStorage.getItem(storage) ?? "[]");
+  if (
+    !Array.isArray(groups) ||
+    !groups.every(
+      (g) =>
+        Array.isArray(g) &&
+        g.every((p) => p && typeof p.id === "string" && Number.isFinite(p.at)),
+    )
+  )
+    throw Error("Could not read saved mixes");
+  return groups;
+}
+export const MixContext = createContext({
+  groups: [] as Group[],
+  tags: activeTags([], []),
+  ids: [] as string[],
+  key: "",
+  tempo: 0,
+  artist: "",
+});
+export const MarkContext = createContext<() => void>(() => {});
+export function MarkMix({ playing }: { playing: boolean }) {
+  const mark = useContext(MarkContext);
+  return (
+    <button
+      className="bare"
+      data-id="mark-mix"
+      disabled={!playing}
+      onClick={mark}
+      data-hint="Link the preceding cues on all playing decks, including muted decks"
+    >
+      <span aria-hidden="true" style={{ color: "var(--accent)" }}>
+        ◆
+      </span>{" "}
+      Mark mix
+    </button>
+  );
+}
+export function MixProvider({
+  board,
+  songs,
+  children,
+}: {
+  board: Board;
+  songs: (Song | undefined)[];
+  children: ReactNode;
+}) {
+  const [groups, setGroups] = useState<Group[]>(() => {
+    try {
+      return read();
+    } catch {
+      return [];
+    }
+  });
+  const ids = JSON.stringify(
+    board.decks.filter((d) => d.length).map((d) => d.id),
+  );
+  const master = board.tempo_master ?? board.decks.findIndex((d) => d.playing);
+  const index = (
+    master >= 0 && board.decks[master]?.length
+      ? master
+      : board.decks.findIndex((d) => d.length)
+  ) as Side;
+  const d = board.decks[index],
+    song = songs[index];
+  const key = song
+    ? displayKey(
+        song.key,
+        true,
+        d.key_pad ? keyboardNotes[d.key_pad - 1] : d.key_shift,
+      )
+    : "";
+  const tempo = d ? Math.round(bpm(board, index) * 2) / 2 : 0,
+    artist = song?.artist ?? "";
+  const value = useMemo(() => {
+    const loaded: string[] = JSON.parse(ids);
+    return {
+      groups,
+      ids: loaded,
+      tags: activeTags(groups, loaded),
+      key,
+      tempo,
+      artist,
+    };
+  }, [groups, ids, key, tempo, artist]);
+  function mark() {
+    const group = capture(board.decks, songs);
+    if (!group.length) return;
+    try {
+      const old = read();
+      if (old.some((g) => JSON.stringify(g) === JSON.stringify(group))) {
+        complain("Mix already marked");
+        return;
+      }
+      const next = [group, ...old];
+      localStorage.setItem(storage, JSON.stringify(next));
+      setGroups(next);
+      complain(
+        group.length === 1
+          ? "Phrase marked"
+          : "Mix marked · " + group.length + " tracks",
+      );
+    } catch {
+      complain("Could not save the mix mark on this device");
+    }
+  }
+  return (
+    <MixContext.Provider value={value}>
+      <MarkContext.Provider value={mark}>{children}</MarkContext.Provider>
+    </MixContext.Provider>
+  );
+}

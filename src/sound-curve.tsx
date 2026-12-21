@@ -1,3 +1,4 @@
+import { bandChange } from "./dynamics-curve";
 import { useEffect, useId, useRef, useState, type PointerEvent } from "react";
 import { send, HZ, type EqPoint } from "./api";
 export const basePoints: EqPoint[] = [
@@ -15,20 +16,46 @@ const clamp = (v: number, lo: number, hi: number) =>
   Math.min(hi, Math.max(lo, v));
 const label = (v: number) => (v <= -100 ? "−∞" : v.toFixed(1));
 type Levels = { peak: number; rms: number; bands: number[] };
+function trace(height: (i: number) => number) {
+  let path = "M0 " + height(0).toFixed(2);
+  for (let i = 0; i < 29; i++) {
+    path +=
+      " Q" +
+      (i * 10 + 5) +
+      " " +
+      height(i).toFixed(2) +
+      " " +
+      (i * 10 + 10) +
+      " " +
+      ((height(i) + height(i + 1)) / 2).toFixed(2);
+  }
+  path += " Q295 " + height(29).toFixed(2) + " 300 " + height(29).toFixed(2);
+  return path;
+}
 export function Spectrum({
+  dynamics,
   phones,
   speakers = false,
 }: {
+  dynamics?: number[][];
   phones: boolean;
   speakers?: boolean;
 }) {
   const [meter, display] = useState<Levels>();
+  const latest = useRef(dynamics);
+  useEffect(() => {
+    latest.current = dynamics;
+  }, [dynamics]);
+  const higher = useRef<SVGPathElement>(null),
+    lower = useRef<SVGPathElement>(null);
   const line = useRef<SVGPathElement>(null);
   const fill = useRef<SVGPathElement>(null);
   const gradient = useId();
   useEffect(() => {
     let active = true;
     let timer: number;
+    const lift = new Float32Array(30),
+      cut = new Float32Array(30);
     const values = new Float32Array(30);
     let frame = 0,
       last = performance.now();
@@ -48,20 +75,34 @@ export function Spectrum({
       }
       // Midpoint joins keep a continuous slope without overshooting peaks.
       const height = (i: number) => 100 * (1 - values[i]);
-      let path = "M0 " + height(0).toFixed(2);
-      for (let i = 0; i < 29; i++) {
-        path +=
-          " Q" +
-          (i * 10 + 5) +
-          " " +
-          height(i).toFixed(2) +
-          " " +
-          (i * 10 + 10) +
-          " " +
-          ((height(i) + height(i + 1)) / 2).toFixed(2);
+      const path = trace(height);
+      if (latest.current) {
+        for (let i = 0; i < 30; i++) {
+          const [up, down] = bandChange(latest.current, i);
+          for (const [buffer, targetDb] of [
+            [lift, up],
+            [cut, down],
+          ] as const) {
+            const delta = targetDb - buffer[i];
+            if (Math.abs(delta) < 0.01) buffer[i] = targetDb;
+            else {
+              buffer[i] += delta * (1 - Math.exp(-dt / 85));
+              moving = true;
+            }
+          }
+        }
+        higher.current?.setAttribute(
+          "d",
+          trace((i) => Math.max(0, height(i) - lift[i] * 3.5)),
+        );
+        lower.current?.setAttribute(
+          "d",
+          trace((i) => Math.min(100, height(i) + cut[i] * 3.5)),
+        );
+      } else {
+        lift.fill(0);
+        cut.fill(0);
       }
-      path +=
-        " Q295 " + height(29).toFixed(2) + " 300 " + height(29).toFixed(2);
       line.current?.setAttribute("d", path);
       fill.current?.setAttribute("d", path + " V100 H0 Z");
       frame = moving ? requestAnimationFrame(paint) : 0;
@@ -96,6 +137,12 @@ export function Spectrum({
         <b>
           {phones ? "Headphones" : speakers ? "Speakers" : "Master"} spectrum
         </b>
+        {dynamics && (
+          <span>
+            <span style={{ color: "var(--accent)" }}>Lift</span> /{" "}
+            <span style={{ color: "#ffb260" }}>Cut</span>
+          </span>
+        )}
         <span>
           RMS <output>{label(meter?.rms ?? -120)}</output>
         </span>
@@ -126,11 +173,26 @@ export function Spectrum({
           <path ref={fill} fill={"url(#" + gradient + ")"} />
           <path
             ref={line}
+            opacity={dynamics ? 0 : 1}
             fill="none"
             stroke="currentColor"
             strokeWidth="1.6"
             vectorEffect="non-scaling-stroke"
           />
+          {dynamics && (
+            <g fill="none" strokeWidth="1.6">
+              <path
+                ref={lower}
+                stroke="#ffb260"
+                vectorEffect="non-scaling-stroke"
+              />
+              <path
+                ref={higher}
+                stroke="currentColor"
+                vectorEffect="non-scaling-stroke"
+              />
+            </g>
+          )}
         </svg>
         {Array.from({ length: 30 }, (_, i) => {
           const v = meter?.bands[i] ?? -120;

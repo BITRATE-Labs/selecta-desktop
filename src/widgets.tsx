@@ -18,10 +18,49 @@ import { db, letter, meterLevel, type Side, type Snapshot } from "./api";
 import { watchMeter, type Bus } from "./motion";
 import { Icon } from "./icons";
 
-export function Logo() {
-  return <span className="logo" aria-hidden="true" />;
+import { bars, logoPulse } from "./logo-bars";
+export function Logo({ levels }: { levels?: Snapshot["view"]["levels"] }) {
+  const [pulse] = useState(() => logoPulse());
+  const group = useRef<SVGGElement>(null);
+  useLayoutEffect(() => {
+    const g = group.current;
+    if (!g || !levels) return;
+    const reduced = window.matchMedia(
+      "(prefers-reduced-motion: reduce)",
+    ).matches;
+    const frame = pulse(
+      performance.now(),
+      levels.master,
+      levels.band_peaks?.[0]?.[3] ?? 0,
+    );
+    frame.forEach(({ height, y, glow }, i) => {
+      const bar = g.children[i];
+      bar.setAttribute("height", String(reduced ? bars[i][1] : height));
+      bar.setAttribute("y", String(reduced ? 12 - bars[i][1] / 2 : y));
+      if (i === 0)
+        g.style.filter = reduced ? "none" : "brightness(" + (1 + glow) + ")";
+    });
+  }, [levels, pulse]);
+  return (
+    <svg className="logo" aria-hidden="true" viewBox="0 0 33 24">
+      <g ref={group} transform="translate(3.8 0) skewX(-16)">
+        {bars.map(([x, h, color]) => (
+          <rect
+            key={x}
+            x={x}
+            width={4}
+            y={12 - h / 2}
+            height={h}
+            rx={0.85}
+            fill={color}
+          />
+        ))}
+      </g>
+    </svg>
+  );
 }
 export function Pop({
+  dismissOutside = false,
   title,
   heading,
   close,
@@ -29,17 +68,43 @@ export function Pop({
 }: {
   title: string;
   heading?: ReactNode;
+  dismissOutside?: boolean;
   close: () => void;
   children: ReactNode;
 }) {
   const r = useRef<HTMLDialogElement>(null);
+  const pressedOutside = useRef(false);
+  const outside = (target: EventTarget, x: number, y: number) => {
+    if (!r.current || target !== r.current) return false;
+    const b = r.current.getBoundingClientRect();
+    return x < b.left || x >= b.right || y < b.top || y >= b.bottom;
+  };
   useEffect(() => {
     const el = r.current!;
     el.showModal();
     return () => el.close();
   }, []);
   return (
-    <dialog ref={r} onCancel={close} aria-label={title}>
+    <dialog
+      ref={r}
+      onCancel={close}
+      aria-label={title}
+      onPointerDownCapture={(e) => {
+        pressedOutside.current =
+          dismissOutside &&
+          e.button === 0 &&
+          outside(e.target, e.clientX, e.clientY);
+      }}
+      onClick={(e) => {
+        if (
+          pressedOutside.current &&
+          dismissOutside &&
+          outside(e.target, e.clientX, e.clientY)
+        )
+          close();
+        pressedOutside.current = false;
+      }}
+    >
       <div className="popHead">
         {heading ?? <h2>{title}</h2>}
         <button onClick={close} aria-label="Close">

@@ -1149,7 +1149,8 @@ fn rider_can_lift_quiet_beats_with_short_peaks() {
         });
         m.board.output = MasterBus::performance();
         let mut buf = vec![Output::default(); 4800];
-        // Preserve the original full-mix regression independently of profile defaults.
+        // Isolate the slow rider from fast lift on individual bands.
+        m.board.output.upward = false;
         m.board.output.multiband = split;
         let mut saw_lift = false;
         for _ in 0..110 {
@@ -1242,11 +1243,47 @@ fn rider_resumes_lift_from_average_energy_after_loud_music() {
 #[test]
 fn performance_uses_three_bands_but_preserves_saved_full_mix() {
     assert!(MasterBus::performance().multiband);
+    assert!(MasterBus::performance().upward);
+    assert!(!MasterBus::default().upward);
     assert!(!MasterBus::default().multiband);
     let mut full = MasterBus::performance();
     full.set(Op::Multiband, 0.).unwrap();
+    full.set(Op::Upward, 0.).unwrap();
     let saved = serde_json::to_string(&full).unwrap();
     assert!(!serde_json::from_str::<MasterBus>(&saved).unwrap().multiband);
+    assert!(!serde_json::from_str::<MasterBus>(&saved).unwrap().upward);
+}
+
+#[test]
+fn performance_lift_enters_gradually_and_backs_off_on_a_loud_return() {
+    let mut m = playing(96001, |i| {
+        let a = if i < 9600 {
+            0.
+        } else if i < 72000 {
+            0.006
+        } else {
+            0.45
+        };
+        [a; 2]
+    });
+    m.board.output = MasterBus::performance();
+    let mut buf = [Output::default(); 480];
+    for i in 0..200 {
+        let l = m.render(&mut buf);
+        assert!(l.boost <= 2.001);
+        if i < 20 {
+            assert_eq!(l.boost, 0.);
+        }
+        if i == 24 {
+            assert!(l.boost < 0.4);
+        }
+        if i == 149 {
+            assert!(l.bands.unwrap()[0][0] > 1.8);
+        }
+        if i == 160 {
+            assert!(l.bands.unwrap()[0][0] < 0.01);
+        }
+    }
 }
 
 #[test]

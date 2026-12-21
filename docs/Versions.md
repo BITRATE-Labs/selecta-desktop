@@ -2,6 +2,13 @@
 
 Open **Help → Version and updates**. The app number tells you which fixes you have. The room number tells you whether you can play together. The 0.6.0 installer and 0.6.1 previews require a one-time manual upgrade. Every Windows build checks the public [GitHub releases](https://github.com/BITRATE-Labs/selecta-desktop/releases) and accepts only a release signed with the key built into it.
 
+## What's new in 0.7.4
+
+- Mark mix links the preceding cues on playing decks. Recommended uses past combinations, key, tempo and artist.
+- Right-click a deck title to search and pin playlists. Right-click an auto cue in the track overview to save a memory cue without seeking.
+- Smart Snap favors nearby saved cues. Click a deck number to clone a track to another available deck.
+- The Master spectrum shows lift and reduction. New profiles start with gentle upward compression. Saved settings stay unchanged.
+
 ## What's new in 0.7.1
 
 - Testing builds include Visuals for previewing clips, editing venue layouts and switching the picture in OBS. Open Visuals next to the display presets. See [Run visuals during a set](manual.md#run-visuals-during-a-set).

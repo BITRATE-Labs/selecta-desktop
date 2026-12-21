@@ -45,7 +45,7 @@ export const padNames: Record<PadBank, string> = {
 const banks = ["jump", "hot", "loop", "sampler"] as const;
 const compactNames = {
   jump: "Jump",
-  hot: "Cue",
+  hot: "Hot Cue",
   loop: "Loop",
   sampler: "Smpl",
 };

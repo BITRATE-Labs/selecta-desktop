@@ -1,6 +1,9 @@
 // Draws stage zones onto one 2D canvas. Everything here must survive a
 // 720p stream: near-white on near-black for anything read, colour only on
 // large fills, no line thinner than 6 px, text never under 29 px (20 px caps).
+import { videoMatte } from "./stage-matte";
+import { composite } from "./stage-layers";
+import { badge, type chromeRenderer } from "./stage-brand";
 import { fabric } from "./stage-fabric";
 import { drawBand, drawPlayer } from "./stage-booth";
 import { music } from "./stage-music";
@@ -48,6 +51,8 @@ export type Scene = {
   /** Decks the app reports; zones past this draw a placeholder. */
   count: number;
   deck: (zone: Zone) => DeckView | undefined;
+  background?: HTMLCanvasElement;
+  chrome?: ReturnType<typeof chromeRenderer>;
   windowFrame?: ImageBitmap;
   image: (src: string) => CanvasImageSource | undefined;
   /** A playing clip with a frame to show, or why there is none. */
@@ -517,7 +522,14 @@ export function drawScene(ctx: Ctx, layout: Layout, s: Scene) {
     else {
       // The inset is a dark gutter between neighbouring surfaces.
       ctx.fillStyle = "#000000";
-      ctx.fillRect(0, 0, zone.lw, zone.lh);
+      if (
+        !zone.overlay &&
+        zone.blend === "normal" &&
+        !zone.mask &&
+        zone.opacity === 1 &&
+        zone.inset > 0
+      )
+        ctx.fillRect(0, 0, zone.lw, zone.lh);
       const g = zone.inset,
         w = zone.lw - g * 2,
         h = zone.lh - g * 2;
@@ -525,7 +537,27 @@ export function drawScene(ctx: Ctx, layout: Layout, s: Scene) {
       ctx.beginPath();
       ctx.rect(0, 0, w, h);
       ctx.clip();
-      content(ctx, zone, s, w, h, layout);
+      composite(
+        ctx,
+        zone,
+        w,
+        h,
+        music,
+        zone.mask.endsWith(".webm")
+          ? videoMatte(s.clip(zone.mask), zone.invertMask)
+          : zone.mask
+            ? s.image(zone.mask)
+            : undefined,
+        (layer) =>
+          content(
+            layer,
+            zone,
+            zone.content === "chrome" ? { ...s, background: ctx.canvas } : s,
+            w,
+            h,
+            layout,
+          ),
+      );
     }
     ctx.restore();
   });
@@ -643,6 +675,7 @@ function content(
 ) {
   if (zone.display === "track" && zone.content === "deck") {
     const d = s.deck(zone);
+    if (zone.overlay && (!d?.id || !visible(d, zone))) return;
     return trackCard(
       ctx,
       zone,
@@ -677,6 +710,20 @@ function content(
     return;
   }
   switch (zone.content) {
+    case "badge":
+      return badge(ctx, w, h, music.energy, music.bass, s.t);
+    case "chrome": {
+      if (!s.chrome) return;
+      const logo = s.chrome(s.background ?? ctx.canvas, s.t, music.energy);
+      const scale = Math.min(w / logo.width, h / logo.height);
+      return ctx.drawImage(
+        logo,
+        (w - logo.width * scale) / 2,
+        (h - logo.height * scale) / 2,
+        logo.width * scale,
+        logo.height * scale,
+      );
+    }
     case "window": {
       ctx.fillStyle = "#080d14";
       ctx.fillRect(0, 0, w, h);
@@ -711,6 +758,7 @@ function content(
       return deck(ctx, zone, s, w, h, layout);
     case "waveform": {
       const d = s.deck(zone);
+      if (zone.overlay && !d?.id) return;
       ctx.fillStyle = "#0b1118";
       ctx.fillRect(0, 0, w, h);
       if (!d) return centred(ctx, "No deck", w, h, Math.max(MIN, h / 5), dim);
@@ -766,8 +814,11 @@ function content(
       );
     case "image": {
       const img = s.image(zone.src);
-      ctx.fillStyle = "#0b1118";
-      ctx.fillRect(0, 0, w, h);
+      if (zone.overlay && !img) return;
+      if (!zone.overlay) {
+        ctx.fillStyle = "#0b1118";
+        ctx.fillRect(0, 0, w, h);
+      }
       if (!img)
         return centred(ctx, zone.src, w, h, Math.max(MIN, h / 6), dim, 16);
       const iw = (img as HTMLImageElement).width || w,

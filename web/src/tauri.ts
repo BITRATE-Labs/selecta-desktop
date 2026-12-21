@@ -158,7 +158,22 @@ export async function start(onLoad?: (l: Load) => void) {
     load<Uint8Array>("catalog"),
     ctx.audioWorklet.addModule(workletUrl),
   ]);
-  await ctx.resume();
+  if (location.hash.startsWith("#join=")) {
+    const unlock = () => {
+      void ctx.resume();
+    };
+    const clear = () => {
+      if (ctx.state !== "running") return;
+      window.removeEventListener("pointerdown", unlock, true);
+      window.removeEventListener("keydown", unlock, true);
+      ctx.removeEventListener("statechange", clear);
+    };
+    window.addEventListener("pointerdown", unlock, true);
+    window.addEventListener("keydown", unlock, true);
+    ctx.addEventListener("statechange", clear);
+    unlock();
+    clear();
+  } else await ctx.resume();
   const none = new Uint8Array();
   const worklet = new AudioWorkletNode(ctx, "selecta-practice", {
     numberOfInputs: 0,

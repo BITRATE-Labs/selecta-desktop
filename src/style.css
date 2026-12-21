@@ -266,7 +266,6 @@ footer,
   display: block;
   height: 25px;
   width: 35px;
-  background: url("./selecta.svg") center / contain no-repeat;
 }
 main {
   /* The deck band keeps its size. Short windows shrink the library to about

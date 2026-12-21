@@ -4,7 +4,7 @@ A static site for listening to a Selecta room in a desktop browser, and for play
 
 ## Practice
 
-`/app` (**Open DJ app** on the home page) runs Selecta's own desk UI from `../src` in the tab, on the generated demo crate and on your own WAV, FLAC and MP3 files: import a folder (**Library → Import folder once…**) or drop files on the page, then search, filter, load, play, cue, set hot cues, edit the grid, loop, mix. The desk rules come from the shared `selecta-desk` crate, the audio from the same engine as the desktop, both in an AudioWorklet (`src/practice-worklet.ts`, `wasm/src/desk.rs`); tracks are read and decoded by the desktop's decoders on Workers (`src/music.ts`, `src/decode-worker.ts`). `src/tauri.ts` stands in for the Tauri API. What else the desktop UI asks for, and why the browser says no for now, is the command table in `PARITY.md`; those menu items are disabled with the reason. Deck settings, the catalogue and where your music is stay in this browser's IndexedDB; tracks are never uploaded or changed.
+`/app` opens the same desk as the desktop app. Add local music or connect to Vault on builds that include it. Local tracks and edits stay in the browser unless you choose to share or upload them. The shared mixer runs in an AudioWorklet, with decoding on Workers. See `PARITY.md` for supported commands. The demo crate is available only to the local test harness.
 
 ```
 npm run web:build

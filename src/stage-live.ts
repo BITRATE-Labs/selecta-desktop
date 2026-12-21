@@ -125,7 +125,17 @@ export async function prepareScene(
   const images = new Map<string, HTMLImageElement>();
   const videos = new Map<string, HTMLVideoElement>();
   const loads: Promise<void>[] = [];
-  for (const { content, src } of calibration ? [] : layout.zones) {
+  const zones = calibration ? [] : layout.zones;
+  const masks = zones
+    .filter((z) => z.mask)
+    .map((z) => ({
+      content: z.mask.endsWith(".webm") ? "clip" : "image",
+      src: z.mask,
+    }));
+  const chrome = zones.some((z) => z.content === "chrome")
+    ? await import("./stage-brand").then((m) => m.loadChrome())
+    : undefined;
+  for (const { content, src } of [...zones, ...masks]) {
     const url = "media/" + encodeURIComponent(src);
     if (content === "image" && !images.has(src)) {
       const img = new Image();
@@ -189,6 +199,7 @@ export async function prepareScene(
   }
   return {
     layout,
+    chrome,
     image: (src: string) => images.get(src),
     clip: (src: string) => videos.get(src)!,
   };

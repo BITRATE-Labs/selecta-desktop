@@ -208,6 +208,12 @@ fn serve<S: Source>(mut stream: TcpStream, shared: &Arc<Shared>, source: &Weak<S
             shared.clients.fetch_sub(1, Ordering::AcqRel);
             result
         }
+        ("chrome-logo.bin", "") => match fs::read(shared.folder.join("chrome-logo.bin")) {
+            Ok(body) if body.len() <= 4_000_000 && body.len() % 96 == 0 => {
+                reply(&mut stream, "200 OK", "application/octet-stream", &body)
+            }
+            _ => missing(&mut stream),
+        },
         ("layout", name) if layout_name(name) => {
             match fs::read(shared.folder.join(format!("{name}.json"))) {
                 Ok(body) => reply(&mut stream, "200 OK", "application/json", &body),
@@ -780,6 +786,14 @@ mod tests {
         .unwrap();
         let base = url::Url::parse(&link.addr).unwrap().path().to_owned();
         assert_eq!(base.len(), 34);
+        let mesh = dir.path().join("Stage/chrome-logo.bin");
+        let logo = format!("{base}chrome-logo.bin");
+        assert!(get(&link, &logo, None).contains("404"));
+        fs::write(&mesh, [0; 95]).unwrap();
+        assert!(get(&link, &logo, None).contains("404"));
+        fs::write(&mesh, [0; 96]).unwrap();
+        assert!(get(&link, &logo, None).contains("200 OK"));
+        assert!(get(&link, "/chrome-logo.bin", None).contains("404"));
         assert!(get(&link, &base, None).contains("200 OK"));
         assert!(get(&link, &format!("{base}?layout=orbit&test=1"), None).contains("<canvas>"));
         assert!(get(&link, &format!("{base}assets/stage.js"), None).contains("200 OK"));

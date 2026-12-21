@@ -6,7 +6,14 @@ import {
   type ReactNode,
 } from "react";
 import { StageMonitor } from "./stage-live-monitor";
-import { contents, styles, splits, washBands } from "./stage-layout";
+import {
+  passes,
+  blends,
+  contents,
+  styles,
+  splits,
+  washBands,
+} from "./stage-layout";
 import type { VisualScene } from "./visual-show";
 import {
   assignContent,
@@ -213,6 +220,72 @@ export function VisualLayout({
         ? /\.webm$/i.test(name)
         : /\.(png|webp|jpe?g)$/i.test(name),
     );
+  const simple = !layout.zones.some((z) => z.id === "dmx");
+  const stack = (primary?.stack ?? []) as string[];
+  function addLayer(
+    kind: "Logo" | "Waveform" | "Track" | "Clip" | "Badge" | "Chrome",
+  ) {
+    const src =
+      kind === "Logo"
+        ? files("image")[0]
+        : kind === "Clip"
+          ? files("clip")[0]
+          : undefined;
+    if (!src && (kind === "Logo" || kind === "Clip")) {
+      setError(
+        kind === "Logo"
+          ? "Import a logo image first."
+          : "Import a WebM clip first.",
+      );
+      return;
+    }
+    let n = 1;
+    while (zones.some((z) => z.id === kind + n)) n++;
+    const id = kind + n;
+    const rect =
+      kind === "Badge"
+        ? [w * 0.79, h * 0.914, w * 0.19, h * 0.066]
+        : kind === "Chrome"
+          ? [w * 0.36, h * 0.405, w * 0.28, h * 0.19]
+          : kind === "Logo"
+            ? [w * 0.78, h * 0.05, w * 0.18, h * 0.16]
+            : kind === "Track"
+              ? [w * 0.04, h * 0.71, w * 0.44, h * 0.17]
+              : kind === "Waveform"
+                ? [0, h * 0.9, w, h * 0.1]
+                : [0, 0, w, h];
+    const layer = {
+      id,
+      rect,
+      overlay: true,
+      inset: 0,
+      src,
+      content:
+        kind === "Logo"
+          ? "image"
+          : kind === "Track"
+            ? "deck"
+            : kind.toLowerCase(),
+      display: kind === "Track" ? "track" : "standard",
+      deck: "loudest",
+      titles: "audible",
+      blend: kind === "Clip" ? "screen" : "normal",
+    };
+    if (zones.length >= 64) {
+      setError("Remove a layer first.");
+      return;
+    }
+    onChange({ ...layout, zones: [...layout.zones, layer] });
+    select([id]);
+  }
+  function moveLayer(delta: number) {
+    const next = [...layout.zones],
+      index = next.indexOf(primary);
+    next.splice(index, 1);
+    if (delta) next.splice(index + delta, 0, primary);
+    onChange({ ...layout, zones: next });
+    if (!delta) select([next[0].id]);
+  }
   const option = (
     label: string,
     key: string,
@@ -237,7 +310,35 @@ export function VisualLayout({
   return (
     <div className="visualLayout">
       <div className="vlList">
-        <h3>Surfaces</h3>
+        {simple && (
+          <>
+            <h3>Add layer</h3>
+            <div className="layerTools">
+              {(
+                [
+                  "Logo",
+                  "Clip",
+                  "Waveform",
+                  "Track",
+                  "Badge",
+                  "Chrome",
+                ] as const
+              ).map((kind) =>
+                kind === "Chrome" &&
+                !media.includes("chrome-logo.png") ? null : (
+                  <button key={kind} onClick={() => addLayer(kind)}>
+                    {kind === "Badge"
+                      ? "DJed with Selecta"
+                      : kind === "Chrome"
+                        ? "3D logo"
+                        : kind}
+                  </button>
+                ),
+              )}
+            </div>
+          </>
+        )}
+        <h3>{simple ? "Layers · back to front" : "Surfaces"}</h3>
         {zones.map((z) => (
           <div key={z.id} className="vlItem">
             <input
@@ -349,6 +450,25 @@ export function VisualLayout({
               {surface.zones.length > 1 ? "Joined ring" : primary.id} · isolated
               preview
             </small>
+            {simple && ids.length === 1 && (
+              <div className="layerTools">
+                <button
+                  disabled={primary === zones[0]}
+                  onClick={() => moveLayer(-1)}
+                >
+                  Backward
+                </button>
+                <button
+                  disabled={primary === zones[zones.length - 1]}
+                  onClick={() => moveLayer(1)}
+                >
+                  Forward
+                </button>
+                {primary.overlay === true && zones.length > 1 && (
+                  <button onClick={() => moveLayer(0)}>Remove layer</button>
+                )}
+              </div>
+            )}
             <Field
               label="Group"
               value={same("group")}
@@ -416,6 +536,7 @@ export function VisualLayout({
               options={contents.filter(
                 (c) =>
                   c !== "video" &&
+                  (c !== "chrome" || media.includes("chrome-logo.png")) &&
                   (c !== "window" ||
                     (picked.length === 1 && primary.id === "laptop")),
               )}
@@ -444,6 +565,84 @@ export function VisualLayout({
             {picked.some(
               (z) => z.content === "clip" || z.content === "image",
             ) && effects}
+            {ids.length === 1 && (
+              <>
+                {option("Blend", "blend", blends, "normal")}
+                <label>
+                  Opacity
+                  <input
+                    type="range"
+                    min="0"
+                    max="1"
+                    step="0.01"
+                    value={same("opacity", 1)}
+                    onChange={(e) =>
+                      patch({ opacity: e.currentTarget.valueAsNumber })
+                    }
+                  />
+                </label>
+                <Choice
+                  label="Mask"
+                  options={[
+                    "None",
+                    ...files("clip"),
+                    ...files("image").filter((name) =>
+                      /\.(png|webp)$/i.test(name),
+                    ),
+                  ]}
+                  value={same("mask") || "None"}
+                  onPick={(v) => patch({ mask: v === "None" ? undefined : v })}
+                />
+                {same("mask").endsWith(".webm") && (
+                  <label>
+                    Invert mask
+                    <input
+                      type="checkbox"
+                      checked={primary.invertMask === true}
+                      onChange={(e) =>
+                        patch({ invertMask: e.currentTarget.checked })
+                      }
+                    />
+                  </label>
+                )}
+                <h3>Effects</h3>
+                {stack.map((pass, index) => (
+                  <div className="layerTools" key={index}>
+                    <span>{pass}</span>
+                    <button
+                      disabled={!index}
+                      aria-label={"Move " + pass + " earlier"}
+                      onClick={() => {
+                        const next = [...stack];
+                        next.splice(index, 1);
+                        next.splice(index - 1, 0, pass);
+                        patch({ stack: next });
+                      }}
+                    >
+                      ↑
+                    </button>
+                    <button
+                      aria-label={"Remove " + pass}
+                      onClick={() =>
+                        patch({ stack: stack.filter((_, i) => i !== index) })
+                      }
+                    >
+                      ×
+                    </button>
+                  </div>
+                ))}
+                {stack.length < 6 && (
+                  <Choice
+                    label="Add effect"
+                    value="Choose"
+                    options={["Choose", ...passes]}
+                    onPick={(pass) => {
+                      if (pass !== "Choose") patch({ stack: [...stack, pass] });
+                    }}
+                  />
+                )}
+              </>
+            )}
             {["deck", "waveform", "ring", "wash"].includes(content) && (
               <Choice
                 label="Deck"

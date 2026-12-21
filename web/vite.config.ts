@@ -86,6 +86,12 @@ export default defineConfig(({ mode, command }) => {
             type: "asset",
             fileName: "_headers",
             source: [
+              "/",
+              "  Cache-Control: no-store",
+              "/app",
+              "  Cache-Control: no-store",
+              "/listener.wasm",
+              "  Cache-Control: no-cache",
               "/*",
               `  Content-Security-Policy: ${csp}; frame-ancestors 'none'`,
               "  X-Content-Type-Options: nosniff",

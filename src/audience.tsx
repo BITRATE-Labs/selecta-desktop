@@ -1,5 +1,6 @@
 // Audience, reactions and requests to play. Fed by public-rooms.ts.
 import { useState } from "react";
+import { rememberRoom, roomDefaults } from "./room-preferences";
 import { complain } from "./api";
 import { Bubbles } from "./bubbles";
 import { reactionKinds, type ReactionKind } from "./shell-rules";
@@ -31,7 +32,80 @@ export function Reactions() {
   return <Bubbles listen={onReaction} />;
 }
 
-// Host side: who is asking, with Accept and Decline. Never a dialog.
+// A quick reaction without covering the mixer.
+export function ReactionMenu() {
+  const feed = useRoomFeed();
+  const [gate, ask] = useState<ReactionKind>();
+  if (!feed.live || !feed.settings?.reactions) return null;
+  return (
+    <>
+      <button
+        className="bare reactButton"
+        aria-label="React"
+        data-id="reactions-menu"
+        data-hint="React"
+        popoverTarget="room-reactions"
+        onClick={(e) => {
+          const box = e.currentTarget.getBoundingClientRect();
+          const menu = document.getElementById("room-reactions")!;
+          menu.style.left =
+            Math.max(
+              8,
+              Math.min(window.innerWidth - 228, box.left + box.width / 2 - 110),
+            ) + "px";
+          menu.style.top = box.bottom + 6 + "px";
+        }}
+      >
+        <svg
+          width="19"
+          height="19"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.7"
+          strokeLinecap="round"
+          aria-hidden="true"
+        >
+          <circle cx="12" cy="12" r="9" />
+          <path d="M9 9v1m6-1v1m-7 4q4 5 8 0" />
+        </svg>
+      </button>
+      <div
+        id="room-reactions"
+        popover="auto"
+        role="group"
+        aria-label="Room reactions"
+      >
+        {(Object.keys(reactionKinds) as ReactionKind[]).map((kind) => (
+          <button
+            key={kind}
+            className="bare"
+            aria-label={reactionNames[kind]}
+            data-hint={reactionNames[kind]}
+            onClick={(e) => {
+              e.currentTarget.parentElement?.hidePopover();
+              if (feed.name) void sendReaction(kind);
+              else ask(kind);
+            }}
+          >
+            {reactionKinds[kind]}
+          </button>
+        ))}
+      </div>
+      {gate && (
+        <NameGate
+          reason="Choose a name before you react."
+          close={() => ask(undefined)}
+          done={(name) => {
+            ask(undefined);
+            named(name, () => void sendReaction(gate)).catch(complain);
+          }}
+        />
+      )}
+    </>
+  );
+}
+// Host side: who is asking, with Accept and Decline.
 export function PlayRequests() {
   const { incoming, access } = useRoomFeed();
   const next = incoming[0];
@@ -78,7 +152,7 @@ function HostSettings() {
   const [typed, retitle] = useState<string>();
   if (!s) return null;
   const owner = feed.access === "owner";
-  const title = typed ?? s.listing ?? "";
+  const title = typed ?? s.listing ?? roomDefaults().name;
   const name = title.trim() || feed.name;
   return (
     <fieldset className="startOptions roomOptions">
@@ -91,7 +165,10 @@ function HostSettings() {
               placeholder={feed.name || "Optional"}
               maxLength={40}
               value={title}
-              onChange={(e) => retitle(e.target.value)}
+              onChange={(e) => {
+                retitle(e.target.value);
+                rememberRoom({ name: e.target.value });
+              }}
               onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
               onBlur={() => {
                 if (s.listing !== null && name && name !== s.listing)
@@ -104,7 +181,10 @@ function HostSettings() {
               type="checkbox"
               data-id="list-publicly"
               checked={s.listing !== null}
-              onChange={(e) => void setListing(e.target.checked ? name : null)}
+              onChange={(e) => {
+                rememberRoom({ listed: e.target.checked });
+                void setListing(e.target.checked ? name : null);
+              }}
             />
             List publicly
           </label>
@@ -116,7 +196,10 @@ function HostSettings() {
             type="checkbox"
             data-id="open-control"
             checked={s.open_control}
-            onChange={(e) => void setOpenControl(e.target.checked)}
+            onChange={(e) => {
+              rememberRoom({ openControl: e.target.checked });
+              void setOpenControl(e.target.checked);
+            }}
           />
           Let all DJs control every deck
         </label>
@@ -131,7 +214,10 @@ function HostSettings() {
           type="checkbox"
           data-id="allow-requests"
           checked={s.requests}
-          onChange={(e) => void setSettings(e.target.checked, s.reactions)}
+          onChange={(e) => {
+            if (owner) rememberRoom({ requests: e.target.checked });
+            void setSettings(e.target.checked, s.reactions);
+          }}
         />
         Allow requests to play
       </label>
@@ -140,7 +226,10 @@ function HostSettings() {
           type="checkbox"
           data-id="allow-reactions"
           checked={s.reactions}
-          onChange={(e) => void setSettings(s.requests, e.target.checked)}
+          onChange={(e) => {
+            if (owner) rememberRoom({ reactions: e.target.checked });
+            void setSettings(s.requests, e.target.checked);
+          }}
         />
         Allow reactions
       </label>

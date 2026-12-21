@@ -170,7 +170,7 @@ export function Caption({
             request("contextMenu");
           }}
         >
-          <Logo />
+          <Logo levels={s.view.levels} />
         </button>
         <strong data-drag>
           Selecta

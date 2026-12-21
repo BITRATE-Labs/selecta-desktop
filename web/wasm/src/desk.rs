@@ -48,6 +48,7 @@ impl Store for Saved {
 struct Shelf {
     entries: Vec<Entry>,
     local: Local,
+    playlists: Vec<selecta_room::playlists::List>,
     jumps: [i16; 8],
     jumps2: [i16; 8],
     /// Tracks never sent to a room without asking, as on the desktop.
@@ -59,6 +60,7 @@ impl Default for Shelf {
         Self {
             entries: vec![],
             local: Local::new(),
+            playlists: vec![],
             jumps: JUMPS[0],
             jumps2: JUMPS[1],
             private: HashSet::new(),
@@ -337,6 +339,17 @@ impl Desk {
             }
             "cues" => {
                 self.cues(v)?;
+                Value::Null
+            }
+            "playlist" => {
+                let edit: selecta_room::playlists::Edit = serde_json::from_value(v.clone())?;
+                edit.apply(
+                    &mut self.shelf.lock().playlists,
+                    &[],
+                    &core.lib,
+                    format!("mine-{:016x}", rand::random::<u64>()),
+                )?;
+                self.changed();
                 Value::Null
             }
             "pads" => {
@@ -775,7 +788,7 @@ impl Desk {
             "qa": "",
             "generation": self.generation,
             "totals": {},
-            "catalog": {"local": shelf.local, "playlists": [], "jumps": shelf.jumps, "jumps2": shelf.jumps2,
+            "catalog": {"local": shelf.local, "playlists": shelf.playlists, "jumps": shelf.jumps, "jumps2": shelf.jumps2,
                 "private_tracks": shelf.private, "previews_off": shelf.previews_off},
             "discovery": {"installed": false, "files": [], "personal": false},
         })

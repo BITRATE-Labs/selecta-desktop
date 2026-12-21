@@ -46,7 +46,7 @@ The spectrum combines energy from both channels into bands spaced by a third of 
 
 **Upward compression** measures the stereo signal before the master fader. **Below** sets an RMS threshold from −54 to 0 dBFS. A 2:1 ratio lifts a passage 6 dB below that threshold by 3 dB once it settles. **Max boost** caps this lift. The boost meter shows only the changing part. A 1:1 ratio leaves that part at zero.
 
-**Attack** sets how quickly lift builds as the music gets quieter. **Release** sets how quickly it backs off as the level returns. The detector smooths the signal over 28 ms. Defaults are 150 ms attack and 4 ms release. **Makeup** adds or subtracts up to 12 dB across this stage before the regular compressor, including during loud passages. Negative values help compare the two settings at a similar loudness. Bypassing upward compression also bypasses its makeup.
+**Attack** sets how quickly lift builds as the music gets quieter. **Release** sets how quickly it backs off as the level returns. The detector smooths the signal over 28 ms. New profiles use a 300 ms attack, 4 ms release, -36 dBFS threshold, 1.5:1 ratio and 2 dB maximum boost. **Makeup** adds or subtracts up to 12 dB across this stage before the regular compressor, including during loud passages. Negative values help compare the two settings at a similar loudness. Bypassing upward compression also bypasses its makeup.
 
 With three-band dynamics a bass hit can trigger compression in the lows independently of the highs. The final stereo limiter still catches the combined peaks when enabled. Bypassing it requires confirmation. Peaks above full scale can survive in the floating-point master WAV and clip at the audio device. Turn the limiter back on before raising the output.
 

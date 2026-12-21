@@ -466,3 +466,29 @@ fn retraces_a_split_under_stretch_and_echo_after_a_seek_without_storing_audio() 
         }
     }
 }
+
+#[test]
+fn copy_to_an_explicit_deck_preserves_mix_and_rejects_a_live_or_stale_target() {
+    let mut l = source(160000);
+    act(&mut l, Op::Play, 1.);
+    play(&mut l, 9413);
+    let mut b = l.mix.board;
+    b.decks[3].fader = 0.2;
+    let before = b;
+    let mut m = Change::new(0, Op::CopyDeck, 0.)
+        .on(&b.decks[0])
+        .paired(&b.decks[3]);
+    m.destination = Some(3);
+    b.apply(Actor::Solo, m).unwrap();
+    assert_eq!(b.decks[0], before.decks[0]);
+    assert_eq!(b.decks[1], before.decks[1]);
+    assert_eq!(b.decks[3].id, b.decks[0].id);
+    assert_eq!(b.decks[3].pos, b.decks[0].pos);
+    assert_eq!(b.decks[3].fader, 0.2);
+    assert!(!b.decks[3].playing);
+    assert!(b.apply(Actor::Solo, m).is_err());
+    b.decks[3].playing = true;
+    assert!(b.apply(Actor::Solo, m.paired(&b.decks[3])).is_err());
+    m.destination = Some(0);
+    assert!(b.apply(Actor::Solo, m.paired(&b.decks[0])).is_err());
+}

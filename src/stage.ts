@@ -154,6 +154,7 @@ function connect() {
   );
   events.onmessage = (e) => receive(JSON.parse(e.data) as Packet, now());
   events.onerror = () => {
+    if (live) clearLiveOutput();
     port?.postMessage({ music: clockFor(music, false) });
     heardAt = -Infinity;
     if (events.readyState === EventSource.CLOSED) setTimeout(connect, 2000);
@@ -305,10 +306,28 @@ function view(p: Packet, i: number, t: number, project = true): DeckView {
 let visibleMonitor = true;
 let animation = 0;
 const windows = new WindowFrames();
+// OBS keeps its browser source alive after the application exits.
+function clearLiveOutput() {
+  program.clear();
+  windows.read(false, now());
+  packet = undefined;
+  frame = undefined;
+  heardAt = -Infinity;
+  ctx.fillStyle = "#000";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+}
 function paint() {
   if (!visibleMonitor) return;
   if (!frozen) animation = requestAnimationFrame(paint);
   const t = frozen ? heardAt : now();
+  if (live && t - heardAt > 1500) {
+    // A stalled stream may resume without resending the layout. Blank it
+    // while it is stale and dispose media on actual EventSource loss.
+    windows.read(false, t);
+    ctx.fillStyle = "#000";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    return;
+  }
   const active = program.current;
   const scene = active?.layout ?? layout;
   const windowFrame = windows.read(

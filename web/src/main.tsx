@@ -10,7 +10,12 @@ import {
   type ReactionKind,
 } from "../../src/shell-rules";
 import "../../src/welcome.css";
-import { linkedRoom, listenerLink } from "../../src/room-link";
+import {
+  djInvite,
+  findPublic,
+  linkedRoom,
+  listenerLink,
+} from "../../src/room-link";
 import { Cursors } from "./spectator";
 import { Ear } from "./ear";
 import { invite, publicRooms, type PublicRoom } from "./relay";
@@ -123,7 +128,9 @@ function Home({ join }: { join: (code: string, name?: string) => void }) {
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          if (code.trim()) join(code.trim());
+          const match = findPublic(rooms ?? [], code);
+          if (match) join(invite(match), match.name);
+          else if (code.trim()) join(code.trim());
         }}
       >
         <input
@@ -570,7 +577,6 @@ function describe(s: Status): string {
 
 function App() {
   const problem = unsupported();
-  // Private DJ codes stay in memory. Links resolve public directory IDs only.
   const [room, setRoom] = useState<{ code: string; name?: string } | null>(
     null,
   );
@@ -588,6 +594,8 @@ function App() {
   );
 }
 
+const invitation = djInvite(location.hash);
+if (invitation) location.replace("/app#join=" + invitation);
 const root = createRoot(document.getElementById("root")!);
 root.render(
   <StrictMode>

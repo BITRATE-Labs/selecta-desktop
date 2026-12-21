@@ -977,3 +977,48 @@ main:not(.values) .tempoRail .rail output {
 .zoomCount {
   font-variant-numeric: tabular-nums;
 }
+
+.smartPickGlow {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 8;
+  box-shadow:
+    inset 0 0 0 2px var(--accent),
+    inset 0 0 20px #78eade34;
+  border-radius: 3px;
+}
+
+.deckHead button.deckNo {
+  padding: 0;
+  border: 0;
+  opacity: 1;
+}
+.deckHead button.deckNo:enabled:hover {
+  background: var(--color);
+  filter: brightness(1.15);
+}
+.cloneDeck:popover-open {
+  margin: 0;
+  position: fixed;
+  inset: auto;
+  padding: 12px;
+  background: #19222d;
+  border: 1px solid #415264;
+  border-radius: 8px;
+  color: var(--ink);
+  box-shadow: 0 8px 22px #0006;
+  width: 226px;
+}
+.cloneDeck > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.cloneDeck button {
+  flex: 1;
+  min-width: 40px;
+  color: var(--color);
+  font-weight: 700;
+}

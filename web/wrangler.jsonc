@@ -6,6 +6,6 @@
   "workers_dev": false,
   "preview_urls": false,
   "main": "worker.mjs",
-  "assets": { "binding":"ASSETS", "run_worker_first":["/api/vault/*"], "directory": "./dist", "not_found_handling": "single-page-application" },
+  "assets": { "binding":"ASSETS", "run_worker_first":["/api/vault/*", "/assets/*"], "directory": "./dist", "not_found_handling": "single-page-application" },
   "routes": [{ "pattern": "selecta.basicbit.net", "custom_domain": true }]
 }

@@ -12,7 +12,7 @@ import {
 import { Icon } from "./icons";
 import { basePoints, Graphic, Spectrum } from "./sound-curve";
 import "./output.css";
-import { BandHistory } from "./band-history";
+
 import { listening } from "./api";
 
 export const outputId = "mix-output";
@@ -34,7 +34,7 @@ export function Reduction({ value }: { value: number }) {
       aria-valuetext={reduceText(value)}
       data-hint={"Gain reduction · " + reduceText(value)}
     >
-      <i style={{ transform: "scaleY(" + Math.min(1, value / 12) + ")" }} />
+      <i style={{ height: Math.min(1, value / 12) * 100 + "%" }} />
     </div>
   );
 }
@@ -360,6 +360,7 @@ export function OutputPanel({
                 <div className="toneColumn">
                   <Spectrum
                     key={tab + String(s.audio.separate)}
+                    dynamics={master && m?.multiband ? levels.bands : undefined}
                     phones={!master && s.audio.separate}
                     speakers={!master && !s.audio.separate}
                   />
@@ -460,7 +461,6 @@ export function OutputPanel({
                       </div>
                       {m.multiband && (
                         <div className="splitReadings">
-                          <BandHistory frame={s.view} />
                           <span>Band</span>
                           <span>Lift</span>
                           <span>Comp</span>
@@ -486,12 +486,6 @@ export function OutputPanel({
                               })}
                             </div>
                           ))}
-                          <small>
-                            Each band runs independently.{" "}
-                            {m.limiter !== false
-                              ? "The final limiter also checks the sum."
-                              : "All limiters on the master are off."}
-                          </small>
                         </div>
                       )}
                     </div>

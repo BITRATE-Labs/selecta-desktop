@@ -20,7 +20,9 @@ import {
   type Four,
   type Side,
 } from "./api";
-import { notCached, OpenBeatport } from "./beatport";
+import { browserMusic } from "./browser-music";
+import { recordingCopies } from "./recording-copies";
+import { callBP, notCached, OpenBeatport } from "./beatport";
 import { here, type Point } from "./crate";
 import {
   acceptsPlaylist,
@@ -44,6 +46,7 @@ export const defaultFields: Column[] = ["artist", "key", "bpm", "plays"];
 export const folder = (path: string) => path.replace(/[/\\][^/\\]+$/, "");
 const folderName = (path: string) => path.split(/[/\\]/).pop() || path;
 export function libraryIndex(lib: Library) {
+  const copies = recordingCopies(lib.songs);
   const items = songMap(lib.songs);
   const builtIn = new Set([...lib.demos, ...(lib.practice ?? [])]);
   const sources = links(lib.catalog);
@@ -75,6 +78,7 @@ export function libraryIndex(lib: Library) {
   const byList = new Map(lists.map((l) => [l.key, l]));
   return {
     items,
+    hasCopies: copies.others.length > 0,
     folders: [...folders.keys()].sort(),
     byList,
     practice,
@@ -87,7 +91,8 @@ export function libraryIndex(lib: Library) {
       );
     },
     pick(source: string): Song[] {
-      if (source === "all") return lib.songs;
+      if (source === "all") return copies.rows;
+      if (source === "other-copies") return copies.others;
       if (source === "local")
         return lib.songs.filter((t) => !builtIn.has(t.id) && !t.unavailable);
       if (source === "beatport") return lib.beatport?.tracks ?? [];
@@ -275,6 +280,24 @@ export function TrackOptions({
   const editSample = useContext(OpenSampler);
   const openBeatport = useContext(OpenBeatport);
   const lists = lib.catalog?.playlists ?? [];
+  const [query, search] = useState("");
+  const [pins, setPins] = useState<string[]>(() => {
+    try {
+      const saved = JSON.parse(
+        localStorage.getItem("selecta-playlist-pins") ?? "[]",
+      );
+      return Array.isArray(saved)
+        ? saved.filter((x) => typeof x === "string")
+        : [];
+    } catch {
+      return [];
+    }
+  });
+  const matches = lists
+    .filter((l) => l.name.toLowerCase().includes(query.trim().toLowerCase()))
+    .sort(
+      (a, b) => Number(pins.includes(b.key)) - Number(pins.includes(a.key)),
+    );
   const current = lists.find((l) => l.key === source);
   const pick = (key: string, add: boolean) => {
     close();
@@ -304,6 +327,64 @@ export function TrackOptions({
     <Flyout at={at} label="Track actions" close={close}>
       <div className="trackOptions">
         <strong>{song.title}</strong>
+        {!song.unavailable && !song.remote && (
+          <details className="playlistPicker" open={source !== ""}>
+            <summary>Add to playlists</summary>
+            <input
+              type="search"
+              placeholder="Search playlists"
+              aria-label="Search playlists to add to"
+              value={query}
+              onChange={(e) => search(e.currentTarget.value)}
+            />
+            <div className="playlistMatches">
+              {matches.map((l) => {
+                const pinned = pins.includes(l.key);
+                return (
+                  <div key={l.key}>
+                    <button
+                      className="bare"
+                      data-add={l.key}
+                      onClick={() => pick(l.key, true)}
+                    >
+                      <Icon
+                        name={l.ids.includes(song.id) ? "check" : "playlist"}
+                        size={14}
+                      />
+                      <span>{l.name}</span>
+                    </button>
+                    <button
+                      className="bare"
+                      aria-pressed={pinned}
+                      aria-label={(pinned ? "Unpin " : "Pin ") + l.name}
+                      onClick={() => {
+                        const next = pinned
+                          ? pins.filter((k) => k !== l.key)
+                          : [...pins, l.key];
+                        setPins(next);
+                        try {
+                          localStorage.setItem(
+                            "selecta-playlist-pins",
+                            JSON.stringify(next),
+                          );
+                        } catch {
+                          complain("Could not save playlist pins");
+                        }
+                      }}
+                    >
+                      <Icon name="pin" size={14} />
+                    </button>
+                  </div>
+                );
+              })}
+              {!matches.length && <small>No playlists found</small>}
+            </div>
+            <button className="bare" onClick={() => rename(song.id)}>
+              <Icon name="plus" size={14} />
+              New playlist…
+            </button>
+          </details>
+        )}
         {playlist?.overlay &&
           occurrence != null &&
           playlist.overlay.placed.get(occurrence)?.id === song.id && (
@@ -320,6 +401,28 @@ export function TrackOptions({
               Remove local addition
             </button>
           )}
+        {song.beatport && /^[1-9]\d{0,9}$/.test(song.beatport.id) && (
+          <button
+            className="bare"
+            onClick={() => {
+              const id = song.beatport!.id;
+              close();
+              if (browserMusic.selectaFiles)
+                window.open(
+                  "https://www.beatport.com/track/-/" + id,
+                  "_blank",
+                  "noopener,noreferrer",
+                );
+              else
+                void callBP("open", { page: "store", track: id }).catch(
+                  complain,
+                );
+            }}
+          >
+            <Icon name="disc" size={14} />
+            Open in Beatport
+          </button>
+        )}
         {song.beatport && openBeatport && (
           <button
             className="bare bpItemAction"
@@ -391,25 +494,6 @@ export function TrackOptions({
                 Remove this row
               </button>
             )}
-            <small>Add to playlist</small>
-            {lists.map((l) => (
-              <button
-                key={l.key}
-                className="bare"
-                data-add={l.key}
-                onClick={() => pick(l.key, true)}
-              >
-                <Icon
-                  name={l.ids.includes(song.id) ? "check" : "playlist"}
-                  size={14}
-                />
-                {l.name}
-              </button>
-            ))}
-            <button className="bare" onClick={() => rename(song.id)}>
-              <Icon name="plus" size={14} />
-              New playlist…
-            </button>
           </>
         )}
         {song.source && (
@@ -543,6 +627,7 @@ function reorderPlaylist(key: string, anchor: string, after: boolean) {
 type SourceProps = {
   id: string;
   hidden: boolean;
+  hasCopies: boolean;
   byList: Map<string, Playlist>;
   walk: Ref<WalkSources>;
   controls?: ReactNode;
@@ -555,6 +640,7 @@ type SourceProps = {
   xml: () => void;
 };
 export const SourceTree = memo(function SourceTree({
+  hasCopies,
   id,
   hidden,
   byList,
@@ -802,6 +888,19 @@ export const SourceTree = memo(function SourceTree({
     >
       <div ref={view.header}>
         {item("all", "All tracks", "library")}
+        {item(
+          "recommended",
+          "Recommended",
+          "smartSnap",
+          "Matches your loaded tracks, marked mixes, key and tempo",
+        )}
+        {hasCopies &&
+          item(
+            "other-copies",
+            "Other copies",
+            "library",
+            "Alternate files for recordings in All tracks",
+          )}
         {lib.demos.length > 0 && (
           <div className="practiceRow">
             {item("demo", "Demo crate", "waves")}

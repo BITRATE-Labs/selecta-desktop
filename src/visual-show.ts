@@ -46,7 +46,10 @@ export const sceneTargets = (s: VisualScene) =>
   s.zones
     .filter(
       (z) =>
-        !["deck", "mirror", "window", "blank"].includes(z.content) &&
+        !["deck", "mirror", "window", "blank", "badge", "chrome"].includes(
+          z.content,
+        ) &&
+        !(z.overlay && z.content === "image") &&
         z.id !== "dmx",
     )
     .map((z) => z.id);

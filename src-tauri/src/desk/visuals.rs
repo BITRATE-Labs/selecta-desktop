@@ -139,7 +139,20 @@ impl Store {
                     .context("Missing zones")?;
                 for zone in zones {
                     let name = zone["src"].as_str().unwrap_or_default();
+                    if let Some(mask) = zone["mask"].as_str().filter(|s| !s.is_empty()) {
+                        ensure!(
+                            (stage::image_name(mask)
+                                && (stage.join(mask).is_file() || media.join(mask).is_file()))
+                                || (webm(mask) && media.join(mask).is_file()),
+                            "Missing Stage mask"
+                        );
+                    }
                     match zone["content"].as_str() {
+                        Some("chrome") => ensure!(
+                            stage.join("chrome-logo.bin").is_file()
+                                && stage.join("chrome-logo.png").is_file(),
+                            "Missing 3D logo mesh or artwork"
+                        ),
                         Some("image") => ensure!(
                             stage::image_name(name)
                                 && (stage.join(name).is_file() || media.join(name).is_file()),

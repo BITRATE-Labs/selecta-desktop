@@ -1,4 +1,7 @@
 /* The start screen, before the desktop UI and its styles load. */
+body {
+  margin: 0;
+}
 #start {
   font:
     15px/1.4 "Segoe UI Variable Text",
@@ -8,6 +11,7 @@
   color: #d3dbe6;
   background: #090b0f;
   min-height: 100vh;
+  min-height: 100dvh;
   display: grid;
   place-content: center;
   gap: 16px;

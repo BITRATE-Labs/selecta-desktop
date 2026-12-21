@@ -37,7 +37,7 @@ impl Change {
     /// Dual layers share a physical side. Shift + Browse prepares a copy
     /// across the mixer, between decks in the same row.
     pub fn partner_side(self) -> usize {
-        if self.op == Op::Split
+        if self.replaces_partner()
             && let Some(j) = self.destination.filter(|&j| j < DECKS)
         {
             return j;
