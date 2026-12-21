@@ -639,7 +639,20 @@ fn read_entry(
                 Some(Tag::Remixer) => "Remixer",
                 Some(Tag::ContentGroup) => "Grouping",
                 Some(Tag::Rating) => "Rating",
-                Some(Tag::Date | Tag::ReleaseDate) => "Year",
+                Some(Tag::ReleaseDate) => {
+                    // Keep the release day for library filters, independently
+                    // of the recording year or a partial year-only tag.
+                    if let Some(day) = s.get(..10)
+                        && day.bytes().enumerate().all(|(i, b)| match i {
+                            4 | 7 => b == b'-',
+                            _ => b.is_ascii_digit(),
+                        })
+                    {
+                        fields.insert("ReleaseDate".into(), day.to_owned());
+                    }
+                    "Year"
+                }
+                Some(Tag::Date) => "Year",
                 _ => "",
             };
             if !field.is_empty() {

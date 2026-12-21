@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { matchesAudio } from "../src/audio-filter.ts";
+import { matchesAudio, dateRange, matchesDate } from "../src/audio-filter.ts";
 
 test("only playable local audio, including linked Beatport files", () => {
   const t = { path: "D:/music/t.flac", beatport: { state: "linked" } };
@@ -27,4 +27,30 @@ test("quality uses format and bitrate, preserving unknowns", () => {
   assert.ok(matchesAudio(song("a.m4a"), false, "unknown"));
   assert.ok(!matchesAudio(song("a.m4a"), false, "low"));
   assert.ok(!matchesAudio(song("a.mp3", "320"), false, "lossless"));
+});
+
+test("last 30 days uses local calendar days and includes both endpoints", () => {
+  const now = new Date(2026, 0, 12, 23, 45);
+  const range = dateRange("30", now);
+  assert.equal(range.start, "2025-12-14");
+  assert.equal(range.end, "2026-01-12");
+  const added = (DateAdded) =>
+    matchesDate({ meta: { DateAdded } }, "added", range);
+  assert.ok(added("2025-12-14"));
+  assert.ok(added("2026-01-12T00:00:00Z"));
+  assert.ok(!added("2025-12-13"));
+  assert.ok(!added("2026-01-13"));
+  assert.ok(!added("2025-12-32"));
+  assert.ok(!added(""));
+});
+test("release filtering never invents a release day or overrides a known date", () => {
+  const range = dateRange("7", new Date(2026, 11, 21));
+  const song = { meta: { DateAdded: "2026-12-20", Year: "2026" } };
+  assert.ok(!matchesDate(song, "released", range));
+  assert.ok(matchesDate(song, "fallback", range));
+  song.meta.ReleaseDate = "2024-10-01";
+  assert.ok(!matchesDate(song, "fallback", range));
+  song.meta.ReleaseDate = "2026-12-15";
+  assert.ok(matchesDate(song, "released", range));
+  assert.ok(matchesDate({}, "added", dateRange("any")));
 });

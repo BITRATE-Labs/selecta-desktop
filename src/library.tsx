@@ -25,7 +25,17 @@ import {
 import { type Layout, columns, type Column } from "./layout";
 import { Icon } from "./icons";
 import { Pop } from "./widgets";
-import { matchesAudio, qualities, type AudioQuality } from "./audio-filter";
+import {
+  matchesAudio,
+  qualities,
+  type AudioQuality,
+  dateFields,
+  periods,
+  dateRange,
+  matchesDate,
+  type DateField,
+  type Period,
+} from "./audio-filter";
 import { paneOrder } from "./pane-order";
 import { OpenBeatport, syncedPlaylist } from "./beatport";
 import { on } from "./flags";
@@ -78,6 +88,8 @@ type Shelf = {
   sizes: ColumnSizes;
   localOnly: boolean;
   quality: AudioQuality;
+  dateField: DateField;
+  period: Period;
 };
 const empty = (): Shelf => ({
   search: "",
@@ -94,6 +106,8 @@ const empty = (): Shelf => ({
   sizes: {},
   localOnly: false,
   quality: "any",
+  dateField: "added",
+  period: "any",
 });
 type State = {
   mode: Split;
@@ -142,6 +156,8 @@ function read(): State {
       d.sideHidden = p.sideHidden === true;
       d.localOnly = p.localOnly === true;
       if (!Object.hasOwn(qualities, d.quality)) d.quality = "any";
+      if (!Object.hasOwn(dateFields, d.dateField)) d.dateField = "added";
+      if (!Object.hasOwn(periods, d.period)) d.period = "any";
       d.sizes = {};
       for (const field of ["title" as const, ...columns]) {
         const size = p.sizes?.[field];
@@ -382,13 +398,15 @@ const WindowPane = memo(function WindowPane({
     catalog.items,
     lib.catalog?.native_ids,
   );
-  const available = useMemo(
-    () =>
-      p.localOnly || p.quality !== "any"
-        ? ordered.filter((song) => matchesAudio(song, p.localOnly, p.quality))
-        : ordered,
-    [ordered, p.localOnly, p.quality],
-  );
+  const available = useMemo(() => {
+    const range = dateRange(p.period);
+    if (!range && !p.localOnly && p.quality === "any") return ordered;
+    return ordered.filter(
+      (song) =>
+        matchesAudio(song, p.localOnly, p.quality) &&
+        matchesDate(song, p.dateField, range),
+    );
+  }, [ordered, p.localOnly, p.quality, p.dateField, p.period]);
   const rows = useMemo(
     () =>
       filterTracks(
@@ -487,9 +505,23 @@ const WindowPane = memo(function WindowPane({
       window.removeEventListener("resize", place);
     };
   }, [showOptions]);
-  const enabled = !!(p.key || p.tempo || p.localOnly || p.quality !== "any");
+  const enabled = !!(
+    p.key ||
+    p.tempo ||
+    p.localOnly ||
+    p.period !== "any" ||
+    p.quality !== "any"
+  );
   const clearFilters = () =>
-    update({ tempo: "", key: "", pct: "6", localOnly: false, quality: "any" });
+    update({
+      tempo: "",
+      key: "",
+      pct: "6",
+      localOnly: false,
+      quality: "any",
+      period: "any",
+      dateField: "added",
+    });
   const [treePixels, setTreePixels] = useState(145);
   useLayoutEffect(() => {
     const left = tree.current?.querySelector(".sourceGrip");
@@ -738,6 +770,33 @@ const WindowPane = memo(function WindowPane({
                 {Object.entries(qualities).map(([key, label]) => (
                   <option key={key} value={key}>
                     {label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="audioFilters">
+              <select
+                aria-label="Filter by date"
+                value={p.dateField}
+                onChange={(e) =>
+                  update({ dateField: e.target.value as DateField })
+                }
+              >
+                {Object.entries(dateFields).map(([field, label]) => (
+                  <option key={field} value={field}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+              <select
+                aria-label="Date range"
+                value={p.period}
+                onChange={(e) => update({ period: e.target.value as Period })}
+              >
+                <option value="any">Any time</option>
+                {(["7", "30", "90", "365"] as const).map((n) => (
+                  <option key={n} value={n}>
+                    {periods[n]}
                   </option>
                 ))}
               </select>
@@ -1221,6 +1280,8 @@ export const Browser = memo(function Browser({
       pane.key,
       pane.tempo && pane.tempo + " BPM",
       pane.localOnly && "Local",
+      pane.period !== "any" &&
+        dateFields[pane.dateField] + " · " + periods[pane.period],
       pane.quality !== "any" && qualities[pane.quality],
     ]
       .filter(Boolean)

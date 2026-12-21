@@ -151,10 +151,28 @@ impl Batch {
     }
     fn merge(self, lib: &Library, catalog: &mut Catalog, private: bool) -> Value {
         let count = self.entries.len();
+        let incoming = self.entries;
+        #[cfg(windows)]
+        let incoming = {
+            use windows_sys::Win32::{
+                Foundation::SYSTEMTIME, System::SystemInformation::GetLocalTime,
+            };
+            let mut now = SYSTEMTIME::default();
+            // SAFETY: GetLocalTime fills one writable SYSTEMTIME and retains no pointer.
+            unsafe { GetLocalTime(&mut now) };
+            let today = format!("{:04}-{:02}-{:02}", now.wYear, now.wMonth, now.wDay);
+            let mut rows = incoming;
+            for row in &mut rows {
+                row.meta
+                    .entry("DateAdded".into())
+                    .or_insert_with(|| today.clone());
+            }
+            rows
+        };
         let mut new = 0;
         {
             let mut entries = lib.entries.write();
-            for entry in self.entries {
+            for entry in incoming {
                 catalog.linked_only.remove(&entry.id.to_string());
                 catalog.beatport.unavailable.remove(&entry.id);
                 if private {
@@ -385,6 +403,14 @@ mod tests {
         assert!(catalog.protected(a) && catalog.protected(b));
         assert_eq!(result["missing"], 2);
         assert_eq!(result["new"], 2);
+        #[cfg(windows)]
+        assert_eq!(lib.lookup(a)?.meta["DateAdded"].len(), 10);
+        lib.entries
+            .write()
+            .get_mut(&a)
+            .unwrap()
+            .meta
+            .insert("DateAdded".into(), "2024-01-10".into());
         assert_eq!(
             catalog.playlists[0].ids,
             [b.to_string(), a.to_string(), b.to_string()]
@@ -392,6 +418,7 @@ mod tests {
         lib.entries.write().get_mut(&a).unwrap().marks.cue = 412.;
         let again = collect()?.merge(&lib, &mut catalog, false);
         assert_eq!(again["new"], 0);
+        assert_eq!(lib.lookup(a)?.meta["DateAdded"], "2024-01-10");
         assert_eq!(again["lists"], 0);
         assert_eq!(lib.lookup(a)?.marks.cue, 412.);
         fs::write(&list, "../One.wav\n")?;

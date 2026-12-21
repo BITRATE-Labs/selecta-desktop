@@ -145,9 +145,11 @@ In the visual layout editor, use **Add layer** on a single-screen layout. **DJed
 
 ## Mark a mix
 
-Click **Mark mix** while tracks are playing. Selecta links the last cue on each playing deck, including muted decks. If there is no earlier cue, it marks the start. Load those tracks together to see matching diamonds on their waveforms. Cue names and colors stay intact. Marks stay on this device.
+Click **Mark mix** while tracks are playing. Selecta links the last cue on each playing deck, including muted decks. If there is no earlier cue, it marks the start. Load those tracks together to see matching diamonds on their waveforms. Smart Snap favors nearby cues you marked together. You can also click near an earlier match in the deck overview to jump back into that mix. Shift-click to seek freely. Cue names and colors stay intact. Marks stay on this device.
 
 **Recommended** puts past combinations first and also considers the master key, tempo and artist. To save a track, right-click its deck title, choose **Add to playlists**, then search or pin a playlist. **Other copies** lists alternate files hidden from **All tracks**. Original files and playlist entries stay where they are.
+
+In **Filters**, choose **Date added** or **Release date** and a time range. **Release or added** uses the date added only when the full release date is missing. These filters also work in **Recommended**.
 
 ## Master and headphone sound
 

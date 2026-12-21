@@ -26,7 +26,9 @@ import {
   type Place,
 } from "./folders.ts";
 
-type Row = { id: string; path: string };
+import { localDay } from "../../src/audio-filter";
+
+type Row = { id: string; path: string; meta?: Record<string, string> };
 export type Report = {
   count: number;
   new: number;
@@ -319,6 +321,7 @@ export async function added(
     });
   await progress(true);
   const rows: Row[] = [];
+  const addedOn = localDay();
   const errors: string[] = [];
   try {
     await Promise.all(
@@ -327,6 +330,7 @@ export async function added(
         try {
           const row = (await job({ kind: "scan", file: f.file, name: f.path }))
             .info as Row;
+          (row.meta ??= {}).DateAdded ??= addedOn;
           rows.push(row);
           memory.set(row.id, f.file);
           if (f.place) places[row.id] = f.place;
