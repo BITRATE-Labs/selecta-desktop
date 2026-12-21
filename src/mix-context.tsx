@@ -6,6 +6,7 @@ import {
   type ReactNode,
 } from "react";
 import { bpm, complain, type Board, type Song, type Side } from "./api";
+import { dropPairs } from "./drop-timing";
 import { displayKey, keyboardNotes } from "./music";
 import { capture, activeTags, type Group } from "./mix-marks";
 const storage = "selecta-mix-marks-v1";
@@ -29,6 +30,7 @@ export const MixContext = createContext({
   key: "",
   tempo: 0,
   artist: "",
+  delays: [] as number[],
 });
 export const MarkContext = createContext<() => void>(() => {});
 export function MarkMix({ playing }: { playing: boolean }) {
@@ -84,6 +86,11 @@ export function MixProvider({
     : "";
   const tempo = d ? Math.round(bpm(board, index) * 2) / 2 : 0,
     artist = song?.artist ?? "";
+  const localSong = song?.remote ? undefined : song;
+  const delays = useMemo(
+    () => (localSong ? dropPairs(localSong).map((p) => p.beats) : []),
+    [localSong],
+  );
   const value = useMemo(() => {
     const loaded: string[] = JSON.parse(ids);
     return {
@@ -93,8 +100,9 @@ export function MixProvider({
       key,
       tempo,
       artist,
+      delays,
     };
-  }, [groups, ids, key, tempo, artist]);
+  }, [groups, ids, key, tempo, artist, delays]);
   function mark() {
     const group = capture(board.decks, songs);
     if (!group.length) return;

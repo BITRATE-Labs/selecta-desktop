@@ -1,3 +1,4 @@
+import { dropPairs } from "./drop-timing.ts";
 import type { Deck, Song, Side } from "./api";
 
 export function snapLeader(
@@ -19,6 +20,7 @@ export type Point = {
   slot?: number;
   label?: string;
   mixes?: number[];
+  delay?: number;
 };
 
 export function landmarks(
@@ -76,6 +78,13 @@ export function landmarks(
             : "Memory cue"),
     });
   }
+  if (auto && song)
+    for (const pair of dropPairs(song, d.marks.bpm)) {
+      for (const at of [pair.start, pair.bass]) {
+        const p = points.get(Math.round(at));
+        if (p) p.delay = pair.beats;
+      }
+    }
   // Match saved groups by identity, independent of the dynamic display color.
   for (const tag of tags ?? []) {
     const point = points.get(Math.round(tag.at));
@@ -142,6 +151,7 @@ export function smartSnap(
         a.mixes?.some((id) => b.mixes?.includes(id));
       const named = a.label && a.label === b.label;
       const role = a.role && a.role === b.role;
+      const delayed = role && a.delay != null && a.delay === b.delay;
       const slot = a.slot != null && a.slot === b.slot;
       const saved = a.key != null && b.key != null;
       // Reward each saved marker independently, even if the other deck
@@ -170,21 +180,24 @@ export function smartSnap(
         rush -
         bonus -
         4.5 * manual -
-        (marked ? 4 : 0);
+        (marked ? 4 : 0) -
+        (delayed ? 2 : 0);
       if (!best || cost < best.cost) {
         const reason = marked
           ? "Marked mix"
-          : named
-            ? "Matching cue names"
-            : role
-              ? "Matching " +
-                (a.role === "change" ? "phrase" : a.role) +
-                " cues"
-              : slot
-                ? "Matching hot cue slots"
-                : saved
-                  ? "Nearby saved cues"
-                  : "Nearby cues";
+          : delayed
+            ? "Matching delayed drops"
+            : named
+              ? "Matching cue names"
+              : role
+                ? "Matching " +
+                  (a.role === "change" ? "phrase" : a.role) +
+                  " cues"
+                : slot
+                  ? "Matching hot cue slots"
+                  : saved
+                    ? "Nearby saved cues"
+                    : "Nearby cues";
         best = { targetAt, destination, index: [i, j], reason, cost };
       }
     }

@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   clock,
   send,
-  HZ,
   hasInputs,
   type Analysis,
   type AutoCue,
@@ -11,6 +10,7 @@ import {
   type Side,
   type Song,
 } from "./api";
+import { dropBeats, rememberDrops } from "./drop-timing";
 import { Icon } from "./icons";
 import "./auto-cues.css";
 
@@ -58,6 +58,10 @@ function useDeckCard(
       disposed = true;
     };
   }, [side, id, rev, key]);
+  useEffect(() => {
+    if (song && result?.key === key && !shared)
+      rememberDrops(song, result.estimate.suggestions);
+  }, [key, result, song, shared]);
   return useMemo(
     () =>
       song && result?.key === key ? { ...song, ...result.estimate } : song,
@@ -249,8 +253,7 @@ export function Suggestions({
         {points.map(({ at: start, bass_at: bass, kind }) => (
           <div className="cuePhrase" key={start}>
             {row(start, bass == null ? names[kind] : "Drop phrase")}
-            {bass != null &&
-              row(bass, "Bass", Math.round(((bass - start) * bpm) / (60 * HZ)))}
+            {bass != null && row(bass, "Bass", dropBeats(start, bass, bpm))}
           </div>
         ))}
       </div>

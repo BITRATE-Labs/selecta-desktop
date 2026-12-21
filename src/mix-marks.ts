@@ -1,3 +1,4 @@
+import { dropPairs, timingKey, knownDrops } from "./drop-timing.ts";
 import { landmarks } from "./smart-snap.ts";
 import type { Song, Deck } from "./api";
 export type Group = { id: string; at: number }[];
@@ -53,6 +54,8 @@ export function rank(
   artist: string,
   groups: Group[],
   wheel: (s: Song) => string,
+  delays: number[] = [],
+  previous = knownDrops(),
 ) {
   const loaded = new Set(ids),
     matches = new Map<string, number>();
@@ -75,6 +78,11 @@ export function rank(
     .map((s) => {
       const delta =
         bpm > 0 && s.marks.bpm > 0 ? Math.abs(s.marks.bpm / bpm - 1) : 1;
+      const delayed =
+        delays.length > 0 &&
+        delta <= 0.06 &&
+        (dropPairs(s).some((p) => delays.includes(p.beats)) ||
+          previous.get(timingKey(s))?.some((n) => delays.includes(n)));
       const tempo =
         delta <= 0.06
           ? 32 - 200 * delta
@@ -89,7 +97,8 @@ export function rank(
           (matches.get(s.id) ?? 0) * 80 +
           keyWeight(key, wheel(s)) +
           tempo +
-          (same ? 5 : 0),
+          (same ? 5 : 0) +
+          (delayed ? 12 : 0),
       };
     })
     .filter((x) => x.score > 0)
