@@ -1,5 +1,13 @@
 import type { Board, Deck, Side } from "./api";
 
+export const queueKey = "mine-queue";
+export function loadedPick(
+  pick: { id: string; before: number },
+  deck: Pick<Deck, "id" | "length" | "rev">,
+) {
+  return deck.length > 0 && deck.rev !== pick.before && deck.id === pick.id;
+}
+
 const safe = (d: Deck, muted: boolean) =>
   d.length > 0 &&
   !d.holding &&
@@ -22,6 +30,7 @@ export class MixHistory {
   private at = 0;
 
   observe(board: Board, at: number) {
+    this.rows.length = board.decks.length;
     board.decks.forEach((d, i) => {
       let r = this.rows[i];
       if (!r || r.id !== d.id || r.rev !== d.rev || at < this.at)
@@ -49,17 +58,20 @@ export class MixHistory {
     eligible: (i: Side) => boolean,
     muted: boolean,
   ): Side | undefined {
-    const choices = ([0, 1, 2, 3] as Side[]).filter((i) => {
-      const d = board.decks[i],
-        p = plan.decks[i];
-      return (
-        d.rev === p.rev &&
-        d.id === p.id &&
-        safe(d, muted) &&
-        safe(p, muted) &&
-        eligible(i)
-      );
-    });
+    const choices = board.decks
+      .map((_, i) => i as Side)
+      .filter((i) => {
+        const d = board.decks[i],
+          p = plan.decks[i];
+        return (
+          !!p &&
+          d.rev === p.rev &&
+          d.id === p.id &&
+          safe(d, muted) &&
+          safe(p, muted) &&
+          eligible(i)
+        );
+      });
     return choices.sort(
       (a, b) =>
         Number(plan.decks[b].playing) - Number(plan.decks[a].playing) ||

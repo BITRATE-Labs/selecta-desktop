@@ -151,6 +151,12 @@ Click **Mark mix** while tracks are playing. Selecta links the last cue on each 
 
 In **Filters**, choose **Date added** or **Release date** and a time range. **Release or added** uses the date added only when the full release date is missing. These filters also work in **Recommended**.
 
+For a delayed drop, name a memory or hot cue **Drop** at the phrase start and another **Bass** where the bass lands. Smart Snap favors matching delays, including fractional beats. Recommended gives a boost to tracks within 6% of the master tempo with the same delay. Selecta also remembers delays found during solo analysis on this device.
+
+Right-click one or more tracks and choose **Add to queue**. Open **Play queue** in Playlists and drag tracks into order. **Load next** uses the first track in queue order, even when you filter or sort the view. Hover to check the title. Loading leaves playback stopped. The track leaves the queue once the deck confirms the load.
+
+For hands-free playback in solo mode, enable Smart Load, center the crossfader, start one track and leave a deck empty. Click **Auto Mix** in the bottom bar. Selecta preloads the first queued track, starts it muted and crossfades over the final eight seconds. Each successful transition removes one track and frees the outgoing deck for the next load. **Stop Auto Mix** leaves both faders and playback where they are. Take over manually if you change the queue head or interrupt a fade.
+
 ## Master and headphone sound
 
 New profiles and new rooms start with **3 bands**. On the Master spectrum, teal shows lift above the curve and orange shows compression and limiting below it. The table gives the readings in dB.

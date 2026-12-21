@@ -1,7 +1,9 @@
 import "./upgrade-preferences";
 import { RoomToast } from "./room-toast";
 import { djInvite } from "./room-link";
-import { MixHistory } from "./smart-load";
+import { MixHistory, loadedPick, queueKey } from "./smart-load";
+import { useAutoMix } from "./use-auto-mix";
+import { deckOrder, deckPairs } from "./deck-order";
 import { RoomPointers } from "./pointers";
 import { AgentFlashes } from "./agent-flash";
 import { useAnalysis } from "./auto-cues";
@@ -159,14 +161,7 @@ type Panel =
 const Beatport = lazy(() =>
   import("./beatport-panel").then((m) => ({ default: m.Beatport })),
 );
-const pairOptions: [Side, Side][] = [
-  [0, 1],
-  [2, 3],
-  [0, 2],
-  [0, 3],
-  [1, 2],
-  [1, 3],
-];
+const pairOptions = deckPairs(sides);
 import { MixProvider, MarkMix } from "./mix-context";
 import { TrackOptions, ListEdit } from "./library-parts";
 function App() {
@@ -252,7 +247,10 @@ function App() {
   const latest = useRef(s);
   const [mixHistory] = useState(() => new MixHistory());
   const smartPicks = useRef(
-    new Map<Side, { id: string; before: number; until: number }>(),
+    new Map<
+      Side,
+      { id: string; before: number; until: number; queue: boolean }
+    >(),
   );
   useLayoutEffect(() => {
     latest.current = s;
@@ -264,13 +262,15 @@ function App() {
           smartPicks.current.delete(side);
           continue;
         }
-        if (
-          !deck.length ||
-          deck.rev === request.before ||
-          deck.id !== request.id
-        )
-          continue;
+        if (!loadedPick(request, deck)) continue;
         smartPicks.current.delete(side);
+        if (request.queue)
+          void send("playlist", {
+            action: "remove_at",
+            key: queueKey,
+            index: 0,
+            id: request.id,
+          }).catch(complain);
         const target = document.querySelector<HTMLElement>(
           '.deck[data-point="deck' + side + '"]',
         );
@@ -290,7 +290,11 @@ function App() {
     painted();
   }, [s, mixHistory]);
   const put = useCallback(
-    (requested: Side | undefined, t?: Song, gesture?: "double" | "shift") => {
+    (
+      requested: Side | undefined,
+      t?: Song,
+      gesture?: "double" | "shift" | "queue",
+    ) => {
       const now = latest.current;
       if (gesture === "shift" && !now?.deck_settings.smart_load) return;
       if (t?.unavailable && t.beatport && !now?.review) {
@@ -302,6 +306,14 @@ function App() {
         return;
       }
       if (!now || !t || now.review) return;
+      const queue = gesture === "queue";
+      if (
+        queue &&
+        [...smartPicks.current.values()].some(
+          (p) => p.queue && p.until > performance.now(),
+        )
+      )
+        return;
       const free = requested ?? firstFreeDeck(now);
       const smart =
         free === undefined && gesture && now.deck_settings.smart_load;
@@ -327,18 +339,28 @@ function App() {
             )
           : undefined);
       if (i === undefined) {
-        if (smart)
+        if (smart || queue)
           complain("No deck is safe to replace. Pause a deck and try again.");
         return;
       }
-      if (gesture && requested === undefined && now.deck_settings.smart_load)
-        smartPicks.current.set(i, {
-          id: t.id,
-          before: board.decks[i].rev,
-          until: performance.now() + 12000,
-        });
+      const pick = {
+        id: t.id,
+        before: board.decks[i].rev,
+        until: performance.now() + 12000,
+        queue,
+      };
+      if (
+        gesture &&
+        requested === undefined &&
+        (now.deck_settings.smart_load || queue)
+      )
+        smartPicks.current.set(i, pick);
+      else smartPicks.current.delete(i);
       load(i, t, now, requested === undefined && !smart, !!smart).catch(
-        complain,
+        (error) => {
+          if (smartPicks.current.get(i) === pick) smartPicks.current.delete(i);
+          complain(error);
+        },
       );
       return true;
     },
@@ -356,6 +378,7 @@ function App() {
     last = useRef(0),
     launched = useRef(false);
   const byId = songMap(lib.songs);
+  const autoMix = useAutoMix(s, lib);
   const analyzed = useAnalysis(s, byId);
   const loadExample = useCallback(() => {
     const state = latest.current;
@@ -1036,10 +1059,7 @@ function App() {
     return put(i, t);
   };
   const stacked = mode === "stack" && layout.detail;
-  const reading: Side[] = layout.mirror ? [1, 0, 3, 2] : sides;
-  const order: Side[] = layout.flipRows
-    ? [...reading.slice(2), ...reading.slice(0, 2)]
-    : reading;
+  const order = deckOrder(sides, layout.mirror, layout.flipRows);
   const deck = (i: Side) => (
     <Strip
       trackActions={(song, at) => showTrackMenu({ song, at })}
@@ -1766,8 +1786,7 @@ function App() {
                 )}
                 <div className="desk">
                   <div className="deckColumn">
-                    {deck(order[0])}
-                    {deck(order[2])}
+                    {order.filter((_, n) => n % 2 === 0).map(deck)}
                   </div>
                   <Mixer
                     s={s}
@@ -1777,8 +1796,7 @@ function App() {
                     bass={bass}
                   />
                   <div className="deckColumn">
-                    {deck(order[1])}
-                    {deck(order[3])}
+                    {order.filter((_, n) => n % 2 === 1).map(deck)}
                   </div>
                   {layout.agentMoves && <AgentFlashes list={s.agent_flash} />}
                 </div>
@@ -1821,6 +1839,22 @@ function App() {
                 )
               )}
               <footer>
+                {autoMix.visible && !review && (
+                  <button
+                    type="button"
+                    data-id="auto-mix"
+                    aria-pressed={autoMix.on}
+                    className={autoMix.on ? "lit" : "bare"}
+                    onClick={autoMix.toggle}
+                    data-hint={
+                      autoMix.on
+                        ? "Stop automation and keep current levels"
+                        : "Play one track and leave a deck free. Fade into each queued track over the final eight seconds."
+                    }
+                  >
+                    {autoMix.on ? "Stop Auto Mix" : "Auto Mix"}
+                  </button>
+                )}
                 {!review && (
                   <button
                     className="bare"

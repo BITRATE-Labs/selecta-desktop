@@ -60,6 +60,7 @@ import {
 import { MixContext } from "./mix-context";
 import { rank } from "./mix-marks";
 import { displayKey, keyHint } from "./music";
+import { queueKey } from "./smart-load";
 export const splits = ["one", "splitX", "splitY", "quad"] as const;
 type Split = (typeof splits)[number];
 export const splitNames = {
@@ -248,7 +249,11 @@ type PanelProps = {
   activate: (n: number) => void;
   loaded: Four<string>;
   can: Four<boolean>;
-  put: (i: Side | undefined, t: Song, gesture?: "double" | "shift") => void;
+  put: (
+    i: Side | undefined,
+    t: Song,
+    gesture?: "double" | "shift" | "queue",
+  ) => void;
   dense: boolean;
   showFilters: boolean;
   camelot: boolean;
@@ -360,6 +365,8 @@ const WindowPane = memo(function WindowPane({
       ? (lib.catalog?.linked?.lists.find((l) => l.ids.length)?.key ?? "all")
       : "all";
   const playlist = catalog.byList.get(source);
+  const queueHead =
+    playlist?.key === queueKey ? catalog.items.get(playlist.ids[0]) : undefined;
   const syncButton =
     playlist?.warning &&
     source.startsWith("bp-rekordbox-") &&
@@ -386,6 +393,7 @@ const WindowPane = memo(function WindowPane({
             mix.artist,
             mix.groups,
             (t) => displayKey(t.key),
+            mix.delays,
           )
         : catalog.pick(source),
     [catalog, source, mix],
@@ -668,6 +676,23 @@ const WindowPane = memo(function WindowPane({
           </div>
         )}
         {!!playlist?.ids.length && syncButton}
+        {playlist?.key === queueKey && (
+          <button
+            data-id={"load-queue-" + number}
+            disabled={!queueHead || !!queueHead.unavailable}
+            data-hint={
+              queueHead?.unavailable ||
+              (queueHead
+                ? "Load " + queueHead.title + " without starting playback"
+                : playlist.ids.length
+                  ? "First track unavailable"
+                  : "Queue empty")
+            }
+            onClick={() => queueHead && put(undefined, queueHead, "queue")}
+          >
+            Load next
+          </button>
+        )}
         <span
           className="rowCount"
           data-hint={sorting ? "Sorting tracks…" : "Matches"}
@@ -1063,7 +1088,11 @@ type Props = {
   layout: Layout;
   ids: string;
   allowed: string;
-  put: (i: Side | undefined, t: Song, gesture?: "double" | "shift") => void;
+  put: (
+    i: Side | undefined,
+    t: Song,
+    gesture?: "double" | "shift" | "queue",
+  ) => void;
   xml: () => void;
   music: () => void;
   shared: boolean;

@@ -1,4 +1,5 @@
 import { addTracks } from "./track-selection";
+import { queueKey } from "./smart-load";
 import { confirmAdditions } from "./playlist-duplicates";
 import {
   memo,
@@ -335,6 +336,27 @@ export function TrackOptions({
     <Flyout at={at} label="Track actions" close={close}>
       <div className="trackOptions">
         <strong>{bulk ? bulk.length + " tracks" : song.title}</strong>
+        {!song.unavailable && !song.remote && (
+          <button
+            type="button"
+            className="bare"
+            data-id="enqueue-tracks"
+            onClick={() => {
+              close();
+              void addTracks(
+                lists.find((l) => l.key === queueKey) ?? {
+                  key: queueKey,
+                  name: "Play queue",
+                  folder: [],
+                  ids: [],
+                },
+                bulk ?? [song],
+              ).catch(complain);
+            }}
+          >
+            Add to queue
+          </button>
+        )}
         {!song.unavailable && !song.remote && (
           <details className="playlistPicker" open={!!bulk || source !== ""}>
             <summary>Add to playlists</summary>

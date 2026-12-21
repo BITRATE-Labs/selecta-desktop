@@ -1,4 +1,5 @@
-import { monitoringCue } from "./api";
+import { monitoringCue, sides } from "./api";
+import { mixerOrder } from "./deck-order";
 import {
   type Snapshot,
   external,
@@ -272,11 +273,7 @@ export function Mixer({
   const inUse = b.decks.findIndex(
     (d) => d.playing && d.color !== 0 && d.owner && !mayUse(d, s),
   );
-  const order: Side[] = layout.alphabetical
-    ? [0, 1, 2, 3]
-    : layout.mirror
-      ? [3, 1, 0, 2]
-      : [2, 0, 1, 3];
+  const order = mixerOrder(sides, layout.mirror, layout.alphabetical);
   return (
     <section
       className={
@@ -293,7 +290,7 @@ export function Mixer({
       <div className="mixerColumns">
         {layout.mixer &&
           order
-            .slice(0, 2)
+            .slice(0, order.length / 2)
             .map((i) => (
               <Channel key={i} s={s} layout={layout} i={i} cue={cue} />
             ))}
@@ -470,7 +467,7 @@ export function Mixer({
         </section>
         {layout.mixer &&
           order
-            .slice(2)
+            .slice(order.length / 2)
             .map((i) => (
               <Channel key={i} s={s} layout={layout} i={i} cue={cue} />
             ))}

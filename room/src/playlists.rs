@@ -227,8 +227,16 @@ impl Edit {
                 anchor,
                 allow_duplicates,
             } => {
-                let i = locate(native, &key)?;
-                let rows = &mut native[i].ids;
+                let existing = native.iter().position(|l| l.key == key);
+                let rows = if let Some(i) = existing {
+                    native[i].ids.as_slice()
+                } else {
+                    ensure!(
+                        key == "mine-queue" && !ids.is_empty(),
+                        "Select a native playlist. Copy a linked playlist first"
+                    );
+                    &[]
+                };
                 let at = insertion(rows, anchor)?;
                 let incoming = validated(ids, lib)?;
                 if !allow_duplicates {
@@ -238,7 +246,22 @@ impl Edit {
                         "Duplicate track. Check the playlist and try again."
                     );
                 }
-                rows.splice(at..at, incoming);
+                if let Some(i) = existing {
+                    native[i].ids.splice(at..at, incoming);
+                } else {
+                    let mut name = "Play queue".to_owned();
+                    let mut n = 2;
+                    while native.iter().any(|l| l.name.eq_ignore_ascii_case(&name)) {
+                        name = format!("Play queue ({n})");
+                        n += 1;
+                    }
+                    native.push(List {
+                        key: key.clone(),
+                        name,
+                        ids: incoming,
+                        ..Default::default()
+                    });
+                }
                 Ok(key)
             }
             Self::Place {
@@ -390,6 +413,34 @@ mod tests {
                 format!("mine-{}", lists.len()),
             )
         };
+        let mut queue = vec![List {
+            key: "mine-existing".into(),
+            name: "Play queue".into(),
+            ..Default::default()
+        }];
+        let enqueue = |ids: Vec<Id>| json!({"action":"insert","key":"mine-queue","ids":ids});
+        assert!(run(enqueue(vec![a, Id([9; 32])]), &mut queue).is_err());
+        assert_eq!(queue.len(), 1);
+        assert!(run(enqueue(vec![a, a]), &mut queue).is_err());
+        assert_eq!(queue.len(), 1);
+        run(enqueue(vec![b, a]), &mut queue).unwrap();
+        assert_eq!(queue[1].ids, [b.to_string(), a.to_string()]);
+        assert_eq!(queue[1].name, "Play queue (2)");
+        assert!(queue[0].ids.is_empty());
+        assert!(run(enqueue(vec![a]), &mut queue).is_err());
+        assert!(
+            run(
+                json!({"action":"remove_at","key":"mine-queue","id":a,"index":0}),
+                &mut queue
+            )
+            .is_err()
+        );
+        run(
+            json!({"action":"remove_at","key":"mine-queue","id":b,"index":0}),
+            &mut queue,
+        )
+        .unwrap();
+        assert_eq!(queue[1].ids, [a.to_string()]);
         run(
             json!({"action":"duplicate","key":"xml-1","name":"Try"}),
             &mut native,

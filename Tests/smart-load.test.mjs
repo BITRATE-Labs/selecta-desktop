@@ -67,3 +67,21 @@ test("skip stale, held, jogged, offered and unready decks", () => {
   p.decks[3].rev++;
   assert.equal(pick(h, b, p), undefined);
 });
+
+test("only a confirmed replacement consumes the head of the queue", async () => {
+  const { loadedPick } = await import("../src/smart-load.ts");
+  const pick = { id: "b", before: 4 };
+  const ready = { id: "b", rev: 5, length: 123 };
+  assert.equal(loadedPick(pick, ready), true);
+  for (const change of [{ rev: 4 }, { length: 0 }, { id: "a" }])
+    assert.equal(loadedPick(pick, { ...ready, ...change }), false);
+});
+test("planned and live decks must agree even when an eight-deck view is changing", () => {
+  const b = board(),
+    h = new MixHistory();
+  b.decks = Array.from({ length: 8 }, () => deck(true));
+  b.decks[7].fader = 0;
+  h.observe(b, 100);
+  assert.equal(pick(h, b), 7);
+  assert.equal(pick(h, b, board()), undefined);
+});
