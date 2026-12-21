@@ -99,6 +99,8 @@ export const midiNames: Record<string, string> = {
   copydeck: "Copy opposite deck · paused",
   left4: "Jump back four beats",
   right4: "Jump forward four beats",
+  left16: "Jump back 16 beats",
+  right16: "Jump forward 16 beats",
   four: "Loop four beats",
   slip: "Slip",
   reverse: "Slip Reverse",

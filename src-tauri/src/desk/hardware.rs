@@ -661,6 +661,8 @@ impl Desk {
             "ahead" => (Op::Jump, 8.),
             "left4" => (Op::BeatJump, -4.),
             "right4" => (Op::BeatJump, 4.),
+            "left16" => (Op::BeatJump, -16.),
+            "right16" => (Op::BeatJump, 16.),
             "touch" => (Op::Touch, if g.down { 1. } else { 0. }),
             "wheel" | "bend" => {
                 if name == "bend" && d.jog.touch {

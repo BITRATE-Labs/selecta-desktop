@@ -126,7 +126,9 @@ impl Driver {
         self.packets.clear();
         let b = p.board;
         self.send(0x9f, 0x5b, light(p.camelot));
-        // M9 reports Master Cue presses but does not list a light output.
+        // Mirror the monitor state on the unshifted M9 note. E1 does not
+        // document lamp reception, so never infer monitor state from the LED.
+        self.send(0x96, 99, light(p.phones.master));
         self.send(0x96, 105, light(p.phones.sampler));
         self.send(0x96, 110, light(p.phones.sampler));
         for (n, fx) in [2, 3, 4, 5, 6, 1].into_iter().enumerate() {

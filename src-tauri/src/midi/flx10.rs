@@ -150,8 +150,8 @@ pub fn native(k: &Key, w: &Wire) -> Option<Gesture> {
             95 => "right4",
             112 => "repeatleft",
             113 => "repeatright",
-            97 => "back",
-            98 => "ahead",
+            97 => "left16",
+            98 => "right16",
             // Channel cue and the three independent selector notes.
             84 => "cue",
             57 => "parteq",

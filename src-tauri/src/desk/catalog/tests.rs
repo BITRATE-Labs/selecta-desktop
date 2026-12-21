@@ -440,6 +440,17 @@ fn flx10_jumps_reach_the_right_playhead_once_per_hit() -> Result<()> {
         [-2, 2, -8, 8, -32, 32, -128, 128],
     ];
     for i in 0..4 {
+        let channel = 0x90 + i as u8;
+        for (note, beats) in [(0x5e, -4), (0x5f, 4), (0x61, -16), (0x62, 16)] {
+            desk.midi.test_message(
+                &desk,
+                "lab-flx",
+                vec![[channel, note, 127], [channel, note, 0]],
+            )?;
+            seq += 1;
+            intended[i] += beats;
+            verify(until(seq), intended);
+        }
         for (page, assignments) in defaults.into_iter().enumerate() {
             for shifted in [false, true] {
                 let channel = 0x97 + 2 * i as u8 + u8::from(shifted);
@@ -479,7 +490,7 @@ fn flx10_jumps_reach_the_right_playhead_once_per_hit() -> Result<()> {
     desk.midi.test_message(&desk, "lab-flx", burst)?;
     verify(until(seq), [65, -65, 65, -65]);
     println!(
-        "FLX10 Beat Jump: 128 individual hits and 32 interleaved hits on four decks, {seq} changes and no starts"
+        "FLX10 Beat Jump: 16 arrows, 128 individual pads and 32 interleaved hits on four decks, {seq} changes and no starts"
     );
     Ok(())
 }

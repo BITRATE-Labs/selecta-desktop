@@ -118,6 +118,8 @@ fn e1_deck_and_browser_controls_cover_four_independent_layers() {
             (0x40, "slip"),
             (0x5e, "left4"),
             (0x5f, "right4"),
+            (0x61, "left16"),
+            (0x62, "right16"),
             (0x54, "cue"),
         ] {
             assert_eq!(
@@ -374,7 +376,7 @@ fn e1_output_packets_include_paired_values_only_and_no_master_meter() {
     assert!(
         !out.packets
             .iter()
-            .any(|v| v[1] > 127 || v[2] > 127 || v[0] == 0xb6 || v[0] == 0x96 && v[1] == 99)
+            .any(|v| v[1] > 127 || v[2] > 127 || v[0] == 0xb6)
     );
     out.draw(p, pref);
     assert!(out.packets.is_empty());
@@ -406,6 +408,25 @@ fn e1_output_packets_include_paired_values_only_and_no_master_meter() {
     assert!(out.packets.contains(&[0x9f, 0x60, 127]));
     out.dark();
     assert!(out.packets.is_empty());
+}
+
+#[test]
+fn master_cue_lamp_tracks_monitor_state_on_connect_toggle_and_reconnect() {
+    let mut p = feedback::Panel::default();
+    let mut out = feedback::Driver::default();
+    out.draw(p, Preferences::default());
+    assert!(out.packets.contains(&[0x96, 99, 0]));
+    p.phones.master = true;
+    out.draw(p, Preferences::default());
+    assert_eq!(out.packets, vec![[0x96, 99, 127]]);
+    out.draw(p, Preferences::default());
+    assert!(out.packets.is_empty());
+    out = feedback::Driver::default();
+    out.draw(p, Preferences::default());
+    assert!(out.packets.contains(&[0x96, 99, 127]));
+    p.phones.master = false;
+    out.draw(p, Preferences::default());
+    assert_eq!(out.packets, vec![[0x96, 99, 0]]);
 }
 #[test]
 fn jog_key_code_uses_relative_minor_pairs() {
@@ -497,6 +518,7 @@ fn e1_profile_addresses() {
         }
     }
     assert_eq!(inputs.len(), 1611);
+    assert!(outputs.remove(&0x9663), "Master Cue mirror outside E1");
     assert_eq!(outputs.len(), 1423);
     if std::env::var_os("SELECTA_DESKTOP_E1_AUDIT").is_some() {
         println!(
