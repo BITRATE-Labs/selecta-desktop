@@ -1,7 +1,7 @@
 import { landmarks } from "./smart-snap.ts";
 import type { Song, Deck } from "./api";
 export type Group = { id: string; at: number }[];
-export type Tag = { at: number; color: string };
+export type Tag = { at: number; color: string; group: number };
 export function capture(decks: Deck[], songs: (Song | undefined)[]): Group {
   return decks
     .flatMap((d, i) => {
@@ -15,14 +15,14 @@ export function activeTags(groups: Group[], ids: string[]) {
   const result = new Map<string, Tag[]>(),
     loaded = new Set(ids);
   let hue = 174;
-  for (const group of groups) {
+  for (const [index, group] of groups.entries()) {
     const visible = group.filter((p) => loaded.has(p.id));
     if (visible.length < 2 && group.length > 1) continue;
     if (!visible.length) continue;
     const color = "hsl(" + hue + " 94% 65%)";
     for (const p of visible) {
       const list = result.get(p.id) ?? [];
-      list.push({ at: p.at, color });
+      list.push({ at: p.at, color, group: index });
       result.set(p.id, list);
     }
     hue = (hue + 137) % 360;

@@ -18,9 +18,15 @@ export type Point = {
   role?: string;
   slot?: number;
   label?: string;
+  mixes?: number[];
 };
 
-export function landmarks(d: Deck, song: Song | undefined, auto: boolean) {
+export function landmarks(
+  d: Deck,
+  song: Song | undefined,
+  auto: boolean,
+  tags?: { at: number; group: number }[],
+) {
   const points = new Map<number, Point>();
   function add(p: Point) {
     if (p.at >= 0 && p.at < d.length) {
@@ -70,6 +76,11 @@ export function landmarks(d: Deck, song: Song | undefined, auto: boolean) {
             : "Memory cue"),
     });
   }
+  // Match saved groups by identity, independent of the dynamic display color.
+  for (const tag of tags ?? []) {
+    const point = points.get(Math.round(tag.at));
+    if (point) (point.mixes ??= []).push(tag.group);
+  }
   return [...points.values()].sort((a, b) => a.at - b.at);
 }
 
@@ -94,6 +105,7 @@ export function smartSnap(
   )
     return;
   const beat = (hz * 60) / masterBpm;
+  const origin = click?.at ?? follower.pos;
   let best:
     | {
         targetAt: number;
@@ -116,16 +128,18 @@ export function smartSnap(
           ((a.at - master.marks.grid) * master.marks.bpm) / (hz * 60);
         const delta = (b.at - follower.marks.grid) / step - aBeats;
         targetAt -= (delta - Math.round(delta)) * step;
-        if (targetAt < follower.pos || targetAt >= follower.length) continue;
+        if (targetAt < origin || targetAt >= follower.length) continue;
       }
       const destination = targetAt - ((a.at - master.pos) * speedB) / speedA;
-      const origin = click?.at ?? follower.pos;
       if (destination < 0 || destination >= follower.length || b.at <= origin)
         continue;
       // Compare the click to the projected playhead, not to a cue flag.
       if (click && Math.abs(destination - origin) > click.tolerance) continue;
       const lead = (secondsA * masterBpm) / 60,
         follow = (b.at - origin) / speedB / beat;
+      const marked =
+        master.id !== follower.id &&
+        a.mixes?.some((id) => b.mixes?.includes(id));
       const named = a.label && a.label === b.label;
       const role = a.role && a.role === b.role;
       const slot = a.slot != null && a.slot === b.slot;
@@ -155,17 +169,22 @@ export function smartSnap(
         (lead + follow) * 0.2 +
         rush -
         bonus -
-        4.5 * manual;
+        4.5 * manual -
+        (marked ? 4 : 0);
       if (!best || cost < best.cost) {
-        const reason = named
-          ? "Matching cue names"
-          : role
-            ? "Matching " + (a.role === "change" ? "phrase" : a.role) + " cues"
-            : slot
-              ? "Matching hot cue slots"
-              : saved
-                ? "Nearby saved cues"
-                : "Nearby cues";
+        const reason = marked
+          ? "Marked mix"
+          : named
+            ? "Matching cue names"
+            : role
+              ? "Matching " +
+                (a.role === "change" ? "phrase" : a.role) +
+                " cues"
+              : slot
+                ? "Matching hot cue slots"
+                : saved
+                  ? "Nearby saved cues"
+                  : "Nearby cues";
         best = { targetAt, destination, index: [i, j], reason, cost };
       }
     }

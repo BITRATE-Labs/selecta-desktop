@@ -20,6 +20,7 @@ import {
   type Snapshot,
 } from "./api";
 import { Icon } from "./icons";
+import { MixContext } from "./mix-context";
 import { SetAlignment } from "./align-wave";
 import { landmarks, smartSnap, snapLeader } from "./smart-snap";
 import { hint } from "./deck-hints";
@@ -32,6 +33,7 @@ type Props = {
 };
 function Align({ s, i, songs }: Props) {
   const publish = useContext(SetAlignment);
+  const { tags } = useContext(MixContext);
   const anchor = useRef<HTMLButtonElement>(null);
   const request = useRef(0);
   const [open, setOpen] = useState(false);
@@ -96,7 +98,9 @@ function Align({ s, i, songs }: Props) {
         return cancel();
       const marks = sides.map((side) => {
         const d = board.decks[side];
-        return landmarks(d, songs[side], true).filter((p) => p.at > d.pos + 1);
+        return landmarks(d, songs[side], true, tags.get(d.id)).filter(
+          (p) => p.at > d.pos + 1,
+        );
       });
       if (marks.filter((list) => list.length).length < 2) {
         cancel();

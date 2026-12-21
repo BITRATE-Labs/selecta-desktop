@@ -1,3 +1,4 @@
+import { activeTags } from "../src/mix-marks.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { landmarks, smartSnap, snapLeader } from "../src/smart-snap.ts";
@@ -149,4 +150,55 @@ test("Smart Snap matches fractional phase across different source BPMs", () => {
   follower.sync = true;
   const result = snap([{ at: 15.04 }], [{ at: 21.12 }], master, follower);
   assert.ok(Math.abs(result.destination - 11.35) < 1e-8);
+});
+test("a synced overview click can line up an earlier phrase inside the click tolerance", () => {
+  const master = deck(10, true),
+    follower = deck(90);
+  master.marks.grid = follower.marks.grid = 0;
+  follower.sync = true;
+  const click = (at) =>
+    smartSnap([[{ at: 15 }], [{ at: 25.04 }]], master, follower, 120, 120, 1, {
+      at,
+      tolerance: 0.2,
+    });
+  assert.equal(click(20.1)?.destination, 20);
+  assert.equal(click(20.5), undefined);
+  assert.equal(
+    snap([{ at: 15 }], [{ at: 25.04 }], master, follower),
+    undefined,
+  );
+});
+
+test("a saved mix breaks close ties without jumping to a distant phrase", () => {
+  const a = { ...deck(), id: "a" },
+    b = { ...deck(), id: "b" };
+  const song = {
+    mine: {
+      cues: [15, 16, 95].map((at) => ({ at, key: String(at), name: "" })),
+    },
+  };
+  const choose = (at) => {
+    const tags = activeTags(
+      [
+        [
+          { id: "a", at },
+          { id: "b", at },
+        ],
+        [
+          { id: "a", at: 15 },
+          { id: "c", at: 15 },
+        ],
+      ],
+      ["a", "b", "c"],
+    );
+    return snap(
+      landmarks(a, song, true, tags.get("a")),
+      landmarks(b, song, true, tags.get("b")),
+      a,
+      b,
+    );
+  };
+  assert.deepEqual(choose(16).index, [2, 2]);
+  assert.equal(choose(16).reason, "Marked mix");
+  assert.deepEqual(choose(95).index, [1, 1]);
 });

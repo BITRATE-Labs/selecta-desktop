@@ -105,7 +105,8 @@ export function Wave({
     bar_offset: barOffset = 0,
     phrase_offset: phraseOffset = 0,
   } = d.marks;
-  const mixTags = useContext(MixContext).tags.get(d.id);
+  const { tags } = useContext(MixContext);
+  const mixTags = tags.get(d.id);
   const points = useMemo(() => {
     const mine = song?.mine?.cues ?? [];
     const hidden = new Set(song?.mine?.hidden);
@@ -320,7 +321,10 @@ export function Wave({
           now(),
         );
         const snap = smartSnap(
-          [landmarks(ref, songs[leader], true), landmarks(d, song, true)],
+          [
+            landmarks(ref, songs[leader], true, tags.get(ref.id)),
+            landmarks(d, song, true, mixTags),
+          ],
           { ...ref, pos },
           d,
           deckBpm(board, leader),
