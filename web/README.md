@@ -60,7 +60,15 @@ This runs `web-host`, a loopback static server and headless Edge (or Chrome) thr
 
 The browser's mix is not bit-identical to the desktop's. Its floating-point maths functions come from Rust's own library instead of the Windows C runtime. The 10 ms envelopes agree to about 3 parts in 10 million.
 
-## Deploy (by the author)
+## Continuous deployment
+
+The Windows offline mixer workflow publishes the tested web build on pushes to main. To retry, run that workflow on main from GitHub Actions. A newer main commit supersedes an older build before upload to Cloudflare.
+
+The GitHub environment `selecta-web` allows only the main branch. It supplies the variable `CLOUDFLARE_ACCOUNT_ID` and the secret `CLOUDFLARE_API_TOKEN` for the Wrangler step. Use a dedicated Workers deploy token scoped to the hosting account and zone.
+
+After publishing, the job compares the live home page, `/practice` and `/listener.wasm` with the uploaded files. A failed comparison flags the release for investigation. It does not roll back the Worker. The relay and desktop have separate release processes.
+
+## Manual deployment and live room tests
 
 The site is a Worker with static assets only (`web/wrangler.jsonc`, Worker `selecta-web`, custom domain `selecta.basicbit.net`).
 
