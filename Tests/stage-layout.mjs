@@ -154,7 +154,25 @@ assert.equal(
 );
 fails(zone({ content: "clip", src: "fill.webm", mask: "../bad.webm" }), "mask");
 assert.equal(overlay.opacity, 0.75);
+assert.equal(overlay.opacityBand, "off");
+assert.equal(overlay.opacityDepth, 0.75);
+const linked = parseLayout(
+  zone({
+    content: "clip",
+    src: "fill.webm",
+    mask: "mask-rings.webm",
+    opacityBand: "mid",
+    opacityDepth: 0.6,
+    stack: ["spiral", "bloom"],
+  }),
+).zones[0];
+assert.equal(linked.opacityBand, "mid");
+assert.equal(linked.opacityDepth, 0.6);
+assert.deepEqual(linked.stack, ["spiral", "bloom"]);
 for (const [field, value] of [
+  ["opacityBand", "loudest"],
+  ["opacityDepth", -0.01],
+  ["opacityDepth", 1.01],
   ["mask", "../out.png"],
   ["opacity", 1.1],
   ["stack", ["fake"]],

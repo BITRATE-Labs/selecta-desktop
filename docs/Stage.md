@@ -10,6 +10,14 @@ Open **Visuals** beside the display presets. [Run visuals during a set](manual.m
 
 The OBS panel lets you connect on this computer, add or repair the selected venue scene, or set up audio alone. Verify the source preview and audio meters before switching OBS scenes. The Program monitor shows Selecta's output and does not include OBS overlays or confirm transmission.
 
+## Reveal a clip on the beat
+
+In **Layout**, put a second clip above the base footage. Select it and set **Mask** to a high-contrast WebM loop. Bright shapes reveal the upper clip. **Invert mask** swaps the visible and hidden areas.
+
+Set **Opacity follows** to **Bass** and **Depth** to 75%. With opacity at 80%, the layer fades between 20% in silence and 80% at full bass. At 100% depth it disappears in silence. Try **Mids** for vocals or **Highs** for hats. Stage uses the smoothed master spectrum when available.
+
+Under **Add effect**, choose **spiral** and then **bloom**. The bass widens the zoom, and the rotation swings over 16 beats. Both effects stay inside the mask. Check the packed frame before pressing **Take**.
+
 ## Manual source setup
 
 1. Open **File → Settings → OBS & visuals → Advanced**. Under **Stage page for OBS**, press **Start stage**.
@@ -53,6 +61,9 @@ Each zone:
 | `text` | `text` only: up to 80 characters. |
 | `src` | `image`: a `.png`, `.jpg` or `.webp` file in the `Stage` folder. `clip`: a video file in `Stage/media`. |
 | `effects` | For clips and images, choose `off` (default), `pulse`, `prism` or `impact`. |
+| `stack` | Up to six passes in order, chosen from `bloom`, `zoom`, `spiral`, `radial`, `mirror` and `mono`. |
+| `mask` | A PNG or WebP alpha mask, or a WebM brightness mask. Set `invertMask` to reverse a video mask. |
+| `opacity`, `opacityBand`, `opacityDepth` | Maximum opacity from 0 to 1, the band (`off`, `bass`, `mid`, `high`, `energy`) and the fraction that fades in silence. Defaults are 1, `off` and 0.75. |
 | `intensity` | Effect strength from 0 to 1. The default is 0.65. |
 | `flashes` | Set to `true` to add brief highlights. Defaults to `false`. |
 | `color` | `blank` only: fill colour, default black. |

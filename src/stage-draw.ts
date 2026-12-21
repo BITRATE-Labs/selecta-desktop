@@ -527,6 +527,7 @@ export function drawScene(ctx: Ctx, layout: Layout, s: Scene) {
         zone.blend === "normal" &&
         !zone.mask &&
         zone.opacity === 1 &&
+        (zone.opacityBand === "off" || zone.opacityDepth === 0) &&
         zone.inset > 0
       )
         ctx.fillRect(0, 0, zone.lw, zone.lh);

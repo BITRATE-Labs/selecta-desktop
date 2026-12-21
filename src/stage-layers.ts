@@ -24,8 +24,14 @@ export function composite(
   mask: CanvasImageSource | undefined,
   paint: (layer: CanvasRenderingContext2D) => void,
 ) {
-  if (!z.opacity || (z.mask && !mask)) return;
-  if (!z.stack.length && !mask && z.opacity === 1 && z.blend === "normal")
+  // Stage smooths the band envelopes once, so tiled surfaces and both
+  // sides of a transition follow the same attack and release.
+  const opacity =
+    z.opacityBand === "off"
+      ? z.opacity
+      : z.opacity * (1 - z.opacityDepth * (1 - music[z.opacityBand]));
+  if (!opacity || (z.mask && !mask)) return;
+  if (!z.stack.length && !mask && opacity === 1 && z.blend === "normal")
     return paint(ctx);
   scratch ??= [buffer(), buffer()];
   const W = Math.ceil(w),
@@ -57,14 +63,24 @@ export function composite(
         out.drawImage(source.canvas, 0, 0);
         break;
       case "zoom":
-      case "radial":
+      case "spiral":
+      case "radial": {
+        const step =
+          pass === "radial"
+            ? 0.008 + kick * 0.012
+            : 0.09 + (pass === "spiral" ? music.bass : kick) * 0.045;
+        const turn =
+          pass === "spiral"
+            ? Math.sin((music.showBeat * Math.PI) / 8) *
+              (0.035 + 0.105 * music.bass)
+            : pass === "radial"
+              ? 0.003 + 0.007 * kick
+              : 0;
         out.translate(W / 2, H / 2);
         for (let j = 1; j <= 4; j++) {
-          const size =
-            1 +
-            j * (pass === "zoom" ? 0.09 + kick * 0.045 : 0.008 + kick * 0.012);
+          const size = 1 + j * step;
           out.globalAlpha = 0.36 / j;
-          if (pass === "radial") out.rotate(0.003 + 0.007 * kick);
+          if (turn) out.rotate(turn);
           out.drawImage(
             source.canvas,
             (-W * size) / 2,
@@ -74,6 +90,7 @@ export function composite(
           );
         }
         break;
+      }
     }
     out.restore();
     source = out;
@@ -84,7 +101,7 @@ export function composite(
     source.drawImage(mask, 0, 0, W, H);
     source.restore();
   }
-  ctx.globalAlpha = z.opacity;
+  ctx.globalAlpha = opacity;
   ctx.globalCompositeOperation =
     z.blend === "normal"
       ? "source-over"

@@ -31,7 +31,16 @@ export const defaultIntensity = 0.65;
 export type Content = (typeof contents)[number];
 /** A 0-based deck index, or the deck ranked by post-fader level. */
 export type DeckRef = number | "loudest" | "loudest2";
-export const passes = ["bloom", "zoom", "radial", "mirror", "mono"] as const;
+export const passes = [
+  "bloom",
+  "zoom",
+  "spiral",
+  "radial",
+  "mirror",
+  "mono",
+] as const;
+export const opacityBands = ["off", "bass", "mid", "high", "energy"] as const;
+export const defaultOpacityDepth = 0.75;
 export const blends = ["normal", "screen", "add", "multiply"] as const;
 export type Zone = {
   blend: (typeof blends)[number];
@@ -39,6 +48,8 @@ export type Zone = {
   mask: string;
   invertMask: boolean;
   opacity: number;
+  opacityBand: (typeof opacityBands)[number];
+  opacityDepth: number;
   overlay: boolean;
   id: string;
   x: number;
@@ -238,12 +249,18 @@ export function parseLayout(input: unknown): Layout {
       const style = z.style ?? "simple";
       const blend = z.blend ?? "normal",
         opacity = z.opacity ?? 1,
+        opacityBand = z.opacityBand ?? "off",
+        opacityDepth = z.opacityDepth ?? defaultOpacityDepth,
         mask = z.mask ?? "",
         stack = z.stack ?? [];
       if (!blends.includes(blend as Zone["blend"]))
         at("blend must be normal, screen, add or multiply.");
       if (!finite(opacity) || opacity < 0 || opacity > 1)
         at("opacity must be between 0 and 1.");
+      if (!opacityBands.includes(opacityBand as Zone["opacityBand"]))
+        at("opacityBand must be off, bass, mid, high or energy.");
+      if (!finite(opacityDepth) || opacityDepth < 0 || opacityDepth > 1)
+        at("opacityDepth must be between 0 and 1.");
       if (
         typeof mask !== "string" ||
         (mask !== "" &&
@@ -308,6 +325,8 @@ export function parseLayout(input: unknown): Layout {
         src: typeof src === "string" ? src : "",
         blend: blend as Zone["blend"],
         opacity: opacity as number,
+        opacityBand: opacityBand as Zone["opacityBand"],
+        opacityDepth: opacityDepth as number,
         mask: mask as string,
         invertMask: z.invertMask === true,
         stack: stack as Zone["stack"],

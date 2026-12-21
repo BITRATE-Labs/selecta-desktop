@@ -8,6 +8,8 @@ import {
 import { StageMonitor } from "./stage-live-monitor";
 import {
   passes,
+  opacityBands,
+  defaultOpacityDepth,
   blends,
   contents,
   styles,
@@ -25,6 +27,14 @@ import {
   toUV,
 } from "./visual-geometry";
 import "./visual-layout.css";
+
+const bandLabels = {
+  off: "Off",
+  bass: "Bass",
+  mid: "Mids",
+  high: "Highs",
+  energy: "Full mix",
+};
 
 type Props = {
   effects: ReactNode;
@@ -682,6 +692,40 @@ export function VisualLayout({
                     }
                   />
                 </label>
+                <label>
+                  Opacity follows
+                  <select
+                    value={same("opacityBand", "off")}
+                    onChange={(e) =>
+                      patch({ opacityBand: e.currentTarget.value })
+                    }
+                  >
+                    {opacityBands.map((band) => (
+                      <option key={band} value={band}>
+                        {bandLabels[band]}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {same("opacityBand", "off") !== "off" && (
+                  <label>
+                    Depth ·{" "}
+                    {Math.round(
+                      Number(same("opacityDepth", defaultOpacityDepth)) * 100,
+                    )}
+                    %
+                    <input
+                      type="range"
+                      min="0"
+                      max="1"
+                      step="0.01"
+                      value={same("opacityDepth", defaultOpacityDepth)}
+                      onChange={(e) =>
+                        patch({ opacityDepth: e.currentTarget.valueAsNumber })
+                      }
+                    />
+                  </label>
+                )}
                 <Choice
                   label="Mask"
                   options={[
