@@ -12,7 +12,7 @@
 | ESRR | Selecta Stage - Simple, 1280 × 720, copied URL unchanged | One full-screen picture on the 16:9 screen. |
 | Orbit | Selecta Stage - Orbit, 1920 × 1080, choose Orbit before copying | Enable **ADVANCED UV** on the upper-deck Googie board. Check each deck and the laptop. For an optional muted loop, put the file at `Stage/media/laptop.webm` in the Selecta profile. |
 
-Make a short **local** OBS recording. Play it back for sound, picture and timing. Verify space on both recording drives. On a stack, brief limiter activity is fine. Auto gain shows how much level it removes. If the limiter stays busy, lower the channel trims. Auto gain can hold through a quiet break and should ease back after the cut.
+Make a short **local** OBS recording. Play it back for sound, picture and timing. Verify space on both recording drives. On a stack, brief limiter activity is fine. Auto gain shows cuts left of center and lift to the right. For slow lift alone, keep Upward compression off. With both on, check **Max boost** in Audio settings. If the limiter stays busy, lower the channel trims. Auto gain can hold through a quiet break and should ease back after the cut.
 
 ## Two minutes on the controller
 

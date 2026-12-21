@@ -144,6 +144,27 @@ export async function automaticLibrary(
   verify(find(right + ".song.missing"), "missing file was playable");
   notes.index = raw.native;
   notes.firstVisible = rows(left).length;
+  const tracks = find(left + ".songs")!;
+  const rowHeight = find(left + ".song")!.offsetHeight;
+  // Jump beyond the rendered window. The browser must not add a second
+  // scroll adjustment as the virtual list replaces its spacer and rows.
+  tracks.scrollTop = 100 * rowHeight;
+  await wait(
+    () => !find(left + '.song[aria-posinset="1"]'),
+    "virtual track window advanced",
+  );
+  await new Promise(requestAnimationFrame);
+  await new Promise(requestAnimationFrame);
+  verify(
+    Math.abs(tracks.scrollTop - 100 * rowHeight) <= 1 &&
+      find(left + '.song[aria-posinset="101"]'),
+    "track window jumped after scrolling",
+  );
+  tracks.scrollTop = 0;
+  await wait(
+    () => find(left + '.song[aria-posinset="1"]'),
+    "return to first track",
+  );
   notes.domRows = document.querySelectorAll(".playlistItem").length;
   verify(
     Number(notes.domRows) < 130,
@@ -274,7 +295,13 @@ export async function automaticLibrary(
       rows(right)[0] === d.id && rows(right)[2] === d.id,
       "lost exact edits after returning to library",
     );
-    find(left + '[aria-label="Options for First light"]')!.click();
+    find(left + '[data-source="rk-list-1"]')!.dispatchEvent(
+      new MouseEvent("contextmenu", {
+        bubbles: true,
+        cancelable: true,
+        button: 2,
+      }),
+    );
     await click("duplicate-list");
     await click("save-list");
     const copy = await wait(

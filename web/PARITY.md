@@ -216,6 +216,8 @@ Every command the desktop UI can send, and what the practice page does with it. 
 | `headset_state` | never | The VR headset display. Needs Selecta for Windows. |
 | `headset_pixels` | never | The VR headset display. Needs Selecta for Windows. |
 | `obs` | never | OBS. Needs Selecta for Windows. |
+| `obs_control` | never | Controlling OBS requires Selecta for Windows. |
+| `visuals` | never | The visual switcher uses local media in Selecta for Windows. |
 | `stage` | never | The stage page for OBS. Needs Selecta for Windows. |
 | `agent` | never | Local control for AI agents. Needs Selecta for Windows. |
 | `beatport` | never | Beatport, Selecta and VRDex accounts. Needs Selecta for Windows. |
@@ -322,7 +324,7 @@ The earlier report's table was not committed, so this one is rebuilt from the co
 | Stems | Yes | No | Blocked |
 | ASIO, line and mic inputs, OBS, VR headset | Yes | No | Not planned |
 | Beatport account and downloads | Yes | No | Not planned |
-| Updates, window chrome | Yes | Not needed | — |
+| Updates, window chrome | Yes | Not needed | N/A |
 
 ## Order of work
 

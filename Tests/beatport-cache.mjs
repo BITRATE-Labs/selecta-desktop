@@ -8,6 +8,7 @@ import path from "node:path";
 import { performance } from "node:perf_hooks";
 import {
   attachBeatport,
+  syncedPlaylist,
   localBeatportLists,
   notCached,
 } from "../src/beatport-data.ts";
@@ -53,18 +54,10 @@ const small = view({
 assert.deepEqual(
   small.lists.map((l) => [l.name, l.note, l.warning]),
   [
-    [
-      "Alpha",
-      "From Rekordbox · cached 13 Sep 2026",
-      "2 of 3 tracks cached — open it in Rekordbox to refresh",
-    ],
+    ["Alpha", "From Rekordbox · cached 13 Sep 2026", "2 of 3 tracks cached"],
     ["Beta", "From Rekordbox · cached 13 Sep 2026", undefined],
     ["Zeta", undefined, undefined],
-    [
-      "Aardvark",
-      undefined,
-      "Not cached yet — open this playlist in Rekordbox’s Beatport browser",
-    ],
+    ["Aardvark", undefined, "Only the playlist name is cached."],
   ],
 );
 assert.deepEqual(small.lists.map(notCached), [false, false, false, true]);
@@ -73,6 +66,24 @@ assert.equal(
   small.byId.get("2").unavailable,
   "Download or locate this Beatport track",
 );
+
+// Switching from a cache record to the account copy must preserve the
+// selected list without guessing between identical names.
+const cached = { key: "bp-rekordbox-7", name: "Night", listed: 3, items: [] };
+const copy = (id, name = "Night", listed = 3) => ({
+  key: "bp-playlist-" + id,
+  name,
+  listed,
+  items: [],
+});
+const synced = (...rows) =>
+  syncedPlaylist(cached, Object.fromEntries(rows.map((r) => [r.key, r])));
+assert.equal(synced(copy(7, "Renamed")), "bp-playlist-7");
+assert.equal(synced(copy(7, "Night", 5)), "bp-playlist-7");
+assert.equal(synced(copy(7, "Other", 9)), undefined);
+assert.equal(synced(copy(8, "NIGHT")), "bp-playlist-8");
+assert.equal(synced(copy(8), copy(9)), undefined);
+assert.equal(synced(cached, copy(8)), undefined);
 
 // A large account: about 150 playlists and 11,000 slots, a third of them
 // never cached, every fourth cached one stale, a fifth of the tracks local.

@@ -1,0 +1,209 @@
+import { parseLayout, type Zone } from "./stage-layout.ts";
+
+export type Venue = "simple" | "orbit";
+export type VisualScene = {
+  name: string;
+  size: [number, number];
+  zones: Array<{
+    id: string;
+    rect?: number[];
+    uv?: number[];
+    content: string;
+    [key: string]: unknown;
+  }>;
+  [key: string]: unknown;
+};
+export type Program = { revision: number; layout: VisualScene; fadeMs: number };
+export type MusicCue = {
+  deckId?: string;
+  beat: number;
+  bpm: number;
+  energy: number;
+  build: number;
+  drop: number;
+  playing: boolean;
+};
+export type Tag = "build" | "breakdown" | "drop" | "steady";
+export type Bank = { name: string; clips: string[] };
+export type Draft = {
+  draft: VisualScene;
+  banks: Bank[];
+  bank: number;
+  tags: Record<string, Tag>;
+  selected: string[];
+};
+export type Inventory = {
+  media: string[];
+  layouts: Record<string, VisualScene>;
+  shows: Partial<Record<Venue, Program>>;
+  library?: Partial<Record<Venue, Draft>>;
+};
+export const validMedia = (name: string) =>
+  /^(?:[a-z0-9-]{1,40}\.(?:png|webp|jpe?g)|[A-Za-z0-9_-][A-Za-z0-9._-]{0,73}\.webm)$/.test(
+    name,
+  );
+export const sceneTargets = (s: VisualScene) =>
+  s.zones
+    .filter(
+      (z) =>
+        !["deck", "mirror", "window", "blank"].includes(z.content) &&
+        z.id !== "dmx",
+    )
+    .map((z) => z.id);
+export type EffectChange = Partial<
+  Pick<Zone, "effects" | "intensity" | "flashes">
+>;
+export function footage(scene: VisualScene, selected: string[]) {
+  return scene.zones.filter(
+    (z) =>
+      z.id !== "dmx" &&
+      selected.includes(z.id) &&
+      (z.content === "clip" || z.content === "image"),
+  );
+}
+export function applyEffects(
+  scene: VisualScene,
+  selected: string[],
+  change: EffectChange,
+): VisualScene {
+  const targets = new Set(footage(scene, selected));
+  if (!targets.size) return scene;
+  return {
+    ...scene,
+    zones: scene.zones.map((z) =>
+      targets.has(z)
+        ? {
+            ...z,
+            ...change,
+            ...(change.effects === "off" ? { flashes: false } : {}),
+          }
+        : z,
+    ),
+  };
+}
+export function assign(
+  s: VisualScene,
+  ids: string[],
+  file: string,
+): VisualScene {
+  if (!validMedia(file)) throw Error("Choose a supported media file.");
+  return {
+    ...s,
+    zones: s.zones.map((z) =>
+      ids.includes(z.id) && z.id !== "dmx"
+        ? {
+            ...z,
+            content: file.endsWith(".webm") ? "clip" : "image",
+            src: file,
+          }
+        : z,
+    ),
+  };
+}
+export function loadVenue(
+  venue: Venue,
+  data: Inventory,
+  fallback: VisualScene,
+): Draft & { program?: Program } {
+  const stored = data.library?.[venue];
+  const saved =
+    data.layouts[venue === "simple" ? "eclipse-esrr" : "eclipse-orbit"];
+  const program = data.shows[venue];
+  const matches = (layout: VisualScene | undefined) => {
+    if (!layout) return false;
+    try {
+      const l = parseLayout(layout);
+      return l.w === fallback.size[0] && l.h === fallback.size[1];
+    } catch {
+      return false;
+    }
+  };
+  if (program && !matches(program.layout))
+    throw Error(
+      "Invalid saved Program for " + venue + ". Check visuals-program.json.",
+    );
+  if (
+    stored &&
+    (!matches(stored.draft) ||
+      !Array.isArray(stored.banks) ||
+      !stored.banks.every(
+        (b) =>
+          b &&
+          typeof b.name === "string" &&
+          Array.isArray(b.clips) &&
+          b.clips.every((c) => typeof c === "string"),
+      ) ||
+      !Array.isArray(stored.selected) ||
+      !Number.isInteger(stored.bank))
+  )
+    throw Error(
+      "Invalid saved draft for " + venue + ". Check visuals-library.json.",
+    );
+  const draft =
+    stored && matches(stored.draft)
+      ? stored.draft
+      : saved && matches(saved)
+        ? saved
+        : (program?.layout ?? fallback);
+  const banks =
+    stored?.banks
+      ?.filter((b) => typeof b.name === "string" && Array.isArray(b.clips))
+      .map((b) => ({ ...b, clips: b.clips.filter(validMedia) })) ?? [];
+  if (!banks.length)
+    banks.push({ name: "Bank 1", clips: data.media.filter(validMedia) });
+  const selected = stored?.selected?.filter(
+    (id) => id !== "dmx" && draft.zones.some((z) => z.id === id),
+  );
+  return {
+    draft,
+    program,
+    banks,
+    bank: stored && banks[stored.bank] ? stored.bank : 0,
+    tags: stored?.tags ?? {},
+    selected: selected?.length ? selected : sceneTargets(draft),
+  };
+}
+export function transitionMs(mode: "fade" | "cut", bpm: number) {
+  return mode === "cut" ? 0 : bpm > 0 ? Math.round(60000 / bpm) : 500;
+}
+export function autoCue(prev: MusicCue | undefined, m: MusicCue): Tag | null {
+  if (
+    !m.playing ||
+    !prev?.playing ||
+    prev.deckId !== m.deckId ||
+    !(m.bpm > 0) ||
+    !(m.beat > prev.beat) ||
+    m.beat - prev.beat > 4 ||
+    Math.floor(m.beat / 64) === Math.floor(prev.beat / 64)
+  )
+    return null;
+  return m.drop > 0.2
+    ? "drop"
+    : m.build > 0.35
+      ? "build"
+      : m.energy < 0.25
+        ? "breakdown"
+        : "steady";
+}
+export function chooseClip(
+  clips: string[],
+  current: string | undefined,
+  tags: Record<string, Tag>,
+  tag?: Tag,
+) {
+  const start = current ? clips.indexOf(current) + 1 : 0;
+  const order = [...clips.slice(start), ...clips.slice(0, start)].filter(
+    (c) => c !== current,
+  );
+  return (tag && order.find((c) => tags[c] === tag)) || order[0];
+}
+
+export function stillOnCue(start: MusicCue, now: MusicCue, elapsed: number) {
+  return (
+    now.playing &&
+    start.deckId === now.deckId &&
+    now.beat >= start.beat &&
+    now.beat - start.beat < 1 &&
+    elapsed < Math.min(750, 60000 / start.bpm)
+  );
+}

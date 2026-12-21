@@ -53,7 +53,7 @@ for who, a in runs.items():
     take = root / who / "Takes" / a["take"]
     subprocess.run(
         [
-            "target/release/replay-check.exe",
+            str(Path("target/release/replay-check.exe").resolve(strict=True)),
             str(app / "Crate"),
             str(take),
             str(take / "replayed.json"),

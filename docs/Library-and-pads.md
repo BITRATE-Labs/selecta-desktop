@@ -4,6 +4,10 @@
 
 Drag a track to a stopped deck, press its number for the selected row or use the row menu. A colored stripe marks a loaded track. Deck numbers match the keyboard’s number row. The existing letter shortcuts for playback still work. When a track contains a supported JPEG, PNG or WebP cover up to 2 MB, its deck shows it beside the track name if space permits, and library and playlist rows show a small copy beside the title once a row has stayed on screen for a moment. Images are read locally.
 
+While dragging a track, use the mouse wheel over the track list or playlist sidebar. Hold near the top or bottom to scroll automatically. Move closer to the edge to speed up. Press **Escape** to cancel.
+
+If a track is already in the destination playlist, choose **Skip** or **Add anyway**. For a batch, **Skip duplicates** keeps the new tracks. Moving a row within its playlist never adds a copy. **Remember this option** saves your choice for all playlists on this device. Change it in **Settings → Library & storage → Duplicate tracks**.
+
 ## Save the track that's playing
 
 Drag the title, artwork or open space in the deck header. A card shows the track and artist. The deck keeps playing. You can also start from a library row in either pane.
@@ -53,13 +57,17 @@ A B2B room starts with empty pads. The leader or a DJ with a deck can choose **S
 
 ## Prepare parts
 
-For an immediate split, tap **Drums**, **Vocal** or **Inst** on a deck. In offline practice, each local track starts preparing a higher-quality **Studio** split as it loads. To prepare only when you choose, clear **Settings → Library & storage → Prepare Studio stems**, then open the arrow beside the parts and choose **Prepare track**. You can do this with the deck paused. Seek to a section first if you need it sooner.
+For an immediate split, tap **Drums**, **Vocal** or **Inst** on a deck. By default, the desktop app starts preparing a higher-quality **Studio** split as each track loads. To prepare only when you choose, clear **Settings → Library & storage → Prepare Studio stems**, then open the arrow beside the parts and choose **Prepare track**. You can do this with the deck paused. Seek to a section first if you need it sooner.
 
-The app starts near the playhead, in six-second sections. The strip below the deck overview and the times under **Separation** show which sections are ready. **Studio here** means the prepared split is in use. Elsewhere the deck uses **Instant**. Switching to Instant changes what you hear. **Pause** stops computation and **Resume** continues. Prepared sections stay in this copy’s Data folder for the exact edit, about 2.3 MB each. **Settings → Library & storage → Advanced → Studio stems cache** caps their total (4 GB unless you change it): when a new section would pass the cap, the sections used longest ago are removed first, never those of a track on a deck. **Clear cache** removes the rest. A removed section is prepared again when needed. A replay that used one plays its recorded master WAV, or asks you to prepare that track again.
+The app starts near the playhead, in six-second sections. The strip below the deck overview and the times under **Separation** show which sections are ready on this computer. **Studio here** means the prepared split is in use. Elsewhere the deck uses **Instant**. Switching to Instant changes what you hear. **Pause** stops computation and **Resume** continues. Prepared sections stay in this copy’s Data folder for the exact edit, about 2.3 MB each. **Settings → Library & storage → Advanced → Studio stems cache** caps their total (4 GB unless you change it): when a new section would pass the cap, the sections used longest ago are removed first, never those of a track on a deck. **Clear cache** removes the rest. A removed section is prepared again when needed. A replay that used one plays its recorded master WAV, or asks you to prepare that track again.
 
 The stacked waveform keeps a faint outline of the full track when you remove a part. Use the deck overview to see the original throughout. Listen before relying on a soloed part. Both methods estimate sounds from a finished mix.
 
-Prepare tracks before a busy set. Studio accepts tracks up to 20 minutes and waits for memory when needed. Rooms use Instant so every computer can produce the same mix.
+Prepare tracks before a busy set. Studio accepts tracks up to 20 minutes and waits for memory when needed.
+
+In a room, each desktop prepares its own stems from buffered audio, even on another DJ’s deck. **Waiting for audio** means the section hasn’t finished loading. The room clock switches a section to **Studio** only when everyone connected has matching stems and has Studio selected. **Ready locally** can still mean **Instant here**.
+
+If someone joins mid-set, the room uses **Instant** until the newcomer catches up. A browser listener or anyone choosing **Instant** keeps the room on Instant. Older clients must update to room version 2.11 to join.
 
 ## What does the fifth knob do?
 

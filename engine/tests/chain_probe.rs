@@ -1381,3 +1381,64 @@ fn upward_quiet() {
         );
     }
 }
+
+/// Compare the same local audio at different trims with both processors on.
+/// No device, original file edits or captures of the live output.
+#[test]
+#[ignore = "set SELECTA_LIFT_WAV to a stereo 48 kHz float take"]
+fn slow_and_fast_lift_on_take() {
+    let mut wav = hound::WavReader::open(std::env::var("SELECTA_LIFT_WAV").unwrap()).unwrap();
+    assert_eq!((wav.spec().sample_rate, wav.spec().channels), (48000, 2));
+    let samples: Vec<f32> = wav
+        .samples::<f32>()
+        .take(2 * 48000 * 45)
+        .map(Result::unwrap)
+        .collect();
+    for atten in [0., -6., -12.] {
+        let amp = 10f32.powf(atten / 20.);
+        let clip = Arc::new(Clip::new(
+            Id([91; 32]),
+            samples
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|x| [x[0] * amp, x[1] * amp])
+                .collect(),
+        ));
+        let mut m = Mixer::default();
+        m.board
+            .apply(Actor::Solo, Change::select(0, clip.id, Marks::default(), 1))
+            .unwrap();
+        for (op, v) in [(Op::Ready, clip.frames() as f64), (Op::Play, 0.)] {
+            let change = Change::new(0, op, v).on(&m.board.decks[0]);
+            m.board
+                .apply(
+                    if op == Op::Ready {
+                        Actor::System
+                    } else {
+                        Actor::Solo
+                    },
+                    change,
+                )
+                .unwrap();
+        }
+        m.clips[0] = Some(clip);
+        m.board.output = MasterBus::performance();
+        m.board.output.upward = true;
+        m.board.output.lift_threshold = -14.;
+        let mut buf = vec![Output::default(); 480];
+        let (mut slow, mut fast, mut shared, mut together) = (0f32, 0f32, 0f32, 0);
+        for _ in 0..samples.len() / 960 {
+            let l = m.render(&mut buf);
+            slow = slow.max(-l.rider);
+            fast = fast.max(l.boost);
+            shared = shared.max(l.boost + (-l.rider).max(0.));
+            together += usize::from(l.boost > 0.05 && l.rider < -0.05);
+        }
+        println!(
+            "trim {atten} dB, slow {slow:.2}, fast {fast:.2}, combined {shared:.2}, both {:.2} seconds",
+            together as f32 / 100.
+        );
+        assert!(shared < 6.01);
+    }
+}

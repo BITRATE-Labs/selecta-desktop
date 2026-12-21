@@ -21,9 +21,11 @@ export async function serve(site) {
       join(site, decodeURIComponent(new URL(req.url, "http://x").pathname)),
     );
     const file =
-      path.startsWith(site) && existsSync(path) && extname(path)
-        ? path
-        : join(site, "index.html");
+      path === join(site, "app")
+        ? join(site, "app.html")
+        : path.startsWith(site) && existsSync(path) && extname(path)
+          ? path
+          : join(site, "index.html");
     res.writeHead(200, {
       "content-type": types[extname(file)] ?? "application/octet-stream",
     });

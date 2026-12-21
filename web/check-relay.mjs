@@ -23,7 +23,7 @@ import { browser, collector, compare, serve } from "./cdp.mjs";
 const root = join(import.meta.dirname, "..");
 const seconds = Number(process.argv[2] ?? 300);
 const longAt = Number(process.argv[3] ?? 200);
-const relayPort = 8799;
+const relayPort = Number(process.env.SELECTA_TEST_RELAY_PORT ?? 8799);
 const relay = `127.0.0.1:${relayPort}`;
 const run = join(
   root,
@@ -87,6 +87,8 @@ const wrangler = deployed
         "--port",
         String(relayPort),
         "--local",
+        "--persist-to",
+        join(run, "relay-state"),
         "--var",
         "LOCAL_HTTP:1",
         "--var",
@@ -242,6 +244,26 @@ try {
     await until(A, `!!document.querySelector('li[data-room="Web check"]')`);
     await A.shot("01-home-public-list");
   });
+  await step(
+    "a public link opens anonymous listening without a DJ code",
+    async () => {
+      const hash = await A.evaluate(
+        `document.querySelector('li[data-room="Web check"] a').hash`,
+      );
+      if (!/^#listen=[a-f0-9]{64}$/.test(hash))
+        throw Error("Invalid spectator link");
+      await load(A, hash);
+      await until(
+        A,
+        "!!document.querySelector('.start') && !document.querySelector('input')",
+      );
+      await click(A, ".start");
+      await live(A, 30000);
+      await click(A, ".room header button");
+      await until(A, "!!document.querySelector('.home')");
+      await load(A);
+    },
+  );
   await step("join the public room anonymously", async () => {
     await fromList(A);
     const ms = await live(A, 30000);
@@ -286,6 +308,7 @@ try {
   });
   let declinedAt = 0;
   await step("request to play waits, then the host says not now", async () => {
+    await live(A, 30000);
     const from = hostLog.length;
     await click(A, "[data-id=request-play]");
     await hostLine(/^REQUEST Ana$/, 20000, from);
@@ -336,19 +359,29 @@ try {
   await step("a full room says so", async () => {
     // The clock admits eight listeners. The first tab is one of them.
     const extra = [];
-    for (let i = 0; i < 7; i++) {
-      const p = await edge.open();
-      await load(p, "");
-      await byCode(p);
-      extra.push(p);
+    try {
+      for (let i = 0; i < 7; i++) {
+        const p = await edge.open();
+        extra.push(p);
+        await load(p, "");
+        await byCode(p);
+        await live(p, 45000);
+      }
+      // A tab can reconnect while the other seven are loading.
+      await until(
+        A,
+        "document.querySelector('[data-id=audience-count]')?.textContent==='8 listening'",
+        30000,
+      );
+      const late = await edge.open();
+      extra.push(late);
+      await load(late, "");
+      await byCode(late);
+      await until(late, has("This room is full right now"), 30000);
+      await late.shot("11-room-full");
+    } finally {
+      for (const p of extra) await edge.closeTab(p);
     }
-    for (const p of extra) await live(p, 45000);
-    const late = await edge.open();
-    await load(late, "");
-    await byCode(late);
-    await until(late, has("This room is full right now"), 30000);
-    await late.shot("11-room-full");
-    for (const p of [...extra, late]) await edge.closeTab(p);
   });
   await step("connection lost reconnects on its own", async () => {
     await A.evaluate("window.selectaDrop(); true");
@@ -356,19 +389,21 @@ try {
     await A.shot("12-connection-lost");
     await live(A, 30000);
   });
-  await step(
-    "accepted: the person is told to use the desktop app",
-    async () => {
-      const wait = 61000 - (Date.now() - declinedAt);
-      if (wait > 0) await delay(wait);
-      const from = hostLog.length;
-      await click(A, "[data-id=request-play]");
-      await hostLine(/^REQUEST Ana$/, 20000, from);
-      say("accept");
-      await until(A, "!!document.querySelector('[data-id=accepted]')");
-      await A.shot("13-request-accepted");
-    },
-  );
+  await step("accepted: the listener becomes a DJ in this tab", async () => {
+    const wait = 61000 - (Date.now() - declinedAt);
+    if (wait > 0) await delay(wait);
+    await live(A, 30000);
+    const from = hostLog.length;
+    await click(A, "[data-id=request-play]");
+    await hostLine(/^REQUEST Ana$/, 20000, from);
+    say("accept");
+    await until(
+      A,
+      "typeof selectaRead === 'function' && !!document.querySelector('#root [data-id=room]')",
+      60000,
+    );
+    await A.shot("13-request-accepted");
+  });
 
   // Join gaps on a long set: replaying everything versus skipping ahead.
   const measure = async (hash) => {

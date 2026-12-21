@@ -1,0 +1,509 @@
+import {
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent,
+  type ReactNode,
+} from "react";
+import { StageMonitor } from "./stage-live-monitor";
+import { contents, styles, splits, washBands } from "./stage-layout";
+import type { VisualScene } from "./visual-show";
+import {
+  assignContent,
+  dragZones,
+  editZones,
+  isolate,
+  pixels,
+  toUV,
+} from "./visual-geometry";
+import "./visual-layout.css";
+
+type Props = {
+  effects: ReactNode;
+  layout: VisualScene;
+  onChange: (layout: VisualScene) => void;
+  selected: string[];
+  onSelect: (ids: string[]) => void;
+  media: string[];
+  base: string;
+};
+
+// Commit on blur, so typing a decimal or replacing a width is one undo step.
+function Field({
+  label,
+  value,
+  onCommit,
+  numeric = false,
+  maxLength,
+}: {
+  label: string;
+  value: string | number;
+  onCommit: (value: string) => void;
+  numeric?: boolean;
+  maxLength?: number;
+}) {
+  const display =
+    typeof value === "number" ? String(+value.toFixed(10)) : value;
+  return (
+    <label>
+      {label}
+      <input
+        key={display}
+        type={numeric ? "number" : "text"}
+        step={numeric ? "any" : undefined}
+        maxLength={maxLength}
+        defaultValue={display}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") e.currentTarget.value = display;
+          if (e.key === "Enter" || e.key === "Escape") {
+            e.preventDefault();
+            e.currentTarget.blur();
+          }
+        }}
+        onBlur={(e) => {
+          const input = e.currentTarget;
+          if (
+            input.value !== display &&
+            (!numeric || Number.isFinite(input.valueAsNumber))
+          )
+            onCommit(input.value);
+          input.value = display;
+        }}
+      />
+    </label>
+  );
+}
+
+function Choice({
+  label,
+  value,
+  options,
+  onPick,
+}: {
+  label: string;
+  value: string;
+  options: readonly string[];
+  onPick: (v: string) => void;
+}) {
+  return (
+    <label>
+      {label}
+      <select value={value} onChange={(e) => onPick(e.target.value)}>
+        {!options.includes(value) && (
+          <option disabled value={value}>
+            {value || "Mixed"}
+          </option>
+        )}
+        {options.map((option) => (
+          <option key={option} value={option}>
+            {option}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+export function VisualLayout({
+  effects,
+  layout,
+  onChange,
+  selected,
+  onSelect,
+  media,
+  base,
+}: Props) {
+  const [test, setTest] = useState(false);
+  const [uv, setUV] = useState(false);
+  const [error, setError] = useState("");
+  const [previewError, setPreviewError] = useState("");
+  const [ghost, setGhost] = useState<VisualScene>();
+  const drag = useRef<{
+    x: number;
+    y: number;
+    ids: string[];
+    id: string;
+    resize: boolean;
+    origin: VisualScene;
+    pointer: number;
+  }>(null);
+  const [w, h] = layout.size;
+  const zones = layout.zones.filter((z) => z.id !== "dmx");
+  const ids = selected.filter((id) => zones.some((z) => z.id === id));
+  const picked = ids.map((id) => zones.find((z) => z.id === id)!);
+  const primary = picked[0];
+  const surface = useMemo(
+    () => (primary ? isolate(layout, primary.id) : undefined),
+    [layout, primary],
+  );
+  const groups = [
+    ...new Set(zones.map((z) => String(z.group ?? "")).filter(Boolean)),
+  ];
+  const same = (key: string, fallback: string | number = "") => {
+    const values = picked.map((z) => String(z[key] ?? fallback));
+    return values.every((v) => v === values[0]) ? values[0] : "";
+  };
+  function select(next: string[]) {
+    setError("");
+    onSelect(next);
+  }
+  function toggle(id: string) {
+    select(ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]);
+  }
+  function commit(change: () => VisualScene) {
+    try {
+      const next = change();
+      setError("");
+      if (next !== layout) onChange(next);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }
+  function patch(change: Parameters<typeof editZones>[2]) {
+    commit(() => editZones(layout, ids, change));
+  }
+  function start(e: PointerEvent<HTMLButtonElement>, id: string) {
+    if (e.button !== 0 || !e.isPrimary) return;
+    if (e.shiftKey || e.ctrlKey || e.metaKey) {
+      toggle(id);
+      return;
+    }
+    const active = ids.includes(id) ? ids : [id];
+    if (active !== ids) select(active);
+    e.currentTarget.setPointerCapture(e.pointerId);
+    drag.current = {
+      x: e.clientX,
+      y: e.clientY,
+      ids: active,
+      id,
+      resize:
+        e.target !== e.currentTarget &&
+        (e.target as HTMLElement).hasAttribute("data-resize"),
+      origin: layout,
+      pointer: e.pointerId,
+    };
+  }
+  function move(e: PointerEvent<HTMLButtonElement>, done = false) {
+    const d = drag.current;
+    if (!d || d.pointer !== e.pointerId) return;
+    const frame = e.currentTarget.parentElement!.getBoundingClientRect();
+    const deltaX = Math.round(((e.clientX - d.x) * w) / frame.width);
+    const deltaY = Math.round(((e.clientY - d.y) * h) / frame.height);
+    if (done) {
+      drag.current = null;
+      setGhost(undefined);
+    }
+    if (d.origin !== layout) return;
+    if (!deltaX && !deltaY) {
+      if (done && !d.resize && d.ids.length > 1) select([d.id]);
+      setGhost(undefined);
+      return;
+    }
+    const change = () => dragZones(layout, d.ids, deltaX, deltaY, d.resize);
+    if (done) commit(change);
+    else setGhost(change());
+  }
+  const rect = primary ? pixels(primary, layout.size) : [];
+  const coordinates =
+    primary && uv ? (primary.uv ?? toUV(rect, layout.size)) : rect;
+  const content = same("content");
+  const files = (kind: string) =>
+    media.filter((name) =>
+      kind === "clip"
+        ? /\.webm$/i.test(name)
+        : /\.(png|webp|jpe?g)$/i.test(name),
+    );
+  const option = (
+    label: string,
+    key: string,
+    options: readonly string[],
+    fallback: string,
+  ) => (
+    <Choice
+      label={label}
+      value={same(key, fallback)}
+      options={options}
+      onPick={(v) => patch({ [key]: v })}
+    />
+  );
+  const number = (label: string, key: string, fallback: number) => (
+    <Field
+      label={label}
+      numeric
+      value={same(key, fallback)}
+      onCommit={(v) => patch({ [key]: Number(v) })}
+    />
+  );
+  return (
+    <div className="visualLayout">
+      <div className="vlList">
+        <h3>Surfaces</h3>
+        {zones.map((z) => (
+          <div key={z.id} className="vlItem">
+            <input
+              aria-label={"Include " + z.id}
+              type="checkbox"
+              checked={ids.includes(z.id)}
+              onChange={() => toggle(z.id)}
+            />
+            <button
+              aria-pressed={ids.includes(z.id)}
+              onClick={(e) => (e.shiftKey ? toggle(z.id) : select([z.id]))}
+            >
+              <span>{z.id}</span>
+              <small>{z.content}</small>
+            </button>
+          </div>
+        ))}
+        {groups.length > 0 && <h3>Groups</h3>}
+        {groups.map((group) => (
+          <button
+            key={group}
+            className="vlGroup"
+            onClick={() =>
+              select(zones.filter((z) => z.group === group).map((z) => z.id))
+            }
+          >
+            {group}
+          </button>
+        ))}
+      </div>
+      <div className="vlWork">
+        <div className="vlRow">
+          <h3>Packed frame</h3>
+          <small>
+            {w} × {h}
+          </small>
+          <button aria-pressed={test} onClick={() => setTest(!test)}>
+            Calibration
+          </button>
+        </div>
+        <div className="vlViewport">
+          <div
+            className="vlFrame"
+            style={{
+              aspectRatio: w / h,
+              width: "min(100cqw, " + (100 * w) / h + "cqh)",
+            }}
+          >
+            <StageMonitor
+              layout={layout}
+              base={base}
+              test={test}
+              onReady={(_, message) => setPreviewError(message ?? "")}
+            />
+            {(ghost ?? layout).zones.map((z) => {
+              const [x, y, rw, rh] = pixels(z, layout.size);
+              const style = {
+                left: (x / w) * 100 + "%",
+                top: (y / h) * 100 + "%",
+                width: (rw / w) * 100 + "%",
+                height: (rh / h) * 100 + "%",
+              };
+              if (z.id === "dmx")
+                return (
+                  <span key={z.id} className="vlDMX" style={style}>
+                    DMX · locked
+                  </span>
+                );
+              return (
+                <button
+                  key={z.id}
+                  className="vlZone"
+                  style={style}
+                  aria-label={"Edit " + z.id}
+                  aria-pressed={ids.includes(z.id)}
+                  onPointerDown={(e) => start(e, z.id)}
+                  onPointerMove={(e) => move(e)}
+                  onPointerUp={(e) => move(e, true)}
+                  onLostPointerCapture={() => {
+                    drag.current = null;
+                    setGhost(undefined);
+                  }}
+                  onClick={(e) => {
+                    if (e.detail === 0) select([z.id]);
+                  }}
+                >
+                  <span>{z.id}</span>
+                  {ids.includes(z.id) && <i data-resize />}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+        <small>
+          Drag to move. Drag the lower right handle to resize. Shift-click to
+          select several surfaces.
+        </small>
+        {previewError && <div role="alert">{previewError}</div>}
+        {error && <div role="alert">{error}</div>}
+      </div>
+      <div className="vlInspector" key={ids.join(",")}>
+        {primary && surface ? (
+          <>
+            <h3>{ids.length === 1 ? primary.id : ids.length + " surfaces"}</h3>
+            <div className="vlIsolated">
+              <StageMonitor layout={surface} base={base} test={test} />
+            </div>
+            <small>
+              {surface.zones.length > 1 ? "Joined ring" : primary.id} · isolated
+              preview
+            </small>
+            <Field
+              label="Group"
+              value={same("group")}
+              maxLength={32}
+              onCommit={(v) => patch({ group: v.trim() || undefined })}
+            />
+            {ids.length === 1 && (
+              <>
+                <div className="vlRow">
+                  <button aria-pressed={!uv} onClick={() => setUV(false)}>
+                    Pixels
+                  </button>
+                  <button aria-pressed={uv} onClick={() => setUV(true)}>
+                    Unity UV
+                  </button>
+                </div>
+                <div className="vlPair">
+                  {(uv
+                    ? ["U min", "V min", "U max", "V max"]
+                    : ["X", "Y", "Width", "Height"]
+                  ).map((label, i) => (
+                    <Field
+                      key={label}
+                      label={label}
+                      numeric
+                      value={coordinates[i]}
+                      onCommit={(v) => {
+                        const next = coordinates.with(i, Number(v));
+                        patch(uv ? { uv: next } : { rect: next });
+                      }}
+                    />
+                  ))}
+                </div>
+              </>
+            )}
+            <div className="vlPair">
+              {number("Rotation °", "rotate", 0)}
+              {number("Inset px", "inset", 6)}
+            </div>
+            <div className="vlRow">
+              {["h", "v"].map((axis) => (
+                <button
+                  key={axis}
+                  aria-pressed={picked.every((z) =>
+                    String(z.flip ?? "").includes(axis),
+                  )}
+                  onClick={() =>
+                    patch((z) => {
+                      const flip = String(z.flip ?? "");
+                      return {
+                        flip: flip.includes(axis)
+                          ? flip.replace(axis, "")
+                          : (flip + axis).replace("vh", "hv"),
+                      };
+                    })
+                  }
+                >
+                  {axis === "h" ? "Flip horizontal" : "Flip vertical"}
+                </button>
+              ))}
+            </div>
+            <Choice
+              label="Content"
+              value={content}
+              options={contents.filter(
+                (c) =>
+                  c !== "video" &&
+                  (c !== "window" ||
+                    (picked.length === 1 && primary.id === "laptop")),
+              )}
+              onPick={(c) => {
+                const asset = c === "clip" || c === "image";
+                const src = asset ? files(c)[0] : undefined;
+                if (asset && !src) {
+                  setError(
+                    c === "clip"
+                      ? "Import a WebM clip first."
+                      : "Import a PNG or WebP image first.",
+                  );
+                  return;
+                }
+                commit(() => assignContent(layout, ids, c, src));
+              }}
+            />
+            {(content === "image" || content === "clip") && (
+              <Choice
+                label="File"
+                value={same("src")}
+                options={files(content)}
+                onPick={(src) => patch({ src })}
+              />
+            )}
+            {picked.some(
+              (z) => z.content === "clip" || z.content === "image",
+            ) && effects}
+            {["deck", "waveform", "ring", "wash"].includes(content) && (
+              <Choice
+                label="Deck"
+                value={same("deck", "loudest")}
+                options={[
+                  "loudest",
+                  "loudest2",
+                  ...Array.from({ length: 16 }, (_, i) => String(i + 1)),
+                ]}
+                onPick={(v) => patch({ deck: Number(v) || v })}
+              />
+            )}
+            {(content === "deck" || content === "mirror") &&
+              option("Display", "display", ["standard", "track"], "standard")}
+            {(content === "deck" || content === "mirror") &&
+              option(
+                "Track titles",
+                "titles",
+                ["never", "audible", "always"],
+                "audible",
+              )}
+            {["deck", "waveform"].includes(content) &&
+              number("Beats", "beats", content === "deck" ? 8 : 16)}
+            {content === "waveform" &&
+              option("Scroll", "scroll", ["left", "down"], "left")}
+            {content === "mirror" && option("View", "split", splits, "dj|vj")}
+            {content === "wash" && option("Band", "band", washBands, "low")}
+            {content === "spectrum" && number("Bars", "bands", 30)}
+            {content === "show" && (
+              <>
+                {option("Style", "style", styles, "simple")}
+                {number("Variant", "variant", 0)}
+              </>
+            )}
+            {content === "text" && (
+              <Field
+                label="Text"
+                value={same("text")}
+                maxLength={80}
+                onCommit={(text) => patch({ text })}
+              />
+            )}
+            {content === "blank" && (
+              <Field
+                label="Color or transparent"
+                value={same("color", "#000000")}
+                onCommit={(color) => patch({ color })}
+              />
+            )}
+            {content === "ring" && (
+              <div className="vlPair">
+                {number("Part (from 0)", "part", 0)}
+                {number("Parts", "parts", 2)}
+              </div>
+            )}
+          </>
+        ) : (
+          <small>Select a surface to edit it.</small>
+        )}
+      </div>
+    </div>
+  );
+}

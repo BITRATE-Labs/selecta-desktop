@@ -16,6 +16,9 @@ pub enum Access {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum Manage {
+    OpenControl {
+        enabled: bool,
+    },
     Grant {
         target: Actor,
     },
@@ -61,6 +64,8 @@ pub struct Settings {
     pub listing: Option<String>,
     /// The relay's answer to the latest listing: "Listed" or a reason.
     pub listed: String,
+    #[serde(default)]
+    pub open_control: bool,
     pub requests: bool,
     pub reactions: bool,
 }
@@ -69,6 +74,7 @@ impl Default for Settings {
         Self {
             listing: None,
             listed: String::new(),
+            open_control: true,
             requests: true,
             reactions: true,
         }

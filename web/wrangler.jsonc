@@ -1,10 +1,11 @@
 {
-  // The website: static files only. Build first with `npm run web:build`,
+  // Static website plus the Vault metadata route. Build first with `npm run web:build`,
   // then `npx wrangler deploy --config web/wrangler.jsonc`.
   "name": "selecta-web",
   "compatibility_date": "2026-05-01",
   "workers_dev": false,
   "preview_urls": false,
-  "assets": { "directory": "./dist", "not_found_handling": "single-page-application" },
+  "main": "worker.mjs",
+  "assets": { "binding":"ASSETS", "run_worker_first":["/api/vault/*"], "directory": "./dist", "not_found_handling": "single-page-application" },
   "routes": [{ "pattern": "selecta.basicbit.net", "custom_domain": true }]
 }

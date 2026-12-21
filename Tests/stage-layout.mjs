@@ -28,7 +28,7 @@ assert.deepEqual(
 );
 assert.deepEqual(
   [1, 2, 3, 4].map((n) => at("deck-" + n).deck),
-  [0, 1, 2, 3],
+  [2, 0, 1, 3], // Physical players C, A, B, D from the booth.
 );
 assert.deepEqual(
   ["ring-a", "ring-b"].map((id) => [at(id).part, at(id).parts]),
@@ -85,6 +85,15 @@ fails(zone({ flip: "x" }), "flip");
 fails(zone({ rotate: "90" }), "rotate");
 fails(zone({ content: "image", src: "../x.png" }), "src");
 fails(zone({ content: "clip", src: "../x.webm" }), "src");
+const clean = parseLayout(zone({ content: "clip", src: "loop.webm" })).zones[0];
+assert.deepEqual(
+  [clean.effects, clean.intensity, clean.flashes],
+  ["off", 0.65, false],
+);
+fails(zone({ effects: "strobe" }), "effects");
+for (const intensity of [-0.1, 1.1, NaN, "1"])
+  fails(zone({ intensity }), "intensity");
+fails(zone({ flashes: "false" }), "flashes");
 fails(zone({ content: "ring", part: 2, parts: 2 }), "part");
 fails(zone({ scroll: "up" }), "scroll");
 fails(
@@ -109,3 +118,16 @@ fails(
   "content",
 );
 console.log("Stage layouts parse and report every mistake.");
+
+const cards = read("orbit");
+for (const z of cards.zones)
+  if (z.content === "deck" || z.content === "mirror") z.display = "track";
+assert.equal(
+  parseLayout(cards).zones.filter((z) => z.display === "track").length,
+  5,
+);
+assert.equal(
+  orbit.zones.some((z) => z.display === "track"),
+  false,
+);
+fails({ ...cards, zones: [{ ...cards.zones[0], display: "bad" }] }, "display");

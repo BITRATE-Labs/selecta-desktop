@@ -253,14 +253,17 @@ impl Desk {
         };
         let before = s.planned().decks[side];
         ensure!(
-            !before.playing && !before.holding && !before.jog.moving() && before.rev == rev,
+            (!before.playing || (v["smart"] == true && before.fader == 0.))
+                && !before.holding
+                && !before.jog.moving()
+                && before.rev == rev,
             "The deck changed. Pause it and choose the track again."
         );
         let ticket = self.serial.fetch_add(1, Ordering::Relaxed);
         let mut pending = self.native.pending.lock();
         ensure!(
-            v["emptyOnly"] != true
-                || (before.id == Id::default()
+            (v["emptyOnly"] != true && v["smart"] != true)
+                || ((v["emptyOnly"] != true || before.id == Id::default())
                     && pending[side].is_none()
                     && (!self.audio.input_enabled(side)
                         || self.audio.local.lock().input[side] != 1)),
@@ -292,7 +295,10 @@ impl Desk {
         self.native.by_epoch(field(v, "epoch")?)?;
         let d = s.planned().decks[side];
         ensure!(
-            !d.playing && !d.holding && !d.jog.moving() && d.rev == before,
+            (!d.playing || (v["smart"] == true && d.fader == 0.))
+                && !d.holding
+                && !d.jog.moving()
+                && d.rev == before,
             "The deck changed. Choose the track again."
         );
         let approval = v["allowRoom"]
@@ -301,6 +307,7 @@ impl Desk {
         let mut change = Change::new(side, Op::Select, 0.);
         change.id = row.id;
         change.empty_only = v["emptyOnly"] == true;
+        change.smart_before = (v["smart"] == true).then_some(before);
         change.marks = Some(row.marks);
         self.submit_control(s, change, approval)?;
         Ok(Value::Null)

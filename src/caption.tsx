@@ -117,6 +117,20 @@ export function Caption({
       }, complain);
     };
     const altSpace = (e: KeyboardEvent) => {
+      // The desktop title bar has its own menu. Keep left Alt from
+      // activating the host menu, leaving AltGr and chord events alone.
+      if (
+        e.code === "AltLeft" &&
+        e.key === "Alt" &&
+        !e.ctrlKey &&
+        !e.shiftKey &&
+        !e.metaKey &&
+        !e.isComposing &&
+        "__TAURI_INTERNALS__" in window
+      ) {
+        e.preventDefault();
+        return;
+      }
       if (e.altKey && e.code === "Space" && !e.ctrlKey && !e.metaKey) {
         e.preventDefault();
         e.stopPropagation();

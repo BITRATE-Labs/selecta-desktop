@@ -1,7 +1,10 @@
 import "./upgrade-preferences";
+import { MixHistory } from "./smart-load";
 import { RoomPointers } from "./pointers";
 import { AgentFlashes } from "./agent-flash";
 import { useAnalysis } from "./auto-cues";
+import { Visuals } from "./visuals";
+import { reconnectObs } from "./obs-connect";
 import {
   Suspense,
   lazy,
@@ -36,6 +39,7 @@ import {
   roomTrack,
   waveDeck,
   mayUse,
+  external,
   listening,
 } from "./api";
 import { SampleEditor, OpenSampler, type SampleStart } from "./sample-editor";
@@ -65,15 +69,22 @@ import { Wave } from "./waves";
 import { Strip, Zoom, loadError, owned } from "./deck";
 import { hasFiles, useExplorer } from "./explorer";
 import { acceptsTrack, musicType } from "./track-drag";
+import { deckTrack } from "./deck-drop";
 import { Settings, type SettingsSection } from "./settings";
+import { browserMusic } from "./browser-music";
 import { Mixer } from "./mixer";
 import {
   LayoutPanel,
-  initial,
+  DisplayPreset,
+  presetNames,
+  presets,
+  presetDefaults,
+  type Preset,
   useLayout,
   type Pane,
   type View,
 } from "./layout";
+import { AlignmentProvider } from "./align-wave";
 import { Browser, type BrowserApi, splitNames, splits } from "./library";
 import {
   beatsText,
@@ -181,7 +192,15 @@ function App() {
   const recording = useRecordingFormat();
   const previousSpeakers = useRef(1);
   const [menu, menuOpen] = useState(false);
-  const { view: mode, layout, patch, selectView, style } = useLayout();
+  const {
+    view: mode,
+    layout,
+    patch,
+    selectView,
+    style,
+    preset,
+    selectPreset,
+  } = useLayout(!!s?.review);
   const maximumZoom = waveLimit(
     Math.max(
       0,
@@ -220,13 +239,16 @@ function App() {
   const [busy, doing] = useState("");
   const browser = useRef<BrowserApi>(null);
   const latest = useRef(s);
+  const [mixHistory] = useState(() => new MixHistory());
   useLayoutEffect(() => {
     latest.current = s;
+    if (s && !s.review) mixHistory.observe(s.view.board, s.view.at);
     painted();
-  }, [s]);
+  }, [s, mixHistory]);
   const put = useCallback(
-    (requested: Side | undefined, t?: Song) => {
+    (requested: Side | undefined, t?: Song, gesture?: "double" | "shift") => {
       const now = latest.current;
+      if (gesture === "shift" && !now?.deck_settings.smart_load) return;
       if (t?.unavailable && t.beatport && !now?.review) {
         openBeatport({ track: t.beatport.id });
         return;
@@ -236,12 +258,41 @@ function App() {
         return;
       }
       if (!now || !t || now.review) return;
-      const i = requested ?? firstFreeDeck(now);
-      if (i === undefined) return;
-      load(i, t, now, requested === undefined).catch(complain);
+      const free = requested ?? firstFreeDeck(now);
+      const smart =
+        free === undefined && gesture && now.deck_settings.smart_load;
+      const board = now.view.board,
+        plan = now.plan ?? board;
+      const i =
+        free ??
+        (smart && now.room?.online
+          ? mixHistory.choose(
+              board,
+              plan,
+              (n) =>
+                !now.checking?.[n] &&
+                !external(now.audio, n) &&
+                (!board.decks[n].owner ||
+                  board.decks[n].owner === now.room?.role) &&
+                (!plan.decks[n].owner ||
+                  plan.decks[n].owner === now.room?.role) &&
+                mayUse(board.decks[n], now) &&
+                mayUse(plan.decks[n], now),
+              now.room.role === "solo" ||
+                now.room.group?.settings?.open_control != null,
+            )
+          : undefined);
+      if (i === undefined) {
+        if (smart)
+          complain("No deck is safe to replace. Pause a deck and try again.");
+        return;
+      }
+      load(i, t, now, requested === undefined && !smart, !!smart).catch(
+        complain,
+      );
       return true;
     },
-    [openBeatport],
+    [openBeatport, mixHistory],
   );
   const dropFiles = useExplorer(latest, put, canLoad);
   const close = useCallback(() => show(""), []);
@@ -270,8 +321,10 @@ function App() {
     [pair],
   );
   const request = useRef(0);
+  const [readingLibrary, setReadingLibrary] = useState(true);
   const reload = useCallback(async () => {
     const serial = ++request.current;
+    setReadingLibrary(true);
     try {
       const data = await send<Library>("library");
       if (serial === request.current) {
@@ -281,10 +334,13 @@ function App() {
       }
     } catch (err) {
       complain(err);
+    } finally {
+      if (serial === request.current) setReadingLibrary(false);
     }
   }, []);
   const update = useUpdateCheck(lib.generation != null && !lib.qa);
   const autoChecked = useRef(false);
+  const [openingSources, setOpeningSources] = useState(false);
   const [sourceError, sourceFailed] = useState(false);
   const hasProfile = lib.discovery?.personal;
   const nativeSource = lib.catalog?.linked?.native;
@@ -306,6 +362,8 @@ function App() {
     )
       return;
     autoChecked.current = true;
+    const before = request.current;
+    setOpeningSources(true);
     const report = (e: unknown) => {
       sourceFailed(true);
       complain("Library unchanged · " + String(e));
@@ -313,6 +371,7 @@ function App() {
     // Only one catalog job owns the progress indicator and save transaction.
     // Reopen links in order, keeping every other provider usable on a failure.
     void (async () => {
+      let opened = true;
       if (openNative) {
         await readSource("connect").catch(report);
       } else if (!pausedSource && lib.changed && lib.catalog?.linked) {
@@ -324,14 +383,17 @@ function App() {
         lib.discovery?.files.length
       ) {
         await readSource("detected", 0).catch(report);
-      }
+      } else opened = false;
       for (const name of providers) {
         if (lib.catalog?.collections?.[name]) {
+          opened = true;
           await readLinked(name, "reopen").catch((e) => complain(String(e)));
         }
       }
-    })();
-  }, [lib, hasProfile, openNative, pausedSource]);
+      // A quick reopen can finish before the first generation poll.
+      if (opened && request.current === before) await reload();
+    })().finally(() => setOpeningSources(false));
+  }, [lib, hasProfile, openNative, pausedSource, reload]);
   useEffect(() => {
     if (!nativeSource || pausedSource || lib.qa) return;
     const id = window.setInterval(() => {
@@ -906,9 +968,21 @@ function App() {
             beatsText(wait);
   const can = (i: Side) => !!canLoad((s.plan || b).decks[i], s) && !review;
   const loadTrack = (i: Side, id?: string) => {
-    const t = id ? byId.get(id) : browser.current?.track();
-    // A dropped row can be missing while the library is refreshing.
-    if (id && !t) complain("Could not find that track. Drop it again");
+    if (id !== undefined && !can(i)) {
+      complain(
+        review
+          ? "Exit review before loading a track"
+          : loadBlock((s.plan || b).decks[i], s, i),
+      );
+      return;
+    }
+    const t = deckTrack(id, byId, lib.catalog?.native_ids, () =>
+      browser.current?.track(),
+    );
+    if (id !== undefined && !t) {
+      complain("Could not find that track. Drop it again");
+      return;
+    }
     return put(i, t);
   };
   const stacked = mode === "stack" && layout.detail;
@@ -960,6 +1034,12 @@ function App() {
   const canLink = !!b.decks[x].length && !!b.decks[y].length;
 
   const viewChoices: View[] = ["stack", "mix", "browse"];
+  const presetIcon = {
+    keyboard: "keyboard",
+    controller: "midi",
+    review: "takes",
+    practice: "loop",
+  } as const;
   const views = ["Stacked waveforms", "Waveforms in decks", "Large library"];
   const beatportPanel = (initial: EntryPoint, back: () => void) => (
     <Suspense fallback={null}>
@@ -981,1029 +1061,1102 @@ function App() {
   );
   return (
     <OpenSampler.Provider value={review ? null : editSample}>
-      <TextScale.Provider value={textSize.scale}>
-        <main
-          className={[
-            mode,
-            modal === "mapping" ? "mapping" : "",
-            review ? "reviewMode" : "",
-            layout.labels ? "" : "noLabels",
-            layout.values ? "values" : "",
-            live ? "shared" : "",
-            listener ? "listening" : "",
-            layout.library || review ? "" : "full",
-            layout.mixer ? "" : "externalMixer",
-            stacked ? "stacking" : "",
-          ].join(" ")}
-          style={style}
-          onContextMenu={(event) => {
-            const target = event.target;
-            if (
-              !(target instanceof Element) ||
-              target.closest(
-                "dialog,.preferences,input:not([type=range]),textarea,select",
+      <DisplayPreset.Provider value={preset}>
+        <TextScale.Provider value={textSize.scale}>
+          <main
+            className={[
+              mode,
+              modal === "mapping" ? "mapping" : "",
+              review ? "reviewMode" : "",
+              layout.labels ? "" : "noLabels",
+              layout.values ? "values" : "",
+              live ? "shared" : "",
+              listener ? "listening" : "",
+              layout.library || review ? "" : "full",
+              layout.mixer ? "" : "externalMixer",
+              stacked ? "stacking" : "",
+            ].join(" ")}
+            style={style}
+            onContextMenu={(event) => {
+              const target = event.target;
+              if (
+                !(target instanceof Element) ||
+                target.closest(
+                  "dialog,.preferences,input:not([type=range]),textarea,select",
+                )
               )
-            )
-              return;
-            const pane: Pane | undefined = target.closest(".wave,.stacked")
-              ? "Waves"
-              : target.closest(".deck")
-                ? "Decks"
-                : target.closest(".mixer")
-                  ? "Mixer"
-                  : target.closest(".crate")
-                    ? "Library"
-                    : target.closest(".timeline")
-                      ? "Review"
-                      : undefined;
-            if (pane) {
-              event.preventDefault();
-              preferences(pane);
-            }
-          }}
-        >
-          <DeckHints />
-          <Caption s={s} update={update} openUpdates={() => show("updates")}>
-            <MenuBar
-              items={{
-                File: [
-                  {
-                    name: "Settings…",
-                    id: "settings",
-                    icon: "settings",
-                    run: openSettings,
-                  },
-                  {
-                    name: "Music folders…",
-                    run: openMusic,
-                    icon: "folder",
-                    unavailable: !!review,
-                  },
-                  {
-                    name: "Import folders & playlists…",
-                    run: () => show("folders"),
-                    icon: "library",
-                    unavailable: !!review,
-                  },
-                  {
-                    name: "Open recording",
-                    run: () => show("takes"),
-                    icon: "takes",
-                    unavailable: !!active,
-                  },
-                  {
-                    name: "Audio outputs",
-                    run: () => show("audio"),
-                    icon: "speaker",
-                  },
-                  {
-                    name: "MIDI Learn…",
-                    run: () => show("mapping"),
-                    icon: "midi",
-                    unavailable: !!review,
-                  },
-                  {
-                    name: "Controller settings…",
-                    id: "midi-settings",
-                    run: () => show("midi"),
-                    icon: "midi",
-                    unavailable: !!review,
-                  },
-                ],
-                View: [
-                  ...viewChoices.map((v, i) => ({
-                    name: views[i],
-                    selected: v === mode,
-                    run: () => selectView(v),
-                  })),
-                  {
-                    name: "Customize layout…",
-                    run: () => preferences("Decks"),
-                    icon: "settings",
-                  },
-                  {
-                    name: "Library",
-                    selected: layout.library,
-                    unavailable: !!review,
-                    run: () => patch({ library: !layout.library }),
-                  },
-                  {
-                    name: "Text size…",
-                    run: () => show("text"),
-                    id: "text-settings",
-                    icon: "text",
-                  },
-                  {
-                    name: s.headset
-                      ? "Headset display · On"
-                      : "Headset display…",
-                    id: "headset-display",
-                    hidden: !on("steamvr"),
-                    run: () => show("headset"),
-                    icon: "headset",
-                  },
-                  {
-                    name: layout.locked
-                      ? "Unlock layout sizes"
-                      : "Lock layout sizes",
-                    icon: layout.locked ? "unlock" : "lock",
-                    run: () => patch({ locked: !layout.locked }),
-                  },
-                  {
-                    name: "Reset this view",
-                    unavailable: layout.locked,
-                    icon: "reset",
-                    run: () => patch(initial[mode]),
-                  },
-                ],
-                Decks: [
-                  {
-                    name: "Sampler…",
-                    icon: "pads",
-                    unavailable: !!review,
-                    run: () => editSample({ id: browser.current?.track()?.id }),
-                  },
-                  ...sides.map((i) => ({
-                    name: "Load selection on " + letter(i),
-                    key: String(i + 1),
-                    unavailable: !can(i) || !layout.library,
-                    run: () => loadTrack(i),
-                  })),
-                  {
-                    name: "Link marks · " + pairLabel,
-                    icon: "link",
-                    unavailable: !canLink || !!review,
-                    run: link,
-                  },
-                  {
-                    name: "Double countdown",
-                    selected: layout.guidance,
-                    run: () => patch({ guidance: !layout.guidance }),
-                  },
-                  {
-                    name: "Beat jump pads…",
-                    icon: "pads",
-                    unavailable: !!review,
-                    run: () => show("jumps"),
-                  },
-                  {
-                    name: "Waveform settings…",
-                    icon: "waves",
-                    run: () => preferences("Waves"),
-                  },
-                  {
-                    name: "Mixer settings…",
-                    icon: "settings",
-                    run: () => preferences("Mixer"),
-                  },
-                ],
-                Library: [
-                  {
-                    name: "Music folders…",
-                    id: "music-folders-open",
-                    icon: "folder",
-                    run: openMusic,
-                    unavailable: !!review,
-                  },
-                  {
-                    name: "Import folder once…",
-                    id: "import",
-                    icon: "folder",
-                    run: folder,
-                    unavailable: !!busy || !!review,
-                  },
-                  {
-                    name: "Import folders & playlists…",
-                    id: "folders",
-                    icon: "library",
-                    run: () => show("folders"),
-                    unavailable: !!busy || !!review,
-                  },
-                  {
-                    name: "Find track",
-                    icon: "search",
-                    key: "F",
-                    unavailable: !!review,
-                    run: searchActive,
-                  },
-                  {
-                    name: "Rekordbox…",
-                    id: "xml",
-                    icon: "link",
-                    unavailable: !!review,
-                    run: () => show("xml"),
-                  },
-                  {
-                    name: "Serato & VirtualDJ…",
-                    id: "linked-libraries",
-                    icon: "library",
-                    unavailable: !!review,
-                    run: () => show("linked-libraries"),
-                  },
-                  {
-                    name: "Beatport…",
-                    id: "beatport-open",
-                    icon: "disc",
-                    unavailable: !!review,
-                    run: () => openBeatport(),
-                  },
-                  {
-                    name: "Selecta online playlists…",
-                    id: "selecta-open",
-                    icon: "playlist",
-                    unavailable: !!review,
-                    run: () => show("selecta"),
-                  },
-                  ...splits.map((n) => ({
-                    name: splitNames[n],
-                    icon: n,
-                    unavailable: !!review,
-                    run: () => {
-                      patch({ library: true });
-                      requestAnimationFrame(() => browser.current?.split(n));
+                return;
+              const pane: Pane | undefined = target.closest(".wave,.stacked")
+                ? "Waves"
+                : target.closest(".deck")
+                  ? "Decks"
+                  : target.closest(".mixer")
+                    ? "Mixer"
+                    : target.closest(".crate")
+                      ? "Library"
+                      : target.closest(".timeline")
+                        ? "Review"
+                        : undefined;
+              if (pane) {
+                event.preventDefault();
+                preferences(pane);
+              }
+            }}
+          >
+            <DeckHints />
+            <Caption s={s} update={update} openUpdates={() => show("updates")}>
+              <MenuBar
+                items={{
+                  File: [
+                    {
+                      name: "Settings…",
+                      id: "settings",
+                      icon: "settings",
+                      run: openSettings,
                     },
-                  })),
-                  {
-                    name: "Library settings…",
-                    icon: "columns",
-                    run: () => preferences("Library"),
-                  },
-                ],
-                Session: [
-                  {
-                    name: live ? "Private session" : "Invite or join a friend",
-                    icon: "room",
-                    run: () => show("room"),
-                    unavailable: !!review,
-                  },
-                  {
-                    name: "VRDex events and profile…",
-                    id: "vrdex-open",
-                    icon: "link",
-                    run: () => show("vrdex"),
-                  },
-                  {
-                    name: active ? "Stop recording" : "Record",
-                    icon: "rec",
-                    unavailable: !!review,
-                    run: capture,
-                  },
-                  {
-                    name: recording.performance
-                      ? "Switch to practice mode"
-                      : "Switch to performance mode",
-                    id: "performance-mode",
-                    icon: "checkpoint",
-                    run: () => recording.setPerformance(!recording.performance),
-                    unavailable: !!review,
-                  },
-                  {
-                    name: "Recording settings…",
-                    id: "recording-settings",
-                    icon: "settings",
-                    unavailable: !!active,
-                    run: () => menuOpen(true),
-                  },
-                  {
-                    name: "Recordings",
-                    icon: "takes",
-                    run: () => show("takes"),
-                    unavailable: !!active,
-                  },
-                ],
-                Help: [
-                  {
-                    name: "Keyboard and practice",
-                    icon: "keyboard",
-                    run: () => show("help"),
-                    key: "?",
-                  },
-                  {
-                    name: "Diagnostics…",
-                    icon: "waves",
-                    run: () => show("diagnostics"),
-                  },
-                  {
-                    name: "Open logs folder",
-                    icon: "folder",
-                    run: () =>
-                      void send("log", { action: "open" }).catch(complain),
-                  },
-                  {
-                    name: "Version and updates…",
-                    icon: "update",
-                    run: () => show("updates"),
-                  },
-                  {
-                    name: "Usage analytics…",
-                    icon: "shield",
-                    run: () => show("usage"),
-                  },
-                  {
-                    name: "Privacy",
-                    icon: "shield",
-                    run: () => void send("privacy_page").catch(complain),
-                  },
-                ],
-                ...developmentMenu(),
-              }}
-            />
-            <span className="grow captionSpace" data-drag>
-              <Reactions />
-            </span>
-            {review ? (
-              <>
-                <span className="badge amber">Read-only</span>
-                <button
-                  className="bare"
-                  data-id="leave-review"
-                  onClick={() =>
-                    send("offline")
-                      .then(() => history(undefined))
-                      .catch(complain)
-                  }
-                >
-                  <Icon name="back" />
-                  Leave review
-                </button>
-                <button className="primary" onClick={retry} data-id="retry">
-                  Try again · save replay
-                </button>
-              </>
-            ) : (
-              <>
-                <button
-                  data-id="room"
-                  className={
-                    "bare room " + (live && room.online ? "online" : "")
-                  }
-                  onClick={() => show("room")}
-                >
-                  <Icon name={live ? "people" : "room"} size={18} />
-                  {!live ? (
-                    "B2B"
-                  ) : session ? (
-                    <span>
-                      {!room.online
-                        ? session.phase
-                        : listener
-                          ? "Listening"
-                          : nDJs + (nDJs === 1 ? " DJ" : " DJs")}
-                    </span>
-                  ) : (
-                    roleName(room.role) + (room.online ? "" : " · waiting")
-                  )}
-                  {!!attention && room?.online && (
-                    <span className="roomAttention">{attention}</span>
-                  )}
-                </button>
-                {live && session && !ended && (
+                    {
+                      name: "Music folders…",
+                      run: openMusic,
+                      icon: "folder",
+                      unavailable: !!review,
+                    },
+                    {
+                      name: "Import folders & playlists…",
+                      run: () => show("folders"),
+                      icon: "library",
+                      unavailable: !!review,
+                    },
+                    {
+                      name: "Open recording",
+                      run: () => show("takes"),
+                      icon: "takes",
+                      unavailable: !!active,
+                    },
+                    {
+                      name: "Audio outputs",
+                      run: () => show("audio"),
+                      icon: "speaker",
+                    },
+                    {
+                      name: "MIDI Learn…",
+                      run: () => show("mapping"),
+                      icon: "midi",
+                      unavailable: !!review,
+                    },
+                    {
+                      name: "Controller settings…",
+                      id: "midi-settings",
+                      run: () => show("midi"),
+                      icon: "midi",
+                      unavailable: !!review,
+                    },
+                  ],
+                  View: [
+                    ...(on("stage")
+                      ? [
+                          {
+                            name: "Visuals",
+                            run: () =>
+                              window.dispatchEvent(new Event("open-visuals")),
+                          },
+                        ]
+                      : []),
+                    ...presets.map((p) => ({
+                      name: presetNames[p],
+                      selected: preset === p,
+                      unavailable: !!review,
+                      run: () => selectPreset(p),
+                    })),
+                    ...viewChoices.map((v, i) => ({
+                      name: views[i],
+                      selected: v === mode,
+                      run: () => selectView(v),
+                    })),
+                    {
+                      name: "Customize layout…",
+                      run: () => preferences("Decks"),
+                      icon: "settings",
+                    },
+                    {
+                      name: "Library",
+                      selected: layout.library,
+                      unavailable: !!review,
+                      run: () => patch({ library: !layout.library }),
+                    },
+                    {
+                      name: "Text size…",
+                      run: () => show("text"),
+                      id: "text-settings",
+                      icon: "text",
+                    },
+                    {
+                      name: s.headset
+                        ? "Headset display · On"
+                        : "Headset display…",
+                      id: "headset-display",
+                      hidden: !on("steamvr"),
+                      run: () => show("headset"),
+                      icon: "headset",
+                    },
+                    {
+                      name: layout.locked
+                        ? "Unlock layout sizes"
+                        : "Lock layout sizes",
+                      icon: layout.locked ? "unlock" : "lock",
+                      run: () => patch({ locked: !layout.locked }),
+                    },
+                    {
+                      name: "Reset this view",
+                      unavailable: layout.locked,
+                      icon: "reset",
+                      run: () => patch(presetDefaults(preset, mode)),
+                    },
+                  ],
+                  Decks: [
+                    {
+                      name: "Sampler…",
+                      icon: "pads",
+                      unavailable: !!review,
+                      run: () =>
+                        editSample({ id: browser.current?.track()?.id }),
+                    },
+                    ...sides.map((i) => ({
+                      name: "Load selection on " + letter(i),
+                      key: String(i + 1),
+                      unavailable: !can(i) || !layout.library,
+                      run: () => loadTrack(i),
+                    })),
+                    {
+                      name: "Link marks · " + pairLabel,
+                      icon: "link",
+                      unavailable: !canLink || !!review,
+                      run: link,
+                    },
+                    {
+                      name: "Double countdown",
+                      selected: layout.guidance,
+                      run: () => patch({ guidance: !layout.guidance }),
+                    },
+                    {
+                      name: "Beat jump pads…",
+                      icon: "pads",
+                      unavailable: !!review,
+                      run: () => show("jumps"),
+                    },
+                    {
+                      name: "Waveform settings…",
+                      icon: "waves",
+                      run: () => preferences("Waves"),
+                    },
+                    {
+                      name: "Mixer settings…",
+                      icon: "settings",
+                      run: () => preferences("Mixer"),
+                    },
+                  ],
+                  Library: [
+                    ...(browserMusic.selectaVault
+                      ? [
+                          {
+                            name: "Selecta Vault…",
+                            id: "vault",
+                            run: browserMusic.selectaVault,
+                            unavailable: !!busy || !!review,
+                          },
+                        ]
+                      : []),
+                    {
+                      name: "Music folders…",
+                      id: "music-folders-open",
+                      icon: "folder",
+                      run: openMusic,
+                      unavailable: !!review,
+                    },
+                    {
+                      name: "Import folder once…",
+                      id: "import",
+                      icon: "folder",
+                      run: folder,
+                      unavailable: !!busy || !!review,
+                    },
+                    {
+                      name: "Import folders & playlists…",
+                      id: "folders",
+                      icon: "library",
+                      run: () => show("folders"),
+                      unavailable: !!busy || !!review,
+                    },
+                    {
+                      name: "Find track",
+                      icon: "search",
+                      key: "F",
+                      unavailable: !!review,
+                      run: searchActive,
+                    },
+                    {
+                      name: "Rekordbox…",
+                      id: "xml",
+                      icon: "link",
+                      unavailable: !!review,
+                      run: () => show("xml"),
+                    },
+                    {
+                      name: "Serato & VirtualDJ…",
+                      id: "linked-libraries",
+                      icon: "library",
+                      unavailable: !!review,
+                      run: () => show("linked-libraries"),
+                    },
+                    {
+                      name: "Beatport…",
+                      id: "beatport-open",
+                      icon: "disc",
+                      unavailable: !!review,
+                      run: () => openBeatport(),
+                    },
+                    {
+                      name: "Selecta online playlists…",
+                      id: "selecta-open",
+                      icon: "playlist",
+                      unavailable: !!review,
+                      run: () => show("selecta"),
+                    },
+                    ...splits.map((n) => ({
+                      name: splitNames[n],
+                      icon: n,
+                      unavailable: !!review,
+                      run: () => {
+                        patch({ library: true });
+                        requestAnimationFrame(() => browser.current?.split(n));
+                      },
+                    })),
+                    {
+                      name: "Library settings…",
+                      icon: "columns",
+                      run: () => preferences("Library"),
+                    },
+                  ],
+                  Session: [
+                    {
+                      name: live
+                        ? "Private session"
+                        : "Invite or join a friend",
+                      icon: "room",
+                      run: () => show("room"),
+                      unavailable: !!review,
+                    },
+                    {
+                      name: "VRDex events and profile…",
+                      id: "vrdex-open",
+                      icon: "link",
+                      run: () => show("vrdex"),
+                    },
+                    {
+                      name: active ? "Stop recording" : "Record",
+                      icon: "rec",
+                      unavailable: !!review,
+                      run: capture,
+                    },
+                    {
+                      name: recording.performance
+                        ? "Switch to practice mode"
+                        : "Switch to performance mode",
+                      id: "performance-mode",
+                      icon: "checkpoint",
+                      run: () =>
+                        recording.setPerformance(!recording.performance),
+                      unavailable: !!review,
+                    },
+                    {
+                      name: "Recording settings…",
+                      id: "recording-settings",
+                      icon: "settings",
+                      unavailable: !!active,
+                      run: () => menuOpen(true),
+                    },
+                    {
+                      name: "Recordings",
+                      icon: "takes",
+                      run: () => show("takes"),
+                      unavailable: !!active,
+                    },
+                  ],
+                  Help: [
+                    {
+                      name: "Keyboard and practice",
+                      icon: "keyboard",
+                      run: () => show("help"),
+                      key: "?",
+                    },
+                    {
+                      name: "Diagnostics…",
+                      icon: "waves",
+                      run: () => show("diagnostics"),
+                    },
+                    {
+                      name: "Open logs folder",
+                      icon: "folder",
+                      run: () =>
+                        void send("log", { action: "open" }).catch(complain),
+                    },
+                    {
+                      name: "Version and updates…",
+                      icon: "update",
+                      run: () => show("updates"),
+                    },
+                    {
+                      name: "Usage analytics…",
+                      icon: "shield",
+                      run: () => show("usage"),
+                    },
+                    {
+                      name: "Privacy",
+                      icon: "shield",
+                      run: () => void send("privacy_page").catch(complain),
+                    },
+                  ],
+                  ...developmentMenu(),
+                }}
+              />
+              <span className="grow captionSpace" data-drag>
+                <Reactions />
+              </span>
+              {review ? (
+                <>
+                  <span className="badge amber">Read-only</span>
                   <button
-                    className="bare roomLeader"
+                    className="bare"
+                    data-id="leave-review"
+                    onClick={() =>
+                      send("offline")
+                        .then(() => history(undefined))
+                        .catch(complain)
+                    }
+                  >
+                    <Icon name="back" />
+                    Leave review
+                  </button>
+                  <button className="primary" onClick={retry} data-id="retry">
+                    Try again · save replay
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    data-id="room"
+                    className={
+                      "bare room " + (live && room.online ? "online" : "")
+                    }
                     onClick={() => show("room")}
                   >
-                    <Icon name="clock" size={14} />
-                    <span data-hint-clip>
-                      {roomLeader
-                        ? "Leader · " +
-                          (roomLeader === room.role
-                            ? "You"
-                            : roleName(roomLeader, session))
-                        : "Choose leader"}
-                    </span>
+                    <Icon name={live ? "people" : "room"} size={18} />
+                    {!live ? (
+                      "B2B"
+                    ) : session ? (
+                      <span>
+                        {!room.online
+                          ? session.phase
+                          : listener
+                            ? "Listening"
+                            : nDJs + (nDJs === 1 ? " DJ" : " DJs")}
+                      </span>
+                    ) : (
+                      roleName(room.role) + (room.online ? "" : " · waiting")
+                    )}
+                    {!!attention && room?.online && (
+                      <span className="roomAttention">{attention}</span>
+                    )}
                   </button>
-                )}
-                <button
-                  data-id={active ? "capture" : "record"}
-                  disabled={!!busy}
-                  className={"captureButton " + (active ? "recording" : "")}
-                  onClick={capture}
-                  aria-description={
-                    active
-                      ? "Stop and save on this computer."
-                      : hasInputs(s.audio)
-                        ? "Record the stereo mix with external inputs."
-                        : recording.format === "both"
-                          ? "Save replay and stereo mix."
-                          : recording.format === "audio"
-                            ? "Save the stereo mix only."
-                            : "Save the replay only."
-                  }
-                >
-                  <Icon name={active ? "stop" : "rec"} size={14} fill />{" "}
-                  {active ? "Stop " + clock(active[0]) : "Record"}
-                </button>
-                {active && <LiveFlag disabled={active[3] || !!busy} />}
-                {active?.[2] && !recording.performance && (
-                  <button
-                    className="bare liveClip"
-                    data-id="clip-live"
-                    aria-label="Clip recording"
-                    data-hint="Clip recording · Ctrl + Shift + C"
-                    disabled={active[3] || !!busy}
-                    onClick={() => show("clip")}
-                  >
-                    <Icon name="cut" size={16} />
-                    <span>Clip</span>
-                  </button>
-                )}
-              </>
-            )}
-            <nav>
-              <button
-                className="bare"
-                aria-label="Recordings"
-                data-id="takes"
-                disabled={!!active || !!busy}
-                onClick={() => show("takes")}
-              >
-                <Icon name="takes" size={18} />
-                <span>Recordings</span>
-              </button>
-              <button
-                className="bare"
-                data-id="audio"
-                aria-label="Audio outputs"
-                onClick={() => show("audio")}
-              >
-                <Icon name="speaker" size={18} />
-                <span>
-                  Audio
-                  {s.obs && (
-                    <b
-                      className={
-                        "obsStatus" + (s.obs.connected ? " active" : "")
-                      }
+                  {live && session && !ended && (
+                    <button
+                      className="bare roomLeader"
+                      onClick={() => show("room")}
                     >
-                      OBS
-                    </b>
+                      <Icon name="clock" size={14} />
+                      <span data-hint-clip>
+                        {roomLeader
+                          ? "Leader · " +
+                            (roomLeader === room.role
+                              ? "You"
+                              : roleName(roomLeader, session))
+                          : "Choose leader"}
+                      </span>
+                    </button>
                   )}
-                </span>
-              </button>
-              <button
-                className="bare"
-                aria-label="MIDI Learn"
-                data-id="map-decks"
-                disabled={!!review}
-                onClick={() => show("mapping")}
-              >
-                <Icon name="midi" size={19} />
-                <span>MIDI</span>
-              </button>
-              {s.agent_enabled && (
+                  <button
+                    data-id={active ? "capture" : "record"}
+                    disabled={!!busy}
+                    className={"captureButton " + (active ? "recording" : "")}
+                    onClick={capture}
+                    aria-description={
+                      active
+                        ? "Stop and save on this computer."
+                        : hasInputs(s.audio)
+                          ? "Record the stereo mix with external inputs."
+                          : recording.format === "both"
+                            ? "Save replay and stereo mix."
+                            : recording.format === "audio"
+                              ? "Save the stereo mix only."
+                              : "Save the replay only."
+                    }
+                  >
+                    <Icon name={active ? "stop" : "rec"} size={14} fill />{" "}
+                    {active ? "Stop " + clock(active[0]) : "Record"}
+                  </button>
+                  {active && <LiveFlag disabled={active[3] || !!busy} />}
+                  {active?.[2] && !recording.performance && (
+                    <button
+                      className="bare liveClip"
+                      data-id="clip-live"
+                      aria-label="Clip recording"
+                      data-hint="Clip recording · Ctrl + Shift + C"
+                      disabled={active[3] || !!busy}
+                      onClick={() => show("clip")}
+                    >
+                      <Icon name="cut" size={16} />
+                      <span>Clip</span>
+                    </button>
+                  )}
+                </>
+              )}
+              <nav>
+                {on("stage") && <Visuals />}
+                <label className="presetPicker" data-hint={presetNames[preset]}>
+                  <Icon name={presetIcon[preset]} size={17} />
+                  <select
+                    aria-label="Display preset"
+                    data-id="display-preset"
+                    value={preset}
+                    disabled={!!review}
+                    onChange={(e) => selectPreset(e.target.value as Preset)}
+                  >
+                    {presets.map((p) => (
+                      <option key={p} value={p}>
+                        {presetNames[p]}
+                      </option>
+                    ))}
+                  </select>
+                </label>
                 <button
-                  className="bare agentActive"
+                  className="bare"
+                  aria-label="Recordings"
+                  data-id="takes"
+                  disabled={!!active || !!busy}
+                  onClick={() => show("takes")}
+                >
+                  <Icon name="takes" size={18} />
+                  <span>Recordings</span>
+                </button>
+                <button
+                  className="bare"
+                  data-id="audio"
+                  aria-label="Audio outputs"
+                  onClick={() => show("audio")}
+                >
+                  <Icon name="speaker" size={18} />
+                  <span>
+                    Audio
+                    {s.obs && (
+                      <b
+                        className={
+                          "obsStatus" + (s.obs.connected ? " active" : "")
+                        }
+                      >
+                        OBS
+                      </b>
+                    )}
+                  </span>
+                </button>
+                <button
+                  className="bare"
+                  aria-label="MIDI Learn"
+                  data-id="map-decks"
+                  disabled={!!review}
+                  onClick={() => show("mapping")}
+                >
+                  <Icon name="midi" size={19} />
+                  <span>MIDI</span>
+                </button>
+                {s.agent_enabled && (
+                  <button
+                    className="bare agentActive"
+                    onClick={() => {
+                      closePrefs();
+                      setSettings("privacy");
+                    }}
+                  >
+                    Agent on
+                  </button>
+                )}
+                <button
+                  className={"bare layoutButton " + (customize ? "chosen" : "")}
+                  data-hint="Customize layout"
+                  aria-description="Right-click a section to change it."
+                  aria-label="Customize layout"
+                  data-id="viewPrefs"
+                  onClick={() => preferences(customize ? undefined : "Decks")}
+                >
+                  <Icon name="settings" size={18} />
+                  <span>Layout</span>
+                </button>
+                <button
+                  className="bare layoutLock"
+                  data-id="layout-lock"
+                  aria-pressed={layout.locked}
+                  aria-label={
+                    layout.locked ? "Unlock layout sizes" : "Lock layout sizes"
+                  }
+                  onClick={() => patch({ locked: !layout.locked })}
+                >
+                  <Icon name={layout.locked ? "lock" : "unlock"} size={15} />
+                </button>
+              </nav>
+            </Caption>
+            <div className="performance">
+              {stacked && (
+                <div className="stacked">
+                  {order.map((i) => (
+                    <div
+                      key={i + "-" + b.decks[i].id}
+                      className={cssSide(i)}
+                      onDragOver={(e) => {
+                        if (
+                          hasFiles(e.dataTransfer)
+                            ? can(i)
+                            : acceptsTrack(e.dataTransfer, i)
+                        ) {
+                          e.preventDefault();
+                          e.dataTransfer.dropEffect = "copy";
+                          if (can(i)) e.currentTarget.classList.add("dropWave");
+                        }
+                      }}
+                      onDragLeave={(e) => {
+                        if (
+                          !e.currentTarget.contains(
+                            e.relatedTarget as Node | null,
+                          )
+                        )
+                          e.currentTarget.classList.remove("dropWave");
+                      }}
+                      onDrop={(e) => {
+                        e.currentTarget.classList.remove("dropWave");
+                        if (hasFiles(e.dataTransfer)) {
+                          e.preventDefault();
+                          dropFiles(i, e.dataTransfer, can(i));
+                          return;
+                        }
+                        if (!acceptsTrack(e.dataTransfer, i)) return;
+                        e.preventDefault();
+                        loadTrack(i, e.dataTransfer.getData(musicType));
+                      }}
+                    >
+                      <Wave
+                        board={b}
+                        songs={songs}
+                        d={waveDeck(b.decks[i], room?.group?.decks[i])}
+                        song={songs[i]}
+                        preparing={
+                          !!room?.group?.decks[i] &&
+                          room.group.decks[i]?.id === b.decks[i].id &&
+                          !room.group.decks[i]?.pages
+                        }
+                        i={i}
+                        view={layout}
+                        stacked
+                        readonly={!owned(s, i)}
+                        error={loadError(s, i)}
+                        load={can(i) ? () => loadTrack(i) : undefined}
+                      />
+                    </div>
+                  ))}
+                </div>
+              )}
+              {stacked && (layout.library || review) && (
+                <LibraryDivider {...splitProps} upper />
+              )}
+              <div className="desk">
+                <div className="deckColumn">
+                  {deck(order[0])}
+                  {deck(order[2])}
+                </div>
+                <Mixer
+                  s={s}
+                  layout={layout}
+                  cue={cue}
+                  phone={phone}
+                  bass={bass}
+                />
+                <div className="deckColumn">
+                  {deck(order[1])}
+                  {deck(order[3])}
+                </div>
+                {layout.agentMoves && <AgentFlashes list={s.agent_flash} />}
+              </div>
+            </div>
+            {(layout.library || review) && <LibraryDivider {...splitProps} />}
+            {review ? (
+              meta ? (
+                <Timeline
+                  key={meta.name}
+                  s={s}
+                  meta={meta}
+                  songs={byId}
+                  layout={layout}
+                />
+              ) : (
+                <div className="loading">Opening timeline…</div>
+              )
+            ) : (
+              layout.library && (
+                <OpenBeatport.Provider value={openBeatport}>
+                  <Browser
+                    checking={
+                      openingSources ||
+                      (!lib.songs.length &&
+                        (readingLibrary || s.importing.active))
+                    }
+                    bridge={browser}
+                    lib={lib}
+                    layout={layout}
+                    ids={b.decks.map((d) => d.id).join("|")}
+                    allowed={sides.map((i) => +can(i)).join("")}
+                    put={put}
+                    xml={openXml}
+                    music={openMusic}
+                    shared={live}
+                    preview={!!room?.online && !!room.group?.prefetch}
+                    demo={loadExample}
+                  />
+                </OpenBeatport.Provider>
+              )
+            )}
+            <footer>
+              {!review && (
+                <button
+                  className="bare"
+                  data-id="toggleLibrary"
+                  aria-pressed={layout.library}
+                  onClick={() => patch({ library: !layout.library })}
+                >
+                  <Icon name="library" />
+                  Library
+                </button>
+              )}
+              <span className="state">
+                <i />
+                {review ? (
+                  "Offline review"
+                ) : !live ? (
+                  "Offline"
+                ) : room.online ? (
+                  room.group ? (
+                    <button
+                      className="bare roomStatus"
+                      onClick={() => show("room")}
+                    >
+                      {room.group.gaps
+                        ? room.group.gaps +
+                          (room.group.gaps === 1
+                            ? " audio gap · "
+                            : " audio gaps · ")
+                        : ""}
+                      {room.group.transfers.length
+                        ? "Sharing audio"
+                        : "In sync"}
+                    </button>
+                  ) : (
+                    "Connected · " + room.rtt_ms.toFixed(0) + " ms round trip"
+                  )
+                ) : (
+                  session?.phase || "Waiting for a friend"
+                )}
+              </span>
+              {live && !!s.late && <b className="bad">{s.late} late moves</b>}
+              {layout.detail && (
+                <Zoom layout={layout} patch={patch} maximum={maximumZoom} />
+              )}
+              {!review && layout.link && (
+                <div className="pair">
+                  <select
+                    aria-label="Decks to link"
+                    value={pairNo}
+                    onChange={(e) => pickPair(+e.target.value)}
+                  >
+                    {pairOptions.map((p, n) => (
+                      <option key={n} value={n}>
+                        {p.map(letter).join(" + ")}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    className="bare"
+                    disabled={!canLink}
+                    data-id="link"
+                    data-hint="Saves both cues and drop marks"
+                    onClick={link}
+                  >
+                    <Icon name="link" size={14} />
+                    Link marks
+                  </button>
+                  {!live &&
+                    lib.links.some((l) =>
+                      l.ids.every((id) => byId.has(id)),
+                    ) && (
+                      <label
+                        className="savedPairs"
+                        data-hint={"Load saved pair on decks " + pairLabel}
+                      >
+                        <Icon name="loadPair" size={15} />
+                        <span>Saved pairs</span>
+                        <Icon name="down" size={12} />
+                        <select
+                          aria-label="Saved pairs"
+                          value=""
+                          onChange={(e) => recallPair(+e.target.value)}
+                        >
+                          <option value="" disabled>
+                            Load on {pairLabel}
+                          </option>
+                          {lib.links.map(
+                            (l, n) =>
+                              l.ids.every((id) => byId.has(id)) && (
+                                <option key={n} value={n}>
+                                  {l.ids
+                                    .map(
+                                      (id) => byId.get(id)?.title || "Missing",
+                                    )
+                                    .join(" × ")}
+                                </option>
+                              ),
+                          )}
+                        </select>
+                      </label>
+                    )}
+                </div>
+              )}
+              {!review && layout.guidance && canLink && (
+                <button
+                  className="bare guide"
+                  onClick={() => patch({ guidance: false })}
+                  data-hint="Hide countdown"
+                >
+                  {prompt}
+                  <Icon name="close" size={13} />
+                </button>
+              )}
+              <span className="grow" />
+              {s.grids &&
+                !s.importing.active &&
+                !review &&
+                !live &&
+                !active && (
+                  <button
+                    className="bare"
+                    data-id="grid-progress"
+                    data-hint="Stop background analysis"
+                    aria-description={s.grids.found + " tempos saved."}
+                    onClick={() => issue("cancel_grids")}
+                  >
+                    {s.grids.paused ? "Grid check paused" : "Finding tempos"}{" "}
+                    {s.grids.done}/{s.grids.total}
+                    <Icon name="close" size={12} />
+                  </button>
+                )}
+              {s.importing.active && (
+                <button className="bare" onClick={folder}>
+                  {s.importing.total
+                    ? s.importing.completed.toLocaleString() +
+                      " / " +
+                      s.importing.total.toLocaleString()
+                    : "Reading music…"}
+                </button>
+              )}
+              {active?.[3] ? (
+                <b className="bad" role="alert">
+                  Recording incomplete · Stop to save
+                </b>
+              ) : active &&
+                (minutesLeft(s.recordings?.free, active[1], active[2]) ?? 60) <
+                  60 ? (
+                <b
+                  role="status"
+                  data-id="record-space"
+                  style={{ color: "var(--amber)" }}
+                >
+                  Space for{" "}
+                  {minutesLeft(s.recordings?.free, active[1], active[2])} min
+                  more
+                </b>
+              ) : active && active[4] >= 2 * HZ ? (
+                <b
+                  role="status"
+                  data-id="writer-backlog"
+                  style={{ color: "var(--amber)" }}
+                  data-hint="The drive is behind. Keep the app open"
+                >
+                  Recording buffered
+                </b>
+              ) : null}
+              {!review &&
+                s.audio.choice.asio?.mic != null &&
+                s.audio.local.mic !== 0 && (
+                  <button
+                    className="micOpen"
+                    data-id="mute-mic"
+                    data-hint="Mute microphone"
+                    onClick={() =>
+                      issue("local_audio", { side: 0, name: "mic", value: 0 })
+                    }
+                  >
+                    <Icon name="vocal" size={14} />
+                    {s.audio.local.mic === 2 ? "Talkover" : "Mic on"}
+                  </button>
+                )}
+              <div
+                className={
+                  "speakerLevel" +
+                  (s.audio.local.speakers === 0 ? " silent" : "")
+                }
+              >
+                <button
+                  className="bare"
+                  data-id="speaker-mute"
+                  aria-label={
+                    s.audio.local.speakers ? "Mute speakers" : "Unmute speakers"
+                  }
+                  aria-pressed={s.audio.local.speakers === 0}
+                  data-hint={
+                    s.audio.local.speakers
+                      ? "Mute only this computer’s speakers"
+                      : "Restore speaker level"
+                  }
                   onClick={() => {
-                    closePrefs();
-                    setSettings("privacy");
+                    if (s.audio.local.speakers)
+                      previousSpeakers.current = s.audio.local.speakers;
+                    void issue(
+                      "speakers",
+                      {
+                        value: s.audio.local.speakers
+                          ? 0
+                          : previousSpeakers.current,
+                      },
+                      "speakers",
+                    );
                   }}
                 >
-                  Agent on
+                  <Icon
+                    name={s.audio.local.speakers ? "speaker" : "speakerOff"}
+                    size={16}
+                  />
+                  <span>Speakers</span>
                 </button>
-              )}
-              <button
-                className={"bare layoutButton " + (customize ? "chosen" : "")}
-                data-hint="Customize layout"
-                aria-description="Right-click a section to change it."
-                aria-label="Customize layout"
-                data-id="viewPrefs"
-                onClick={() => preferences(customize ? undefined : "Decks")}
-              >
-                <Icon name="settings" size={18} />
-                <span>Layout</span>
-              </button>
-              <button
-                className="bare layoutLock"
-                data-id="layout-lock"
-                aria-pressed={layout.locked}
-                aria-label={
-                  layout.locked ? "Unlock layout sizes" : "Lock layout sizes"
-                }
-                onClick={() => patch({ locked: !layout.locked })}
-              >
-                <Icon name={layout.locked ? "lock" : "unlock"} size={15} />
-              </button>
-            </nav>
-          </Caption>
-          <div className="performance">
-            {stacked && (
-              <div className="stacked">
-                {order.map((i) => (
-                  <div
-                    key={i + "-" + b.decks[i].id}
-                    className={cssSide(i)}
-                    onDragOver={(e) => {
-                      if (
-                        hasFiles(e.dataTransfer)
-                          ? can(i)
-                          : acceptsTrack(e.dataTransfer, i)
-                      ) {
-                        e.preventDefault();
-                        e.dataTransfer.dropEffect = "copy";
-                        if (can(i)) e.currentTarget.classList.add("dropWave");
-                      }
-                    }}
-                    onDragLeave={(e) => {
-                      if (
-                        !e.currentTarget.contains(
-                          e.relatedTarget as Node | null,
-                        )
-                      )
-                        e.currentTarget.classList.remove("dropWave");
-                    }}
-                    onDrop={(e) => {
-                      e.currentTarget.classList.remove("dropWave");
-                      if (hasFiles(e.dataTransfer)) {
-                        e.preventDefault();
-                        dropFiles(i, e.dataTransfer, can(i));
-                        return;
-                      }
-                      const id = e.dataTransfer.getData(musicType);
-                      if (!id || !acceptsTrack(e.dataTransfer, i)) return;
-                      e.preventDefault();
-                      if (can(i)) loadTrack(i, id);
-                      else if (!review)
-                        complain(loadBlock((s.plan || b).decks[i], s, i));
-                    }}
-                  >
-                    <Wave
-                      d={waveDeck(b.decks[i], room?.group?.decks[i])}
-                      song={songs[i]}
-                      preparing={
-                        !!room?.group?.decks[i] &&
-                        room.group.decks[i]?.id === b.decks[i].id &&
-                        !room.group.decks[i]?.pages
-                      }
-                      i={i}
-                      view={layout}
-                      stacked
-                      readonly={!owned(s, i)}
-                      error={loadError(s, i)}
-                      load={can(i) ? () => loadTrack(i) : undefined}
-                    />
-                  </div>
-                ))}
-              </div>
-            )}
-            {stacked && (layout.library || review) && (
-              <LibraryDivider {...splitProps} upper />
-            )}
-            <div className="desk">
-              <div className="deckColumn">
-                {deck(order[0])}
-                {deck(order[2])}
-              </div>
-              <Mixer
-                s={s}
-                layout={layout}
-                cue={cue}
-                phone={phone}
-                bass={bass}
-              />
-              <div className="deckColumn">
-                {deck(order[1])}
-                {deck(order[3])}
-              </div>
-              {layout.agentMoves && <AgentFlashes list={s.agent_flash} />}
-            </div>
-          </div>
-          {(layout.library || review) && <LibraryDivider {...splitProps} />}
-          {review ? (
-            meta ? (
-              <Timeline
-                key={meta.name}
-                s={s}
-                meta={meta}
-                songs={byId}
-                layout={layout}
-              />
-            ) : (
-              <div className="loading">Opening timeline…</div>
-            )
-          ) : (
-            layout.library && (
-              <OpenBeatport.Provider value={openBeatport}>
-                <Browser
-                  checking={!!s.importing.active && !lib.songs.length}
-                  bridge={browser}
-                  lib={lib}
-                  layout={layout}
-                  ids={b.decks.map((d) => d.id).join("|")}
-                  allowed={sides.map((i) => +can(i)).join("")}
-                  put={put}
-                  xml={openXml}
-                  music={openMusic}
-                  shared={live}
-                  preview={!!room?.online && !!room.group?.prefetch}
-                  demo={loadExample}
-                />
-              </OpenBeatport.Provider>
-            )
-          )}
-          <footer>
-            {!review && (
-              <button
-                className="bare"
-                data-id="toggleLibrary"
-                aria-pressed={layout.library}
-                onClick={() => patch({ library: !layout.library })}
-              >
-                <Icon name="library" />
-                Library
-              </button>
-            )}
-            <span className="state">
-              <i />
-              {review ? (
-                "Offline review"
-              ) : !live ? (
-                "Offline"
-              ) : room.online ? (
-                room.group ? (
-                  <button
-                    className="bare roomStatus"
-                    onClick={() => show("room")}
-                  >
-                    {room.group.gaps
-                      ? room.group.gaps +
-                        (room.group.gaps === 1
-                          ? " audio gap · "
-                          : " audio gaps · ")
-                      : ""}
-                    {room.group.transfers.length ? "Sharing audio" : "In sync"}
-                  </button>
-                ) : (
-                  "Connected · " + room.rtt_ms.toFixed(0) + " ms round trip"
-                )
-              ) : (
-                session?.phase || "Waiting for a friend"
-              )}
-            </span>
-            {live && !!s.late && <b className="bad">{s.late} late moves</b>}
-            {layout.detail && (
-              <Zoom layout={layout} patch={patch} maximum={maximumZoom} />
-            )}
-            {!review && layout.link && (
-              <div className="pair">
-                <select
-                  aria-label="Decks to link"
-                  value={pairNo}
-                  onChange={(e) => pickPair(+e.target.value)}
-                >
-                  {pairOptions.map((p, n) => (
-                    <option key={n} value={n}>
-                      {p.map(letter).join(" + ")}
-                    </option>
-                  ))}
-                </select>
-                <button
-                  className="bare"
-                  disabled={!canLink}
-                  data-id="link"
-                  data-hint="Saves both cues and drop marks"
-                  onClick={link}
-                >
-                  <Icon name="link" size={14} />
-                  Link marks
-                </button>
-                {!live &&
-                  lib.links.some((l) => l.ids.every((id) => byId.has(id))) && (
-                    <label
-                      className="savedPairs"
-                      data-hint={"Load saved pair on decks " + pairLabel}
-                    >
-                      <Icon name="loadPair" size={15} />
-                      <span>Saved pairs</span>
-                      <Icon name="down" size={12} />
-                      <select
-                        aria-label="Saved pairs"
-                        value=""
-                        onChange={(e) => recallPair(+e.target.value)}
-                      >
-                        <option value="" disabled>
-                          Load on {pairLabel}
-                        </option>
-                        {lib.links.map(
-                          (l, n) =>
-                            l.ids.every((id) => byId.has(id)) && (
-                              <option key={n} value={n}>
-                                {l.ids
-                                  .map((id) => byId.get(id)?.title || "Missing")
-                                  .join(" × ")}
-                              </option>
-                            ),
-                        )}
-                      </select>
-                    </label>
-                  )}
-              </div>
-            )}
-            {!review && layout.guidance && canLink && (
-              <button
-                className="bare guide"
-                onClick={() => patch({ guidance: false })}
-                data-hint="Hide countdown"
-              >
-                {prompt}
-                <Icon name="close" size={13} />
-              </button>
-            )}
-            <span className="grow" />
-            {s.grids && !s.importing.active && !review && !live && !active && (
-              <button
-                className="bare"
-                data-id="grid-progress"
-                data-hint="Stop background analysis"
-                aria-description={s.grids.found + " tempos saved."}
-                onClick={() => issue("cancel_grids")}
-              >
-                {s.grids.paused ? "Grid check paused" : "Finding tempos"}{" "}
-                {s.grids.done}/{s.grids.total}
-                <Icon name="close" size={12} />
-              </button>
-            )}
-            {s.importing.active && (
-              <button className="bare" onClick={folder}>
-                {s.importing.total
-                  ? s.importing.completed.toLocaleString() +
-                    " / " +
-                    s.importing.total.toLocaleString()
-                  : "Reading music…"}
-              </button>
-            )}
-            {active?.[3] ? (
-              <b className="bad" role="alert">
-                Recording incomplete · Stop to save
-              </b>
-            ) : active &&
-              (minutesLeft(s.recordings?.free, active[1], active[2]) ?? 60) <
-                60 ? (
-              <b
-                role="status"
-                data-id="record-space"
-                style={{ color: "var(--amber)" }}
-              >
-                Space for{" "}
-                {minutesLeft(s.recordings?.free, active[1], active[2])} min more
-              </b>
-            ) : active && active[4] >= 2 * HZ ? (
-              <b
-                role="status"
-                data-id="writer-backlog"
-                style={{ color: "var(--amber)" }}
-                data-hint="The drive is behind. Keep the app open"
-              >
-                Recording buffered
-              </b>
-            ) : null}
-            {!review &&
-              s.audio.choice.asio?.mic != null &&
-              s.audio.local.mic !== 0 && (
-                <button
-                  className="micOpen"
-                  data-id="mute-mic"
-                  data-hint="Mute microphone"
-                  onClick={() =>
-                    issue("local_audio", { side: 0, name: "mic", value: 0 })
+                <input
+                  type="range"
+                  data-id="speaker-level"
+                  min={0}
+                  max={1000}
+                  aria-label="Speaker level on this computer"
+                  aria-valuetext={
+                    s.audio.local.speakers
+                      ? db(s.audio.local.speakers)
+                      : "Muted"
                   }
+                  data-hint={
+                    "Speakers only · " +
+                    (s.audio.local.speakers
+                      ? db(s.audio.local.speakers)
+                      : "Muted")
+                  }
+                  value={Math.round(Math.sqrt(s.audio.local.speakers) * 1000)}
+                  onChange={(e) =>
+                    void issue(
+                      "speakers",
+                      { value: (e.currentTarget.valueAsNumber / 1000) ** 2 },
+                      "speakers",
+                    )
+                  }
+                  onDoubleClick={() =>
+                    void issue("speakers", { value: 1 }, "speakers")
+                  }
+                />
+              </div>
+              {review ? (
+                <span>Master peak {db(review.inspect.row.levels.master)}</span>
+              ) : (
+                <button
+                  data-id="audio-settings"
+                  className={"bare audioDetail " + (s.audio.error ? "bad" : "")}
+                  onClick={() => show("audio")}
+                  data-hint={s.audio.error ? undefined : s.audio.detail}
                 >
-                  <Icon name="vocal" size={14} />
-                  {s.audio.local.mic === 2 ? "Talkover" : "Mic on"}
+                  <Icon name="phones" size={14} />
+                  {s.audio.error ||
+                    (!s.audio.running
+                      ? "Audio stopped"
+                      : s.audio.separate
+                        ? "Separate cue"
+                        : "Separate cue unavailable")}
                 </button>
               )}
-            <div
-              className={
-                "speakerLevel" + (s.audio.local.speakers === 0 ? " silent" : "")
-              }
-            >
               <button
                 className="bare"
-                data-id="speaker-mute"
-                aria-label={
-                  s.audio.local.speakers ? "Mute speakers" : "Unmute speakers"
-                }
-                aria-pressed={s.audio.local.speakers === 0}
-                data-hint={
-                  s.audio.local.speakers
-                    ? "Mute only this computer’s speakers"
-                    : "Restore speaker level"
-                }
-                onClick={() => {
-                  if (s.audio.local.speakers)
-                    previousSpeakers.current = s.audio.local.speakers;
-                  void issue(
-                    "speakers",
-                    {
-                      value: s.audio.local.speakers
-                        ? 0
-                        : previousSpeakers.current,
-                    },
-                    "speakers",
-                  );
-                }}
+                data-hint="Keyboard shortcuts · ?"
+                onClick={() => show("help")}
               >
-                <Icon
-                  name={s.audio.local.speakers ? "speaker" : "speakerOff"}
-                  size={16}
-                />
-                <span>Speakers</span>
+                <Icon name="keyboard" size={17} />
+                <span>Shortcuts</span>
               </button>
-              <input
-                type="range"
-                data-id="speaker-level"
-                min={0}
-                max={1000}
-                aria-label="Speaker level on this computer"
-                aria-valuetext={
-                  s.audio.local.speakers ? db(s.audio.local.speakers) : "Muted"
+            </footer>
+            {settings && (
+              <Settings
+                s={s}
+                section={settings}
+                select={setSettings}
+                close={() => setSettings(undefined)}
+                view={mode}
+                layout={layout}
+                patch={patch}
+                selectView={selectView}
+                preview={(pane) => {
+                  setSettings(undefined);
+                  preferences(pane);
+                }}
+                preload={!lib.catalog?.previews_off}
+                onPreload={(enabled) =>
+                  void send("previews", { enabled })
+                    .then(reload)
+                    .catch(complain)
                 }
-                data-hint={
-                  "Speakers only · " +
-                  (s.audio.local.speakers
-                    ? db(s.audio.local.speakers)
-                    : "Muted")
-                }
-                value={Math.round(Math.sqrt(s.audio.local.speakers) * 1000)}
-                onChange={(e) =>
-                  void issue(
-                    "speakers",
-                    { value: (e.currentTarget.valueAsNumber / 1000) ** 2 },
-                    "speakers",
-                  )
-                }
-                onDoubleClick={() =>
-                  void issue("speakers", { value: 1 }, "speakers")
-                }
+                show={show}
+                recording={recording}
+                notice={busy || notice}
               />
-            </div>
-            {review ? (
-              <span>Master peak {db(review.inspect.row.levels.master)}</span>
-            ) : (
-              <button
-                data-id="audio-settings"
-                className={"bare audioDetail " + (s.audio.error ? "bad" : "")}
-                onClick={() => show("audio")}
-                data-hint={s.audio.error ? undefined : s.audio.detail}
-              >
-                <Icon name="phones" size={14} />
-                {s.audio.error ||
-                  (!s.audio.running
-                    ? "Audio stopped"
-                    : s.audio.separate
-                      ? "Separate cue"
-                      : "Separate cue unavailable")}
-              </button>
             )}
-            <button
-              className="bare"
-              data-hint="Keyboard shortcuts · ?"
-              onClick={() => show("help")}
-            >
-              <Icon name="keyboard" size={17} />
-              <span>Shortcuts</span>
-            </button>
-          </footer>
-          {settings && (
-            <Settings
-              s={s}
-              section={settings}
-              select={setSettings}
-              close={() => setSettings(undefined)}
-              view={mode}
-              layout={layout}
-              patch={patch}
-              selectView={selectView}
-              preview={(pane) => {
-                setSettings(undefined);
-                preferences(pane);
-              }}
-              preload={!lib.catalog?.previews_off}
-              onPreload={(enabled) =>
-                void send("previews", { enabled }).then(reload).catch(complain)
-              }
-              show={show}
-              recording={recording}
-              notice={busy || notice}
-            />
-          )}
-          {customize && (
-            <LayoutPanel
-              allSettings={openSettings}
-              tab={customize}
-              go={preferences}
-              close={closePrefs}
-              layout={layout}
-              patch={patch}
-              view={mode}
-              selectView={selectView}
-            />
-          )}
-          {menu && !active && (
-            <RecordingSettings
-              {...recording}
-              external={hasInputs(s.audio)}
-              close={() => menuOpen(false)}
-            />
-          )}
-          {s.recordings?.stopped && (
-            <RecordStopped text={s.recordings.stopped} />
-          )}
-          {busy || notice ? (
-            <div className="toast" role="status" onClick={() => say("")}>
-              {busy || notice}
-            </div>
-          ) : (
-            crashed && (
-              <div
-                className="toast"
-                role="status"
-                data-id="crash-notice"
-                onClick={() => {
-                  crash(false);
-                  show("diagnostics");
-                }}
-              >
-                Selecta stopped unexpectedly last time. A crash report was
-                saved. Select to review and save a report.
+            {customize && (
+              <LayoutPanel
+                allSettings={openSettings}
+                tab={customize}
+                go={preferences}
+                close={closePrefs}
+                layout={layout}
+                patch={patch}
+                view={mode}
+                selectView={selectView}
+              />
+            )}
+            {menu && !active && (
+              <RecordingSettings
+                {...recording}
+                external={hasInputs(s.audio)}
+                close={() => menuOpen(false)}
+              />
+            )}
+            {s.recordings?.stopped && (
+              <RecordStopped text={s.recordings.stopped} />
+            )}
+            {busy || notice ? (
+              <div className="toast" role="status" onClick={() => say("")}>
+                {busy || notice}
               </div>
-            )
-          )}
-          {sample && !review && (
-            <SampleEditor
-              s={s}
-              lib={lib}
-              initial={sample}
-              close={() => editSample(undefined)}
-            />
-          )}
-          {modal.startsWith("edit") && songs[focus] && (
-            <Edit
-              key={b.decks[focus].id + ":" + b.decks[focus].rev}
-              d={b.decks[focus]}
-              i={focus}
-              song={songs[focus]!}
-              close={close}
-              updated={reload}
-              phrases={layout.phrases}
-            />
-          )}
-          {modal.startsWith("cues") && songs[focus] && (
-            <CueList
-              snapshot={s}
-              key={b.decks[focus].id + ":" + b.decks[focus].rev}
-              i={focus}
-              song={songs[focus]!}
-              d={b.decks[focus]}
-              close={close}
-              phrases={layout.phrases}
-            />
-          )}
-          {modal === "jumps" && (
-            <JumpSetup lib={lib} close={close} initial={jumpPage} />
-          )}
-          {modal === "music" && (
-            <Pop title="Music folders" close={close}>
-              <MusicFolders />
-            </Pop>
-          )}
-          {modal === "folders" && (
-            <FolderSetup progress={s.importing} close={close} />
-          )}
-          {modal === "linked-libraries" && (
-            <LinkedLibraries lib={lib} progress={s.importing} close={close} />
-          )}
-          {modal === "xml" && (
-            <SourceSetup lib={lib} progress={s.importing} close={close} />
-          )}
-          {modal === "takes" && <Takes close={close} open={open} s={s} />}
-          {modal === "clip" && <ClipEditor close={close} s={s} />}
-          {room?.group && <ConfirmShare s={s} />}
-          {modal === "room" && room && (
-            <RoomSetup close={close} s={s} lib={lib} />
-          )}
-          {modal === "audio" && <AudioSetup s={s} close={close} />}
-          {modal === "midi" && (
-            <Learn s={s} close={close} choose={() => show("mapping")} />
-          )}
-          {modal === "mapping" && (
-            <LearnDecks close={close} settings={() => show("midi")} />
-          )}
-          {modal === "help" && <Help close={close} />}
-          {modal === "text" && <TextSize size={textSize} close={close} />}
-          {modal === "headset" && <Headset close={close} />}
-          {modal === "updates" && (
-            <Updates close={close} installed={!!hasProfile} />
-          )}
-          {modal === "diagnostics" && <Diagnostics close={close} />}
-          {modal === "usage" && <Usage close={close} />}
-          {modal === "vrdex" && <Vrdex close={close} />}
-          {modal === "beatport" && !review && beatportPanel(entryPoint, close)}
-          {modal === "selecta" && !review && (
-            <Selecta close={close} reload={reload} recording={beatportPanel} />
-          )}
-        </main>
-        {live && room?.group && <RoomPointers room={room} />}
-      </TextScale.Provider>
+            ) : (
+              crashed && (
+                <div
+                  className="toast"
+                  role="status"
+                  data-id="crash-notice"
+                  onClick={() => {
+                    crash(false);
+                    show("diagnostics");
+                  }}
+                >
+                  Selecta stopped unexpectedly last time. A crash report was
+                  saved. Select to review and save a report.
+                </div>
+              )
+            )}
+            {sample && !review && (
+              <SampleEditor
+                s={s}
+                lib={lib}
+                initial={sample}
+                close={() => editSample(undefined)}
+              />
+            )}
+            {modal.startsWith("edit") && songs[focus] && (
+              <Edit
+                key={b.decks[focus].id + ":" + b.decks[focus].rev}
+                d={b.decks[focus]}
+                i={focus}
+                song={songs[focus]!}
+                close={close}
+                updated={reload}
+                phrases={layout.phrases}
+              />
+            )}
+            {modal.startsWith("cues") && songs[focus] && (
+              <CueList
+                snapshot={s}
+                key={b.decks[focus].id + ":" + b.decks[focus].rev}
+                i={focus}
+                song={songs[focus]!}
+                d={b.decks[focus]}
+                close={close}
+                phrases={layout.phrases}
+              />
+            )}
+            {modal === "jumps" && (
+              <JumpSetup lib={lib} close={close} initial={jumpPage} />
+            )}
+            {modal === "music" && (
+              <Pop title="Music folders" close={close}>
+                <MusicFolders />
+              </Pop>
+            )}
+            {modal === "folders" && (
+              <FolderSetup progress={s.importing} close={close} />
+            )}
+            {modal === "linked-libraries" && (
+              <LinkedLibraries lib={lib} progress={s.importing} close={close} />
+            )}
+            {modal === "xml" && (
+              <SourceSetup lib={lib} progress={s.importing} close={close} />
+            )}
+            {modal === "takes" && <Takes close={close} open={open} s={s} />}
+            {modal === "clip" && <ClipEditor close={close} s={s} />}
+            {room?.group && <ConfirmShare s={s} />}
+            {modal === "room" && room && (
+              <RoomSetup close={close} s={s} lib={lib} />
+            )}
+            {modal === "audio" && <AudioSetup s={s} close={close} />}
+            {modal === "midi" && (
+              <Learn s={s} close={close} choose={() => show("mapping")} />
+            )}
+            {modal === "mapping" && (
+              <LearnDecks close={close} settings={() => show("midi")} />
+            )}
+            {modal === "help" && <Help close={close} />}
+            {modal === "text" && <TextSize size={textSize} close={close} />}
+            {modal === "headset" && <Headset close={close} />}
+            {modal === "updates" && (
+              <Updates close={close} installed={!!hasProfile} />
+            )}
+            {modal === "diagnostics" && <Diagnostics close={close} />}
+            {modal === "usage" && <Usage close={close} />}
+            {modal === "vrdex" && <Vrdex close={close} />}
+            {modal === "beatport" &&
+              !review &&
+              beatportPanel(entryPoint, close)}
+            {modal === "selecta" && !review && (
+              <Selecta
+                close={close}
+                reload={reload}
+                recording={beatportPanel}
+              />
+            )}
+          </main>
+          {live && room?.group && <RoomPointers room={room} />}
+        </TextScale.Provider>
+      </DisplayPreset.Provider>
     </OpenSampler.Provider>
   );
 }
@@ -2017,6 +2170,11 @@ document.addEventListener("contextmenu", (e) => {
   )
     e.preventDefault();
 });
-void loadFeatures().then(() =>
-  createRoot(document.getElementById("root")!).render(<App />),
-);
+void loadFeatures().then(() => {
+  if (on("stage")) void reconnectObs().catch(complain);
+  createRoot(document.getElementById("root")!).render(
+    <AlignmentProvider>
+      <App />
+    </AlignmentProvider>,
+  );
+});

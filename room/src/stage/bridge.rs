@@ -59,6 +59,8 @@ pub(super) struct Seed {
 }
 #[derive(Debug, Serialize, Deserialize)]
 pub(super) struct State {
+    #[serde(default)]
+    pub loaded_by: [String; DECKS],
     pub at: u64,
     pub seq: u64,
     pub board: Board,

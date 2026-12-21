@@ -4,7 +4,7 @@ The white line marks the sound playing now. Read the next beats to its right. Us
 
 The deck area keeps its size when you resize the window. A larger window gives the library more rows. A shorter one takes rows from the library first, then shortens the waveforms. The pad mode tabs read **Jump**, **Cue** and **Loop** at every size. A few secondary labels, such as the remaining time, still give way on a narrow deck.
 
-Thin lines mark every beat and brighter, wider lines with larger end marks every bar. Cue, memory, drop and loop marks run the full height with a triangle at each edge. Under **Layout → Waves**, **Upper half only** draws the moving waveform up from the bottom edge, and **Phrase lineup** colors 16- and 64-beat groups and shows their offsets in **Grid & cues**. With Phrase lineup off, those lines look like any other bar and the saved offsets are kept.
+Thin lines mark every beat and brighter, wider lines with larger end marks every bar. Cue, memory, drop and loop marks run the full height with a triangle at each edge. The small full-track overview always rises from the bottom edge. Under **Layout → Waves**, **Upper half only** draws the moving waveform up from the bottom edge, and **Phrase lineup** colors 16- and 64-beat groups and shows their offsets in **Grid & cues**. With Phrase lineup off, those lines look like any other bar and the saved offsets are kept.
 
 The title bar shows the version you are running. When an update is available, an **Update to v…** button appears beside the window controls and opens **Version and updates**.
 

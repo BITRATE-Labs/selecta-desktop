@@ -1,0 +1,84 @@
+import { useLayoutEffect, useRef, useState } from "react";
+import type { clockFor } from "./stage-live";
+
+type Props = {
+  layout: unknown;
+  base: string;
+  test?: boolean;
+  onReady?: (ok: boolean, error?: string) => void;
+  onMusic?: (music: ReturnType<typeof clockFor>) => void;
+};
+
+// Keep the Stage origin, deck state and media URLs inside the viewer. Drafts
+// travel only down a private message channel, never through the Stage server.
+export function StageMonitor({ layout, base, test, onReady, onMusic }: Props) {
+  const frame = useRef<HTMLIFrameElement>(null);
+  const [loaded, setLoaded] = useState(0);
+  const callbacks = useRef({ onReady, onMusic });
+  const expiry = useRef<number | undefined>(undefined);
+  useLayoutEffect(() => {
+    callbacks.current = { onReady, onMusic };
+  });
+  useLayoutEffect(() => () => clearTimeout(expiry.current), []);
+  const url = /^http:\/\/127\.0\.0\.1:\d+\/[a-f0-9]{32}\/$/i.test(base)
+    ? base + "?monitor=1"
+    : "";
+  const draft = JSON.stringify(layout);
+  useLayoutEffect(() => {
+    callbacks.current.onReady?.(false);
+    if (!url) return;
+    const timer = setTimeout(
+      () => callbacks.current.onReady?.(false, "Stage preview timed out."),
+      20000,
+    );
+    const { port1, port2 } = new MessageChannel();
+    port1.onmessage = ({ data }) => {
+      if (data.music) {
+        const clock: ReturnType<typeof clockFor> = data.music;
+        clearTimeout(expiry.current);
+        if (clock.playing)
+          expiry.current = window.setTimeout(() => {
+            callbacks.current.onMusic?.({
+              ...clock,
+              playing: false,
+              advancing: false,
+            });
+          }, 180);
+        callbacks.current.onMusic?.(clock);
+      } else {
+        clearTimeout(timer);
+        callbacks.current.onReady?.(data.ok, data.error);
+      }
+    };
+    if (loaded)
+      frame.current?.contentWindow?.postMessage(
+        { draft: draft ? JSON.parse(draft) : null, test },
+        new URL(url).origin,
+        [port2],
+      );
+    return () => {
+      clearTimeout(timer);
+      port1.close();
+      port2.close();
+    };
+  }, [url, draft, loaded, test]);
+  if (!url) return null;
+  return (
+    <iframe
+      className="stageMonitor"
+      aria-label="Stage monitor"
+      ref={frame}
+      style={{
+        border: 0,
+        width: "100%",
+        height: "100%",
+        aspectRatio: "16 / 9",
+        display: "block",
+        pointerEvents: "none",
+      }}
+      tabIndex={-1}
+      src={url}
+      onLoad={() => setLoaded((n) => n + 1)}
+    />
+  );
+}

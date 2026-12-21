@@ -254,6 +254,7 @@ impl Clock {
             "The decks changed. Try again when ready."
         );
         let state = State {
+            loaded_by: self.loaded_by.clone(),
             at: self.now,
             seq: self.seq,
             board: self.board,
@@ -324,6 +325,7 @@ impl Clock {
         self.last_ping = state.at;
         self.seq = state.seq;
         self.board = state.board;
+        self.loaded_by = state.loaded_by;
         self.next = state.next;
         self.next_key = state.next_key;
         self.order = state.order;

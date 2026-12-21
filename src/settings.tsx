@@ -1,5 +1,6 @@
+import { DuplicateSetting } from "./playlist-duplicates";
 import { useState } from "react";
-import { clock, db, hasInputs, send, type Snapshot } from "./api";
+import { clock, db, hasInputs, issue, send, slide, type Snapshot } from "./api";
 import { DeckDefaults, StemSettings } from "./deck-settings";
 import {
   ViewButtons,
@@ -10,9 +11,9 @@ import {
 } from "./layout";
 import { Pop } from "./widgets";
 import { Icon } from "./icons";
+import { AutoGainMeter, riderStatus } from "./output";
 import { on } from "./flags";
-import { ObsOutput } from "./panels";
-import { StageOutput } from "./stage-output";
+import { ObsSetup } from "./panels";
 import { AgentControl } from "./agent-control";
 import { minutesLeft, type useRecordingFormat } from "./recordings";
 import "./settings.css";
@@ -28,7 +29,10 @@ const sections = [
   ["privacy", "Connections & privacy", "shield"],
 ] as const;
 export type SettingsSection = (typeof sections)[number][0];
-type Props = Omit<ReturnType<typeof useLayout>, "style"> & {
+type Props = Omit<
+  ReturnType<typeof useLayout>,
+  "style" | "preset" | "selectPreset"
+> & {
   s: Snapshot;
   section: SettingsSection;
   select: (section: SettingsSection) => void;
@@ -152,6 +156,14 @@ export function Settings({
     .flatMap((d, i) => (d.playing ? [i + 1] : []))
     .join(", ");
   const output = board.output;
+  const group = s.room?.group;
+  const readOnly =
+    !!s.review ||
+    !!(
+      group &&
+      group.timing.leader !== s.room?.role &&
+      !board.decks.some((d) => d.owner === s.room?.role)
+    );
   return (
     <Pop
       title="Settings"
@@ -197,6 +209,21 @@ export function Settings({
           {section === "appearance" && (
             <>
               <ViewButtons view={view} selectView={selectView} />
+              {"__TAURI_INTERNALS__" in window && (
+                <label>
+                  Ask before closing Selecta
+                  <input
+                    type="checkbox"
+                    checked={s.deck_settings.confirm_close}
+                    onChange={(e) =>
+                      void issue("deck_setting", {
+                        setting: "confirm_close",
+                        on: e.currentTarget.checked,
+                      })
+                    }
+                  />
+                </label>
+              )}
               <div className="settingsActions">
                 <button onClick={() => preview("Decks")}>
                   Customize on decks
@@ -250,11 +277,60 @@ export function Settings({
                   <h3>Master processing</h3>
                   <p>
                     Headroom {output.headroom} dB · Auto gain{" "}
-                    {output.rider ? "on" : "off"} · Limiter{" "}
+                    {output.rider ? "on" : "off"} · Upward compression{" "}
+                    {output.upward ? "on" : "off"} · Limiter{" "}
                     {output.limiter ? "on" : "off"}
                   </p>
                   <details>
                     <summary>Advanced · sound processing</summary>
+                    <label className="riderLimit">
+                      Max boost
+                      <input
+                        type="range"
+                        data-id="bus-rider-max"
+                        min={0}
+                        max={12}
+                        step={0.5}
+                        disabled={readOnly}
+                        value={output.rider_max}
+                        aria-label="Max boost"
+                        aria-valuetext={
+                          output.rider_max === 0
+                            ? "Cut only"
+                            : "+" + output.rider_max + " dB"
+                        }
+                        onChange={(e) =>
+                          slide(
+                            0,
+                            board.decks[0],
+                            "rider_max",
+                            e.currentTarget.valueAsNumber,
+                          )
+                        }
+                        onDoubleClick={() =>
+                          slide(0, board.decks[0], "rider_max", 6)
+                        }
+                      />
+                      <output>
+                        {output.rider_max === 0
+                          ? "Cut only"
+                          : "+" + output.rider_max + " dB"}
+                      </output>
+                    </label>
+                    {output.rider && output.limiter && (
+                      <>
+                        <AutoGainMeter
+                          reduction={levels.rider ?? 0}
+                          cap={output.rider_max}
+                        />
+                        <p>{riderStatus(levels, output.rider_max)}</p>
+                      </>
+                    )}
+                    <p>
+                      {output.upward && output.rider && output.limiter
+                        ? "Auto gain boosts first. Upward compression can add the rest."
+                        : "Default +6 dB. Set to 0 for cuts only."}
+                    </p>
                     <p>
                       Return to the mixer to adjust EQ, compression, soft clip
                       and limiting while you listen.
@@ -326,6 +402,7 @@ export function Settings({
               <p>
                 Prepare selected and nearby tracks in solo mode for this view.
               </p>
+              <DuplicateSetting />
               {on("stems") && <StemSettings settings={s.deck_settings} />}
             </>
           )}
@@ -334,8 +411,7 @@ export function Settings({
           )}
           {section === "obs" && (
             <>
-              <ObsOutput s={s} />
-              {on("stage") && <StageOutput />}
+              <ObsSetup s={s} />
             </>
           )}
           {section === "privacy" && (

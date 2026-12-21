@@ -40,15 +40,14 @@ function describe(list: SavedSet): Pick<Playlist, "note" | "warning"> {
   if (!list.key.startsWith("bp-rekordbox-")) return {};
   if (list.cached == null)
     return {
-      warning:
-        "Not cached yet — open this playlist in Rekordbox’s Beatport browser",
+      warning: "Only the playlist name is cached.",
     };
   const d = new Date(list.cached * 1000);
   const note = `From Rekordbox · cached ${d.getDate()} ${months[d.getMonth()]} ${d.getFullYear()}`;
   return list.listed != null && list.listed !== n
     ? {
         note,
-        warning: `${n.toLocaleString()} of ${list.listed.toLocaleString()} tracks cached — open it in Rekordbox to refresh`,
+        warning: `${n.toLocaleString()} of ${list.listed.toLocaleString()} tracks cached`,
       }
     : { note };
 }
@@ -80,7 +79,22 @@ export type View = {
   lists: Playlist[];
   byId: Map<string, Song>;
 };
+// Mirror cache::reconcile when a background sync retires the selected cache row.
+export function syncedPlaylist(cached: SavedSet, sets: Shelf["sets"]) {
+  if (!cached.key.startsWith("bp-rekordbox-") || sets[cached.key]) return;
+  const sameName = (l: SavedSet) =>
+    l.name.toLowerCase() === cached.name.toLowerCase();
+  const sameSize = (l: SavedSet) =>
+    cached.listed === (l.listed ?? l.items.length);
+  const exact = sets[cached.key.replace("bp-rekordbox-", "bp-playlist-")];
+  if (exact && (sameName(exact) || sameSize(exact))) return exact.key;
+  const matches = Object.values(sets).filter(
+    (l) => l.key.startsWith("bp-playlist-") && sameName(l) && sameSize(l),
+  );
+  return matches.length === 1 ? matches[0].key : undefined;
+}
 export type EntryPoint = {
+  syncPlaylists?: boolean;
   track?: string;
   playlist?: string;
   item?: SourceTrack;

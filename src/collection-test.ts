@@ -580,9 +580,11 @@ export async function collection(
     right(first + ".song.missing");
     await wait(() => document.querySelector(".trackOptions .bad"), "reason");
     check(!document.querySelector("[data-load]"), "missing file offered");
-    find(".libraryMenu").dispatchEvent(new Event("cancel"));
-    await sleep(150);
-    find(first + '[data-id="sort-plays"]').click();
+    check(!find(".libraryMenu").matches(":modal"), "menu blocks deck controls");
+    const sortPlays = find(first + '[data-id="sort-plays"]');
+    sortPlays.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    sortPlays.click();
+    await wait(() => !document.querySelector(".libraryMenu"), "outside press");
     await sleep(160);
     check(find(first + ".song").dataset.track === song.id, "play count sort");
     right(first + ".songHead");

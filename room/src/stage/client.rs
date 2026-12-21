@@ -16,6 +16,7 @@ struct SessionLink {
     bulk: Port,
 }
 struct Client {
+    studio_sent: [Option<StudioReport>; DECKS],
     route: Route,
     name: String,
     profile: Option<Profile>,
@@ -185,6 +186,7 @@ impl Client {
             authorized: Default::default(),
             sources: Clips::new(),
             clips: Clips::new(),
+            studio_sent: Default::default(),
             specs: Default::default(),
             role: Actor::Dj(0),
             connected: false,
@@ -441,6 +443,8 @@ impl Client {
         drop(l);
         let mut s = self.status.lock();
         let v = s.group.as_mut().unwrap();
+        // Browser rooms supply their own monotonic clock. std::time::Instant traps in WASM.
+        v.expire_pointers(self.now());
         v.gaps = gaps;
         v.waits.clear();
         v.waits
@@ -640,6 +644,8 @@ impl Client {
     fn message(&mut self, link: &SessionLink, msg: Msg) -> Result<()> {
         match msg {
             Msg::Welcome(who, keys, playout) => {
+                self.studio_sent = Default::default();
+                self.status.lock().studio = Default::default();
                 self.playout = playout;
                 {
                     let mut s = self.status.lock();
@@ -754,11 +760,22 @@ impl Client {
             }
             Msg::Pointers(frame) => {
                 if let Some(group) = self.status.lock().group.as_mut() {
-                    group.receive_pointers(self.role, frame);
+                    group.receive_pointers(self.now(), self.role, frame);
                 }
             }
             Msg::Ping(t) => link.control.send(&Msg::Pong(t))?,
             Msg::Pulse(t) => {
+                if self.connected && !self.syncing && !self.transfer.barrier && !self.polled {
+                    let reports = self.status.lock().studio;
+                    for (sent, report) in self.studio_sent.iter_mut().zip(reports) {
+                        if let Some(report) = report
+                            && *sent != Some(report)
+                        {
+                            link.control.send(&Msg::Studio(report))?;
+                            *sent = Some(report);
+                        }
+                    }
+                }
                 if self.omit_pulse.is_some_and(|omit| omit(t)) {
                     return Ok(());
                 }

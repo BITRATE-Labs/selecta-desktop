@@ -15,6 +15,14 @@ export type RoomView = {
   phase: "connecting" | "joining" | "catching_up" | "live" | "ended";
   // DJs in the room, not listeners.
   people: { name: string; leader: boolean }[];
+  pointers?: {
+    role: string;
+    name: string;
+    target: number;
+    x: number;
+    y: number;
+    click: boolean;
+  }[];
   decks: DeckView[];
   buffer_ms: number;
   gaps: number;
@@ -34,7 +42,7 @@ export type Status =
   | { kind: "stopped"; stop: Stop; message: string };
 
 const ended: Record<string, [Stop, string]> = {
-  update_app: ["outdated", "This room runs a newer Selecta. Reload the page."],
+  update_app: ["outdated", "This page is out of date. Reload to update."],
   update_room: [
     "outdated",
     "This room runs an older Selecta. The host needs to update.",

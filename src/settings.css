@@ -192,3 +192,13 @@ dialog:has(> .settingsPage) .popHead button:first-child {
 .agentActive.bare {
   color: var(--amber);
 }
+.settingsBody .riderLimit input {
+  flex: 1;
+  min-width: 4rem;
+  accent-color: var(--accent);
+}
+.settingsBody .riderLimit output {
+  min-width: 6em;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}

@@ -1,6 +1,5 @@
 //! Best-effort room pointers. No transport events, screen coordinates or labels.
 use super::*;
-use std::time::{Duration, Instant};
 
 pub(super) const MINOR: u16 = 5;
 
@@ -72,18 +71,19 @@ pub struct Visible {
     pub seq: u32,
     pub pulse: u32,
     #[serde(skip)]
-    seen: Instant,
-}
-
-pub(super) fn recent<S: serde::Serializer>(list: &[Visible], out: S) -> Result<S::Ok, S::Error> {
-    out.collect_seq(
-        list.iter()
-            .filter(|p| p.seen.elapsed() < Duration::from_millis(1800)),
-    )
+    seen_ms: f64,
 }
 
 impl View {
-    pub(super) fn receive_pointers(&mut self, me: Actor, frame: Vec<(Actor, Pointer)>) {
+    pub(super) fn expire_pointers(&mut self, now_ms: f64) {
+        self.pointers.retain(|p| now_ms - p.seen_ms < 1800.);
+    }
+    pub(super) fn receive_pointers(
+        &mut self,
+        now_ms: f64,
+        me: Actor,
+        frame: Vec<(Actor, Pointer)>,
+    ) {
         // The local roster supplies the display name, never a cursor message.
         if frame.len() > self.people.len() {
             return;
@@ -104,7 +104,7 @@ impl View {
             }
             if let Some(entry) = self.pointers.iter_mut().find(|p| p.role == role) {
                 entry.point = point;
-                entry.seen = Instant::now();
+                entry.seen_ms = now_ms;
                 entry.seq = entry.seq.wrapping_add(1);
                 entry.pulse = entry.pulse.wrapping_add(u32::from(point.click));
             } else {
@@ -113,7 +113,7 @@ impl View {
                     point,
                     seq: 1,
                     pulse: u32::from(point.click),
-                    seen: Instant::now(),
+                    seen_ms: now_ms,
                 });
             }
         }
@@ -177,17 +177,20 @@ mod tests {
             y: 2,
             click: true,
         };
-        v.receive_pointers(me, vec![(me, p), (Actor::Dj(3), p)]);
+        v.receive_pointers(100., me, vec![(me, p), (Actor::Dj(3), p)]);
         assert!(v.pointers.is_empty());
-        v.receive_pointers(me, vec![(other, p)]);
-        v.receive_pointers(me, vec![(other, Pointer { click: false, ..p })]);
+        v.receive_pointers(100., me, vec![(other, p)]);
+        v.receive_pointers(100., me, vec![(other, Pointer { click: false, ..p })]);
         assert_eq!(v.pointers[0].pulse, 1);
         assert_eq!(v.pointers[0].seq, 2);
         let dump = |v: &View| serde_json::to_value(v).unwrap();
         assert_eq!(dump(&v)["pointers"][0]["role"], "dj-2");
-        v.pointers[0].seen -= Duration::from_secs(2);
-        assert_eq!(dump(&v)["pointers"].as_array().unwrap().len(), 0);
-        v.receive_pointers(me, vec![(other, Pointer::default())]);
+        v.expire_pointers(1899.);
+        assert_eq!(v.pointers.len(), 1);
+        v.expire_pointers(1900.);
+        assert!(dump(&v).get("pointers").is_none());
+        v.receive_pointers(2000., me, vec![(other, p)]);
+        v.receive_pointers(100., me, vec![(other, Pointer::default())]);
         assert!(v.pointers.is_empty());
     }
 }

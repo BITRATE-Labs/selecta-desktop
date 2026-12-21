@@ -5,12 +5,15 @@ import {
   issue,
   slide,
   type MasterBus,
+  type Levels,
   type Snapshot,
   type Tone,
 } from "./api";
 import { Icon } from "./icons";
 import { basePoints, Graphic, Spectrum } from "./sound-curve";
 import "./output.css";
+import { BandHistory } from "./band-history";
+import { listening } from "./api";
 
 export const outputId = "mix-output";
 export type Bus = "master" | "phones";
@@ -26,12 +29,12 @@ export function Reduction({ value }: { value: number }) {
       role="meter"
       aria-label="Master gain reduction"
       aria-valuemin={0}
-      aria-valuemax={24}
-      aria-valuenow={Math.min(24, value)}
+      aria-valuemax={12}
+      aria-valuenow={Math.min(12, value)}
       aria-valuetext={reduceText(value)}
       data-hint={"Gain reduction · " + reduceText(value)}
     >
-      <i style={{ transform: "scaleY(" + Math.min(1, value / 24) + ")" }} />
+      <i style={{ transform: "scaleY(" + Math.min(1, value / 12) + ")" }} />
     </div>
   );
 }
@@ -103,6 +106,58 @@ function Strip({
     </label>
   );
 }
+const riderLabels: Record<NonNullable<Levels["rider_state"]>, string> = {
+  no_signal: "Waiting for music",
+  measuring: "Measuring level",
+  at_level: "At or above target",
+  peak_guard: "Peaks too high for lift",
+  lifting: "Lifting",
+  cutting: "Reducing gain",
+};
+
+export function riderStatus(levels: Levels, cap: number) {
+  if (cap === 0) return "Cuts only";
+  if (levels.rider_state === "lifting" && -(levels.rider ?? 0) >= cap - 0.05)
+    return "At max boost";
+  return levels.rider_state
+    ? riderLabels[levels.rider_state]
+    : "Waiting for audio";
+}
+
+export function AutoGainMeter({
+  reduction,
+  cap = 6,
+}: {
+  reduction: number;
+  cap?: number;
+}) {
+  const gain = Math.abs(reduction) < 0.05 ? 0 : -reduction;
+  const text = gain > 0 ? "+" + gain.toFixed(1) + " dB" : reduceText(-gain);
+  return (
+    <div
+      className={"gainAmount autoGain" + (gain > 0 ? " lift" : "")}
+      data-hint={`Auto gain · Up to ${cap} dB of lift and 12 dB of cut. Change lift in Settings › Audio.`}
+    >
+      <span>Slow gain</span>
+      <i
+        role="meter"
+        aria-label="Auto gain adjustment"
+        aria-valuemin={-12}
+        aria-valuemax={12}
+        aria-valuenow={gain}
+        aria-valuetext={text}
+      >
+        <i
+          style={{
+            transform: "scaleX(" + Math.min(1, Math.abs(gain) / 12) + ")",
+          }}
+        />
+      </i>
+      <output>{text}</output>
+    </div>
+  );
+}
+
 function Amount({ label, value }: { label: string; value: number }) {
   return (
     <div className="gainAmount">
@@ -229,6 +284,7 @@ export function OutputPanel({
   const blocked =
     master &&
     group &&
+    !(group.settings?.open_control && !listening(s)) &&
     group.timing.leader !== s.room?.role &&
     !board.decks.some((d) => d.owner === s.room?.role);
   const disabled = !!s.review || !!blocked;
@@ -270,7 +326,7 @@ export function OutputPanel({
                 }}
               >
                 <Icon name="phones" size={16} />
-                Headphones
+                Speakers &amp; headphones
               </button>
             </div>
             <button
@@ -297,12 +353,16 @@ export function OutputPanel({
                         ? "Everyone hears these changes."
                         : "Changes also apply to your master recording."
                     : s.audio.separate
-                      ? "Only you hear these changes."
-                      : "Connect a separate output to hear your headphone EQ."}
+                      ? "EQ affects your speakers and headphones. The master stays unchanged."
+                      : "EQ affects your speakers. The master stays unchanged. Cue still needs a separate output."}
               </p>
               <fieldset disabled={disabled} className="soundStrip">
                 <div className="toneColumn">
-                  <Spectrum key={tab} phones={!master} />
+                  <Spectrum
+                    key={tab + String(s.audio.separate)}
+                    phones={!master && s.audio.separate}
+                    speakers={!master && !s.audio.separate}
+                  />
                   <div className="eqHeader">
                     <h3>Equalizer</h3>
                     <div
@@ -400,6 +460,7 @@ export function OutputPanel({
                       </div>
                       {m.multiband && (
                         <div className="splitReadings">
+                          <BandHistory frame={s.view} />
                           <span>Band</span>
                           <span>Lift</span>
                           <span>Comp</span>
@@ -617,9 +678,22 @@ export function OutputPanel({
                         {m.rider ? "On" : "Off"}
                       </button>
                     </div>
-                    {m.rider && (
-                      <Amount label="Taking off" value={levels.rider ?? 0} />
-                    )}
+                    {m.rider &&
+                      (m.limiter === false ? (
+                        <p className="bypassNote">
+                          Turn on Peak limiter to use Auto gain.
+                        </p>
+                      ) : (
+                        <>
+                          <AutoGainMeter
+                            reduction={levels.rider ?? 0}
+                            cap={m.rider_max}
+                          />
+                          <p className="bypassNote" data-id="rider-status">
+                            {riderStatus(levels, m.rider_max)}
+                          </p>
+                        </>
+                      ))}
                   </div>
                 )}
                 <div className="outputReset">

@@ -8,6 +8,7 @@
 // go of the rest when a new one arrives) and, briefly, the one being loaded.
 // Nothing decoded is stored; a track is decoded again from its file each
 // time it is loaded (about a second for seven minutes of FLAC).
+import { browserMusic } from "../../src/browser-music";
 import { load, keep } from "./saved.ts";
 import type { Done, Job } from "./decode-worker";
 import workerUrl from "./decode-worker.ts?worker&url";
@@ -46,6 +47,7 @@ let ask: Ask;
 let deliver: Deliver;
 let demos: string[] = [];
 const memory = new Map<string, Blob>();
+let cloud: Record<string, string> = {};
 let places: Record<string, Place> = {};
 let folders: FolderHandle[] = [];
 const busy = new Set<string>();
@@ -84,41 +86,25 @@ async function job(work: Job) {
   }
 }
 
-/**
- * The demo crate's rows, kept for this build. The first time, they are made
- * on Workers in parallel while the desk opens without them (`making`). A
- * demo's audio is made again when a deck wants it.
- */
-export async function demoRows(wasm: WebAssembly.Module, build: string) {
-  module = wasm;
-  const kept = await load<{ build: string; rows: Row[] }>("demos");
-  if (kept?.build === build) return { rows: kept.rows };
-  // engine::demo::TITLES
-  const making = Promise.all(
-    [0, 1, 2, 3].map(
-      async (n) =>
-        (await job({ kind: "study", n, rowOnly: true })).info.row as Row,
-    ),
-  ).then((rows) => {
-    void keep("demos", { build, rows });
-    return rows;
-  });
-  return { rows: [] as Row[], making };
-}
-
-/** Start answering the desk: wanted loads, tempos, drops, reconnecting. */
-export async function startMusic(
-  a: Ask,
-  d: Deliver,
-  crate: { rows: Row[]; making?: Promise<Row[]> },
-) {
+/** Generated rows exist only in the local mixer regression build. */
+export async function startMusic(a: Ask, d: Deliver, wasm: WebAssembly.Module) {
   ask = a;
   deliver = d;
-  demos = crate.rows.map((r) => r.id);
-  void crate.making?.then(async (rows) => {
+  module = wasm;
+  if (
+    import.meta.env.VITE_SELECTA_TEST_CRATE === "1" &&
+    location.hostname === "127.0.0.1"
+  ) {
+    const rows = await Promise.all(
+      [0, 1, 2, 3].map(
+        async (n) =>
+          (await job({ kind: "study", n, rowOnly: true })).info.row as Row,
+      ),
+    );
     await ask({ cmd: "demos", rows });
     demos = rows.map((r) => r.id);
-  });
+  }
+  cloud = (await load<Record<string, string>>("vault-sources")) ?? {};
   places = (await load<Record<string, Place>>("places")) ?? {};
   folders = (await load<FolderHandle[]>("folders")) ?? [];
   setInterval(() => void serve(), 100);
@@ -142,6 +128,10 @@ export async function startMusic(
     void tell(added(files.map((file) => ({ file, path: ADDED + file.name }))));
   };
   document.body.append(input);
+  browserMusic.selectaFiles = () => input.click();
+  if (import.meta.env.VAULT_ENABLED)
+    browserMusic.selectaVault = () =>
+      void import("./vault").then((v) => v.openVault());
 }
 
 async function serve() {
@@ -184,6 +174,11 @@ async function fileOf(id: string): Promise<Blob> {
   const kept = memory.get(id);
   if (kept) return kept;
   const place = places[id];
+  if (!place && cloud[id] && import.meta.env.VAULT_ENABLED) {
+    const file = await (await import("./vault")).download(cloud[id]);
+    memory.set(id, file);
+    return file;
+  }
   if (!place) throw DROP_AGAIN;
   if ("handle" in place) {
     if (!(await allowed(place.handle))) throw RECONNECT;
@@ -308,7 +303,11 @@ async function tell(report: Promise<Report>) {
 }
 
 /** Read tags and edit IDs on Workers, then hand the rows to the desk. */
-export async function added(found: Found[], analyze = true): Promise<Report> {
+export async function added(
+  found: Found[],
+  analyze = true,
+  entryId?: string,
+): Promise<Report> {
   cancelled = false;
   const tracks = found.filter((f) => AUDIO.test(f.path));
   const total = tracks.length;
@@ -331,7 +330,8 @@ export async function added(found: Found[], analyze = true): Promise<Report> {
           rows.push(row);
           memory.set(row.id, f.file);
           if (f.place) places[row.id] = f.place;
-          else delete places[row.id];
+
+          if (entryId) cloud[row.id] = entryId;
         } catch (e) {
           errors.push(f.path + " · " + String(e));
         }
@@ -341,6 +341,7 @@ export async function added(found: Found[], analyze = true): Promise<Report> {
     );
     if (cancelled) throw "Import stopped. Your library is unchanged";
     await keep("places", places);
+    if (entryId) await keep("vault-sources", cloud);
     let fresh = 0;
     // A few hundred rows per request keeps each one short on the audio thread.
     for (let i = 0; i < rows.length || i === 0; i += 200) {

@@ -91,6 +91,26 @@ fn act(c: &mut Clock, who: Actor, side: usize, op: Op, x: f64) -> Result<()> {
     )
 }
 #[test]
+fn loader_stays_with_each_selection_when_audio_is_shared() -> Result<()> {
+    let mut c = room();
+    c.participants.get_mut(&OWNER).unwrap().person.name = "Ada".into();
+    c.participants.get_mut(&FRIEND).unwrap().person.name = "Bea".into();
+    let key = select(&mut c, OWNER, 0, 41)?;
+    assert_eq!(select(&mut c, FRIEND, 1, 41)?, key);
+    assert_eq!(c.loading(1).unwrap().source, OWNER);
+    act(&mut c, OWNER, 0, Op::Release, 0.)?;
+    act(&mut c, FRIEND, 0, Op::Claim, 0.)?;
+    let first = serde_json::to_value(c.loading(0))?;
+    let second = serde_json::to_value(c.loading(1))?;
+    assert_eq!(first["loaded_by"], "Ada");
+    assert_eq!(second["loaded_by"], "Bea");
+    let mut legacy = second;
+    legacy.as_object_mut().unwrap().remove("loaded_by");
+    let old: Loading = serde_json::from_value(legacy)?;
+    assert!(old.loaded_by.is_empty());
+    Ok(())
+}
+#[test]
 fn two_suppliers_can_leave_at_different_transfer_states() -> Result<()> {
     let mut c = room();
     let partial = select(&mut c, OWNER, 0, 41)?;
@@ -385,5 +405,76 @@ fn a_listener_without_the_audio_never_holds_up_a_deck() -> Result<()> {
     // A DJ without the audio still holds it up.
     c.participants.get_mut(&listener).unwrap().person.access = Access::Member;
     assert!(!c.ready_at(key, 0));
+    Ok(())
+}
+
+#[test]
+fn studio_requires_all_live_clients_and_matching_regions() -> Result<()> {
+    let mut c = room();
+    let key = select(&mut c, OWNER, 0, 5)?;
+    publish(&mut c, key, 0..48)?;
+    c.distribute()?;
+    let d = c.board.decks[0];
+    assert!(d.ready());
+    let report = |stamp| {
+        Msg::Studio(StudioReport {
+            side: 0,
+            id: d.id,
+            rev: d.rev,
+            first: 0,
+            regions: [
+                Some(Id([stamp; 32])),
+                Some(Id([7; 32])),
+                None,
+                None,
+                None,
+                None,
+            ],
+        })
+    };
+    c.command(OWNER, report(6))?;
+    c.refresh_studio()?;
+    assert!(c.board.decks[0].detail.is_none());
+    c.command(FRIEND, report(8))?;
+    c.refresh_studio()?;
+    assert!(c.board.decks[0].detail.is_none());
+    c.command(FRIEND, report(6))?;
+    c.refresh_studio()?;
+    assert_eq!(
+        c.board.decks[0].detail,
+        Some(detail::Span { from: 0, until: 2 })
+    );
+    assert_eq!(c.board.decks[0].owner, d.owner);
+    let seq = c.seq;
+    c.refresh_studio()?;
+    assert_eq!(c.seq, seq);
+    let history = c.journal.back().unwrap().instant_history();
+    assert!(history.event.board.decks[0].detail.is_none());
+    assert!(history.event.change.detail.is_none());
+    assert!(
+        c.journal.back().unwrap().event.board.decks[0]
+            .detail
+            .is_some()
+    );
+    let guest = Actor::Dj(3);
+    c.participants.insert(
+        guest,
+        Peer {
+            person: Person {
+                role: guest,
+                connected: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    );
+    c.refresh_studio()?;
+    assert!(c.board.decks[0].detail.is_none());
+    c.participants.remove(&guest);
+    c.refresh_studio()?;
+    assert!(c.board.decks[0].detail.is_some());
+    c.participants.get_mut(&FRIEND).unwrap().studio[0] = None;
+    c.refresh_studio()?;
+    assert!(c.board.decks[0].detail.is_none());
     Ok(())
 }

@@ -41,7 +41,7 @@ export function envelope(
       ? intensity * (0.53 + (0.47 * intensity) / 0.65)
       : intensity <= 0.765
         ? intensity
-        : 0.765 + 0.195 * (1 - Math.exp(-((intensity - 0.765) / 0.195)));
+        : 0.765 + (0.195 * (intensity - 0.765)) / (0.195 + intensity - 0.765);
   const a = Math.sqrt(l),
     b = Math.sqrt(m) * 1.16,
     c = Math.sqrt(h) * 1.75;

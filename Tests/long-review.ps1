@@ -216,7 +216,7 @@ foreach ($attempt in 1..2) {
         } elseif ($isExample -or $practice) {
             $playlistName = if ($practice) { 'The last return' } else { 'Another pass' }
             Invoke-DeskAction $playlistName
-            [void](Wait-DeskElement "Options for $playlistName" -Button)
+            [void](Wait-DeskElement $playlistName -Button)
             $rows = [System.Windows.Automation.PropertyCondition]::new($byType,[System.Windows.Automation.ControlType]::ListItem)
             $clock = [Diagnostics.Stopwatch]::StartNew()
             $order = @()

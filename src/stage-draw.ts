@@ -1,7 +1,11 @@
 // Draws stage zones onto one 2D canvas. Everything here must survive a
 // 720p stream: near-white on near-black for anything read, colour only on
 // large fills, no line thinner than 6 px, text never under 29 px (20 px caps).
+import { fabric } from "./stage-fabric";
+import { drawBand, drawPlayer } from "./stage-booth";
 import { music } from "./stage-music";
+import { clipFrame, mediaRect } from "./stage-live";
+import { drawMedia } from "./stage-effects";
 import { Painter, type Lane } from "./wave-painter";
 import type { Anchor } from "./transport-view";
 import type { Layout, Zone } from "./stage-layout";
@@ -23,6 +27,8 @@ export type DeckView = {
   cue: number;
   key: string;
   title: string;
+  artist?: string;
+  loadedBy?: string;
   playing: boolean;
   privateTrack: boolean;
   /** Audible at some point since it loaded. */
@@ -42,6 +48,7 @@ export type Scene = {
   /** Decks the app reports; zones past this draw a placeholder. */
   count: number;
   deck: (zone: Zone) => DeckView | undefined;
+  windowFrame?: ImageBitmap;
   image: (src: string) => CanvasImageSource | undefined;
   /** A playing clip with a frame to show, or why there is none. */
   clip: (src: string) => HTMLVideoElement | "loading" | "missing";
@@ -148,7 +155,7 @@ function wave(
     phraseOffset: 0,
     points: [],
     ruler: false,
-    frequency: false,
+    frequency: true,
     fitQuiet: true,
     loop_in: d.loop_in,
     loop_out: d.loop_out,
@@ -244,6 +251,13 @@ function state(d: DeckView, color: string): State | undefined {
     return { text: "CUE", fill: "#ffd060", ink: dark };
   return { text: "STOP", fill: "#3a4654", ink };
 }
+function visible(d: DeckView, zone: Zone) {
+  return (
+    !d.privateTrack &&
+    zone.titles !== "never" &&
+    (zone.titles === "always" || d.heard)
+  );
+}
 function title(d: DeckView, zone: Zone) {
   if (!d.id) return { text: "No track", color: dim };
   if (zone.titles === "never" || (zone.titles === "audible" && !d.heard))
@@ -287,7 +301,7 @@ function deck(
     );
     return;
   }
-  if (h < 150 || w < 240) return small(ctx, d, color, w, h);
+  if (h < 150 || w < 240) return drawPlayer(ctx, d, color, w, h);
   ctx.fillStyle = color;
   ctx.fillRect(0, 0, w, band);
   const top = band + pad,
@@ -297,7 +311,15 @@ function deck(
   const bpm = d.id && d.bpm > 0 ? String(Math.round(d.bpm)) : "--";
   const wide = w >= 1.6 * h;
   const S = Math.floor(wide ? H : Math.min(H * 0.55, w * 0.5));
-  ring(ctx, d, pad + S / 2, top + S / 2, S / 2, color, index + 1);
+  ring(
+    ctx,
+    visible(d, zone) ? d : { ...d, cover: undefined },
+    pad + S / 2,
+    top + S / 2,
+    S / 2,
+    color,
+    index + 1,
+  );
   const x0 = pad + S + pad * 1.5,
     cw = w - x0 - pad;
   if (wide) {
@@ -370,80 +392,6 @@ function deck(
         color,
       );
   }
-}
-/**
- * CDJ-screen size (Orbit's are 212x116, point-sampled): deck colour, a big
- * BPM, a state block and a thick progress bar. No platter, art or title.
- */
-function small(ctx: Ctx, d: DeckView, color: string, w: number, h: number) {
-  const band = Math.max(8, Math.round(w * 0.05)),
-    pad = 6,
-    bar = Math.max(14, Math.round(h * 0.2));
-  ctx.fillStyle = color;
-  ctx.fillRect(0, 0, band, h);
-  const x0 = band + pad,
-    cw = w - x0 - pad,
-    top = h - bar - pad * 2;
-  const st = state(d, color);
-  let right = x0 + cw;
-  if (st) {
-    ctx.font = face(MIN, 700);
-    const bw = Math.min(cw * 0.5, ctx.measureText(st.text).width + 12);
-    right -= bw;
-    ctx.fillStyle = st.fill;
-    ctx.fillRect(right, pad, bw, top);
-    ctx.fillStyle = st.ink;
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText(fit(ctx, st.text, bw - 4), right + bw / 2, pad + top / 2 + 1);
-    ctx.textAlign = "left";
-    right -= pad;
-  }
-  const bpm = d.id && d.bpm > 0 ? String(Math.round(d.bpm)) : "--";
-  ctx.textBaseline = "middle";
-  // A narrow state badge must never turn a three-digit tempo into "1…".
-  ctx.fillStyle = ink;
-  ctx.font = face(top * 0.86, 700);
-  ctx.fillText(bpm, x0, pad + top / 2 + 2, right - x0);
-  ctx.textBaseline = "alphabetic";
-  progress(ctx, d, color, x0, h - bar - pad, cw, bar);
-}
-/**
- * One logical strip drawn across `parts` zones of equal size, so a strip cut
- * into rows (Orbit's ring A then B) reads as one band. Until the audio wash
- * arrives: the loudest deck's colour flowing one stripe per beat, as bright
- * as its level, never below a floor.
- */
-function strip(
-  ctx: Ctx,
-  zone: Zone,
-  s: Scene,
-  w: number,
-  h: number,
-  layout: Layout,
-) {
-  ctx.fillStyle = "#0b1118";
-  ctx.fillRect(0, 0, w, h);
-  const d = s.deck(zone);
-  if (!d?.id) return;
-  const total = w * zone.parts,
-    stripes = 16,
-    pitch = total / stripes;
-  const beats = d.beat > 0 ? (d.pos - d.grid) / d.beat : 0;
-  const shift = (((beats % 1) + 1) % 1) * pitch - zone.part * w;
-  ctx.globalAlpha = 0.3 + 0.7 * Math.min(1, d.level * 1.6);
-  ctx.fillStyle = colorOf(layout, d.index);
-  for (let i = -1; i <= stripes; i++) {
-    const x = i * pitch + shift;
-    if (x > w || x + pitch < 0) continue;
-    ctx.beginPath();
-    ctx.moveTo(x, h);
-    ctx.lineTo(x + pitch * 0.45, h);
-    ctx.lineTo(x + pitch * 0.45 + h * 0.6, 0);
-    ctx.lineTo(x + h * 0.6, 0);
-    ctx.fill();
-  }
-  ctx.globalAlpha = 1;
 }
 function progress(
   ctx: Ctx,
@@ -551,6 +499,10 @@ export function drawScene(ctx: Ctx, layout: Layout, s: Scene) {
   ctx.fillRect(0, 0, layout.w, layout.h);
   layout.zones.forEach((zone, i) => {
     ctx.save();
+    // A turned surface cannot paint into neighbouring packed UVs or gutters.
+    ctx.beginPath();
+    ctx.rect(zone.x, zone.y, zone.w, zone.h);
+    ctx.clip();
     ctx.translate(zone.x + zone.w / 2, zone.y + zone.h / 2);
     ctx.rotate((zone.rotate * Math.PI) / 180);
     ctx.scale(
@@ -561,7 +513,7 @@ export function drawScene(ctx: Ctx, layout: Layout, s: Scene) {
     ctx.beginPath();
     ctx.rect(0, 0, zone.lw, zone.lh);
     ctx.clip();
-    if (s.test) testCard(ctx, zone, i, zone.lw, zone.lh);
+    if (s.test && zone.id !== "dmx") testCard(ctx, zone, i, zone.lw, zone.lh);
     else {
       // The inset is a dark gutter between neighbouring surfaces.
       ctx.fillStyle = "#000000";
@@ -578,6 +530,109 @@ export function drawScene(ctx: Ctx, layout: Layout, s: Scene) {
     ctx.restore();
   });
 }
+// Track identity follows the same reveal rules on the booth and the laptop.
+function trackCard(
+  ctx: Ctx,
+  zone: Zone,
+  s: Scene,
+  d: DeckView | undefined,
+  index: number,
+  w: number,
+  h: number,
+  layout: Layout,
+  laptop: boolean,
+) {
+  ctx.save();
+  const loaded = !!d?.length && !!d.id;
+  const show = loaded && visible(d, zone);
+  const color = loaded ? colorOf(layout, index) : dim;
+  const pad = Math.max(3, Math.round(h * 0.07));
+  const art = Math.min(h - 2 * pad, w * (laptop ? 0.15 : 0.32));
+  const x = art + 2 * pad,
+    right = w - pad;
+  const textWidth = (laptop ? w * 0.62 : w) - x - pad;
+  const textHeight = laptop ? h : art + 2 * pad;
+  ctx.fillStyle = "#0b1118";
+  ctx.fillRect(0, 0, w, h);
+  ctx.fillStyle = "#202936";
+  ctx.fillRect(pad, pad, art, art);
+  if (show && d.cover) ctx.drawImage(d.cover, pad, pad, art, art);
+  else {
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = color;
+    ctx.font = face(art * 0.52, 700);
+    ctx.fillText(String(index + 1), pad + art / 2, pad + art / 2);
+  }
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+  const sz = Math.min(laptop ? 21 : 19, h * 0.26);
+  label(
+    ctx,
+    loaded ? title(d, zone).text : "Empty",
+    x,
+    textHeight * 0.22,
+    textWidth,
+    sz,
+    ink,
+    sz * 0.8,
+    700,
+  );
+  if (loaded) {
+    const line = show && d.artist ? d.artist : "";
+    label(
+      ctx,
+      line,
+      x,
+      textHeight * 0.49,
+      textWidth,
+      sz * 0.84,
+      soft,
+      sz * 0.68,
+    );
+    const name = show && d.loadedBy ? "DJ " + d.loadedBy : "";
+    const tempo = d.bpm > 0 ? Math.round(d.bpm) + " BPM" : "";
+    label(
+      ctx,
+      "D" + (index + 1) + "  " + (name || tempo),
+      x,
+      textHeight * 0.76,
+      textWidth,
+      sz * 0.85,
+      color,
+      sz * 0.7,
+      700,
+    );
+    if (laptop)
+      wave(
+        ctx,
+        zone.id + "-card-" + index,
+        d,
+        s,
+        w * 0.62,
+        pad,
+        right - w * 0.62,
+        h - 2 * pad,
+        12,
+        color,
+      );
+    else
+      wave(
+        ctx,
+        zone.id + "-card",
+        d,
+        s,
+        pad,
+        art + 2 * pad,
+        w - 2 * pad,
+        h - art - 3 * pad,
+        8,
+        color,
+      );
+  }
+  ctx.restore();
+}
+
 function content(
   ctx: Ctx,
   zone: Zone,
@@ -586,7 +641,67 @@ function content(
   h: number,
   layout: Layout,
 ) {
+  if (zone.display === "track" && zone.content === "deck") {
+    const d = s.deck(zone);
+    return trackCard(
+      ctx,
+      zone,
+      s,
+      d,
+      d?.index ?? (typeof zone.deck === "number" ? zone.deck : 0),
+      w,
+      h,
+      layout,
+      false,
+    );
+  }
+  if (zone.display === "track" && zone.content === "mirror") {
+    const count = Math.max(1, s.count),
+      row = h / count;
+    for (let i = 0; i < count; i++) {
+      ctx.save();
+      ctx.translate(0, i * row);
+      trackCard(
+        ctx,
+        zone,
+        s,
+        s.deck({ ...zone, deck: i }),
+        i,
+        w,
+        row - 1,
+        layout,
+        true,
+      );
+      ctx.restore();
+    }
+    return;
+  }
   switch (zone.content) {
+    case "window": {
+      ctx.fillStyle = "#080d14";
+      ctx.fillRect(0, 0, w, h);
+      const image = s.windowFrame;
+      if (!image)
+        return centred(
+          ctx,
+          "Selecta window",
+          w,
+          h,
+          Math.max(MIN, h / 12),
+          soft,
+          16,
+        );
+      const scale = Math.min(w / image.width, h / image.height);
+      const width = scale * image.width,
+        height = scale * image.height;
+      return ctx.drawImage(
+        image,
+        (w - width) / 2,
+        (h - height) / 2,
+        width,
+        height,
+      );
+    }
     case "show":
     case "mirror":
     case "spectrum":
@@ -608,12 +723,13 @@ function content(
       return wave(ctx, zone.id, d, s, 0, 0, h, w, zone.beats, color);
     }
     case "ring":
-      return strip(ctx, zone, s, w, h, layout);
+      return drawBand(ctx, zone, w, h, layout);
     case "clip": {
       const v = s.clip(zone.src);
       ctx.fillStyle = "#0b1118";
       ctx.fillRect(0, 0, w, h);
-      if (typeof v === "string")
+      const frame = typeof v === "string" ? undefined : clipFrame(v, s.t);
+      if (!frame)
         return centred(
           ctx,
           v === "missing" ? `put ${zone.src} in Stage/media` : zone.src,
@@ -623,14 +739,13 @@ function content(
           v === "missing" ? soft : dim,
           16,
         );
-      // Cover-fit: fill the zone, crop the overflow evenly.
-      const k = Math.max(w / v.videoWidth, h / v.videoHeight);
-      return ctx.drawImage(
-        v,
-        (w - v.videoWidth * k) / 2,
-        (h - v.videoHeight * k) / 2,
-        v.videoWidth * k,
-        v.videoHeight * k,
+      return drawMedia(
+        ctx,
+        frame,
+        mediaRect(zone, layout.zones, frame.width, frame.height),
+        zone,
+        music,
+        s.t,
       );
     }
     case "blank":
@@ -657,13 +772,13 @@ function content(
         return centred(ctx, zone.src, w, h, Math.max(MIN, h / 6), dim, 16);
       const iw = (img as HTMLImageElement).width || w,
         ih = (img as HTMLImageElement).height || h;
-      const k = Math.min(w / iw, h / ih);
-      return ctx.drawImage(
+      return drawMedia(
+        ctx,
         img,
-        (w - iw * k) / 2,
-        (h - ih * k) / 2,
-        iw * k,
-        ih * k,
+        mediaRect(zone, layout.zones, iw, ih),
+        zone,
+        music,
+        s.t,
       );
     }
     default:
@@ -672,10 +787,22 @@ function content(
 }
 
 /** Shown instead of the layout while the app is not answering. */
-export function standby(ctx: Ctx, w: number, h: number, t: number) {
+export function standby(
+  ctx: Ctx,
+  w: number,
+  h: number,
+  t: number,
+  audience = false,
+) {
   ctx.resetTransform();
   ctx.fillStyle = "#05080c";
   ctx.fillRect(0, 0, w, h);
+  // Keep diagnostics and the last track off the venue screens on disconnect.
+  if (audience) {
+    ctx.fillStyle = "#000";
+    ctx.fillRect(0, 0, w, h);
+    return;
+  }
   // A slow breath, never below 60 % brightness.
   const k = 0.8 + 0.2 * Math.sin(t / 900);
   ctx.globalAlpha = k;
@@ -723,16 +850,13 @@ function performanceView(
   const lead = music.decks[music.lead],
     v = lead?.v;
   const accent = colorOf(layout, Math.max(0, music.lead));
-  const other = colorOf(
-    layout,
-    (Math.max(0, music.lead) + 1) % layout.deckColors.length,
-  );
   const mirror = z.content === "mirror";
   const split = mirror && z.split === "dj|vj";
   const width = split ? w / 2 : w;
   if (mirror && z.split !== "vj") {
     ctx.fillStyle = dark;
     ctx.fillRect(0, 0, width, h);
+    ctx.globalAlpha = 0.45 + 0.55 * music.brightness;
     const row = h / Math.max(1, music.count);
     music.decks.forEach(({ v: d }, i) => {
       const color = colorOf(layout, i);
@@ -755,121 +879,73 @@ function performanceView(
           color,
         );
     });
+    ctx.globalAlpha = 1;
     if (!split) return;
     ctx.translate(width, 0);
   }
-  const pillar = z.style === "pillar";
-  const time = ((lead?.beats ?? 0) * Math.PI) / 16 + (z.variant * Math.PI) / 2;
-  const cx = width * 0.5,
-    cy = h * 0.5;
-  const field = ctx.createRadialGradient(cx, cy, 0, cx, cy, Math.hypot(cx, cy));
-  field.addColorStop(0, accent);
-  field.addColorStop(0.65, "#15132b");
-  field.addColorStop(1, dark);
-  ctx.fillStyle = dark;
-  ctx.fillRect(0, 0, width, h);
-  ctx.globalAlpha =
-    z.content === "wash"
-      ? Math.min(
-          1,
-          0.14 +
-            (z.band === "all"
-              ? music.energy
-              : music[z.band === "low" ? "bass" : z.band]),
-        )
-      : music.field * 0.6;
-  ctx.fillStyle = field;
-  ctx.fillRect(0, 0, width, h);
-  ctx.globalAlpha = 1;
-  if (z.content === "wash") return;
-  if (z.content !== "spectrum") {
-    // Nested contours fold towards the centre during the build.
-    ctx.save();
-    ctx.translate(cx, cy);
-    if (pillar) ctx.rotate(Math.PI / 2);
-    const length = pillar ? h : width,
-      span = pillar ? width : h;
-    for (let k = 0; k < 20; k++) {
-      const u = k / 19;
-      ctx.beginPath();
-      for (let j = 0; j <= 100; j++) {
-        const x = j / 100;
-        const twist =
-          Math.sin(x * 5 + time + u * 1.9) * 0.26 +
-          Math.sin(x * 10 - time * 1.3 + u) * 0.09;
-        const y =
-          (twist + (u - 0.5) * (0.38 + 0.22 * Math.cos(time + x * 7))) *
-          (1 - music.tension * 0.42 + music.release * 0.38);
-        ctx.lineTo((x - 0.5) * length, y * span);
+  if (z.content === "wash" || z.content === "spectrum") {
+    ctx.fillStyle = accent;
+    if (z.content === "wash") {
+      ctx.globalAlpha =
+        0.14 +
+        0.86 *
+          (z.band === "all"
+            ? music.energy
+            : music[z.band === "low" ? "bass" : z.band]);
+      ctx.fillRect(0, 0, w, h);
+    } else
+      for (let i = 0; i < z.bands; i++) {
+        const height = h * music.spectrum[Math.floor((i * 30) / z.bands)];
+        ctx.fillRect(
+          (i * w) / z.bands,
+          h - height,
+          (w / z.bands) * 0.8,
+          height,
+        );
       }
-      ctx.globalAlpha = 0.12 + 0.55 * Math.sin(u * Math.PI);
-      ctx.strokeStyle = k < 10 ? accent : other;
-      ctx.lineWidth = Math.max(2, span * 0.006);
-      ctx.stroke();
-    }
-    ctx.restore();
-  }
-  const step = width / z.bands;
-  ctx.fillStyle = accent;
-  for (let k = 0; k < z.bands; k++) {
-    const energy = music.spectrum[Math.floor((k * 30) / z.bands)];
-    const height = 4 + energy * h * (z.content === "spectrum" ? 0.95 : 0.2);
-    ctx.fillRect(k * step, h - height, step * 0.72, height);
-  }
-  if (z.content === "spectrum") return;
-  if (pillar || mirror) {
-    ctx.strokeStyle = accent;
-    ctx.lineWidth = 8;
-    for (let k = 0; k < 3; k++) {
-      ctx.globalAlpha = 0.8 - k * 0.2;
-      ctx.beginPath();
-      ctx.arc(
-        cx,
-        cy,
-        Math.min(width, h) * (0.16 + k * 0.105 + music.pulse * 0.025),
-        time + k,
-        time + k + Math.PI * 1.65,
-      );
-      ctx.stroke();
-    }
     return;
   }
-  if (z.style === "simple") {
-    const live = music.decks.filter((d) => d.on && d.audible > 0.1);
-    const lane = Math.min(h * 0.115, (h * 0.36) / Math.max(1, live.length));
-    live.forEach(({ v: d }, i) => {
-      if (d)
-        wave(
-          ctx,
-          z.id + d.index,
-          d,
-          s,
-          width * 0.07,
-          cy + (i - live.length / 2) * lane,
-          width * 0.86,
-          lane - 3,
-          24,
-          colorOf(layout, d.index),
-        );
-    });
+  fabric(ctx, s.t, width, h, mirror ? "mirror" : z.style, z.variant);
+  if (
+    mirror ||
+    z.style === "pillar" ||
+    !v ||
+    !music.playing ||
+    !v.heard ||
+    v.privateTrack ||
+    !v.title ||
+    z.titles === "never"
+  )
+    return;
+  const a = music.announce;
+  if (a.id !== v.id || a.age >= 12) return;
+  const alpha = Math.min(1, a.age / 1.4, (12 - a.age) / 2.5);
+  const front = z.style === "front";
+  ctx.globalAlpha = alpha;
+  const inset = w * 0.055;
+  const shade = ctx.createLinearGradient(0, 0, 0, h);
+  shade.addColorStop(front ? 0 : 0.69, "#02030b00");
+  shade.addColorStop(1, "#02030bda");
+  ctx.fillStyle = shade;
+  ctx.fillRect(0, 0, w, h);
+  if (front) {
+    ctx.fillStyle = "#03031373";
+    ctx.fillRect(0, 0, w, h);
+    ctx.translate(w * 0.045, 0);
+    centred(ctx, v.title, w * 0.91, h, h * 0.27, ink, 42);
+  } else {
+    ctx.textAlign = "left";
+    ctx.textBaseline = "alphabetic";
+    label(
+      ctx,
+      v.title,
+      inset,
+      h * 0.89,
+      w - 2 * inset,
+      h * 0.065,
+      ink,
+      32,
+      600,
+    );
   }
-  const announce = music.announce.age < 8;
-  const label = Number.isFinite(music.barsLeft)
-    ? Math.ceil(music.barsLeft) + (music.barsLeft <= 1 ? " BAR" : " BARS")
-    : v?.heard && z.titles !== "never"
-      ? title(v, z).text
-      : "SELECTA";
-  ctx.save();
-  ctx.translate(0, z.style === "simple" ? -h * 0.27 : 0);
-  ctx.shadowColor = "#030509";
-  ctx.shadowBlur = 14;
-  centred(
-    ctx,
-    label,
-    width,
-    h,
-    z.style === "front" ? h * 0.43 : h * (announce ? 0.12 : 0.075),
-    ink,
-  );
-  ctx.restore();
 }

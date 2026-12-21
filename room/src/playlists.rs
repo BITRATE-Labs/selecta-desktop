@@ -54,6 +54,11 @@ pub enum Edit {
         key: String,
         name: String,
     },
+    Reorder {
+        key: String,
+        anchor: String,
+        after: bool,
+    },
     Rename {
         key: String,
         name: String,
@@ -69,12 +74,16 @@ pub enum Edit {
         key: String,
         ids: Vec<Id>,
         anchor: Option<Anchor>,
+        #[serde(default)]
+        allow_duplicates: bool,
     },
     Place {
         key: String,
         id: Id,
         from: Option<usize>,
         anchor: Option<Anchor>,
+        #[serde(default)]
+        allow_duplicates: bool,
     },
     Exclude {
         key: String,
@@ -180,6 +189,15 @@ impl Edit {
                 let ids = validated(ids, lib)?;
                 append(native, name, ids)
             }
+            Self::Reorder { key, anchor, after } => {
+                let from = locate(native, &key)?;
+                let to = locate(native, &anchor)?;
+                if from != to {
+                    let row = native.remove(from);
+                    native.insert(to + usize::from(after) - usize::from(from < to), row);
+                }
+                Ok(key)
+            }
             Self::Rename { key, name } => {
                 let i = locate(native, &key)?;
                 native[i].name = validate_name(&name, Some(&key), native)?;
@@ -199,11 +217,24 @@ impl Edit {
                 }
                 Ok(key)
             }
-            Self::Insert { key, ids, anchor } => {
+            Self::Insert {
+                key,
+                ids,
+                anchor,
+                allow_duplicates,
+            } => {
                 let i = locate(native, &key)?;
                 let rows = &mut native[i].ids;
                 let at = insertion(rows, anchor)?;
-                rows.splice(at..at, validated(ids, lib)?);
+                let incoming = validated(ids, lib)?;
+                if !allow_duplicates {
+                    let mut seen: std::collections::HashSet<_> = rows.iter().collect();
+                    ensure!(
+                        incoming.iter().all(|id| seen.insert(id)),
+                        "Duplicate track. Check the playlist and try again."
+                    );
+                }
+                rows.splice(at..at, incoming);
                 Ok(key)
             }
             Self::Place {
@@ -211,6 +242,7 @@ impl Edit {
                 id,
                 from,
                 anchor,
+                allow_duplicates,
             } => {
                 let i = locate(native, &key)?;
                 lib.lookup(id)?;
@@ -224,6 +256,11 @@ impl Edit {
                     );
                     ids.remove(old);
                     at -= usize::from(old < at);
+                } else {
+                    ensure!(
+                        allow_duplicates || !ids.contains(&token),
+                        "Track already in the playlist. Try again to add a copy."
+                    );
                 }
                 ids.insert(at, token);
                 Ok(key)
@@ -271,6 +308,34 @@ mod tests {
     use serde_json::{Value, json};
 
     #[test]
+    fn reorder_moves_only_the_requested_playlist_and_checks_both_keys() {
+        let lib = Library::default();
+        let mut lists: Vec<_> = ["mine-a", "mine-b", "mine-c"]
+            .map(|key| List {
+                key: key.into(),
+                ids: vec![key.into(), key.into()],
+                ..List::default()
+            })
+            .into();
+        let original = lists.clone();
+        let move_to = |lists: &mut Vec<List>, key: &str, anchor: &str, after| {
+            Edit::Reorder {
+                key: key.into(),
+                anchor: anchor.into(),
+                after,
+            }
+            .apply(lists, &[], &lib, String::new())
+        };
+        move_to(&mut lists, "mine-a", "mine-c", true).unwrap();
+        assert_eq!(lists[2], original[0]);
+        move_to(&mut lists, "mine-a", "mine-b", false).unwrap();
+        move_to(&mut lists, "mine-b", "mine-b", true).unwrap();
+        assert!(move_to(&mut lists, "mine-a", "missing", true).is_err());
+        assert!(move_to(&mut lists, "missing", "mine-c", false).is_err());
+        assert_eq!(lists, original);
+    }
+
+    #[test]
     fn native_edits_are_ordered_and_never_change_linked_lists() {
         let lib = Library::default();
         let a = Id([1; 32]);
@@ -313,7 +378,22 @@ mod tests {
         .unwrap();
         assert_eq!(native[0].ids, [a.to_string(), b.to_string()]);
         let mut insertions = native.clone();
-        let drop = |ids: Vec<Id>, anchor: Id| json!({"action":"insert","key":"mine-0","ids":ids,"anchor":{"index":1,"id":anchor,"after":false}});
+        assert!(
+            run(
+                json!({"action":"insert","key":"mine-0","ids":[a,b]}),
+                &mut insertions
+            )
+            .is_err()
+        );
+        assert!(
+            run(
+                json!({"action":"place","key":"mine-0","id":a}),
+                &mut insertions
+            )
+            .is_err()
+        );
+        assert_eq!(insertions[0].ids, native[0].ids);
+        let drop = |ids: Vec<Id>, anchor: Id| json!({"action":"insert","key":"mine-0","ids":ids,"allow_duplicates":true,"anchor":{"index":1,"id":anchor,"after":false}});
         assert!(run(drop(vec![b, Id([9; 32])], b), &mut insertions).is_err());
         assert!(run(drop(vec![b, a], a), &mut insertions).is_err());
         assert_eq!(insertions[0].ids, native[0].ids);
@@ -325,7 +405,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(native[0].ids, [b.to_string(), a.to_string()]);
-        let place = |id: Id, from: Option<usize>, anchor: Value| json!({"action":"place","key":"mine-0","id":id,"from":from,"anchor":anchor});
+        let place = |id: Id, from: Option<usize>, anchor: Value| json!({"action":"place","key":"mine-0","id":id,"from":from,"allow_duplicates":from.is_none(),"anchor":anchor});
         run(place(a, None, Value::Null), &mut native).unwrap();
         run(
             place(b, None, json!({"index":1,"id":a,"after":true})),

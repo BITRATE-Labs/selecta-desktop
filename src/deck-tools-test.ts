@@ -443,11 +443,9 @@ export async function deckTools(
   );
   await wait(
     () =>
-      Array.from(
-        document.querySelectorAll<HTMLElement>(".spectrumBars b"),
-      ).some(
-        (i) => Number(i.style.transform.match(/scaleY\((.+)\)/)?.[1]) > 0.05,
-      ),
+      (document
+        .querySelector<SVGPathElement>(".spectrumCurve path[stroke]")
+        ?.getBBox().y ?? 100) < 95,
     "live spectrum",
   );
   for (const [control, value] of Object.entries({
@@ -501,6 +499,11 @@ export async function deckTools(
     "lost saved graphic EQ",
   );
   await click("bus-phones");
+  check(
+    id("bus-phones").textContent?.includes("Speakers") &&
+      find(".outputPanel > p").textContent?.includes("master"),
+    "local EQ must identify speakers and explain master isolation",
+  );
   await click("eq-mode-8");
   await wait(
     () => document.querySelector('[data-id="eq-gain"]'),
@@ -687,6 +690,10 @@ export async function deckTools(
         Number(id("cut-grid").dataset[k]),
       ]),
     );
+  check(
+    id("clip-flag-" + flag) && document.querySelector(".cutOverview .clipMark"),
+    "missing clip flag",
+  );
   const initial = clipRange();
   if (id("cut-snap").ariaPressed === "true") await click("cut-snap");
   await click("cut-plus");

@@ -36,6 +36,8 @@ pub struct Faults {
 
 #[derive(Default, Clone, Debug, Serialize)]
 pub struct Status {
+    #[serde(skip)]
+    pub studio: [Option<stage::StudioReport>; DECKS],
     pub role: Actor,
     pub online: bool,
     pub invite: String,
@@ -60,6 +62,16 @@ struct Request {
     m: Change,
     at: Option<u64>,
     retry: bool,
+}
+impl Status {
+    pub fn shared_control(&self) -> bool {
+        self.group.as_ref().is_some_and(|g| {
+            g.settings.open_control
+                && g.people
+                    .iter()
+                    .any(|p| p.role == self.role && p.access != stage::Access::Listener)
+        })
+    }
 }
 pub struct Session {
     pub live: Arc<Mutex<Live>>,

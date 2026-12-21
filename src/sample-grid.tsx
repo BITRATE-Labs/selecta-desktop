@@ -21,6 +21,7 @@ export type Sound = {
   limit: number;
   private: boolean;
   overview: Peak[];
+  flags?: number[];
   beatgrid?: boolean;
 };
 type Edge = "start" | "end";
@@ -543,6 +544,20 @@ export function SampleGrid({
               </i>
             ),
         )}
+        {t.flags?.map(
+          (frame) =>
+            frame >= start &&
+            frame <= end && (
+              <span
+                key={frame}
+                className={pct(frame) > 96 ? "clipMark nearEnd" : "clipMark"}
+                aria-hidden
+                style={{ left: pct(frame) + "%" }}
+              >
+                <Icon name="checkpoint" size={13} fill />
+              </span>
+            ),
+        )}
         {position != null && (
           <i className="cutCursor" style={{ left: pct(position) + "%" }} />
         )}
@@ -589,6 +604,14 @@ export function SampleGrid({
             width: (100 * (r.end - r.start)) / t.frames + "%",
           }}
         />
+        {t.flags?.map((frame) => (
+          <span
+            key={frame}
+            className="clipMark"
+            aria-hidden
+            style={{ left: (100 * frame) / t.frames + "%" }}
+          />
+        ))}
         <Navigator
           view={view}
           length={t.frames}

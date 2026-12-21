@@ -263,6 +263,9 @@ impl Updates {
         }
         Ok(self.settings())
     }
+    pub fn restarting(&self) -> bool {
+        self.state.lock().restart
+    }
     /// The window stayed open after a restart request, so finish normally.
     pub fn keep_running(&self) {
         self.state.lock().restart = false;

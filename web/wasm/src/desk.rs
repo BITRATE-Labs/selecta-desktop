@@ -531,7 +531,7 @@ impl Desk {
         );
         {
             let mode = self.core.mode.lock();
-            mode.replaceable()?;
+            mode.room_switch(v)?;
             ensure!(
                 mode.session()?.status.lock().role == Actor::Solo,
                 "Leave the current room first"

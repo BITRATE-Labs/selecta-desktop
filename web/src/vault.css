@@ -1,0 +1,35 @@
+dialog.vault[open] {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 20px;
+  width: min(460px, 92vw);
+  max-height: 80vh;
+  overflow: auto;
+}
+dialog.vault header,
+dialog.vault div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+dialog.vault header {
+  font-size: 1.7rem;
+}
+dialog.vault label,
+dialog.vault form {
+  display: grid;
+  gap: 8px;
+}
+dialog.vault button {
+  flex-shrink: 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+dialog.vault p {
+  margin: 0;
+  line-height: 1.5;
+}
+dialog.vault a {
+  color: var(--accent);
+}

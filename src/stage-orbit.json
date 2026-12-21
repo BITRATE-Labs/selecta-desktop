@@ -57,21 +57,21 @@
       "rect": [524, 782, 212, 116],
       "inset": 0,
       "content": "deck",
-      "deck": 1
+      "deck": 3
     },
     {
       "id": "deck-2",
       "rect": [744, 782, 212, 116],
       "inset": 0,
       "content": "deck",
-      "deck": 2
+      "deck": 1
     },
     {
       "id": "deck-3",
       "rect": [964, 782, 212, 116],
       "inset": 0,
       "content": "deck",
-      "deck": 3
+      "deck": 2
     },
     {
       "id": "deck-4",

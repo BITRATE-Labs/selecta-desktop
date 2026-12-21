@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type PointerEvent } from "react";
+import { useEffect, useId, useRef, useState, type PointerEvent } from "react";
 import { send, HZ, type EqPoint } from "./api";
 export const basePoints: EqPoint[] = [
   63, 125, 250, 500, 1000, 2000, 4000, 8000,
@@ -15,23 +15,71 @@ const clamp = (v: number, lo: number, hi: number) =>
   Math.min(hi, Math.max(lo, v));
 const label = (v: number) => (v <= -100 ? "−∞" : v.toFixed(1));
 type Levels = { peak: number; rms: number; bands: number[] };
-export function Spectrum({ phones }: { phones: boolean }) {
+export function Spectrum({
+  phones,
+  speakers = false,
+}: {
+  phones: boolean;
+  speakers?: boolean;
+}) {
   const [meter, display] = useState<Levels>();
+  const line = useRef<SVGPathElement>(null);
+  const fill = useRef<SVGPathElement>(null);
+  const gradient = useId();
   useEffect(() => {
     let active = true;
     let timer: number;
+    const values = new Float32Array(30);
+    let frame = 0,
+      last = performance.now();
+    let target: number[] = [];
+    function paint(now: number) {
+      const dt = Math.max(0, now - last);
+      last = now;
+      let moving = false;
+      for (let i = 0; i < values.length; i++) {
+        const v = clamp(1 + (target[i] ?? -120) / 72, 0, 1);
+        const diff = v - values[i];
+        if (Math.abs(diff) < 0.001) values[i] = v;
+        else {
+          values[i] += diff * (1 - Math.exp(-dt / (diff > 0 ? 55 : 240)));
+          moving = true;
+        }
+      }
+      // Midpoint joins keep a continuous slope without overshooting peaks.
+      const height = (i: number) => 100 * (1 - values[i]);
+      let path = "M0 " + height(0).toFixed(2);
+      for (let i = 0; i < 29; i++) {
+        path +=
+          " Q" +
+          (i * 10 + 5) +
+          " " +
+          height(i).toFixed(2) +
+          " " +
+          (i * 10 + 10) +
+          " " +
+          ((height(i) + height(i + 1)) / 2).toFixed(2);
+      }
+      path +=
+        " Q295 " + height(29).toFixed(2) + " 300 " + height(29).toFixed(2);
+      line.current?.setAttribute("d", path);
+      fill.current?.setAttribute("d", path + " V100 H0 Z");
+      frame = moving ? requestAnimationFrame(paint) : 0;
+    }
     async function read() {
       try {
-        const next = await send<Levels>("spectrum", { phones });
-        if (active)
-          display((prev) => ({
-            ...next,
-            bands: next.bands.map((v, i) =>
-              Math.max(v, (prev?.bands[i] ?? -120) - 3.5),
-            ),
-          }));
+        const next = await send<Levels>("spectrum", { phones, speakers });
+        if (!active) return;
+        display(next);
+        target = next.bands;
       } catch {
-        if (active) display(undefined);
+        if (!active) return;
+        display(undefined);
+        target = [];
+      }
+      if (!frame) {
+        last = performance.now();
+        frame = requestAnimationFrame(paint);
       }
       if (active) timer = window.setTimeout(read, 60);
     }
@@ -39,12 +87,15 @@ export function Spectrum({ phones }: { phones: boolean }) {
     return () => {
       active = false;
       clearTimeout(timer);
+      cancelAnimationFrame(frame);
     };
-  }, [phones]);
+  }, [phones, speakers]);
   return (
     <figure className="busSpectrum" data-id="spectrum">
       <figcaption>
-        <b>{phones ? "Headphones" : "Master"} spectrum</b>
+        <b>
+          {phones ? "Headphones" : speakers ? "Speakers" : "Master"} spectrum
+        </b>
         <span>
           RMS <output>{label(meter?.rms ?? -120)}</output>
         </span>
@@ -57,24 +108,34 @@ export function Spectrum({ phones }: { phones: boolean }) {
         </span>
       </figcaption>
       <div
-        className="spectrumBars"
+        className="spectrumCurve"
         role="img"
         aria-label="Output power by one-third octave from 20 Hz to 20 kHz"
       >
+        <svg
+          viewBox="0 0 300 100"
+          preserveAspectRatio="none"
+          aria-hidden="true"
+        >
+          <defs>
+            <linearGradient id={gradient} x1="0" y1="0" x2="0" y2="1">
+              <stop stopColor="currentColor" stopOpacity=".42" />
+              <stop offset="1" stopColor="currentColor" stopOpacity=".04" />
+            </linearGradient>
+          </defs>
+          <path ref={fill} fill={"url(#" + gradient + ")"} />
+          <path
+            ref={line}
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.6"
+            vectorEffect="non-scaling-stroke"
+          />
+        </svg>
         {Array.from({ length: 30 }, (_, i) => {
           const v = meter?.bands[i] ?? -120;
           const hz = Math.round(20 * 2 ** ((i + 0.5) / 3));
-          return (
-            <i
-              key={i}
-              className={hz < 180 ? "bass" : hz < 2500 ? "body" : "air"}
-              data-hint={hz + " Hz · " + label(v) + " dBFS"}
-            >
-              <b
-                style={{ transform: "scaleY(" + clamp(1 + v / 72, 0, 1) + ")" }}
-              />
-            </i>
-          );
+          return <i key={i} data-hint={hz + " Hz · " + label(v) + " dBFS"} />;
         })}
       </div>
       <div className="spectrumLegend">

@@ -18,6 +18,8 @@ const manage = (change: object) => issue("manage", { change });
 // settings.listed.
 export const setListing = (name: string | null) =>
   manage({ action: "listing", name });
+export const setOpenControl = (enabled: boolean) =>
+  manage({ action: "open_control", enabled });
 export const setSettings = (requests: boolean, reactions: boolean) =>
   manage({ action: "settings", requests, reactions });
 export const respond = (target: string, accept: boolean) =>
@@ -50,6 +52,14 @@ export function onReaction(show: (r: Bubble) => void) {
 }
 
 // Start-a-room choices wait until the new owner is live in the room.
+const roomTitleKey = "selecta-last-room-title";
+export function lastRoomTitle() {
+  try {
+    return localStorage.getItem(roomTitleKey)?.slice(0, 40) ?? "";
+  } catch {
+    return "";
+  }
+}
 let start: Listing | undefined;
 export const startWith = (l: Listing) => void (start = l);
 // The public invitation this computer joined with. A listener's name is fixed
@@ -74,6 +84,11 @@ export function roomSnapshot(r: Room | undefined) {
   if (start && next.access === "owner") {
     const l = start;
     start = undefined;
+    try {
+      localStorage.setItem(roomTitleKey, l.name.trim());
+    } catch {
+      /* Optional on shared computers. */
+    }
     if (l.listed) void setListing(djName(l.name) || next.name);
     if (!l.requests || !l.reactions) void setSettings(l.requests, l.reactions);
   }

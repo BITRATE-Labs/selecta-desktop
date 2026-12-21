@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { HZ, send, timeLabel, type Snapshot } from "./api";
+import { HZ, clock, send, timeLabel, type Snapshot } from "./api";
 import { Icon } from "./icons";
 import { Pop } from "./widgets";
 import {
@@ -32,37 +32,42 @@ export function ClipEditor({ name, at, s, close }: Props) {
   useEffect(() => {
     let active = true;
     let ticket: string | undefined;
-    void send<Recording>("clip_open", { key: name, at })
-      .then((t) => {
-        ticket = t.id;
-        if (!active) {
-          void done(t.id);
-          return;
-        }
-        const n = Math.min(30 * HZ, t.frames);
-        const start = Math.min(
-          t.frames - n,
-          Math.max(0, t.focus - (at != null ? n / 2 : n)),
-        );
-        const end = start + n;
-        const r = initialRange(t, undefined, { start, end });
-        open(t);
-        move({
-          ...r,
-          width: Math.min(t.frames, n * 1.35),
-          zoom: Math.min(3, r.zoom + 1),
-          free: !t.beatgrid,
+    // Skip the abandoned first mount in development. A full recording scan
+    // can take seconds, and only one source ticket can own the editor.
+    const begin = window.setTimeout(() => {
+      void send<Recording>("clip_open", { key: name, at })
+        .then((t) => {
+          ticket = t.id;
+          if (!active) {
+            void done(t.id);
+            return;
+          }
+          const n = Math.min(30 * HZ, t.frames);
+          const start = Math.min(
+            t.frames - n,
+            Math.max(0, t.focus - (at != null ? n / 2 : n)),
+          );
+          const end = start + n;
+          const r = initialRange(t, undefined, { start, end });
+          open(t);
+          move({
+            ...r,
+            width: Math.min(t.frames, n * 1.35),
+            zoom: Math.min(3, r.zoom + 1),
+            free: !t.beatgrid,
+          });
+          fade((f) => ({
+            ...f,
+            fade_in: Math.min(f.fade_in, Math.floor((n / HZ) * 250)),
+            fade_out: Math.min(f.fade_out, Math.floor((n / HZ) * 250)),
+          }));
+        })
+        .catch((e) => {
+          if (active) warn(String(e));
         });
-        fade((f) => ({
-          ...f,
-          fade_in: Math.min(f.fade_in, Math.floor((n / HZ) * 250)),
-          fade_out: Math.min(f.fade_out, Math.floor((n / HZ) * 250)),
-        }));
-      })
-      .catch((e) => {
-        if (active) warn(String(e));
-      });
+    }, 0);
     return () => {
+      window.clearTimeout(begin);
       active = false;
       if (ticket) void done(ticket);
     };
@@ -174,6 +179,36 @@ export function ClipEditor({ name, at, s, close }: Props) {
                 </>
               )}
             </div>
+            {!!source.flags?.length && (
+              <div
+                className="clipFlags"
+                role="group"
+                aria-label="Recording flags"
+              >
+                {source.flags.map((frame) => (
+                  <button
+                    key={frame}
+                    type="button"
+                    className="bare"
+                    disabled={!!busy}
+                    data-id={"clip-flag-" + frame}
+                    aria-label={"Center clip on flag at " + clock(frame, true)}
+                    data-hint={"Center clip on " + clock(frame, true)}
+                    onClick={() => {
+                      const start = Math.max(
+                        0,
+                        Math.min(source.frames - n, frame - Math.floor(n / 2)),
+                      );
+                      if (start !== range.start) changed();
+                      move({ ...range, start, end: start + n, center: frame });
+                    }}
+                  >
+                    <Icon name="checkpoint" size={13} fill />
+                    {clock(frame, true)}
+                  </button>
+                ))}
+              </div>
+            )}
             <fieldset disabled={!!busy} className="clipTools">
               <SampleGrid
                 track={source}
@@ -327,7 +362,14 @@ export function ClipEditor({ name, at, s, close }: Props) {
             )}
           </>
         ) : (
-          !error && <p>Preparing the stereo mix…</p>
+          !error && (
+            <div className="clipPreparing" role="status" aria-live="polite">
+              <div className="clipLoadingWave">
+                <span>{refresh ? "Updating audio…" : "Preparing clip…"}</span>
+                <div className="clipProgress" aria-hidden="true" />
+              </div>
+            </div>
+          )
         )}
         {error && (
           <p className="bad" role="alert">

@@ -55,7 +55,13 @@ export async function checkLinkedDrag(
     check(extras() === "3,6", "only local rows should have markers");
     notes.afterRefresh = marks();
     await shot("playlist-restart");
-    get(pane + '[aria-label="Options for Night shift"]').click();
+    source.dispatchEvent(
+      new MouseEvent("contextmenu", {
+        bubbles: true,
+        cancelable: true,
+        button: 2,
+      }),
+    );
     await click("duplicate-list");
     await click("save-list");
     const copy = await wait(
@@ -76,7 +82,13 @@ export async function checkLinkedDrag(
     notes.copy = copy.ids;
     for (const i of [2, 4]) {
       const size = list().length;
-      list()[i].querySelector<HTMLButtonElement>(".moreTrack")!.click();
+      list()[i].dispatchEvent(
+        new MouseEvent("contextmenu", {
+          bubbles: true,
+          cancelable: true,
+          button: 2,
+        }),
+      );
       await click("remove-addition");
       await wait(() => list().length === size - 1, "remove exact occurrence");
     }
@@ -152,6 +164,10 @@ export async function checkLinkedDrag(
     "second pane",
   );
   start(title()).drop(list()[2], 0.2);
+  await click("skip-duplicates");
+  check(list().length === 4, "skip added a duplicate");
+  start(title()).drop(list()[2], 0.2);
+  await click("add-duplicates");
   await wait(
     () =>
       actual() === ["rb:1", "rb:2", id, "rb:2", id].join() &&
@@ -447,6 +463,7 @@ export async function checkDrag(
   );
   await mark("playlist-insert");
   headerDrag.drop(row(b), 0.2);
+  await click("add-duplicates");
   await rows([a, file.id, b, c, file.id]);
   check(!document.querySelector(".insertionLine"), "marker stayed after drop");
   start(listRows()[4]).drop(row(b), 0.75);
@@ -457,12 +474,14 @@ export async function checkDrag(
   input(search, "Glass Meridian");
   await wait(() => listRows().length === 2, "duplicate filter");
   start(get(deck(1) + ".tempo")).drop(listRows()[1], 0.25);
+  await click("add-duplicates");
   await saved([file.id, b, a, file.id, c, a]);
   input(search, "");
   await rows([file.id, b, a, file.id, c, a]);
   get(first + '[data-id="sort-title"]').click();
   await wait(() => listRows()[0].dataset.track === b, "title sort");
   start(get(deck(3) + "h2")).drop(row(b), 0.75);
+  await click("add-duplicates");
   const final = [file.id, b, file.id, a, file.id, c, a];
   await rows(final);
   const end = await snap();
@@ -475,7 +494,13 @@ export async function checkDrag(
   );
   await mark("deck-art");
   notes.ordered = final;
-  listRows()[2].querySelector<HTMLButtonElement>(".moreTrack")!.click();
+  listRows()[2].dispatchEvent(
+    new MouseEvent("contextmenu", {
+      bubbles: true,
+      cancelable: true,
+      button: 2,
+    }),
+  );
   await click("remove-from-list");
   const remaining = [file.id, b, a, file.id, c, a];
   await rows(remaining);

@@ -39,6 +39,16 @@ impl Tap {
             self.head = (self.head + 1) & (N - 1);
         }
     }
+    /// Stage yields to the headphone analyser. Switching the bus would
+    /// erase its history every time the two readers alternate.
+    pub fn read_master_if_available(&mut self, into: &mut [Stereo]) -> bool {
+        if self.phones && self.remaining > 0 {
+            return false;
+        }
+        self.read(false, into);
+        true
+    }
+
     pub fn read(&mut self, phones: bool, into: &mut [Stereo]) {
         if self.remaining == 0 || self.phones != phones {
             self.ring.fill([0.; 2]);
@@ -141,9 +151,14 @@ mod tests {
                 ..Output::default()
             }; 24],
         );
+        assert!(!tap.read_master_if_available(&mut v));
         tap.read(true, &mut v);
         assert_eq!(v[N - 1], [0.7; 2]);
         tap.read(false, &mut v);
+        assert_eq!(measure(&v).peak, -120.);
+        tap.read(true, &mut v);
+        tap.write(&vec![Output::default(); RATE as usize]);
+        assert!(tap.read_master_if_available(&mut v));
         assert_eq!(measure(&v).peak, -120.);
     }
 }

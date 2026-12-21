@@ -344,23 +344,34 @@ impl Desk {
         let rev: u64 = field(v, "rev")?;
         let side: usize = field(v, "side")?;
         ensure!(side < DECKS, "Choose a deck");
-        let (clip, marks) = {
+        let (clip, marks, shared_room) = {
             let mode = self.mode.lock();
             let s = mode.session()?;
-            if s.status.lock().role != Actor::Solo {
-                return Ok(Value::Null);
-            }
+            let shared_room = s.status.lock().role != Actor::Solo;
             let live = s.live.lock();
             let d = live.mix.board.decks[side];
             if d.id != id || d.rev != rev || !d.ready() {
                 return Ok(Value::Null);
             }
-            (live.mix.clips[side].clone(), d.marks)
+            (live.mix.clips[side].clone(), d.marks, shared_room)
         };
         // Never fetch audio or hold the live lock while measuring a track.
-        let Some(clip) = clip.filter(|c| c.id == id && !c.data.is_empty()) else {
+        let Some(clip) = clip
+            .filter(|c| c.id == id && !c.data.is_empty())
+            .or_else(|| self.lib.cached(id).filter(|c| !c.data.is_empty()))
+        else {
             return Ok(Value::Null);
         };
+        if shared_room {
+            // Read only the loaded audio. Never adopt a new grid or write
+            // library metadata for a room deck.
+            let basis = if marks.bar_offset != 0 || marks.phrase_offset != 0 {
+                shared::CueBasis::Phrases
+            } else {
+                shared::CueBasis::Grid
+            };
+            return Ok(shared::suggestions(&clip, marks, basis, None));
+        }
         let draft = self.lib.measure(&clip);
         // The estimate belongs to the file. Two decks may use different
         // downbeats or phrase offsets on that very same edit.
@@ -402,6 +413,14 @@ impl Desk {
         Ok(())
     }
     fn import_source(&self, v: &Value) -> Result<Value> {
+        // The local music index can rebind while the UI opens its sources.
+        // Serialize before reading the current edition so a queued connect
+        // can reuse the result. Manual imports still have the busy guard.
+        let _automatic = matches!(
+            v["method"].as_str(),
+            Some("connect" | "rebind" | "reopen" | "detected" | "refresh")
+        )
+        .then(|| self.native.automatic.lock());
         self.mode.lock().session()?;
         if v.get("provider").is_some() {
             return self.other_library(v);

@@ -2,7 +2,11 @@
 
 Open **Help → Version and updates**. The app number tells you which fixes you have. The room number tells you whether you can play together. The 0.6.0 installer and 0.6.1 previews require a one-time manual upgrade. Every Windows build checks the public [GitHub releases](https://github.com/BITRATE-Labs/selecta-desktop/releases) and accepts only a release signed with the key built into it.
 
-## Next version
+## What's new in 0.7.1
+
+- Testing builds include Visuals for previewing clips, editing venue layouts and switching the picture in OBS. Open Visuals next to the display presets. See [Run visuals during a set](manual.md#run-visuals-during-a-set).
+- Keyboard & Mouse puts the minimum and maximum volume buttons below each channel fader.
+- Dropping a linked track onto a deck follows its current library entry. A missing drop now shows a notice.
 
 - Release builds now include the Pioneer DDJ-FLX4, FLX6 and FLX10 profiles. The FLX10 profile was confirmed on a real unit; FLX4 and FLX6 follow the manufacturer's message lists. When the controller connects, Selecta asks it for the current position of every fader, knob and switch, so the crossfader assign switches and input selectors match the hardware without moving them first.
 - Your Beatport streaming playlists from Rekordbox appear under **Beatport** without signing in, with the tracks you already have on disk. Selecta reads Rekordbox's own cache, so a list can be out of date; each one says when it was cached. See [Beatport playlists from Rekordbox](Connections.md#beatport-playlists-from-rekordbox).
@@ -31,6 +35,8 @@ flowchart TD
 ```
 
 **Room codes** need the new desktop on each computer. A code replaces the old address-based invitation. Relay version 1 handles pairing. Both encrypted connections then check the mixer protocol before any music moves.
+
+**Room 2.11** requires everyone to update, including browser listeners. Each desktop prepares Studio audio locally and reports when it is ready. The room clock coordinates when Studio starts. Prepared audio stays on each computer. While a browser listener is connected, the whole room uses Instant.
 
 **Room 2.10** adds master **Headroom** and **Soft clip**. Every computer in a room mixes the audio itself, so everyone needs the same master chain: a 2.9 app reports that the room needs a newer version.
 

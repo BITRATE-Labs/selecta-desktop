@@ -16,6 +16,7 @@ mod roles;
 pub use edge::{HOST, PublicRoom, public_rooms};
 pub use roles::{Access, Ballot, Exit, Manage, Reacted, Reaction, Settings};
 mod socket;
+mod studio;
 mod timing;
 use super::*;
 use crate::link::{private, random};
@@ -27,6 +28,7 @@ use std::{
     collections::{BTreeMap, HashMap, HashSet, VecDeque},
     net::SocketAddrV4,
 };
+pub use studio::StudioReport;
 
 type Key = u64;
 type Cookie = [u8; 16];
@@ -114,6 +116,9 @@ impl Card {
 pub struct Loading {
     #[serde(flatten)]
     pub card: Card,
+    /// Display name at selection time. Older clocks leave it unknown.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub loaded_by: String,
     pub focus: usize,
     pub waiting: bool,
     pub incomplete: bool,
@@ -181,12 +186,7 @@ pub struct View {
     pub network: Network,
     pub samples: Vec<RoomPad>,
     pub people: Vec<Person>,
-    #[serde(
-        default,
-        skip_deserializing,
-        serialize_with = "pointers::recent",
-        skip_serializing_if = "Vec::is_empty"
-    )]
+    #[serde(default, skip_deserializing, skip_serializing_if = "Vec::is_empty")]
     pub pointers: Vec<Visible>,
     pub ballot: Option<Ballot>,
     #[serde(default)]
@@ -256,6 +256,7 @@ struct Move {
 }
 #[derive(Debug, Serialize, Deserialize)]
 enum Msg {
+    Studio(StudioReport),
     Pointer(Pointer),
     Pointers(Vec<(Actor, Pointer)>),
     Welcome(Actor, Vec<Key>, Playout),
@@ -461,6 +462,12 @@ fn promoted(ticket: &str) -> Result<(Route, Option<Cookie>)> {
     route.admission = code;
     Ok((route, Some(c)))
 }
+/// Public directory lookup only. Neither the DJ code nor the listener key
+/// belongs in a spectator link.
+pub fn public_id(invite: &str) -> Option<String> {
+    edge::route(invite).ok().map(|route| route.relay_room())
+}
+
 /// Rehearsal only: the listener invitation for a loopback room.
 #[doc(hidden)]
 pub fn local_listener(invite: &str) -> Result<String> {

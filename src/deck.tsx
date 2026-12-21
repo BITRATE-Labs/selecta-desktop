@@ -1,4 +1,5 @@
-import { useRef, useState, type DragEvent } from "react";
+import { startRowDrag } from "./row-drag";
+import { useRef, useState } from "react";
 import {
   type Deck,
   type Side,
@@ -28,8 +29,7 @@ import { PerformancePads } from "./pads";
 import { phaseAt, displayKey, keyHint, tempo, keyboardNotes } from "./music";
 import { CueButton } from "./mixer";
 import { TrackParts } from "./track-parts";
-import { external, complain } from "./api";
-import { loadBlock } from "./panels";
+import { external } from "./api";
 import { PassDeck } from "./pass-deck";
 import { hasFiles } from "./explorer";
 import { acceptsTrack, grabTrack, musicType } from "./track-drag";
@@ -182,9 +182,6 @@ export function Strip({
     layout.marks && ready ? (
       <MarkJumps i={i} s={s} songs={songs} disabled={readOnly} />
     ) : null;
-  function accept(e: DragEvent) {
-    return canLoad && acceptsTrack(e.dataTransfer, i);
-  }
   return (
     <section
       className={"deck " + which + (over && canLoad ? " over" : "")}
@@ -208,9 +205,8 @@ export function Strip({
         e.preventDefault();
         highlight(false);
         if (hasFiles(e.dataTransfer)) dropFiles(i, e.dataTransfer, canLoad);
-        else if (accept(e)) load(i, e.dataTransfer.getData(musicType));
-        else if (acceptsTrack(e.dataTransfer, i) && !s.review)
-          complain(loadBlock((s.plan || b).decks[i], s, i));
+        else if (acceptsTrack(e.dataTransfer, i))
+          load(i, e.dataTransfer.getData(musicType));
       }}
     >
       <div className="deckBody">
@@ -221,6 +217,12 @@ export function Strip({
             pressedControl.current = !!(e.target as Element).closest(
               'button, input, select, a, [role="button"], [role="menu"]',
             );
+          }}
+          onPointerDown={(e) => {
+            if (draggableSong && !pressedControl.current)
+              startRowDrag(e.nativeEvent, e.currentTarget, (data) =>
+                grabTrack(data, draggableSong, { deck: i }),
+              );
           }}
           onDragStart={(e) => {
             if (!draggableSong || pressedControl.current) {
@@ -407,6 +409,8 @@ export function Strip({
         </div>
         {!noWave && (
           <Wave
+            board={b}
+            songs={songs}
             key={d.id + "detail"}
             preparing={waiting && !transfer?.pages}
             d={wave}
@@ -420,6 +424,8 @@ export function Strip({
         )}
         {layout.overview && (
           <Wave
+            board={b}
+            songs={songs}
             key={d.id + "all"}
             preparing={waiting && !transfer?.pages}
             d={wave}

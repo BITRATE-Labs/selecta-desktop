@@ -390,7 +390,7 @@ pub(super) fn row(op: Op) -> Row {
             None,
             "reject",
             true,
-            "Needs `align` on the tempo master; solo only",
+            "align identifies the fixed reference deck. side must be controllable and matches its play state",
         ),
         Nudge => r(
             "nudge",
@@ -1069,11 +1069,20 @@ pub(super) fn row(op: Op) -> Row {
         ),
         Headroom => r("headroom", G, "range", Some((0., 12.)), "clamp", true, "dB"),
         Clip => r("clip", G, "toggle", None, "reject", true, "Output stage"),
+        RiderMax => r(
+            "rider_max",
+            G,
+            "range",
+            Some((0., 12.)),
+            "clamp",
+            true,
+            "dB",
+        ),
         Rider => r("rider", G, "toggle", None, "reject", true, "Gain rider"),
     }
 }
 /// Every op in declaration order (checked by a test).
-pub(super) const OPS: [Op; 100] = {
+pub(super) const OPS: [Op; 101] = {
     use Op::*;
     [
         Select,
@@ -1176,6 +1185,7 @@ pub(super) const OPS: [Op; 100] = {
         Headroom,
         Clip,
         Rider,
+        RiderMax,
     ]
 };
 fn controls() -> Value {
@@ -1984,7 +1994,7 @@ impl Desk {
         // Parse and check everything first: refuse the whole request on a
         // refusal, a bad field or a change the engine would reject.
         enum Plan {
-            Change(Change),
+            Change(Box<Change>),
             Named(Value, Option<String>),
         }
         let (mut trial, role) = {
@@ -2034,7 +2044,7 @@ impl Desk {
                 }
             }
             trial.apply(role, probe).map_err(fail)?;
-            plans.push(Plan::Change(m));
+            plans.push(Plan::Change(Box::new(m)));
         }
         // Apply in order through the UI's own path; stop at the first failure.
         let sequence = || -> Result<u64> {

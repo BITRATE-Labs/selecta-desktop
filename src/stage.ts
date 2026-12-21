@@ -1,9 +1,12 @@
 // The stage page (stage.html) for an OBS Browser Source. Selecta serves it
 // read-only on this computer and streams deck state as Server-Sent Events.
 //   ?layout=<name>  <profile>/Stage/<name>.json (default "simple")
+//   ?live=<venue>   follow the last Take for simple or orbit
 //   ?test=1         every zone as a labelled box, for UV calibration
-//   ?demo=1         a built-in fixture instead of the app, for any browser
+//   ?demo=1         a 64-beat rehearsal; add &beat=28 to hold a frame
+import { WindowFrames } from "./stage-window";
 import { analyse, music } from "./stage-music";
+import { LiveProgram, clockFor, prepareScene, type Show } from "./stage-live";
 import { anchor, now, position, type Anchor } from "./transport-view";
 import { parseLayout, type Layout, type Zone } from "./stage-layout";
 import { drawScene, problem, standby, type DeckView } from "./stage-draw";
@@ -29,14 +32,18 @@ type Deck = {
   cue: number;
   key: string;
   title: string;
+  loaded_by?: string;
+  artist?: string;
   playing: boolean;
   private: boolean;
   level: number;
 };
 type Packet = {
+  shows?: Partial<Record<"simple" | "orbit", Show | null>>;
   at: number;
   review?: boolean;
   seeks?: number;
+  spectrum?: number[];
   master?: number;
   cross?: number;
   count: number;
@@ -44,8 +51,22 @@ type Packet = {
 };
 
 const query = new URLSearchParams(location.search);
-const demo = query.get("demo") === "1";
-const test = query.get("test") === "1";
+const venue = query.get("live");
+const live = venue === "simple" || venue === "orbit";
+const monitor =
+  !live && query.get("monitor") === "1" && window.parent !== window;
+let port: MessagePort | undefined;
+const demo = !live && !monitor && query.get("demo") === "1";
+const shot = demo && query.has("beat") ? Number(query.get("beat")) : NaN;
+const frozen = Number.isFinite(shot) && shot >= 0 && shot < 64;
+let test = !live && query.get("test") === "1";
+const program = new LiveProgram(async (raw, signal) => {
+  const scene = await prepareScene(raw, signal, test);
+  if (query.get("titles") === "off") {
+    for (const zone of scene.layout.zones) zone.titles = "never";
+  }
+  return scene;
+});
 const preset = query.get("preset");
 const builtIn = preset === "simple" || preset === "orbit";
 const name = builtIn ? preset : query.get("layout") || "simple";
@@ -59,7 +80,45 @@ let frame: Anchor | undefined;
 let heardAt = -Infinity;
 
 function receive(p: Packet, at: number) {
+  const advancing =
+    !!packet &&
+    p.at > packet.at &&
+    at - heardAt < 180 &&
+    p.review === packet.review &&
+    p.seeks === packet.seeks;
   heardAt = at;
+  if (!visibleMonitor) program.mix();
+  if (live && p.shows) {
+    const show = p.shows[venue];
+    if (!show) program.clear();
+    else
+      void program.take(show).catch(() => {
+        // Retain the last decoded picture. A reconnect can retry this snapshot.
+      });
+  }
+  // A paused take still reports the historical board's playing flags and
+  // meter peaks. Keep its playheads, but don't relight the stage from them.
+  if (p.review === false) {
+    p.master = 0;
+    for (const d of p.decks) {
+      d.playing = false;
+      d.level = 0;
+    }
+  }
+  // An offscreen iframe may not get animation frames. Follow the actual
+  // device reports even when a private scene is still being decoded.
+  if (monitor) {
+    rank(p, at);
+    analyse(music, {
+      t: at,
+      count: p.count,
+      view: (i) => view(p, i, at, false),
+      spectrum: p.spectrum,
+      master: p.master ?? 1,
+      cross: p.cross ?? 0.5,
+    });
+    port?.postMessage({ music: clockFor(music, advancing && !test) });
+  }
   // Repeated frame numbers must not restart a stopped device clock.
   if (
     frame &&
@@ -78,9 +137,25 @@ function receive(p: Packet, at: number) {
 
 // --- Live: one EventSource, reopened if the browser gives up on it.
 function connect() {
-  const events = new EventSource("state");
+  const meter =
+    !test &&
+    layout?.zones.some(
+      (z) =>
+        z.effects !== "off" ||
+        ["show", "spectrum", "wash", "mirror"].includes(z.content),
+    );
+  const events = new EventSource(
+    monitor ||
+      (live && query.get("monitor") === "1" && window.parent !== window)
+      ? "state?spectrum=1&monitor=1"
+      : live || meter
+        ? "state?spectrum=1"
+        : "state",
+  );
   events.onmessage = (e) => receive(JSON.parse(e.data) as Packet, now());
   events.onerror = () => {
+    port?.postMessage({ music: clockFor(music, false) });
+    heardAt = -Infinity;
     if (events.readyState === EventSource.CLOSED) setTimeout(connect, 2000);
   };
 }
@@ -90,6 +165,7 @@ const level: number[] = [],
   glow: number[] = [];
 let order: number[] = [];
 const heard = new Set<string>();
+const lastIds: string[] = [];
 let last = now();
 function smooth(values: number[], i: number, target: number, dt: number) {
   const v = values[i] ?? 0;
@@ -97,12 +173,17 @@ function smooth(values: number[], i: number, target: number, dt: number) {
   values[i] = v + (target - v) * (1 - Math.exp(-dt / tau));
 }
 function rank(p: Packet, t: number) {
-  const dt = Math.min(200, t - last);
+  const dt = Math.max(0, Math.min(200, t - last));
   last = t;
   p.decks.forEach((d, i) => {
+    if (lastIds[i] !== d.id) {
+      level[i] = glow[i] = 0;
+      lastIds[i] = d.id;
+    }
     smooth(level, i, d.level, dt);
     smooth(glow, i, d.playing ? 1 : 0, dt);
-    if (d.id && level[i] > 0.02) heard.add(d.id);
+    if (d.id && d.playing && (p.master ?? 1) > 0.0001 && d.level > 0.02)
+      heard.add(d.id);
   });
   if (heard.size > 256) heard.clear();
   if (order.length !== p.decks.length) order = p.decks.map((_, i) => i);
@@ -178,15 +259,15 @@ function clip(src: string) {
     clips.set(src, c);
   }
   if (c.failed) return "missing" as const;
-  return c.v.readyState >= 2 && c.v.videoWidth ? c.v : ("loading" as const);
+  return c.v;
 }
 
-function view(p: Packet, i: number, t: number): DeckView {
+function view(p: Packet, i: number, t: number, project = true): DeckView {
   const d = p.decks[i];
   // Project from the anchored head, as the waveform painter does.
   const head = frame?.decks[i];
   const pos =
-    frame && head?.id === d.id
+    project && frame && head?.id === d.id
       ? position(head, t - frame.when, d.length, frame.history?.[i])
       : d.pos;
   return {
@@ -204,26 +285,49 @@ function view(p: Packet, i: number, t: number): DeckView {
     cue: d.cue,
     key: d.key,
     title: d.title,
+    artist: d.artist,
+    loadedBy: d.loaded_by,
     playing: d.playing,
     privateTrack: d.private,
     heard: heard.has(d.id),
     glow: glow[i] ?? 0,
     level: level[i] ?? 0,
     bins: d.id && d.length ? binsFor(d.id) : undefined,
-    cover: d.id ? picture(covers, d.id, "cover/" + d.id) : undefined,
+    cover:
+      d.id && d.length ? picture(covers, d.id, "cover/" + d.id) : undefined,
     loop_in: d.loop_in,
     loop_out: d.loop_out,
   };
 }
 
+// The switcher keeps its private music clock running for Auto even while
+// it is parked outside the viewport. Only its visible monitors need paint.
+let visibleMonitor = true;
+let animation = 0;
+const windows = new WindowFrames();
 function paint() {
-  requestAnimationFrame(paint);
-  const t = now();
-  const w = layout?.w ?? 1280,
-    h = layout?.h ?? 720;
+  if (!visibleMonitor) return;
+  if (!frozen) animation = requestAnimationFrame(paint);
+  const t = frozen ? heardAt : now();
+  const active = program.current;
+  const scene = active?.layout ?? layout;
+  const windowFrame = windows.read(
+    venue === "orbit" &&
+      window.parent === window &&
+      t - heardAt < 1500 &&
+      !!scene?.zones.some((z) => z.id === "laptop" && z.content === "window"),
+    t,
+  );
+  const w = scene?.w ?? (venue === "orbit" ? 1920 : 1280),
+    h = scene?.h ?? (venue === "orbit" ? 1080 : 720);
   if (canvas.width !== w) canvas.width = w;
   if (canvas.height !== h) canvas.height = h;
-  if (failure || !layout)
+  if (!scene && (live || monitor)) {
+    ctx.fillStyle = "#000";
+    ctx.fillRect(0, 0, w, h);
+    return;
+  }
+  if (failure || !scene)
     return problem(
       ctx,
       w,
@@ -231,9 +335,10 @@ function paint() {
       "Stage layout “" + name + "”",
       failure || "Loading…",
     );
-  if (!test && (!packet || t - heardAt > 1500)) return standby(ctx, w, h, t);
+  if (!live && !monitor && !test && (!packet || t - heardAt > 1500))
+    return standby(ctx, w, h, t, builtIn);
   const p = packet;
-  if (p) rank(p, t);
+  if (p && !monitor) rank(p, t);
   const views = new Map<number, DeckView>();
   const deck = (zone: Pick<Zone, "deck">) => {
     if (!p) return;
@@ -248,26 +353,89 @@ function paint() {
     if (!v) views.set(i, (v = view(p, i, t)));
     return v;
   };
-  if (p && !test)
+  if (p && !test && !monitor)
     analyse(music, {
       t,
       count: p.count,
       view: (i) => deck({ deck: i }),
-      master: p.master ?? 0,
+      spectrum: p.spectrum,
+      master: p.master ?? 1,
       cross: p.cross ?? 0.5,
     });
-  drawScene(ctx, layout, {
+  const state = {
+    windowFrame,
     frame,
     t,
     count: p?.count ?? 0,
     deck,
+    test,
+  };
+  if (active) {
+    const alpha = program.mix();
+    const old = program.outgoing;
+    if (old) {
+      drawScene(ctx, old.layout, { ...state, ...old });
+      if (blend.width !== w) blend.width = w;
+      if (blend.height !== h) blend.height = h;
+      drawScene(blend.getContext("2d")!, scene, { ...state, ...active });
+      ctx.globalAlpha = alpha;
+      ctx.drawImage(blend, 0, 0);
+      ctx.globalAlpha = 1;
+    } else drawScene(ctx, scene, { ...state, ...active });
+    return;
+  }
+  drawScene(ctx, scene, {
+    ...state,
     image: (src) => picture(images, src, "image/" + src),
     clip,
-    test,
+  });
+}
+
+const blend = document.createElement("canvas");
+function listenForDraft() {
+  canvas.style.cssText = "width:100vw;height:100vh;object-fit:contain";
+  let revision = 0;
+  window.addEventListener("message", (event) => {
+    const channel = event.ports[0];
+    if (event.source !== window.parent || !channel || !event.data) return;
+    port?.close();
+    port = channel;
+    if (now() - heardAt >= 180)
+      channel.postMessage({ music: clockFor(music, false) });
+    test = event.data.test === true;
+    program.clear();
+    void program
+      .take({
+        revision: ++revision,
+        layout: event.data.draft,
+        fadeMs: 0,
+      })
+      .then((ok) => {
+        if (ok) channel.postMessage({ ok: true });
+      })
+      .catch((err: Error) =>
+        channel.postMessage({ ok: false, error: err.message }),
+      );
   });
 }
 
 async function start() {
+  if (monitor || live) {
+    if (monitor) listenForDraft();
+    else if (window.parent !== window)
+      canvas.style.cssText = "width:100vw;height:100vh;object-fit:contain";
+    connect();
+    if (window.parent !== window && query.get("monitor") === "1") {
+      visibleMonitor = false;
+      new IntersectionObserver(([entry]) => {
+        const resume = entry.isIntersecting && !visibleMonitor;
+        visibleMonitor = entry.isIntersecting;
+        if (resume) animation = requestAnimationFrame(paint);
+        else if (!visibleMonitor) cancelAnimationFrame(animation);
+      }).observe(canvas);
+    } else requestAnimationFrame(paint);
+    return;
+  }
   try {
     const raw =
       demo || builtIn
@@ -284,6 +452,12 @@ async function start() {
     if (!raw) throw Error("No such built-in layout. Try simple or orbit.");
     layout = parseLayout(raw);
     for (const zone of layout.zones) {
+      if (
+        demo &&
+        query.get("cards") === "1" &&
+        (zone.content === "mirror" || zone.content === "deck")
+      )
+        zone.display = "track";
       if (query.get("titles") === "off") zone.titles = "never";
       if (zone.id !== "laptop") continue;
       const laptop = query.get("laptop");
@@ -311,97 +485,103 @@ async function start() {
   requestAnimationFrame(paint);
 }
 
-// --- Demo fixture: four decks, no app. Two play, one is cued, one is empty.
+// One 64-beat D&B phrase. The fake bins and the transport share the same
+// grid so the break, marker and audible landing line up on every deck.
+const demoBpm = 174;
+const beatFrames = (48000 * 60) / demoBpm;
+const demoRows = [
+  { title: "Midnight Circuit", key: "8A", start: 0, end: 48, gain: 0.84 },
+  { title: "Secret Weapon", key: "9A", start: 8, end: 48, gain: 0.58 },
+  { title: "Cut Through", key: "8A", start: 32, end: 60, gain: 0.72 },
+  { title: "Break Signal", key: "8B", start: 32, end: 48, gain: 0.43 },
+];
+function demoPacket(at: number): Packet {
+  const beat = (at / beatFrames) % 64;
+  const breakLevel =
+    beat >= 16 && beat < 32 ? 0.18 + (0.35 * (beat - 16)) / 16 : 1;
+  const decks = demoRows.map((row, i) => {
+    const playing = beat >= row.start && beat < row.end;
+    const pos = Math.max(row.start, Math.min(row.end, beat)) * beatFrames;
+    const gain = i === 1 ? Math.min(1, (beat - row.start) / 8) : 1;
+    return {
+      id: "demo-" + i,
+      rev: 1,
+      pos,
+      speed: playing ? 1 : 0,
+      remaining: 0,
+      loop_in: 0,
+      loop_out: 0,
+      starts: Math.floor(at / (64 * beatFrames)) + 1,
+      length: 64 * beatFrames,
+      bpm: demoBpm,
+      beat: beatFrames,
+      grid: 0,
+      cue: row.start * beatFrames,
+      drop: 32 * beatFrames,
+      key: row.key,
+      title: row.title,
+      artist: ["North Line", "Crate 02", "Echo Lane", "Clear Tape"][i],
+      loaded_by: ["Rae", "Sol", "Sol", "Rae"][i],
+      playing,
+      private: i === 1,
+      level: playing ? row.gain * gain * breakLevel : 0,
+    };
+  });
+  return { at, count: decks.length, decks, master: beat < 60 ? breakLevel : 0 };
+}
 function fixture() {
-  const bpm = 126,
-    rate = 48000;
-  const beat = (rate * 60) / bpm;
-  const length = rate * 360;
   const began = now();
-  const rows = [
-    {
-      id: "demo-a",
-      title: "Midnight Circuit",
-      key: "8A",
-      start: 60,
-      playing: true,
-      private: false,
-    },
-    {
-      id: "demo-b",
-      title: "Secret Weapon",
-      key: "11B",
-      start: 151,
-      playing: true,
-      private: true,
-    },
-    {
-      id: "demo-c",
-      title: "Not Yet Heard",
-      key: "4A",
-      start: 30,
-      playing: false,
-      private: false,
-    },
-    { id: "", title: "", key: "", start: 0, playing: false, private: false },
-  ];
+  if (frozen) {
+    // Prime the eased levels, crossing detector and title age without
+    // waiting for real time or briefly displaying a different frame.
+    const steps = Math.ceil(shot * 10);
+    last = began - (shot * beatFrames) / 48 - 34;
+    for (let i = 0; i <= steps; i++) {
+      const b = Math.max(0, shot - (steps - i) * 0.1);
+      const instant = began + ((b - shot) * beatFrames) / 48;
+      const p = demoPacket(b * beatFrames);
+      receive(p, instant);
+      if (i === steps) break;
+      rank(p, instant);
+      analyse(music, {
+        t: instant,
+        count: p.count,
+        view: (i) => view(p, i, instant),
+        master: p.master ?? 0,
+        cross: 0.5,
+      });
+    }
+    return;
+  }
   const tick = () => {
-    const ms = now() - began;
-    const at = Math.round(ms * 48);
-    receive(
-      {
-        at,
-        count: 4,
-        decks: rows.map((r, i) => {
-          const pos = r.start * rate + (r.playing ? ms * 48 : 0);
-          return {
-            id: r.id,
-            rev: 1,
-            pos: r.id ? pos % length : 0,
-            speed: r.playing ? 1 : 0,
-            remaining: 0,
-            loop_in: 0,
-            loop_out: 0,
-            starts: 1,
-            length: r.id ? length : 0,
-            bpm: r.id ? bpm : 0,
-            beat,
-            grid: 0,
-            cue: r.start * rate,
-            key: r.key,
-            title: r.title,
-            playing: r.playing,
-            private: r.private,
-            // Deck 2 swells in and out over 20 s; deck 1 stays loud.
-            level: !r.playing
-              ? 0
-              : i === 0
-                ? 0.62
-                : 0.45 + 0.4 * Math.sin(ms / 3200),
-          };
-        }),
-      },
-      now(),
-    );
+    const t = now();
+    receive(demoPacket((t - began) * 48), t);
   };
   tick();
   setInterval(tick, 1000 / 30);
 }
 function fakeBins(id: string) {
-  const n = 8000,
+  const n = 64 * 48,
     out = new Uint8Array(n * 4);
-  const seed = id.charCodeAt(id.length - 1);
-  // 360 s at 126 BPM; kicks on every beat, a breakdown every 64 beats.
+  const seed = Number(id.slice(-1));
   for (let b = 0; b < n; b++) {
-    const beats = ((b / n) * 360 * 126) / 60;
-    const phase = beats % 1;
-    const quiet = Math.floor(beats / 64) % 3 === 2 ? 0.35 : 1;
-    const kick = Math.exp(-phase * 7) * quiet;
-    const hat = 0.3 + 0.2 * Math.sin(beats * 6.28 * 2 + seed);
-    out[b * 4] = Math.min(255, 70 + 180 * Math.max(kick, hat * quiet));
-    out[b * 4 + 1] = 230 * kick;
-    out[b * 4 + 2] = 140 * hat * quiet + 40;
-    out[b * 4 + 3] = 90 * hat;
+    const beat = b / 48;
+    const bar = beat % 4;
+    const building = beat >= 16 && beat < 32;
+    const kick = Math.exp(-Math.min(bar, (bar + 1.5) % 4) * 10);
+    const snare = Math.exp(-((bar + 1) % 2) * 13);
+    const hat = Math.exp(-(beat % 0.5) * 14);
+    const bass = building
+      ? 0.02
+      : 0.14 + 0.72 * kick + 0.1 * Math.sin(beat * 4 + seed);
+    const mid = building
+      ? 0.13 + ((beat - 16) / 32) * hat
+      : 0.22 + 0.62 * snare;
+    const high = (0.12 + 0.6 * hat) * (0.8 + 0.15 * Math.cos(beat + seed));
+    out[b * 4] = 255 * Math.max(bass, mid, high);
+    out[b * 4 + 1] = 255 * bass;
+    out[b * 4 + 2] = 255 * mid;
+    out[b * 4 + 3] = 255 * high;
   }
   return out;
 }

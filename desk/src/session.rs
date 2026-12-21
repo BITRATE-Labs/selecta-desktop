@@ -16,9 +16,8 @@ pub fn admitted(s: &Session) -> Result<bool> {
     if state.role != Actor::Dj(0) {
         return Ok(true);
     }
-    if state.notice > 0 {
-        bail!("Could not connect. Check your internet connection and try again.");
-    }
+    // A dropped lane raises a notice while the client is already redialing.
+    // Only a terminal room exit above or the caller's deadline ends admission.
     Ok(false)
 }
 

@@ -16,9 +16,16 @@ import {
   listening,
 } from "./api";
 import { useState } from "react";
-import { OutputPanel, Reduction, outputId, type Bus } from "./output";
+import {
+  OutputPanel,
+  Reduction,
+  outputId,
+  riderStatus,
+  type Bus,
+} from "./output";
 import { BeatFx } from "./controller";
-import { type Layout } from "./layout";
+import { DisplayPreset, type Layout } from "./layout";
+import { useContext } from "react";
 import { Icon } from "./icons";
 import { ChannelMeter, Dial, Fader, Meter } from "./widgets";
 
@@ -75,6 +82,7 @@ function Channel({
     label = letter(i),
     v = meterLevel(s.view.levels, i);
   const muted = !!s.review || !mayUse(d, s);
+  const keyboard = useContext(DisplayPreset) === "keyboard";
   const EQ = layout.knobs ? Dial : Fader;
   const fx = s.view.board.fx;
   const partEQ = d.part_eq && !external(s.audio, i);
@@ -137,6 +145,31 @@ function Channel({
         />
         {layout.vu && <ChannelMeter s={s} i={i} />}
       </div>
+      {keyboard && (
+        <div
+          className="faderEnds"
+          role="group"
+          aria-label={"Channel " + label + " volume shortcuts"}
+        >
+          {[0, 1].map((value) => (
+            <button
+              key={value}
+              disabled={muted}
+              data-id={"fader-" + (value ? "max" : "min") + i}
+              aria-label={
+                "Channel " +
+                label +
+                " volume " +
+                (value ? "maximum" : "minimum")
+              }
+              data-hint={"Channel " + label + " to " + (value ? "100%" : "0%")}
+              onClick={() => slide(i, d, "fader", value)}
+            >
+              <Icon name={value ? "speaker" : "speakerOff"} size={15} />
+            </button>
+          ))}
+        </div>
+      )}
       {layout.cross && (
         <div className="assign" role="group" aria-label={"Route " + label}>
           {[-1, 0, 1].map((route) => (
@@ -182,12 +215,19 @@ export function Mixer({
 }) {
   const { board: b, levels, phones: h } = s.view;
   const [bus, selectBus] = useState<Bus>("master");
-  const reduction = (levels.limiting ?? 0) + (levels.compression ?? 0);
   const bypass = b.output?.limiter === false;
-  // Upward lift in dB, 0 to 12. Hidden with the processing off, like the
-  // reduction readout. It keeps to the room reduction leaves on the 24 dB
-  // strip, so the two fills never cross.
-  const boost = bypass || !b.output?.upward ? 0 : (levels.boost ?? 0);
+  const ride = !bypass && b.output?.rider ? (levels.rider ?? 0) : 0;
+  const reduction =
+    (levels.limiting ?? 0) + (levels.compression ?? 0) + Math.max(0, ride);
+  // Boost is a peak over the display interval. Reserve current slow gain
+  // before combining them, so readings from different instants don't add up.
+  const slow = Math.max(0, -ride);
+  const available = b.output?.rider
+    ? Math.max(0, b.output.rider_max - slow)
+    : 12;
+  const boost =
+    slow +
+    (!bypass && b.output?.upward ? Math.min(available, levels.boost ?? 0) : 0);
   const lifting = boost >= 0.05;
   const reducing = reduction >= 0.05 && !bypass;
   const boostText = "+" + boost.toFixed(1) + " dB";
@@ -203,9 +243,13 @@ export function Mixer({
             ? bypass
               ? "Master limiter off · Open sound controls"
               : "Master EQ, compressor and limiter"
-            : "Headphone EQ"
+            : "Speaker and headphone EQ"
         }
-        aria-label={main ? "Master EQ, compressor and limiter" : "Headphone EQ"}
+        aria-label={
+          main
+            ? "Master EQ, compressor and limiter"
+            : "Speaker and headphone EQ"
+        }
         popoverTarget={outputId}
         onClick={() => selectBus(value)}
       >
@@ -218,7 +262,7 @@ export function Mixer({
   };
   const disabled = !!s.review || !!listening(s);
   const inUse = b.decks.findIndex(
-    (d) => d.playing && d.color !== 0 && d.owner && d.owner !== s.room?.role,
+    (d) => d.playing && d.color !== 0 && d.owner && !mayUse(d, s),
   );
   const order: Side[] = layout.alphabetical
     ? [0, 1, 2, 3]
@@ -247,7 +291,15 @@ export function Mixer({
             ))}
         <OutputPanel s={s} tab={bus} select={selectBus} />
         <section className="monitor">
-          <div className="master">
+          <div
+            className="master"
+            onClick={(event) => {
+              if ((event.target as Element).closest("button, .rotor")) return;
+              event.currentTarget
+                .querySelector<HTMLButtonElement>('[data-id="output-master"]')
+                ?.click();
+            }}
+          >
             {outputLabel("master")}
             <Dial
               signal="master"
@@ -267,7 +319,11 @@ export function Mixer({
                   (reduction >= 0.05
                     ? "−" + reduction.toFixed(1) + " dB"
                     : "0 dB") +
-                  (lifting ? " · Upward boost · " + boostText : "")
+                  (lifting ? " · Boost · " + boostText : "") +
+                  (!bypass && b.output?.rider
+                    ? " · Auto gain · " +
+                      riderStatus(levels, b.output.rider_max)
+                    : "")
                 }
               >
                 <Reduction value={reduction} />
@@ -276,16 +332,13 @@ export function Mixer({
                   role="meter"
                   aria-label="Master upward boost"
                   aria-valuemin={0}
-                  aria-valuemax={24}
-                  aria-valuenow={boost}
+                  aria-valuemax={12}
+                  aria-valuenow={Math.min(12, boost)}
                   aria-valuetext={lifting ? boostText : "0 dB"}
                 >
                   <i
                     style={{
-                      transform:
-                        "scaleY(" +
-                        Math.max(0, Math.min(boost, 24 - reduction)) / 24 +
-                        ")",
+                      transform: "scaleY(" + Math.min(boost, 12) / 12 + ")",
                     }}
                   />
                 </div>

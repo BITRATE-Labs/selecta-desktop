@@ -87,7 +87,9 @@ export const Beatport = memo(function Beatport({
     [error, warn] = useState("");
   const [folders, showFolders] = useState(false);
   const purchaseStatus = usePurchases(activity?.purchases, reload, report);
-  const [tab, navigate] = useState<Tab>("local"),
+  const [tab, navigate] = useState<Tab>(
+      initial.syncPlaylists ? "lists" : "local",
+    ),
     [resumeTab, resume] = useState<Tab>("search"),
     [filter, limit] = useState<Filter>("All"),
     [q, query] = useState(""),
@@ -138,6 +140,19 @@ export const Beatport = memo(function Beatport({
     activity?.sync.running,
     busy,
   ]);
+  const syncRequested = useRef(!!initial.syncPlaylists);
+  useEffect(() => {
+    if (!syncRequested.current || !activity) return;
+    syncRequested.current = false;
+    if (!activity.account.signed) {
+      navigate("account");
+      return;
+    }
+    if (!activity.sync.running)
+      void callBP("sync_now")
+        .then(update)
+        .catch((e) => warn(String(e)));
+  }, [activity, update]);
   const work: Work = (fn) => {
     if (pending.current) return;
     pending.current = true;
@@ -615,7 +630,8 @@ export const Beatport = memo(function Beatport({
             work={work}
             update={update}
             connected={async () => {
-              if (resumeTab === "local") navigate("local");
+              if (initial.syncPlaylists) navigate("lists");
+              else if (resumeTab === "local") navigate("local");
               else if (resumeTab === "lists")
                 await fetchPage({ op: "playlists", page: 1 });
               else go("search");

@@ -54,16 +54,12 @@ function Start() {
   };
   return (
     <>
-      <h1>Practice</h1>
-      <p>
-        Mix the demo tracks or your own music on Selecta’s decks, in this tab.
-      </p>
-      <p>Your tracks are read on this computer, never uploaded or changed.</p>
+      <h1>Selecta</h1>
       {problem ? (
         <p role="alert">{problem}</p>
       ) : state === "idle" ? (
         <button data-id="practice-start" autoFocus onClick={go}>
-          Start practice
+          Open decks
         </button>
       ) : state === "preparing" ? (
         <p role="status">Opening the decks…</p>
@@ -71,7 +67,7 @@ function Start() {
         <p role="alert">{state}</p>
       )}
       <p>
-        <a href="./">Listen to a room instead</a>
+        <a href="./">Listen to a room</a>
       </p>
     </>
   );

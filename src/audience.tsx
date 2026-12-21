@@ -11,6 +11,7 @@ import {
   respond,
   sendReaction,
   setListing,
+  setOpenControl,
   setSettings,
   useRoomFeed,
 } from "./public-rooms";
@@ -108,6 +109,17 @@ function HostSettings() {
             List publicly
           </label>
         </>
+      )}
+      {owner && s.open_control != null && (
+        <label className="check">
+          <input
+            type="checkbox"
+            data-id="open-control"
+            checked={s.open_control}
+            onChange={(e) => void setOpenControl(e.target.checked)}
+          />
+          Let all DJs control every deck
+        </label>
       )}
       {s.listing !== null && (
         <p className="roomHint" role="status" data-id="listed">

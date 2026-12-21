@@ -38,10 +38,8 @@ export type DeckMusic = {
   calm: number;
   // Internal.
   id: string;
-  dropAt: number;
-  lastTo: number;
   presence: number;
-  lowPeak: number;
+  advance: number;
 };
 export type Music = {
   decks: DeckMusic[];
@@ -50,6 +48,8 @@ export type Music = {
   lead: number;
   /** Decks clearly audible together (1 solo, 2 double, ... ). */
   stack: number;
+  /** Continuous transport for the whole stage. Unwrap loops and ignore seeks. */
+  showBeat: number;
   playing: boolean;
   /** Normalised, smoothed energy 0..1 (attack ~60 ms, release ~300 ms). */
   bass: number;
@@ -76,6 +76,8 @@ export type Music = {
   /** 30 bands, 0..1, from the master spectrum or the decks' bins. */
   spectrum: Float32Array;
   master: number;
+  lastSignal: number;
+  brightness: number;
   cross: number;
   /** A newly audible lead track, aged in its own beats (title card). */
   announce: { deck: number; id: string; from: number; age: number };
@@ -101,10 +103,8 @@ const fresh = (): DeckMusic => ({
   loopBeats: 0,
   calm: 0,
   id: "",
-  dropAt: NaN,
-  lastTo: NaN,
   presence: 0,
-  lowPeak: 0,
+  advance: 0,
 });
 
 export const music: Music = {
@@ -112,6 +112,7 @@ export const music: Music = {
   count: 0,
   lead: -1,
   stack: 0,
+  showBeat: 0,
   playing: false,
   bass: 0,
   mid: 0,
@@ -129,6 +130,8 @@ export const music: Music = {
   field: 0.2,
   spectrum: new Float32Array(30),
   master: 0,
+  lastSignal: -Infinity,
+  brightness: 0,
   cross: 0,
   announce: { deck: -1, id: "", from: 0, age: 99 },
 };
@@ -215,6 +218,17 @@ export function analyse(m: Music, input: Inputs) {
   m.decks.length = input.count;
   m.master = input.master;
   m.cross = input.cross;
+  // The live tap covers 20 Hz to 20 kHz in third-octave bins. A valid
+  // floor reading means silence. Only a missing tap permits approximation.
+  const bands = input.spectrum?.length === 30 ? input.spectrum : undefined;
+  // The room clock can send an empty peak between two audio callbacks.
+  // Bridge only a short gap backed by an audible spectrum, never a pause.
+  const silent = bands && !bands.some((db) => db > -90);
+  if (silent || input.t < m.lastSignal) m.lastSignal = -Infinity;
+  else if (input.master > 0.0001) m.lastSignal = input.t;
+  const audibleMaster =
+    !silent &&
+    (input.master > 0.0001 || (!!bands && input.t - m.lastSignal < 150));
   let bass = 0,
     mid = 0,
     high = 0,
@@ -223,13 +237,15 @@ export function analyse(m: Music, input: Inputs) {
   for (let i = 0; i < m.count; i++) {
     const d = m.decks[i];
     const v = input.view(i);
-    d.v = v;
     const id = v?.id ?? "";
-    if (id !== d.id) {
-      d.id = id;
-      d.dropAt = d.lastTo = NaN;
-      d.lowPeak = 0;
-    }
+    const continuous = id === d.id && v?.rev === d.v?.rev;
+    if (!continuous) Object.assign(d, fresh(), { id });
+    const wasPlaying = d.v?.playing;
+    const sameDrop = d.v?.drop === v?.drop;
+    const lastTo = d.toDrop;
+    const wasAudible = d.v && d.v.level > 0.001 && m.playing;
+    d.v = v;
+    d.advance = 0;
     d.on = !!(v && v.id && v.length && v.beat > 0);
     if (!v || !d.on) {
       d.audible = ease(d.audible, 0, dt, 60, 350);
@@ -239,8 +255,20 @@ export function analyse(m: Music, input: Inputs) {
       d.looping = false;
       continue;
     }
-    playing ||= v.playing;
+    const sounding = audibleMaster && v.playing && v.level > 0.001;
+    playing ||= sounding;
+    const previous = d.beats;
     d.beats = (v.pos - v.grid) / v.beat;
+    d.looping = v.loop_out > v.loop_in;
+    d.loopBeats = d.looping ? (v.loop_out - v.loop_in) / v.beat : 0;
+    const distance = d.beats - previous;
+    const advance =
+      distance < 0 && d.looping ? distance + d.loopBeats : distance;
+    // A seek must not fling the entire picture forward, nor fire a drop.
+    // At 300 BPM a 30 fps frame moves less than 0.17 beat.
+    const traveled =
+      !!wasPlaying && v.playing && advance >= 0 && advance <= dt * 0.005 + 0.04;
+    if (sounding && traveled) d.advance = advance;
     d.phase = mod(d.beats, 1);
     d.bar = mod(d.beats, 4);
     const lined = d.beats - 4 * v.barOffset;
@@ -264,12 +292,10 @@ export function analyse(m: Music, input: Inputs) {
         lowReference(v.bins);
       d.calm = smoothstep(0.62, 0.32, ratio);
     } else d.peak = d.low = d.mid = d.high = d.calm = 0;
-    const lv = v.level;
+    const lv = sounding ? v.level : 0;
     d.audible = ease(d.audible, smoothstep(0.012, 0.07, lv), dt, 60, 350);
     d.presence = ease(d.presence, d.audible * Math.sqrt(lv), dt, 150, 800);
     // Bars to the drop, as the deck shows it: through a loop, not past one.
-    d.looping = v.loop_out > v.loop_in;
-    d.loopBeats = d.looping ? (v.loop_out - v.loop_in) / v.beat : 0;
     const drop = v.drop;
     if (drop > 0 && !(d.looping && drop >= v.loop_out)) {
       let dist = drop - v.pos;
@@ -277,38 +303,60 @@ export function analyse(m: Music, input: Inputs) {
         dist += v.loop_out - v.loop_in;
       d.toDrop = dist / (4 * v.beat);
     } else d.toDrop = NaN;
-    // The release only follows a drop that was played into.
-    if (d.toDrop > 0.02) d.dropAt = NaN;
-    else if (
-      v.playing &&
-      d.lastTo > 0 &&
-      d.lastTo < 0.6 &&
-      d.toDrop <= 0.02 &&
-      Number.isNaN(d.dropAt)
+    // Compare the preceding countdown to actual travel. Inside a loop the
+    // new countdown already points to the next pass, even on a crossing.
+    if (
+      !sounding ||
+      !wasAudible ||
+      !traveled ||
+      !sameDrop ||
+      !Number.isFinite(d.toDrop)
     )
-      d.dropAt = (drop - v.grid) / v.beat;
-    d.lastTo = d.toDrop;
-    d.sinceDrop = Number.isNaN(d.dropAt) ? NaN : d.beats - d.dropAt;
-    if (d.sinceDrop < 0 || d.sinceDrop > 64) d.dropAt = d.sinceDrop = NaN;
+      d.sinceDrop = NaN;
+    else if (lastTo > 0 && lastTo * 4 <= advance + 1e-6)
+      d.sinceDrop = Math.max(0, advance - lastTo * 4);
+    else if (Number.isFinite(d.sinceDrop)) {
+      d.sinceDrop += advance;
+      if (d.sinceDrop > 64) d.sinceDrop = NaN;
+    }
     const g = d.audible;
     bass += g * d.low * Math.min(1, lv * 2.2);
     mid += g * d.mid * Math.min(1, lv * 2.2);
     high += g * d.high * Math.min(1, lv * 2.2);
     total += d.presence;
   }
+  const wasLive = m.playing;
   m.playing = playing;
-  let lead = m.lead >= m.count ? -1 : m.lead,
+  m.brightness = ease(m.brightness, playing ? 1 : 0, dt, 90, 300);
+  let lead = m.lead >= m.count || !m.decks[m.lead]?.on ? -1 : m.lead,
     stack = 0;
   for (let i = 0; i < m.count; i++) {
     const d = m.decks[i];
     d.weight = total > 1e-4 ? d.presence / total : 0;
     if (d.audible > 0.5 && d.presence > 0.08) stack++;
     // A deck must be clearly more present to take the picture over.
-    if (lead < 0 || !m.decks[lead].on) lead = d.on ? i : lead;
-    else if (d.presence > m.decks[lead].presence * 1.25 + 0.02) lead = i;
+    if (!playing || !d.on || !d.v?.playing || d.v.level <= 0.001) continue;
+    const prev = m.decks[lead];
+    if (
+      !prev?.v?.playing ||
+      prev.v.level <= 0.001 ||
+      d.presence > prev.presence * 1.25 + 0.02
+    )
+      lead = i;
   }
   m.lead = lead;
   m.stack = stack;
+  if (playing && wasLive && lead >= 0) m.showBeat += m.decks[lead].advance;
+  if (bands) {
+    bass = mid = high = 0;
+    for (let k = 0; k < 30; k++) {
+      const energy = audibleMaster ? clamp((bands[k] + 72) / 66) : 0;
+      raw[k] = energy;
+      if (k < 9) bass = Math.max(bass, energy);
+      else if (k < 22) mid = Math.max(mid, energy);
+      else high = Math.max(high, energy);
+    }
+  }
   // Normalise by a slowly decaying running peak; keep a floor.
   const norm = (x: number, key: "bass" | "mid" | "high") => {
     peaks[key] = Math.max(x, peaks[key] * Math.exp(-dt / 9000), 0.12);
@@ -321,19 +369,19 @@ export function analyse(m: Music, input: Inputs) {
 
   const L = lead >= 0 ? m.decks[lead] : undefined;
   const lv = L?.v;
-  const live = !!(L && L.on && lv?.playing && L.audible > 0.3);
+  const live = !!(playing && L && L.on && lv?.playing && L.audible > 0.3);
   m.calm = ease(m.calm, live ? L!.calm : 0, dt, 700, 900);
   m.pulse = live
     ? Math.exp(-L!.phase * 5) * (0.35 + 0.65 * m.bass) * (1 - 0.8 * m.calm)
     : 0;
   m.barsLeft = live && L!.toDrop > 0 && L!.toDrop <= 8 ? L!.toDrop : NaN;
   m.tension = Number.isNaN(m.barsLeft) ? 0 : clamp(1 - m.barsLeft / 8);
-  m.sinceDrop = L && L.audible > 0.3 ? L.sinceDrop : NaN;
+  m.sinceDrop = live ? L!.sinceDrop : NaN;
   const r = m.sinceDrop >= 0 && m.sinceDrop < 16 ? 1 - m.sinceDrop / 16 : 0;
   m.release = r * r;
 
-  // Scenes follow the lead deck's 64-beat phrase.
-  const scene = L?.on ? L.phrase : m.scene;
+  // The visual phrase continues through a change of lead deck.
+  const scene = Math.floor(m.showBeat / 64);
   if (scene !== m.scene) {
     m.prevScene = m.scene;
     m.scene = scene;
@@ -349,9 +397,8 @@ export function analyse(m: Music, input: Inputs) {
   m.field += clamp(target - m.field, -step, step);
 
   // Spectrum: the master tap when the app sends it, else from the bins.
-  if (input.spectrum && input.spectrum.length === 30)
-    for (let k = 0; k < 30; k++) raw[k] = clamp((input.spectrum[k] + 72) / 66);
-  else
+  if (!audibleMaster) raw.fill(0);
+  else if (!bands)
     for (let k = 0; k < 30; k++) {
       const x = k / 29;
       let s = 0;
@@ -379,12 +426,12 @@ export function analyse(m: Music, input: Inputs) {
 
   // Title card: a new lead track, aged in that deck's own beats.
   const a = m.announce;
-  if (L && L.on && L.audible > 0.6 && lv && lv.heard && L.id !== a.id) {
+  if (live && L && L.audible > 0.6 && lv?.heard && L.id !== a.id) {
     a.deck = lead;
     a.id = L.id;
-    a.from = L.beats;
+    a.from = m.showBeat;
   }
   const owner = a.deck >= 0 && a.deck < m.count ? m.decks[a.deck] : undefined;
-  a.age = owner && owner.id === a.id ? Math.max(0, owner.beats - a.from) : 99;
+  a.age = owner && owner.id === a.id ? Math.max(0, m.showBeat - a.from) : 99;
   return m;
 }

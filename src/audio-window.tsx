@@ -1,5 +1,5 @@
 import { useRef } from "react";
-import { dragWindow, type AudioWindow, type WindowGrip } from "./visible-audio";
+import { windowDrag, type AudioWindow, type WindowGrip } from "./visible-audio";
 import "./audio-window.css";
 
 type Grab = {
@@ -7,7 +7,8 @@ type Grab = {
   grip: WindowGrip;
   x: number;
   y: number;
-  framesPerPixel: number;
+  drag: ReturnType<typeof windowDrag>;
+  moved: boolean;
   anchor: number;
   pointer: number;
 };
@@ -36,6 +37,7 @@ export function Navigator({
       }}
       onPointerDown={(e) => {
         if (!e.isPrimary || e.button !== 0) return;
+        e.preventDefault();
         e.stopPropagation();
         const el = e.currentTarget;
         const rail = el.parentElement!;
@@ -57,7 +59,8 @@ export function Navigator({
           grip,
           x: e.clientX,
           y: e.clientY,
-          framesPerPixel,
+          drag: windowDrag(view, length, minimum, grip, framesPerPixel, anchor),
+          moved: false,
           anchor,
           pointer: e.pointerId,
         };
@@ -68,15 +71,8 @@ export function Navigator({
         e.stopPropagation();
         const dx = e.clientX - g.x,
           dy = e.clientY - g.y;
-        const next = dragWindow(
-          g.view,
-          length,
-          minimum,
-          g.grip,
-          dx * g.framesPerPixel,
-          dy,
-          g.anchor,
-        );
+        if (Math.hypot(dx, dy) >= 2) g.moved = true;
+        const next = g.drag(dx, dy);
         if (next.span !== view.span || next.start !== view.start)
           onChange(next);
       }}
@@ -84,14 +80,15 @@ export function Navigator({
         const g = grab.current;
         if (
           g?.pointer === e.pointerId &&
+          !g.moved &&
           g.grip === "body" &&
           Math.hypot(e.clientX - g.x, e.clientY - g.y) < 2
         )
           onTap?.(g.view.start + g.anchor * g.view.span);
         grab.current = undefined;
       }}
-      onLostPointerCapture={() => {
-        grab.current = undefined;
+      onLostPointerCapture={(e) => {
+        if (grab.current?.pointer === e.pointerId) grab.current = undefined;
       }}
     >
       <i data-grip="left" />

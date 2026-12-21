@@ -56,6 +56,41 @@ export function dragWindow(
   return { start, span };
 }
 
+// Discard motion past a stop. Otherwise a long overshoot has to be
+// unwound before the handle moves again, even with pointer capture.
+export function windowDrag(
+  view: AudioWindow,
+  length: number,
+  minimum: number,
+  grip: WindowGrip,
+  framesPerPixel: number,
+  anchor: number,
+) {
+  let offsetX = 0,
+    offsetY = 0;
+  return (dx: number, dy: number) => {
+    const x = dx * framesPerPixel - offsetX,
+      y = dy - offsetY;
+    const next = dragWindow(view, length, minimum, grip, x, y, anchor);
+    if (grip === "body") {
+      const base = view.start + (view.span - next.span) * anchor;
+      offsetX += x - clamp(x, -base, length - next.span - base);
+      // Once zoom starts, consume the initial four-pixel slop only once.
+      const lo = 96 * Math.log2(minimum / view.span),
+        hi = 96 * Math.log2(length / view.span);
+      if (y < lo - 4) offsetY += y - (lo === 0 ? 4 : lo - 4);
+      if (y > hi + 4) offsetY += y - (hi === 0 ? -4 : hi + 4);
+    } else {
+      const max =
+        grip === "left" ? view.start + view.span : length - view.start;
+      const delta = grip === "left" ? -x : x;
+      const bounded = clamp(delta, minimum - view.span, max - view.span);
+      offsetX += x - (grip === "left" ? -bounded : bounded);
+    }
+    return next;
+  };
+}
+
 export function visibleBeats(n: number) {
   return n < 10 ? String(Number(n.toFixed(1))) : String(Math.round(n));
 }

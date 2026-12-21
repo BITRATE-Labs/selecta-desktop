@@ -2,7 +2,10 @@ import { useTextScale } from "./display";
 import { useScrub } from "./wave-gesture";
 import { StemCoverage } from "./track-parts";
 import { usePartLayer } from "./stem-wave";
+import { AlignWave } from "./align-wave";
 import { Screen } from "./wave-screen";
+import { landmarks, smartSnap } from "./smart-snap";
+import { waveClick } from "./wave-markers";
 import { invoke } from "@tauri-apps/api/core";
 import type { Bands } from "./wave-painter";
 import { current, listen } from "./motion";
@@ -18,6 +21,8 @@ import {
 import { type Layout, hues } from "./layout";
 import { Icon } from "./icons";
 import {
+  type Board,
+  bpm as deckBpm,
   type Deck,
   type Song,
   type StemProgress,
@@ -51,6 +56,8 @@ export function binsFor(id: string) {
   return rows;
 }
 export function Wave({
+  board,
+  songs,
   d,
   song,
   i,
@@ -64,6 +71,8 @@ export function Wave({
   load,
   stacked = false,
 }: {
+  board?: Board;
+  songs?: (Song | undefined)[];
   d: Deck;
   song?: Song;
   i: Side;
@@ -210,7 +219,7 @@ export function Wave({
         markers: view.markers,
         longBars: view.longBars,
         phrases: view.phrases,
-        half: !overview && view.half,
+        half: overview || view.half,
         barOffset,
         phraseOffset,
         points,
@@ -267,6 +276,77 @@ export function Wave({
     const at = e.shiftKey ? raw : grid + Math.round((raw - grid) / beat) * beat;
     return Math.min(d.length - 1, Math.max(0, Math.round(at)));
   };
+  const clickTarget = (e: PointerEvent<HTMLDivElement>) => {
+    if (preparing) return target(e);
+    const box = e.currentTarget.getBoundingClientRect();
+    if (
+      !e.shiftKey &&
+      overview &&
+      board &&
+      songs &&
+      d.loop_out <= d.loop_in &&
+      !d.holding
+    ) {
+      const candidates = board.decks.flatMap((ref, n) =>
+        n !== i &&
+        ref.length &&
+        ref.playing &&
+        !ref.holding &&
+        ref.loop_out <= ref.loop_in
+          ? [n as Side]
+          : [],
+      );
+      const leader =
+        candidates.find((n) => n === board.tempo_master) ??
+        (candidates.length === 1 ? candidates[0] : undefined);
+      if (leader != null) {
+        const ref = board.decks[leader];
+        const pos = atScreen(
+          current(),
+          {
+            side: leader,
+            id: ref.id,
+            rev: ref.rev,
+            length: ref.length,
+            pos: ref.pos,
+            fixed: false,
+          },
+          now(),
+        );
+        const snap = smartSnap(
+          [landmarks(ref, songs[leader], true), landmarks(d, song, true)],
+          { ...ref, pos },
+          d,
+          deckBpm(board, leader),
+          deckBpm(board, i),
+          HZ,
+          {
+            at: targetRaw(e),
+            tolerance: Math.min(beat, (8 * span) / box.width),
+          },
+        );
+        if (snap) return Math.round(snap.destination);
+      }
+    }
+    return waveClick(
+      {
+        points,
+        cue,
+        drop,
+        markers: view.markers,
+        overview,
+        span,
+        length,
+        w: box.width,
+        h: box.height,
+      },
+      overview ? 0 : startPos.current - span / 2,
+      e.clientX - box.left,
+      e.clientY - box.top,
+      e.shiftKey,
+      overview ? target(e) : undefined,
+    );
+  };
   const left = (t: number) => ((t - from) / span) * 100 + "%";
   return (
     <div
@@ -286,8 +366,8 @@ export function Wave({
       aria-description={
         ready
           ? overview
-            ? "Click or drag to a beat. Hold Shift for a free seek."
-            : "Scroll to zoom. Drag to scratch: the music follows the pointer."
+            ? "Drag to scrub. Click to line up upcoming cues with the playing deck. Shift-click to seek freely."
+            : "Scroll to zoom. Drag to scratch. Click a marker flag to seek."
           : "Select a track to load"
       }
       aria-label={letter(i) + (overview ? " track overview" : " beat detail")}
@@ -312,20 +392,17 @@ export function Wave({
           span / e.currentTarget.getBoundingClientRect().width,
           startPos.current,
         );
-        if (overview || preparing) move(target(e));
+        if (preparing) move(target(e));
       }}
       onPointerMove={(e) => {
         if (active.current?.pointer !== e.pointerId) return;
-        const at = target(e);
         active.current.move(e.clientX, targetRaw(e));
-        if (overview || preparing)
-          move(d.playing && !preparing ? targetRaw(e) : at);
+        if (preparing) move(target(e));
       }}
       onPointerUp={(e) => {
         if (active.current?.pointer !== e.pointerId) return;
         active.current.end(
-          !readonly && ready ? target(e) : undefined,
-          targetRaw(e),
+          !readonly && ready ? () => clickTarget(e) : undefined,
         );
         move(undefined);
       }}
@@ -383,6 +460,14 @@ export function Wave({
             className="needle"
           />
           {overview && <StemCoverage d={d} p={stems} compact />}
+          {!readonly && !preparing && (
+            <AlignWave
+              wave={{ side: i, id, rev, length, pos, fixed }}
+              width={bounds[0]}
+              overview={overview}
+              span={span}
+            />
+          )}
           {stacked && <b className="waveId">{letter(i)}</b>}
           {drag != null && <output>{clock(drag)}</output>}
         </>

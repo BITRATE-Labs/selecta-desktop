@@ -1,0 +1,110 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { landmarks, smartSnap, snapLeader } from "../src/smart-snap.ts";
+
+const deck = (pos = 10, playing = false) => ({
+  pos,
+  playing,
+  length: 300,
+  marks: { bpm: 120, cue: 0, drop: 0 },
+});
+const snap = (a, b, m = deck(), f = deck(), rate = 120) =>
+  smartSnap([a, b], m, f, 120, rate, 1);
+test("pairs use both playheads and the follower's actual speed", () => {
+  const a = [{ at: 15 }],
+    b = [{ at: 16 }, { at: 20 }];
+  assert.deepEqual(snap(a, b).index, [0, 0]);
+  assert.deepEqual(snap(a, b, deck(), deck(15)).index, [0, 1]);
+  assert.deepEqual(snap(a, b, deck(), deck(), 240).index, [0, 1]);
+});
+test("a usable drop pair beats a nearer unrelated marker, not a distant jump", () => {
+  const a = [{ at: 12 }, { at: 15, role: "drop" }];
+  const b = [
+    { at: 12, role: "intro" },
+    { at: 15, role: "drop" },
+  ];
+  assert.deepEqual(snap(a, b).index, [1, 1]);
+  b[1].at = 100;
+  assert.deepEqual(snap(a, b).index, [0, 0]);
+});
+test("nearby matching names and hot slots can each win", () => {
+  for (const match of [{ label: "vocal" }, { slot: 0 }]) {
+    const a = [{ at: 14, ...match }],
+      b = [{ at: 14 }, { at: 14.5, ...match }];
+    assert.deepEqual(snap(a, b).index, [0, 1]);
+  }
+});
+test("while playing, prefer enough time to confirm and keep imminent fallback", () => {
+  const list = [{ at: 10.5 }, { at: 14 }];
+  assert.deepEqual(
+    snap(list, list, deck(10, true), deck(10, true)).index,
+    [1, 1],
+  );
+  assert.deepEqual(
+    snap(list.slice(0, 1), list.slice(0, 1), deck(10, true), deck(10, true))
+      .index,
+    [0, 0],
+  );
+});
+test("reject passed, unreachable and stopped pairs", () => {
+  assert.equal(snap([{ at: 10 }], [{ at: 25 }]), undefined);
+  assert.equal(snap([{ at: 45 }], [{ at: 12 }]), undefined);
+  assert.equal(snap([{ at: 15 }], [{ at: 12 }], deck(), deck(), 0), undefined);
+  assert.equal(snap([], []), undefined);
+});
+test("a saved hot cue on an automatic drop keeps both signals, respecting overrides", () => {
+  const song = {
+    suggestions: [{ at: 20, kind: "drop", bass_at: 22 }],
+    source: {
+      cues: [
+        { key: "hidden", at: 14 },
+        { key: "replaced", slot: 0, at: 16 },
+      ],
+    },
+    mine: {
+      hidden: ["hidden"],
+      cues: [
+        { at: 20, key: "pad", slot: 0, name: "Impact" },
+        { at: 25, key: "mem", name: "Drop 2" },
+      ],
+    },
+  };
+  const points = landmarks(deck(), song, true);
+  assert.deepEqual(
+    points.map((p) => p.at),
+    [0, 20, 22, 25],
+  );
+  assert.equal(points[1].role, "drop");
+  assert.equal(points[1].slot, 0);
+  assert.equal(points[2].role, "bass");
+  assert.equal(points[3].role, "drop");
+  assert.deepEqual(
+    landmarks(deck(), song, false).map((p) => p.at),
+    [0, 25],
+  );
+});
+test("a waveform click aligns future cues even when both are far from the click", () => {
+  const lists = [[{ at: 60, role: "drop" }], [{ at: 90, role: "drop" }]];
+  const click = (at, speed = 120) =>
+    smartSnap(lists, deck(50, true), deck(120), 120, speed, 1, {
+      at,
+      tolerance: 0.5,
+    })?.destination;
+  assert.equal(click(80.3), 80);
+  assert.equal(click(70.1, 240), 70);
+  assert.equal(click(82), undefined);
+  assert.equal(click(90), undefined);
+});
+
+test("only one other playing deck can anchor a moving master", () => {
+  const decks = [true, false, true, false].map((playing) => ({
+    playing,
+    length: 100,
+  }));
+  assert.equal(snapLeader(decks, 0, 0), 2);
+  assert.equal(snapLeader(decks, 0, 2), 0);
+  decks[3].playing = true;
+  assert.equal(snapLeader(decks, 0, 0), undefined);
+  decks[2].playing = decks[3].playing = false;
+  assert.equal(snapLeader(decks, 0, 0), undefined);
+});

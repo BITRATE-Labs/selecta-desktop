@@ -165,3 +165,68 @@ dialog .startOptions label:not(.check) {
   gap: 1.2rem;
   color: var(--muted);
 }
+
+dialog .startOptions label.check {
+  display: flex;
+  flex-direction: row-reverse;
+  justify-content: space-between;
+  align-items: center;
+  cursor: pointer;
+  margin: 0;
+  min-height: 3.2rem;
+  border-bottom: 1px solid var(--line);
+  padding: 0.4rem 0;
+}
+dialog .startOptions label.check:last-child {
+  border-bottom: 0;
+}
+dialog .startOptions label.check:hover {
+  color: var(--accent);
+}
+dialog .startOptions .check input[type="checkbox"] {
+  appearance: none;
+  flex: none;
+  width: 34px;
+  height: 20px;
+  border-radius: 12px;
+  background: #36414f;
+  border: 1px solid #627083;
+  padding: 2px;
+  margin: 0;
+}
+dialog .startOptions .check input[type="checkbox"]::before {
+  content: "";
+  display: block;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #edf3fa;
+}
+dialog .startOptions .check input[type="checkbox"]:checked {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+dialog .startOptions .check input[type="checkbox"]:checked::before {
+  transform: translateX(14px);
+  background: #10272b;
+}
+dialog .startOptions .check input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+dialog .startOptions .check input:disabled {
+  opacity: 0.5;
+}
+@media (prefers-reduced-motion: no-preference) {
+  dialog .startOptions .check input[type="checkbox"]::before {
+    transition: transform 130ms ease-out;
+  }
+}
+@media (forced-colors: active) {
+  dialog .startOptions .check input[type="checkbox"] {
+    appearance: auto;
+  }
+  dialog .startOptions .check input[type="checkbox"]::before {
+    display: none;
+  }
+}

@@ -109,8 +109,9 @@ impl Desk {
         };
         let frames = audio.frames();
         let overview = audio.wave(0, frames)?;
+        let flags = self.data.lock().flags(&name, u64::from(frames));
         let response = json!({"id":id.to_string(),"title":name,"artist":"","frames":frames,"marks":marks.unwrap_or_default(),
-            "beatgrid":marks.is_some(),"focus":focus,"limit":frames,"private":true,"overview":overview});
+            "beatgrid":marks.is_some(),"focus":focus,"limit":frames,"private":true,"flags":flags,"overview":overview});
         let mut slot = self.clip.lock();
         ensure!(
             slot.as_ref().is_none_or(|s| s.id < id),

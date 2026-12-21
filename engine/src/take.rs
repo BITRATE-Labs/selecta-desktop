@@ -603,6 +603,8 @@ impl MasterSend {
 
 #[derive(Default)]
 pub struct Live {
+    /// Local device copy after monitor EQ, independent of Stage's master tap.
+    pub monitor_spectrum: crate::spectrum::Tap,
     pub spectrum: crate::spectrum::Tap,
     pub master_send: Option<MasterSend>,
     /// Local editor preview sits after the recorder. A headphone preview

@@ -16,12 +16,16 @@ export const contents = [
   "spectrum",
   "wash",
   "mirror",
+  "window",
   // Reserved: parsed and shown as a labelled placeholder.
   "video",
 ] as const;
 export const styles = ["simple", "pillar", "front"] as const;
 export const splits = ["dj|vj", "dj", "vj"] as const;
 export const washBands = ["low", "mid", "high", "all"] as const;
+export const visualEffects = ["off", "pulse", "prism", "impact"] as const;
+export type VisualEffect = (typeof visualEffects)[number];
+export const defaultIntensity = 0.65;
 export type Content = (typeof contents)[number];
 /** A 0-based deck index, or the deck ranked by post-fader level. */
 export type DeckRef = number | "loudest" | "loudest2";
@@ -46,8 +50,12 @@ export type Zone = {
   part: number;
   parts: number;
   titles: "audible" | "always" | "never";
+  display: "standard" | "track";
   text: string;
   src: string;
+  effects: VisualEffect;
+  intensity: number;
+  flashes: boolean;
   /** blank: a colour, or "transparent" so OBS can show a source below. */
   color: string;
   /** show: which composition. */
@@ -150,6 +158,8 @@ export function parseLayout(input: unknown): Layout {
       if (!["", "h", "v", "hv"].includes(flip as string))
         at('flip must be "h", "v" or "hv".');
       const content = z.content as Content;
+      if (content === "window" && id !== "laptop")
+        at("Only the laptop can show Selecta.");
       if (!contents.includes(content))
         at("content must be one of " + contents.join(", ") + ".");
       let deck: DeckRef = "loudest";
@@ -183,6 +193,9 @@ export function parseLayout(input: unknown): Layout {
       )
         at("part must be 0 up to parts - 1 (parts 1-8).");
       const titles = z.titles ?? "audible";
+      const display = z.display ?? "standard";
+      if (display !== "standard" && display !== "track")
+        at('display must be "standard" or "track".');
       if (!["audible", "always", "never"].includes(titles as string))
         at('titles must be "audible", "always" or "never".');
       const text = z.text ?? "";
@@ -213,6 +226,14 @@ export function parseLayout(input: unknown): Layout {
             : "color must be like #000000.",
         );
       const style = z.style ?? "simple";
+      const effects = z.effects ?? "off";
+      if (!visualEffects.includes(effects as VisualEffect))
+        at("effects must be one of " + visualEffects.join(", ") + ".");
+      const intensity = z.intensity ?? defaultIntensity;
+      if (!finite(intensity) || intensity < 0 || intensity > 1)
+        at("intensity must be between 0 and 1.");
+      const flashes = z.flashes ?? false;
+      if (typeof flashes !== "boolean") at("flashes must be true or false.");
       if (!styles.includes(style as Zone["style"]))
         at("style must be one of " + styles.join(", ") + ".");
       const variant = z.variant ?? 0;
@@ -251,8 +272,12 @@ export function parseLayout(input: unknown): Layout {
         part: whole(part) ? part : 0,
         parts: whole(parts) && parts >= 1 ? parts : 1,
         titles: titles as Zone["titles"],
+        display: display as Zone["display"],
         text: typeof text === "string" ? text : "",
         src: typeof src === "string" ? src : "",
+        effects: effects as VisualEffect,
+        intensity: finite(intensity) ? intensity : defaultIntensity,
+        flashes: flashes === true,
         color: typeof color === "string" ? color : "#000000",
         style: style as Zone["style"],
         variant: whole(variant) ? variant : 0,

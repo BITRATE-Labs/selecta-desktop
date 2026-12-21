@@ -123,12 +123,12 @@ async fn request(
     }
     if req["cmd"] == "stage" {
         // The stage page ships inside the app; serve it from the same assets.
-        let app = app.clone();
+        let resolver = app.asset_resolver();
         let assets = Arc::new(move |path: &str| {
-            let a = app.asset_resolver().get(path.to_owned())?;
+            let a = resolver.get(path.to_owned())?;
             Some((a.bytes, a.mime_type))
         });
-        return desk.stage(&req, assets).map_err(|e| format!("{e:#}"));
+        return desk.stage(&req, assets, app).map_err(|e| format!("{e:#}"));
     }
     if matches!(
         desk.qa.as_str(),
@@ -429,11 +429,28 @@ fn launch() -> anyhow::Result<()> {
             ..
         } = &event
             && !trial
-            && selecta_room::stage::keeping_time_for_others()
-            && !clock_guard::confirm(app)
         {
-            api.prevent_close();
-            ending.updates.keep_running();
+            let allow = if selecta_room::stage::keeping_time_for_others() {
+                clock_guard::confirm(app)
+            } else if ending.updates.restarting() || !ending.preferences.get().confirm_close {
+                true
+            } else {
+                match clock_guard::confirm_close(app) {
+                    None => false,
+                    Some(remember) => {
+                        if remember {
+                            ending
+                                .preferences
+                                .change(selecta_desk::preferences::Choice::ConfirmClose, false);
+                        }
+                        true
+                    }
+                }
+            };
+            if !allow {
+                api.prevent_close();
+                ending.updates.keep_running();
+            }
         }
         if let tauri::RunEvent::ExitRequested { .. } = event {
             ending.stop_beatport();

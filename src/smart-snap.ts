@@ -1,0 +1,148 @@
+import type { Deck, Song, Side } from "./api";
+
+export function snapLeader(
+  decks: Pick<Deck, "length" | "playing">[],
+  master: Side | null | undefined,
+  side: Side,
+) {
+  if (master !== side) return master ?? undefined;
+  const other = decks.flatMap((d, n) =>
+    n !== side && d.length && d.playing ? [n as Side] : [],
+  );
+  return other.length === 1 ? other[0] : undefined;
+}
+export type Point = {
+  at: number;
+  name: string;
+  key?: string;
+  role?: string;
+  slot?: number;
+  label?: string;
+};
+
+export function landmarks(d: Deck, song: Song | undefined, auto: boolean) {
+  const points = new Map<number, Point>();
+  function add(p: Point) {
+    if (p.at >= 0 && p.at < d.length) {
+      const frame = Math.round(p.at);
+      // A named pad can also be an analysed drop at the same frame.
+      const old = points.get(frame);
+      points.set(frame, {
+        ...old,
+        ...p,
+        role: p.role ?? old?.role,
+        slot: p.slot ?? old?.slot,
+        label: p.label || old?.label,
+      });
+    }
+  }
+  if (auto)
+    for (const p of song?.suggestions ?? []) {
+      add({ at: p.at, name: "Auto · " + p.kind, role: p.kind });
+      if (p.bass_at != null)
+        add({ at: p.bass_at, name: "Auto · bass", role: "bass" });
+    }
+  add({ at: d.marks.cue, name: "Start cue" });
+  if (d.marks.drop > 0) add({ at: d.marks.drop, name: "Drop", role: "drop" });
+  const hidden = new Set(song?.mine?.hidden);
+  const pads = new Set(song?.mine?.cues.map((c) => c.slot));
+  for (const cue of [
+    ...(song?.source?.cues ?? []).filter(
+      (p) => !hidden.has(p.key) && (p.slot == null || !pads.has(p.slot)),
+    ),
+    ...(song?.mine?.cues ?? []),
+  ]) {
+    if (cue.slot != null && !auto) continue;
+    add({
+      at: cue.at,
+      key: cue.key,
+      slot: cue.slot ?? undefined,
+      label: cue.name?.trim().toLowerCase(),
+      role: cue.name
+        ?.toLowerCase()
+        .match(/\b(drop|intro|break|bass|outro)\b/)?.[1],
+      name:
+        cue.name ||
+        (cue.slot != null
+          ? "Pad " + (cue.slot + 1)
+          : cue.end
+            ? "Saved loop"
+            : "Memory cue"),
+    });
+  }
+  return [...points.values()].sort((a, b) => a.at - b.at);
+}
+
+// Score in master beats so the same move feels the same at any tempo.
+// Identity bonuses only outweigh a few beats of travel. A distant matching
+// pad should never pull the DJ across the track.
+export function smartSnap(
+  lists: Point[][],
+  master: Deck,
+  follower: Deck,
+  masterBpm: number,
+  followerBpm: number,
+  hz: number,
+  click?: { at: number; tolerance: number },
+) {
+  const speedA = masterBpm / master.marks.bpm,
+    speedB = followerBpm / follower.marks.bpm;
+  if (
+    ![speedA, speedB, masterBpm, followerBpm].every(
+      (n) => Number.isFinite(n) && n > 0,
+    )
+  )
+    return;
+  const beat = (hz * 60) / masterBpm;
+  let best:
+    | { destination: number; index: number[]; reason: string; cost: number }
+    | undefined;
+  for (const [i, a] of lists[0].entries()) {
+    const secondsA = (a.at - master.pos) / speedA / hz;
+    if (secondsA <= 0) continue;
+    for (const [j, b] of lists[1].entries()) {
+      const destination = b.at - ((a.at - master.pos) * speedB) / speedA;
+      const origin = click?.at ?? follower.pos;
+      if (destination < 0 || destination >= follower.length || b.at <= origin)
+        continue;
+      // Compare the click to the projected playhead, not to a cue flag.
+      if (click && Math.abs(destination - origin) > click.tolerance) continue;
+      const lead = (secondsA * masterBpm) / 60,
+        follow = (b.at - origin) / speedB / beat;
+      const named = a.label && a.label === b.label;
+      const role = a.role && a.role === b.role;
+      const slot = a.slot != null && a.slot === b.slot;
+      const saved = a.key != null && b.key != null;
+      const bonus = named
+        ? 6
+        : role
+          ? a.role === "change"
+            ? 2
+            : 5
+          : slot
+            ? 3
+            : saved
+              ? 1
+              : 0;
+      // Leave a playing DJ time to confirm. Keep imminent cues available if
+      // they are the only workable pair.
+      const rush =
+        master.playing && Math.min(lead, follow) * beat < hz * 1.5 ? 12 : 0;
+      const cost =
+        Math.abs(lead - follow) + (lead + follow) * 0.2 + rush - bonus;
+      if (!best || cost < best.cost) {
+        const reason = named
+          ? "Matching cue names"
+          : role
+            ? "Matching " + (a.role === "change" ? "phrase" : a.role) + " cues"
+            : slot
+              ? "Matching hot cue slots"
+              : saved
+                ? "Nearby saved cues"
+                : "Nearby cues";
+        best = { destination, index: [i, j], reason, cost };
+      }
+    }
+  }
+  return best;
+}

@@ -1,3 +1,4 @@
+import { listenerLink } from "./room-link";
 import { PointerToggle } from "./pointers";
 import { resolveRow, rowSource } from "./rekordbox";
 import { useState, useEffect, useRef } from "react";
@@ -21,7 +22,12 @@ import { Icon } from "./icons";
 import { Pending, RoomPeople } from "./room-people";
 import { getVrdexProfile } from "./vrdex-data";
 import { djName, nameLimit } from "./shell-rules";
-import { joinedWith, startWith, type Listing } from "./public-rooms";
+import {
+  joinedWith,
+  lastRoomTitle,
+  startWith,
+  type Listing,
+} from "./public-rooms";
 import {
   NameStep,
   PublicRooms,
@@ -38,6 +44,7 @@ type Ask = {
   invite: string;
   before: number;
   emptyOnly?: boolean;
+  smart?: boolean;
   epoch?: number;
 };
 export function ConfirmShare({ s }: { s: Snapshot }) {
@@ -116,6 +123,7 @@ export function ConfirmShare({ s }: { s: Snapshot }) {
                 epoch: ask.epoch,
                 before: ask.before,
                 emptyOnly: ask.emptyOnly,
+                smart: ask.smart,
                 allowEdit: exact,
                 allowRoom: ask.invite,
               });
@@ -129,6 +137,7 @@ export function ConfirmShare({ s }: { s: Snapshot }) {
                 op: "select",
                 id: song.id,
                 empty_only: ask.emptyOnly,
+                smart_before: ask.smart ? ask.before : undefined,
               },
             });
           }}
@@ -140,11 +149,21 @@ export function ConfirmShare({ s }: { s: Snapshot }) {
   );
 }
 function Invite({ room }: { room: Room }) {
-  const [copied, copy] = useState(false),
-    [manual, show] = useState(false);
+  const [copied, copy] = useState(""),
+    [manual, show] = useState("");
+  async function share(value: string) {
+    try {
+      await navigator.clipboard.writeText(value);
+      copy(value);
+      show("");
+    } catch {
+      show(value);
+    }
+  }
+  const link = room.public_id && listenerLink(room.public_id);
   useEffect(() => {
     if (!copied) return;
-    const stop = window.setTimeout(() => copy(false), 2200);
+    const stop = window.setTimeout(() => copy(""), 2200);
     return () => window.clearTimeout(stop);
   }, [copied]);
   return (
@@ -154,29 +173,34 @@ function Invite({ room }: { room: Room }) {
         disabled={!room.invite || (!!room.group && !room.online)}
         data-id="copy-invite"
         aria-label="Copy room code"
-        onClick={async () => {
-          try {
-            await navigator.clipboard.writeText(room.invite);
-            copy(true);
-            show(false);
-          } catch {
-            show(true);
-          }
-        }}
+        onClick={() => void share(room.invite)}
       >
-        <Icon name={copied ? "check" : "copy"} size={16} />
-        <span aria-live="polite">{copied ? "Copied" : "Copy code"}</span>
+        <Icon name={copied === room.invite ? "check" : "copy"} size={16} />
+        <span aria-live="polite">
+          {copied === room.invite ? "Copied" : "Copy code"}
+        </span>
       </button>
+      {link && (
+        <button
+          className="inviteButton"
+          data-id="copy-listener"
+          data-hint="Anyone with this link can listen while the room is public."
+          onClick={() => void share(link)}
+        >
+          <Icon name={copied === link ? "check" : "copy"} size={16} />
+          {copied === link ? "Copied" : "Copy listener link"}
+        </button>
+      )}
       {manual && (
         <label className="manualInvite">
-          Press Ctrl+C to copy the code
+          Press Ctrl+C to copy
           <input
             readOnly
-            aria-label="Room code"
+            aria-label={manual === link ? "Listener link" : "Room code"}
             autoFocus
             onFocus={(e) => e.target.select()}
-            value={room.invite}
-            onBlur={() => show(false)}
+            value={manual}
+            onBlur={() => show("")}
           />
         </label>
       )}
@@ -415,12 +439,20 @@ export function RoomSetup({
     name || lib.qa ? "rooms" : "name",
   );
   const [after, then] = useState<"room" | "join">();
-  const [listing, list] = useState<Listing>({
-    name: "",
+  const [listing, list] = useState<Listing>(() => ({
+    name: lastRoomTitle(),
     listed: false,
     requests: true,
     reactions: true,
-  });
+  }));
+  const [pending, setPending] = useState<{
+    cmd: string;
+    code: string;
+    who: string;
+    listen: boolean;
+    decks: ([string, number] | null)[];
+  }>();
+  const [bring, setBring] = useState(false);
   const [err, warn] = useState(""),
     [busy, working] = useState(false),
     [confirmLeave, confirm] = useState(false);
@@ -443,7 +475,13 @@ export function RoomSetup({
   const partial = r.group?.decks.some(
     (d) => d && d.source === r.role && (!d.pages || d.prepared < d.pages),
   );
-  async function enter(cmd: string, code = invite, who = name, listen = false) {
+  async function enter(
+    cmd: string,
+    code = invite,
+    who = name,
+    listen = false,
+    confirmed?: typeof pending,
+  ) {
     if (busy) return;
     // Playing needs a name. Listening to a public room doesn't.
     if (
@@ -468,6 +506,22 @@ export function RoomSetup({
       confirm(true);
       return;
     }
+    if (
+      !confirmed &&
+      (cmd === "room" || cmd === "join") &&
+      s.view.board.decks.some((d) => d.length)
+    ) {
+      setBring(false);
+      setPending({
+        cmd,
+        code,
+        who,
+        listen,
+        decks: s.view.board.decks.map((d) => (d.length ? [d.id, d.rev] : null)),
+      });
+      return;
+    }
+    setPending(undefined);
     working(true);
     warn("");
     try {
@@ -476,6 +530,8 @@ export function RoomSetup({
       if (cmd !== "offline" && !localTrial) attempt.current = Date.now();
       await send(cmd, {
         attempt: attempt.current,
+        replaceDecks: confirmed?.decks,
+        bringTracks: cmd === "room" && !!confirmed && bring,
         playout: !localTrial
           ? undefined
           : buffer === "short"
@@ -528,6 +584,50 @@ export function RoomSetup({
             if (after) void enter(after, invite, next);
           }}
         />
+      ) : r.role === "solo" && pending ? (
+        <section className="roomSetup">
+          <h3>
+            {pending.cmd === "room" ? "Start a room?" : "Join this room?"}
+          </h3>
+          <p role="alert">
+            {bring
+              ? "Playback will stop. These tracks will load paused on the same decks and their audio will be shared with the room."
+              : "This will stop and unload all of your tracks."}
+          </p>
+          {pending.cmd === "room" && (
+            <fieldset className="startOptions">
+              <label className="check">
+                <input
+                  data-id="bring-tracks"
+                  type="checkbox"
+                  checked={bring}
+                  onChange={(e) => setBring(e.target.checked)}
+                />
+                Bring tracks into room
+              </label>
+            </fieldset>
+          )}
+          <div className="roomButtons">
+            <button autoFocus onClick={() => setPending(undefined)}>
+              Cancel
+            </button>
+            <button
+              className="primary"
+              data-id="confirm-room-switch"
+              onClick={() =>
+                void enter(
+                  pending.cmd,
+                  pending.code,
+                  pending.who,
+                  pending.listen,
+                  pending,
+                )
+              }
+            >
+              {pending.cmd === "room" ? "Start room" : "Join room"}
+            </button>
+          </div>
+        </section>
       ) : r.role === "solo" ? (
         <form
           className="roomSetup roomStart"

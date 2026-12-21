@@ -357,3 +357,27 @@ fn moved_source_does_not_drop_local_playlist_entries() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn startup_connect_waits_for_index_rebind() -> Result<()> {
+    let (_root, desk, _) = profile()?;
+    desk.native.clear();
+    let guard = desk.native.resolving.lock();
+    let worker = desk.clone();
+    let job = std::thread::spawn(move || worker.import_source(&json!({"method":"rebind"})));
+    let start = std::time::Instant::now();
+    while !desk.importing.lock().active {
+        assert!(start.elapsed().as_secs() < 5, "rebind never started");
+        std::thread::yield_now();
+    }
+    let opener = desk.clone();
+    let connect = std::thread::spawn(move || opener.import_source(&json!({"method":"connect"})));
+    // Let connect reach the busy importer while publication is held.
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    drop(guard);
+    job.join().unwrap()?;
+    connect.join().unwrap()?;
+    assert!(desk.native.state.lock().is_some());
+    assert!(!desk.importing.lock().active);
+    Ok(())
+}

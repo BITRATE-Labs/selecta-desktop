@@ -364,6 +364,15 @@ impl Clock {
 
     pub(super) fn distribute(&mut self) -> Result<()> {
         self.apply_ready();
+        // A joining client has no local Studio result yet. Publish the
+        // fallback before it receives history or any live commits.
+        if self
+            .participants
+            .values()
+            .any(|p| p.person.connected && !p.active())
+        {
+            self.refresh_studio()?;
+        }
         self.admit();
         let wanted = self.priority();
         let period = spare_period(
@@ -556,6 +565,7 @@ impl Clock {
             && (slot.spec.is_none() || slot.pages.iter().any(Option::is_none));
         Some(Loading {
             card: slot.card.clone(),
+            loaded_by: self.loaded_by[i].clone(),
             focus,
             waiting: !self.board.decks[i].ready() || self.aims[i].seek.is_some(),
             waiting_on,
@@ -723,7 +733,9 @@ impl Clock {
             p.send(&Msg::First(self.now));
             let (a, b) = self.journal.as_slices();
             for span in [a, b].into_iter().flat_map(|s| s.chunks(48)) {
-                p.send(&Msg::History(span.to_vec()))
+                p.send(&Msg::History(
+                    span.iter().map(Move::instant_history).collect(),
+                ))
             }
             p.send(&Msg::CatchUp(self.now));
         }

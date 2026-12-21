@@ -48,6 +48,24 @@ impl Source {
             Self::Review(r) => r.lock().render(frames),
         }
     }
+    fn render_device(&self, frames: &mut [Output], line: LineFeed<'_>, eq: &mut MonitorEq) {
+        match self {
+            Self::Live(l) => {
+                let mut live = l.lock();
+                live.render_local(frames, line);
+                // The recorder, Stage and OBS have already taken the clean master.
+                eq.speakers(frames, &live.mix.phones.eq);
+                live.monitor_spectrum.write(frames);
+            }
+            Self::Review(p) => {
+                *eq = MonitorEq::default();
+                p.lock().render(frames);
+                for frame in frames {
+                    frame.booth = frame.master.map(|v| v * line.controls.booth);
+                }
+            }
+        }
+    }
 }
 pub type Route = Arc<Mutex<Source>>;
 
@@ -75,6 +93,7 @@ pub struct Status {
     pub choice: Choice,
     pub devices: Vec<DeviceInfo>,
     pub running: bool,
+    pub continuing: bool,
     pub separate: bool,
     pub detail: String,
     pub error: String,
@@ -83,6 +102,11 @@ pub struct Status {
     pulse: Arc<signals::Pulse>,
     #[serde(skip)]
     pub simulated: Option<Vec<f32>>,
+}
+impl Status {
+    pub fn mixing(&self) -> bool {
+        self.running || self.continuing
+    }
 }
 #[derive(Default)]
 pub struct InputProbe {
@@ -122,6 +146,66 @@ impl InputProbe {
         }
     }
 }
+// WASAPI normally drives the mixer. If its pinned endpoint goes away,
+// keep producing native-rate master packets without opening another device.
+#[derive(Clone)]
+struct Backup {
+    active: Arc<Mutex<bool>>,
+    wake: Sender<()>,
+}
+impl Backup {
+    fn new(route: Route) -> Self {
+        let active = Arc::new(Mutex::new(false));
+        let clock = active.clone();
+        let (wake, rx) = bounded(1);
+        thread::Builder::new()
+            .name("master-clock".into())
+            .spawn(move || {
+                let mut block = [Output::default(); 240];
+                while rx.recv().is_ok() {
+                    join_audio_task();
+                    let mut deadline = Instant::now();
+                    loop {
+                        let running = clock.lock();
+                        if !*running {
+                            break;
+                        }
+                        // Hold the handoff lock for just one block. A returning
+                        // device takes ownership before its first render.
+                        let src = route.lock().clone();
+                        let ratio = src.clock_ratio().unwrap_or(1.);
+                        if matches!(src, Source::Live(_)) {
+                            src.render(&mut block)
+                        }
+                        drop(running);
+                        deadline += Duration::from_secs_f64(block.len() as f64 / (HZ * ratio));
+                        let now = Instant::now();
+                        if now.saturating_duration_since(deadline) > Duration::from_millis(40) {
+                            deadline = now;
+                        }
+                        match rx.recv_timeout(deadline.saturating_duration_since(now)) {
+                            Err(crossbeam_channel::RecvTimeoutError::Disconnected) => return,
+                            Ok(()) => deadline = Instant::now(),
+                            _ => {}
+                        }
+                    }
+                }
+            })
+            .expect("master clock thread");
+        Self { active, wake }
+    }
+    fn start(&self) {
+        let mut active = self.active.lock();
+        if !*active {
+            *active = true;
+            let _ = self.wake.try_send(());
+        }
+    }
+    fn stop(&self) {
+        *self.active.lock() = false;
+    }
+}
+
 pub struct Audio {
     test_device: Option<virtual_device::Device>,
     trial_times: Option<Receiver<[u64; 3]>>,
@@ -196,10 +280,17 @@ impl Audio {
                     );
                     return;
                 }
+                let backup = Backup::new(source.clone());
                 let mut streams = None;
                 let mut next = None;
                 while let Some(req) = next.take().or_else(|| rx.recv().ok()) {
+                    let switching = streams.is_some() || *backup.active.lock();
                     drop(streams.take());
+                    if req.choice.asio.is_some() {
+                        backup.stop();
+                    } else if switching {
+                        backup.start();
+                    }
                     {
                         let mut state = shared.lock();
                         let devices = std::mem::take(&mut state.devices);
@@ -214,16 +305,32 @@ impl Audio {
                             next = following;
                         })
                     } else {
-                        open(req.choice.clone(), &source, &shared, controls.clone()).map(|v| {
+                        open(
+                            req.choice.clone(),
+                            &source,
+                            &shared,
+                            controls.clone(),
+                            backup.clone(),
+                        )
+                        .map(|v| {
                             streams = Some(v);
                             req.answer(Ok(()));
                         })
                     };
                     if let Err(e) = result {
+                        if switching && req.choice.asio.is_none() {
+                            backup.start();
+                        }
                         let mut x = shared.lock();
                         x.running = false;
                         x.separate = false;
-                        x.detail = "Audio stopped".into();
+                        x.continuing = *backup.active.lock();
+                        x.detail = if x.continuing {
+                            "Master running without speakers"
+                        } else {
+                            "Audio stopped"
+                        }
+                        .into();
                         x.error = format!("{e}. Cue muted. Reopen the outputs.");
                         x.choice.asio = None;
                         controls.lock().mic = 0;
@@ -486,6 +593,7 @@ fn open(
     route: &Route,
     state: &Arc<Mutex<Status>>,
     controls: Arc<Mutex<LocalControls>>,
+    backup: Backup,
 ) -> Result<Vec<cpal::Stream>> {
     let host = cpal::host_from_id(cpal::HostId::Wasapi)?;
     let devices = outputs(&host)?;
@@ -526,7 +634,10 @@ fn open(
     let mut streams = vec![];
     let (tx, rx) = bounded::<Stereo>(1920);
     let gate = Arc::new(AtomicBool::new(second || pair > 0));
+    let lost = Arc::new(AtomicBool::new(false));
     let on_loss = |main_lost: bool| {
+        let backup = backup.clone();
+        let failed = lost.clone();
         let gate = gate.clone();
         let state = state.clone();
         move |e: cpal::StreamError| {
@@ -534,12 +645,17 @@ fn open(
             let mut x = state.lock();
             x.separate = false;
             if main_lost {
-                x.running = false
+                failed.store(true, Ordering::Release);
+                backup.start();
+                x.running = false;
+                x.continuing = true;
+                x.error = "Speakers disconnected. Master mix continues. Reopen outputs.".into();
+                return;
             }
-            x.error = format!(
-                "{} disconnected. Cue muted. Reopen outputs. {e}",
-                if main_lost { "Master" } else { "Phones" }
-            );
+            if x.continuing {
+                return;
+            }
+            x.error = format!("Phones disconnected. Cue muted. Reopen outputs. {e}");
         }
     };
     if second {
@@ -562,11 +678,19 @@ fn open(
     }
     let mut render = Renderer::new(route.clone(), main.rate, controls);
     let enabled = gate.clone();
+    let mut handoff = Some(backup.clone());
+    let failed = lost.clone();
     streams.push(build(
         d,
         cfg,
         Some(state.lock().pulse.clone()),
         move |s| {
+            if failed.load(Ordering::Acquire) {
+                return;
+            }
+            if let Some(clock) = handoff.take() {
+                clock.stop();
+            }
             let f = render.next();
             let active = enabled.load(Ordering::Acquire);
             route_frame(s, &f, if active { pair } else { 0 });
@@ -578,7 +702,8 @@ fn open(
     )?);
     let mut x = state.lock();
     x.choice = choice;
-    x.running = true;
+    x.running = !lost.load(Ordering::Acquire);
+    x.continuing = !x.running;
     x.separate = gate.load(Ordering::Acquire);
     x.detail = format!("WASAPI  •  {} Hz  •  {} ch", main.rate, main.channels);
     for stream in &streams {
@@ -637,12 +762,12 @@ fn build(
 }
 
 // Small pull cache limits callback locking. Playback positions stay at 48 kHz.
-// Apply this *after* device-rate conversion. It never reaches the mixer,
-// recording, booth, headphone feed, room, spectrum or OBS tap.
+// EQ runs at mixer rate. Speaker volume follows device-rate conversion.
 struct Renderer {
     route: Route,
     controls: Arc<Mutex<LocalControls>>,
     speakers: Speakers,
+    eq: MonitorEq,
     block: [Output; 96],
     at: usize,
     speed: f64,
@@ -657,6 +782,7 @@ impl Renderer {
             route,
             controls,
             speakers,
+            eq: MonitorEq::default(),
             block: [Output::default(); 96],
             at: 96,
             speed: HZ / rate as f64,
@@ -675,7 +801,7 @@ impl Renderer {
                 let ratio = src.clock_ratio();
                 self.output.follow(ratio.is_some());
                 self.speed = self.base * ratio.unwrap_or(1.);
-                src.render(&mut self.block);
+                src.render_device(&mut self.block, LineFeed::default(), &mut self.eq);
                 self.at = 0;
             }
             let sample = self.block[self.at];
@@ -757,6 +883,172 @@ mod tests {
         Arc::new(Mutex::new(Source::Live(Arc::new(Mutex::new(src)))))
     }
 
+    #[test]
+    fn lost_monitor_keeps_room_obs_and_take_on_one_clock() -> Result<()> {
+        use selecta_engine::take::{MasterSend, Recorder, RoomClock};
+        let dir = tempfile::tempdir()?;
+        let route = two_signals();
+        let Source::Live(live) = route.lock().clone() else {
+            unreachable!()
+        };
+        let (tx, rx) = bounded(32);
+        {
+            let mut l = live.lock();
+            let mut clock = RoomClock::waiting();
+            clock.start(24000, 4608);
+            l.clock = Some(clock);
+            l.mix.board.decks[0].fader = 1.;
+            l.mix.board.decks[1].fader = 0.;
+            l.master_send = Some(MasterSend::new(tx, Default::default()));
+            l.recorder = Some(Recorder::start(
+                dir.path().join("take"),
+                false,
+                true,
+                Actor::Solo,
+                &l.mix,
+            )?);
+        }
+        let backup = Backup::new(route.clone());
+        assert!(rx.recv_timeout(Duration::from_millis(20)).is_err());
+        for _ in 0..2 {
+            backup.start();
+            backup.start();
+            for _ in 0..5 {
+                let block = rx.recv_timeout(Duration::from_secs(2))?;
+                assert!(block.iter().any(|v| v[0].abs() > 0.001));
+                assert!(block.iter().all(|v| v[1].abs() < 0.00001));
+            }
+            backup.stop();
+            let at = live.lock().mix.frame;
+            thread::sleep(Duration::from_millis(25));
+            assert_eq!(live.lock().mix.frame, at);
+            live.lock().render(&mut [Output::default(); 96]);
+            assert_eq!(live.lock().mix.frame, at + 96);
+        }
+        let mut l = live.lock();
+        let rec = l.recorder.take().unwrap();
+        assert_eq!(rec.accepted_frames(), l.mix.frame);
+        assert!(l.mix.frame >= 4800);
+        assert_eq!(rec.close()?.frames, l.mix.frame);
+        Ok(())
+    }
+
+    #[test]
+    fn graphic_monitor_eq_follows_speakers_without_a_cue_or_headphone_volume() {
+        let route = two_signals();
+        let Source::Live(bus) = route.lock().clone() else {
+            unreachable!()
+        };
+        {
+            let mut live = bus.lock();
+            let phones = &mut live.mix.phones;
+            phones.level = 0.;
+            phones.cue.fill(false);
+            phones.eq.graphic = true;
+            phones.eq.points[7].gain = -9.;
+        }
+        let mut spectrum = selecta_engine::spectrum::buffer();
+        let mut dry = selecta_engine::spectrum::buffer();
+        bus.lock().monitor_spectrum.read(false, &mut spectrum);
+        bus.lock().spectrum.read(false, &mut dry);
+        let mut renderer = Renderer::new(route, 48000, Default::default());
+        let mut peak = 0f32;
+        for i in 0..2400 {
+            let frame = renderer.next();
+            assert_eq!(frame.phones, [0.; 2]);
+            if i > 1200 {
+                peak = peak.max(frame.master[0].abs());
+            }
+        }
+        // The 15 kHz speaker tone starts at 0.2 and passes the 8 kHz shelf once.
+        assert!((0.065..0.09).contains(&peak), "{peak}");
+        bus.lock().monitor_spectrum.read(false, &mut spectrum);
+        bus.lock().spectrum.read(false, &mut dry);
+        let tail_peak = |b: &[Stereo]| {
+            b.iter()
+                .rev()
+                .take(960)
+                .map(|v| v[0].abs())
+                .fold(0.0f32, f32::max)
+        };
+        assert!((0.065..0.09).contains(&tail_peak(&spectrum)));
+        assert!(tail_peak(&dry) > 0.18);
+    }
+    #[test]
+    fn monitor_eq_changes_each_local_pair_once_and_leaves_exports_and_booth_dry() {
+        use selecta_engine::take::{MasterSend, Recorder};
+        let temp = tempfile::tempdir().unwrap();
+        for rate in [44100, 48000] {
+            let capture = |cut: bool, asio: bool| {
+                let route = two_signals();
+                let Source::Live(bus) = route.lock().clone() else {
+                    unreachable!()
+                };
+                let dir = temp.path().join(format!("{rate}-{cut}-{asio}"));
+                let (tx, rx) = bounded(64);
+                {
+                    let mut live = bus.lock();
+                    if cut {
+                        for band in 0..3 {
+                            live.mix.phones.eq.set(band, -6.).unwrap();
+                        }
+                    }
+                    live.master_send = Some(MasterSend::new(tx, Default::default()));
+                    live.recorder = Some(
+                        Recorder::start(dir.clone(), false, true, Actor::Solo, &live.mix).unwrap(),
+                    );
+                }
+                let mut pairs = Vec::new();
+                if asio {
+                    let mut patch = asio::Patch {
+                        device: asio::simulated(),
+                        frames: 480,
+                        master: 1,
+                        phones: Some(3),
+                        booth: Some(0),
+                        channels: [None; 4],
+                        mic: None,
+                    };
+                    patch.device.rate = rate;
+                    let mut audio = duplex::Simulation::new(&patch);
+                    let mut pump = duplex::Pump::new(route, patch, Default::default());
+                    for _ in 0..10 {
+                        pump.run(&mut audio);
+                        pairs.extend(
+                            (0..480).map(|i| [2, 3, 6, 7, 0].map(|ch| audio.output[ch][i])),
+                        );
+                    }
+                } else {
+                    let mut renderer = Renderer::new(route, rate, Default::default());
+                    for _ in 0..4800 {
+                        let f = renderer.next();
+                        pairs.push([f.master[0], f.master[1], f.phones[0], f.phones[1], 0.]);
+                    }
+                }
+                bus.lock().recorder.take().unwrap().close().unwrap();
+                let obs: Vec<_> = rx.try_iter().flatten().collect();
+                (pairs, obs, std::fs::read(dir.join("master.wav")).unwrap())
+            };
+            for asio in [false, true] {
+                let (dry, obs, wav) = capture(false, asio);
+                let (wet, stream, recorded) = capture(true, asio);
+                assert_eq!(obs, stream);
+                assert_eq!(wav, recorded);
+                assert!(obs.iter().any(|s| s[0].abs() > 0.05));
+                for ch in [0, 3] {
+                    assert!(dry.iter().any(|s| s[ch].abs() > 0.05));
+                }
+                assert!(!asio || dry.iter().any(|s| s[4].abs() > 0.05));
+                for (a, b) in dry.iter().zip(wet) {
+                    for ch in [0, 3] {
+                        assert!((a[ch] * 10f32.powf(-6. / 20.) - b[ch]).abs() < 1e-5);
+                    }
+                    assert_eq!([b[1], b[2]], [0., 0.]);
+                    assert_eq!(a[4], b[4]);
+                }
+            }
+        }
+    }
     #[test]
     fn speaker_mute_only_changes_the_local_pair() {
         use selecta_engine::take::{MasterSend, Recorder};

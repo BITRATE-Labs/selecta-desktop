@@ -43,6 +43,12 @@ export const padNames: Record<PadBank, string> = {
 };
 
 const banks = ["jump", "hot", "loop", "sampler"] as const;
+const compactNames = {
+  jump: "Jump",
+  hot: "Cue",
+  loop: "Loop",
+  sampler: "Smpl",
+};
 const sign = (n: number) => (n > 0 ? "+" + n : "−" + Math.abs(n));
 export function PerformancePads({
   s,
@@ -123,6 +129,7 @@ export function PerformancePads({
           banks.map((k) => (
             <button
               key={k}
+              className={k === "sampler" ? "samplerMode" : undefined}
               type="button"
               data-midi={"abcd"[i] + ".bank" + k}
               data-id={"mode-" + i + "-" + k}
@@ -134,17 +141,7 @@ export function PerformancePads({
               onClick={() => issue("bank", { side: i, bank: k })}
             >
               <span>{padNames[k]}</span>
-              <span>
-                {k === "jump" ? (
-                  "Jump"
-                ) : k === "hot" ? (
-                  "Cue"
-                ) : k === "sampler" ? (
-                  <Icon name="pads" size={13} />
-                ) : (
-                  "Loop"
-                )}
-              </span>
+              <span>{compactNames[k]}</span>
             </button>
           ))}
         <label className="moreBanks">

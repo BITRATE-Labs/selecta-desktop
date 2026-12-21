@@ -766,13 +766,28 @@ fn rider_gives_gain_back_after_a_long_silence_but_holds_through_a_short_one() {
 }
 
 #[test]
-fn rider_leaves_a_single_track_with_its_own_breakdown_untouched() {
-    let parts = [(5, Some(-1.)), (12, Some(-18.)), (3, None), (5, Some(-1.))];
+fn rider_tracks_a_quiet_section_and_backs_off_on_the_drop() {
+    let parts = [(5, Some(-1.)), (12, Some(-18.)), (5, Some(-1.))];
     let (on, levels) = sections(true, &parts);
     let (off, _) = sections(false, &parts);
-    assert!(levels.iter().all(|l| l.rider == 0.));
-    for (a, b) in on.iter().zip(&off) {
-        assert_eq!((a.master, a.booth), (b.master, b.booth));
+    assert!(levels[..500].iter().all(|l| l.rider == 0.));
+    assert!(levels[1699].rider < -3., "lift {}", -levels[1699].rider);
+    assert!(levels[1705].rider >= 0., "lift still active after 60 ms");
+    assert!(
+        levels[1700..]
+            .iter()
+            .all(|l| l.master <= 10f32.powf(-1.5 / 20.) + 1e-6)
+    );
+    // Booth bypasses the limiter and must match exactly. On master the
+    // limiter's f32 release can settle a fraction of a hundredth of a dB low.
+    let tail = &levels[2000..];
+    assert!(tail.iter().all(|l| l.rider == 0. && l.limiting < 0.01));
+    let tolerance = 10f32.powf(0.01 / 20.) - 1.;
+    for (a, b) in on.iter().zip(&off).skip(20 * 48000) {
+        assert_eq!(a.booth, b.booth);
+        for (x, y) in a.master.into_iter().zip(b.master) {
+            assert!((x - y).abs() <= tolerance * y.abs());
+        }
     }
 }
 
@@ -804,6 +819,12 @@ fn rider_output_does_not_depend_on_block_size() {
     let (a, la) = riding(true, 6., loud, &even);
     let (b, _) = riding(true, 6., loud, &odd);
     assert!(la[29].rider > 1.);
+    for (x, y) in a.iter().zip(&b) {
+        assert_eq!((x.master, x.booth), (y.master, y.booth));
+    }
+    let (a, la) = riding(true, -18., usize::MAX, &even);
+    let (b, _) = riding(true, -18., usize::MAX, &odd);
+    assert!(la.last().unwrap().rider < -1.);
     for (x, y) in a.iter().zip(&b) {
         assert_eq!((x.master, x.booth), (y.master, y.booth));
     }
@@ -1055,4 +1076,195 @@ fn independent_reconstruction_of_sustained_full_scale_tones_has_headroom() {
         assert!(max_peak < 1., "estimated full-scale crossing at {f} Hz");
     }
     println!("Maximum of seven 8x reconstructed test tones = {max_peak:.6}");
+}
+
+#[test]
+fn rider_lifts_sustained_quiet_music_but_not_short_hits_or_silence() {
+    let (_, levels) = sections(
+        true,
+        &[(2, Some(-18.)), (5, None), (17, Some(-24.)), (2, None)],
+    );
+    assert!(levels[..990].iter().all(|l| l.rider == 0.));
+    let gain = -levels[2399].rider;
+    assert!((5.95..=6.01).contains(&gain), "lift {gain}");
+    assert!(levels.windows(2).all(|w| w[0].rider - w[1].rider < 0.0055));
+    assert_eq!(levels.last().unwrap().rider, 0.);
+    let (_, dip) = sections(true, &[(5, Some(-9.)), (1, Some(-18.))]);
+    assert!(dip.iter().all(|l| l.rider == 0.));
+    let (_, isolated) = sections(
+        true,
+        &[
+            (1, None),
+            (1, Some(-15.)),
+            (1, None),
+            (1, Some(-15.)),
+            (1, None),
+        ],
+    );
+    assert!(isolated.iter().all(|l| l.rider == 0.));
+}
+
+#[test]
+fn rider_does_not_chase_master_volume_or_noise() {
+    for (amplitude, level, upward) in [(0.9, 0.1, false), (0.9, 0.1, true), (0.0001, 1., false)] {
+        let mut m = playing(288001, |_| [amplitude; 2]);
+        m.board.master = level;
+        m.board.output.rider = true;
+        m.board.output.upward = upward;
+        let mut buf = vec![Output::default(); 4800];
+        for _ in 0..60 {
+            assert_eq!(m.render(&mut buf).rider, 0.);
+        }
+    }
+}
+
+#[test]
+fn rider_and_upward_share_dynamic_lift_in_both_modes() {
+    for split in [false, true] {
+        let mut m = playing(18 * 48000, |_| [0.03; 2]);
+        m.board.output = MasterBus::performance();
+        m.board.output.upward = true;
+        m.board.output.multiband = split;
+        m.board.output.lift_threshold = -14.;
+        let mut buf = vec![Output::default(); 480];
+        let mut both = false;
+        for _ in 0..1700 {
+            let l = m.render(&mut buf);
+            both |= l.rider < -1. && l.boost > 1.;
+            assert!(l.boost - l.rider <= 6.01);
+        }
+        assert!(both);
+        let l = m.render(&mut buf);
+        assert!(l.rider < -5.95 && l.boost < 0.01);
+    }
+}
+
+#[test]
+fn rider_can_lift_quiet_beats_with_short_peaks() {
+    for split in [false, true] {
+        // A 174 BPM beat with a short attack that exceeded the old peak veto.
+        let mut m = playing(12 * 48000, |i| {
+            let a = if i % 16552 < 240 { 0.58 } else { 0.06 };
+            [a * (i as f32 * std::f32::consts::TAU * 100. / 48000.).sin(); 2]
+        });
+        m.board.output = MasterBus::performance();
+        let mut buf = vec![Output::default(); 4800];
+        // Preserve the original full-mix regression independently of profile defaults.
+        m.board.output.multiband = split;
+        let mut saw_lift = false;
+        for _ in 0..110 {
+            let block = m.render(&mut buf);
+            saw_lift |=
+                matches!(block.rider_state, Some(RiderState::Lifting)) && block.rider < -0.05;
+        }
+        assert!(saw_lift);
+        let l = m.render(&mut buf);
+        // The split detector measures -1.97 dB on this kick, full mix exceeds 2 dB.
+        let expected = if split { -1.95 } else { -2. };
+        assert!(l.rider < expected, "rider {}", l.rider);
+        let report = serde_json::to_value(l).unwrap();
+        assert!(report["rider"].as_f64().unwrap() < f64::from(expected));
+        // A kick can pause further lift while existing gain remains audible.
+        assert_eq!(report["rider_state"], "peak_guard");
+    }
+}
+
+#[test]
+fn combined_audio_stays_inside_lift_limit_sample_by_sample() {
+    let mut m = playing(17 * 48000, |_| [0.03; 2]);
+    m.board.output.rider = true;
+    m.board.output.upward = true;
+    m.board.output.lift_threshold = -14.;
+    let mut buf = vec![Output::default(); 4800];
+    let maximum = 0.03 * 10_f32.powf(6. / 20.);
+    for _ in 0..160 {
+        m.render(&mut buf);
+        assert!(buf.iter().all(|frame| frame.master[0] <= maximum + 1e-6));
+    }
+    close(buf.last().unwrap().master[0], maximum);
+}
+
+#[test]
+fn rider_cap_round_trips_and_drop_sheds_maximum_lift() {
+    let older: MasterBus = serde_json::from_str(r#"{"rider":true}"#).unwrap();
+    assert_eq!(older.rider_max, 6.);
+    let quiet = 30 * 48000;
+    let mut m = playing(quiet + 48001, |i| {
+        let a = if i < quiet { 0.025 } else { 1. };
+        [a * (i as f32 * std::f32::consts::TAU * 100. / 48000.).sin(); 2]
+    });
+    m.board.output.rider = true;
+    m.board
+        .apply(Actor::Solo, Change::new(0, Op::RiderMax, 16.))
+        .unwrap();
+    assert_eq!(m.board.output.rider_max, 12.);
+    let saved = serde_json::to_string(&m.board.output).unwrap();
+    let restored: MasterBus = serde_json::from_str(&saved).unwrap();
+    assert!(restored.valid() && restored.rider_max == 12.);
+    let mut buf = vec![Output::default(); 4800];
+    for _ in 0..299 {
+        m.render(&mut buf);
+    }
+    let lift = -m.render(&mut buf).rider;
+    assert!((11.95..=12.01).contains(&lift), "lift {lift}");
+    let drop = m.render(&mut buf[..2880]);
+    assert!(drop.rider >= 0., "residual lift {}", -drop.rider);
+    assert!(drop.master <= 10f32.powf(-1.5 / 20.) + 1e-6);
+    m.board.output.set(Op::RiderMax, -1.).unwrap();
+    assert_eq!(m.board.output.rider_max, 0.);
+    m.board.output.set(Op::ResetOutput, 0.).unwrap();
+    assert_eq!(m.board.output.rider_max, 6.);
+}
+
+#[test]
+fn rider_zero_cap_keeps_cut_available() {
+    let mut m = playing(8 * 48000 + 1, |i| {
+        [if i < 6 * 48000 { 0.05 } else { 1.5 }; 2]
+    });
+    m.board.output.rider = true;
+    m.board.output.rider_max = 0.;
+    let mut buf = vec![Output::default(); 48000];
+    for _ in 0..6 {
+        assert_eq!(m.render(&mut buf).rider, 0.);
+    }
+    m.render(&mut buf);
+    assert!(m.render(&mut buf).rider > 0.);
+}
+
+#[test]
+fn rider_resumes_lift_from_average_energy_after_loud_music() {
+    let (_, levels) = sections(true, &[(2, Some(-6.)), (5, Some(-24.))]);
+    assert!(matches!(levels[199].rider_state, Some(RiderState::AtLevel)));
+    assert!(matches!(levels[699].rider_state, Some(RiderState::Lifting)));
+    assert!(levels[699].rider < -1.);
+}
+
+#[test]
+fn performance_uses_three_bands_but_preserves_saved_full_mix() {
+    assert!(MasterBus::performance().multiband);
+    assert!(!MasterBus::default().multiband);
+    let mut full = MasterBus::performance();
+    full.set(Op::Multiband, 0.).unwrap();
+    let saved = serde_json::to_string(&full).unwrap();
+    assert!(!serde_json::from_str::<MasterBus>(&saved).unwrap().multiband);
+}
+
+#[test]
+fn band_traces_measure_the_actual_dynamics_stages() {
+    let mut m = playing(48001, |_| [0.25; 2]);
+    m.board.output.multiband = true;
+    m.board.output.compressor = true;
+    m.board.output.threshold = -3.;
+    m.board.output.makeup = 6.;
+    m.board.output.limiter = false;
+    let mut buf = vec![Output::default(); 4800];
+    for _ in 0..9 {
+        m.render(&mut buf);
+    }
+    let p = m.render(&mut buf).band_peaks.unwrap();
+    assert!((p[0][0] - 0.25).abs() < 0.001);
+    assert_eq!(p[0][0], p[0][1]);
+    assert!((p[0][2] / p[0][1] - 10f32.powf(6. / 20.)).abs() < 0.001);
+    assert_eq!(p[0][2], p[0][3]);
+    assert!(p[1][0] < 0.001 && p[2][0] < 0.001);
 }

@@ -7,13 +7,7 @@
 import parity from "../PARITY.md?raw";
 import { music, page, readMenu, readTable } from "./commands";
 import type { Done } from "./decode-worker";
-import {
-  cancelImport,
-  demoRows,
-  importFolder,
-  startMusic,
-  timings,
-} from "./music";
+import { cancelImport, importFolder, startMusic, timings } from "./music";
 import workletUrl from "./practice-worklet.ts?worker&url";
 import { publicRooms } from "./relay";
 import socketsUrl from "./room-sockets.ts?worker&url";
@@ -157,13 +151,8 @@ export async function start(onLoad?: (l: Load) => void) {
   const wasm = await (
     await fetch(import.meta.env.BASE_URL + "listener.wasm")
   ).arrayBuffer();
-  const build = Array.from(
-    new Uint8Array(await crypto.subtle.digest("SHA-256", wasm)),
-    (b) => b.toString(16).padStart(2, "0"),
-  ).join("");
   const module = await WebAssembly.compile(wasm);
-  const [crate, settings, edits, catalog] = await Promise.all([
-    demoRows(module, build),
+  const [settings, edits, catalog] = await Promise.all([
     load<Uint8Array>("settings"),
     load<Uint8Array>("edits"),
     load<Uint8Array>("catalog"),
@@ -180,7 +169,7 @@ export async function start(onLoad?: (l: Load) => void) {
       settings: settings ?? none,
       edits: edits ?? none,
       catalog: catalog ?? none,
-      demos: bytes(JSON.stringify(crate.rows)),
+      demos: bytes("[]"),
     },
   });
   worklet.connect(ctx.destination);
@@ -209,12 +198,10 @@ export async function start(onLoad?: (l: Load) => void) {
       } else if (m.type === "failed") {
         // Every pending and later command gets the same plain answer.
         const why = m.why ? utf8.decode(m.why) : "";
-        stopped =
-          "The practice desk stopped (" +
-          m.error +
-          (why ? ": " + why : "") +
-          "). Reload the page.";
-        console.error(stopped);
+        stopped = "Audio stopped. Reload Selecta to continue.";
+        console.error("Selecta audio engine stopped", m.error, why);
+        arriving.forEach((answer) => answer(stopped));
+        arriving.clear();
         const reply = { ok: false, data: bytes(stopped).buffer as ArrayBuffer };
         waiting.forEach((answer) => answer(reply));
         waiting.clear();
@@ -231,7 +218,7 @@ export async function start(onLoad?: (l: Load) => void) {
       }
     };
   });
-  await startMusic(ask, deliver, crate);
+  await startMusic(ask, deliver, module);
   return ctx;
 }
 

@@ -501,3 +501,7 @@ fn main() -> Result<()> {
     );
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "room-check/studio.rs"]
+mod studio;

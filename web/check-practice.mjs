@@ -51,7 +51,10 @@ if (!deployed)
         site,
         "--emptyOutDir",
       ],
-      { stdio: "inherit" },
+      {
+        stdio: "inherit",
+        env: { ...process.env, VITE_SELECTA_TEST_CRATE: "1" },
+      },
     ),
   );
 must(
@@ -74,8 +77,8 @@ const BEAT = (48000 * 60) / 174;
 const bars = (n) => Math.round((n * 4 * 48000 * 60) / 174);
 const server = deployed ? null : await serve(site);
 const url = deployed
-  ? deployed + "/practice"
-  : `http://127.0.0.1:${server.address().port}/practice.html`;
+  ? deployed + "/app"
+  : `http://127.0.0.1:${server.address().port}/app.html`;
 const edge = await browser(
   join(run, "browser"),
   run,
@@ -110,6 +113,12 @@ async function open() {
     await delay(50);
   }
   const usable = Math.round(performance.now() - t);
+  if (deployed) {
+    const lib = await read("library");
+    if (lib.demos.length || lib.songs.length)
+      throw Error("Unexpected starter tracks");
+    return { usable };
+  }
   while ((await read("library")).demos.length < 4) {
     if (performance.now() - t > 60000) throw Error("No demo crate");
     await delay(50);
@@ -124,6 +133,14 @@ try {
   await size(1440, 900);
   result.open_ms = await open();
   note("desk open");
+  if (deployed) {
+    console.log(
+      "Fresh production desk opens empty. Audio fixture checks run locally.",
+    );
+    edge.close();
+    server?.close();
+    process.exit(0);
+  }
   await delay(1500);
   await shot("1440x900-empty");
   note("screenshot");

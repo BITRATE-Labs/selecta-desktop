@@ -67,7 +67,7 @@
 /* Allow the rows to grow with the text, and keep their scroll math in
    sync with CrateRows. Compact legends have a physical ceiling. */
 :root:not([data-text="normal"]) .sourceList .listHeading,
-:root:not([data-text="normal"]) .sourceList button.bare:not(.listDots) {
+:root:not([data-text="normal"]) .sourceList button.bare {
   min-height: max(23px, 1.65em);
   line-height: 1.15;
 }
@@ -321,7 +321,7 @@ footer {
     font-size: min(0.95rem, 10px);
   }
   .monitor .master > output:not(.bad) {
-    display: none;
+    visibility: hidden;
   }
   .channel .assign button {
     line-height: 1;

@@ -94,6 +94,7 @@ pub struct Listener {
     settings: Settings,
     requests: Vec<Actor>,
     reactions: VecDeque<Reacted>,
+    pointers: HashMap<Actor, (Pointer, f64)>,
     /// Replay the room's whole history on join, as the desktop does, for a
     /// bit-identical mix. Off, the listener joins at "now" (`Warm::skip`)
     /// and the clock admits it with only the audio around each playhead.
@@ -198,6 +199,7 @@ impl Listener {
             settings: Settings::default(),
             requests: vec![],
             reactions: VecDeque::new(),
+            pointers: HashMap::new(),
             exact: false,
             decks: Default::default(),
             leader: None,
@@ -226,6 +228,7 @@ impl Listener {
         if self.online {
             self.reconnects += 1;
         }
+        self.pointers.clear();
         self.guest = Guest::new(now);
         self.welcomed = false;
         self.syncing = false;
@@ -523,7 +526,23 @@ impl Listener {
             // The clock sends listeners away before it moves. A DJ accepted
             // from the browser still holds no clock, so it rejoins.
             Msg::Bridge(_) => bail!("The room clock is moving. Reconnecting"),
-            // Deck offers, ballots, pointers and supplier traffic are for
+            Msg::Pointers(points) => {
+                for (role, point) in points {
+                    if !point.valid()
+                        || !self.people.iter().any(|p| {
+                            p.role == role && p.connected && p.live && p.access != Access::Listener
+                        })
+                    {
+                        continue;
+                    }
+                    if point.target == 0 {
+                        self.pointers.remove(&role);
+                    } else {
+                        self.pointers.insert(role, (point, now));
+                    }
+                }
+            }
+            // Deck offers, ballots and supplier traffic are for
             // DJs with a desk. A listener has nothing to do with them.
             _ => {}
         }
@@ -563,6 +582,7 @@ impl Listener {
 
     /// Keepalives, timeouts and the desktop guest's clock checks. Call often.
     pub fn tick(&mut self, now: f64) -> Result<()> {
+        self.pointers.retain(|_, (_, seen)| now - *seen < 1800.);
         self.guest.keepalive(now)?;
         if let Some(w) = &mut self.warm {
             w.target = w.target.max(self.buffer_at);
@@ -647,6 +667,10 @@ impl Listener {
             "notice": self.notice,
             "notices": self.notices,
             "people": people,
+            "pointers": self.pointers.iter().filter_map(|(&role,(p,_))| {
+                let dj = self.people.iter().find(|dj| dj.role==role && dj.connected && dj.live && dj.access!=Access::Listener)?;
+                Some(serde_json::json!({"role":role,"name":dj.name,"target":p.target,"x":p.x,"y":p.y,"click":p.click}))
+            }).collect::<Vec<_>>(),
             "role": self.role,
             "group": group,
             "decks": decks,
@@ -671,6 +695,36 @@ mod tests {
     use super::*;
     // A listener accepted as a DJ comes back as the same person on the same
     // route, by code or from the public list.
+    #[test]
+    fn spectator_link_uses_only_directory_id_and_cursors_expire() {
+        let ticket = edge::ticket();
+        let id = public_id(&edge::code(ticket)).unwrap();
+        assert_eq!(id, edge::lookup(ticket));
+        assert!(public_id("some invalid code").is_none());
+        let mut ear =
+            Listener::new(&format!("listen/{id}/{}", "cd".repeat(32)), "", 48000).unwrap();
+        let who = Actor::Dj(1);
+        ear.people.push(Person {
+            role: who,
+            live: true,
+            connected: true,
+            ..Default::default()
+        });
+        let point = Pointer {
+            target: 123,
+            x: 501,
+            y: 99,
+            click: true,
+        };
+        ear.message(Msg::Pointers(vec![(who, point)]), 5.).unwrap();
+        assert_eq!(ear.view()["pointers"][0]["target"], 123);
+        ear.tick(1900.).unwrap();
+        assert_eq!(ear.view()["pointers"], serde_json::json!([]));
+        ear.message(Msg::Pointers(vec![(who, point)]), 2000.)
+            .unwrap();
+        ear.restart(2010.);
+        assert_eq!(ear.view()["pointers"], serde_json::json!([]));
+    }
     #[test]
     fn a_promotion_keeps_the_route_and_the_person() {
         for code in [

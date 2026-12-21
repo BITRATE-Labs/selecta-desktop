@@ -55,6 +55,7 @@ pub(super) struct Pump {
     inputs: DeviceRate<5>,
     outputs: DeviceRate<3>,
     speakers: super::Speakers,
+    eq: MonitorEq,
 }
 
 impl Pump {
@@ -65,6 +66,7 @@ impl Pump {
             inputs: DeviceRate::new(patch.device.rate, RATE),
             outputs: DeviceRate::new(RATE, patch.device.rate),
             speakers: super::Speakers::new(patch.device.rate, local.speakers),
+            eq: MonitorEq::default(),
             patch,
             settings,
             local,
@@ -136,15 +138,7 @@ impl Pump {
                 channels: self.patch.channels.map(|p| p.is_some()),
                 mic: self.patch.mic.is_some(),
             };
-            match source {
-                Source::Live(l) => l.lock().render_local(&mut self.block[..n], line),
-                Source::Review(p) => {
-                    p.lock().render(&mut self.block[..n]);
-                    for x in &mut self.block[..n] {
-                        x.booth = x.master.map(|v| v * self.local.booth)
-                    }
-                }
-            }
+            source.render_device(&mut self.block[..n], line, &mut self.eq);
             let mut consumed = 0;
             for index in first..end {
                 self.phase += step;

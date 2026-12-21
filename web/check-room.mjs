@@ -309,7 +309,7 @@ try {
   };
 
   await step("a. join by code as a DJ through the B2B dialog", async () => {
-    await D.call("Page.navigate", { url: `${origin}/practice.html` });
+    await D.call("Page.navigate", { url: `${origin}/app.html` });
     await waitFor("page", () =>
       D.evaluate("!!document.querySelector('[data-id=practice-start]')"),
     );
@@ -330,7 +330,7 @@ try {
     await delay(500);
     await D.shot("a1-b2b-dialog");
     const start = await D.evaluate(
-      `(() => { const b = document.querySelector('[data-room-tab=room]'); return { disabled: b.disabled, title: b.title }; })()`,
+      `(() => { const b = document.querySelector('[data-room-tab=room]'); return { disabled: b.disabled, title: b.closest("form").querySelector(".roomHint")?.textContent }; })()`,
     );
     check(
       start.disabled && /Selecta for Windows/.test(start.title),
@@ -350,6 +350,17 @@ try {
       30000,
     );
     const joinMs = Date.now() - t;
+    await say("pointer");
+    await d.until(
+      "remote DJ cursor",
+      (s) => room(s)?.group?.pointers?.some((p) => p.target === 123),
+      4000,
+    );
+    await d.until(
+      "idle cursor fades",
+      (s) => !room(s)?.group?.pointers?.length,
+      4000,
+    );
     await delay(800);
     await D.shot("a3-in-room");
     const me = room(s).group.people.find((p) => p.role === room(s).role);
@@ -949,14 +960,12 @@ try {
       await P.shot("b2-the-same-page-is-the-desk");
       const me = room(s).group.people.find((x) => x.role === room(s).role);
       check(me?.access === "member", "promoted as " + me?.access);
-      // It plays a deck: a demo track on deck C.
-      const demos = (await p.read("library")).demos;
-      await waitFor(
-        "demo",
-        async () => (await p.read("library")).demos.length > 0,
+      await loadFile(P, "Room B 174.wav");
+      await waitFor("imported track", async () =>
+        (await p.read("library")).songs.some((s) => s.id === idB),
       );
       check(
-        !(await control(P, { side: 2, op: "select", id: demos[0] })),
+        !(await control(P, { side: 2, op: "select", id: idB })),
         "select refused",
       );
       await p.until(

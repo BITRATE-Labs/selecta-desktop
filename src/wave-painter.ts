@@ -1,6 +1,7 @@
 import { atScreen, horizon, type WaveId, type Anchor } from "./transport-view";
 import { cueColors, cuePaths, type CueArt } from "./cue-art";
 import { envelope, division, waveScale } from "./wave-envelope";
+import { visibleAuto } from "./wave-markers";
 // Rust sends peak, bass, body and treble in that order for each bin.
 export type Bands = Uint8Array;
 export type Lane = WaveId & {
@@ -459,20 +460,8 @@ export class Painter {
       }
     }
     // Prefer a saved mark when several points compete for the same pixels.
-    let previousAuto = -10;
-    for (const point of lane.points) {
-      if (!point.auto) continue;
-      const px = x(point.at);
-      if (
-        px < 0 ||
-        px > w ||
-        px - previousAuto < 10 ||
-        Math.abs(x(cue) - px) < 7 ||
-        (drop > 0 && Math.abs(x(drop) - px) < 7) ||
-        lane.points.some((p) => !p.auto && Math.abs(x(p.at) - px) < 9)
-      )
-        continue;
-      previousAuto = px;
+    for (const at of visibleAuto(lane, x)) {
+      const px = x(at);
       ctx.strokeStyle = "#0b2926";
       ctx.fillStyle = "#64ffcd";
       ctx.lineWidth = 1;

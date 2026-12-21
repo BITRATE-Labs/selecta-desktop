@@ -391,3 +391,32 @@ fn passing_the_clock_sends_listeners_away_and_keeps_the_room() -> Result<()> {
     assert_eq!(p.step, Step::Connecting);
     Ok(())
 }
+
+#[test]
+fn open_control_defaults_on_only_owner_can_disable_and_listeners_are_excluded() -> Result<()> {
+    let mut c = setup(3);
+    c.board.decks[0].owner = Some(OWNER);
+    let m = Change::new(0, Op::Fader, 0.25).on(&c.board.decks[0]);
+    assert!(c.settings.open_control);
+    c.commit(DJ, m)?;
+    assert!(
+        c.manage(DJ, Manage::OpenControl { enabled: false })
+            .is_err()
+    );
+    c.manage(OWNER, Manage::OpenControl { enabled: false })?;
+    assert!(c.commit(DJ, m).is_err());
+    c.manage(OWNER, Manage::OpenControl { enabled: true })?;
+    c.commit(DJ, m)?;
+    assert_eq!(c.board.decks[0].owner, Some(OWNER));
+    assert_eq!(c.board.decks[0].fader, 0.25);
+    assert_eq!(c.journal.back().unwrap().event.who, DJ);
+    c.participants.get_mut(&MOD).unwrap().person.access = Access::Listener;
+    assert!(c.commit(MOD, m).is_err());
+    assert!(
+        c.commit(DJ, Change::new(0, Op::Release, 0.).on(&c.board.decks[0]))
+            .is_err()
+    );
+    c.manage(OWNER, Manage::OpenControl { enabled: false })?;
+    assert!(c.commit(DJ, m).is_err());
+    Ok(())
+}

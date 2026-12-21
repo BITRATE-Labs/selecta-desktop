@@ -1,6 +1,7 @@
 import {
   memo,
   useCallback,
+  useContext,
   useEffect,
   useImperativeHandle,
   useLayoutEffect,
@@ -23,12 +24,17 @@ import {
 } from "./api";
 import { type Layout, columns, type Column } from "./layout";
 import { Icon } from "./icons";
+import { Pop } from "./widgets";
+import { matchesAudio, qualities, type AudioQuality } from "./audio-filter";
+import { paneOrder } from "./pane-order";
+import { OpenBeatport, syncedPlaylist } from "./beatport";
+import { on } from "./flags";
 import { placeCard } from "./deck-hints";
 import { useMusicPriority } from "./music-folders";
 import type { WalkSources } from "./source-window";
 import { exactId, selectedEpoch } from "./rekordbox";
 import { doubles } from "./demo-library";
-import { CrateRows, type Sort, type Point } from "./crate";
+import { CrateRows, type ColumnSizes, type Sort, type Point } from "./crate";
 import { useSongOrder } from "./use-song-order";
 import { readingOrder } from "./read-ahead";
 import { back, fit, press as descend, turn, type Level } from "./browse-focus";
@@ -51,6 +57,7 @@ export const splitNames = {
   quad: "Four panes",
 };
 const paneCount = { one: 1, splitX: 2, splitY: 2, quad: 4 };
+import { browserMusic } from "./browser-music";
 const storage = "selecta-desktop.browser.2";
 
 type Shelf = {
@@ -64,7 +71,11 @@ type Shelf = {
   sort: Sort;
   fields: Column[];
   numbers: boolean;
+  sideHidden: boolean;
   sideWidth: number;
+  sizes: ColumnSizes;
+  localOnly: boolean;
+  quality: AudioQuality;
 };
 const empty = (): Shelf => ({
   search: "",
@@ -76,7 +87,11 @@ const empty = (): Shelf => ({
   sort: { by: "title", desc: false },
   fields: defaultFields,
   numbers: true,
+  sideHidden: false,
   sideWidth: 0,
+  sizes: {},
+  localOnly: false,
+  quality: "any",
 });
 type State = {
   mode: Split;
@@ -122,6 +137,15 @@ function read(): State {
       )
         return empty();
       const d = { ...empty(), ...p };
+      d.sideHidden = p.sideHidden === true;
+      d.localOnly = p.localOnly === true;
+      if (!Object.hasOwn(qualities, d.quality)) d.quality = "any";
+      d.sizes = {};
+      for (const field of ["title" as const, ...columns]) {
+        const size = p.sizes?.[field];
+        if (typeof size === "number" && size >= 36 && size <= 1600)
+          d.sizes[field] = size;
+      }
       return [d.search, d.tempo, d.pct, d.source, d.key, d.selected].every(
         (x) => typeof x === "string",
       ) && Number.isFinite(d.sideWidth)
@@ -206,7 +230,7 @@ type PanelProps = {
   activate: (n: number) => void;
   loaded: Four<string>;
   can: Four<boolean>;
-  put: (i: Side | undefined, t: Song) => void;
+  put: (i: Side | undefined, t: Song, gesture?: "double" | "shift") => void;
   dense: boolean;
   showFilters: boolean;
   camelot: boolean;
@@ -287,6 +311,17 @@ const WindowPane = memo(function WindowPane({
       }),
     [catalog, update],
   );
+  const openBeatport = useContext(OpenBeatport);
+  const sets = lib.catalog?.beatport?.sets;
+  const cached = sets?.[p.source];
+  const prior = useRef(cached);
+  useLayoutEffect(() => {
+    if (sets && prior.current?.key === p.source && !cached) {
+      const replacement = syncedPlaylist(prior.current, sets);
+      if (replacement) update({ source: replacement });
+    }
+    prior.current = cached;
+  }, [cached, p.source, sets, update]);
   const validSource =
     catalog.byList.has(p.source) ||
     ["all", "local"].includes(p.source) ||
@@ -301,6 +336,21 @@ const WindowPane = memo(function WindowPane({
     : p.source === doubles && lib.discovery?.personal
       ? (lib.catalog?.linked?.lists.find((l) => l.ids.length)?.key ?? "all")
       : "all";
+  const playlist = catalog.byList.get(source);
+  const syncButton =
+    playlist?.warning &&
+    source.startsWith("bp-rekordbox-") &&
+    openBeatport &&
+    on("beatport_signin") ? (
+      <button
+        className="bare"
+        data-id="sync-beatport-playlists"
+        data-hint="Read playlists from your Beatport account. Audio downloads are separate."
+        onClick={() => openBeatport({ syncPlaylists: true })}
+      >
+        <Icon name="reset" size={14} /> Sync from Beatport
+      </button>
+    ) : null;
   const sourceRows = useMemo(() => catalog.pick(source), [catalog, source]);
   const { ordered, sorting } = useSongOrder(
     sourceRows,
@@ -308,17 +358,25 @@ const WindowPane = memo(function WindowPane({
     p.sort,
     camelot,
     catalog.items,
+    lib.catalog?.native_ids,
+  );
+  const available = useMemo(
+    () =>
+      p.localOnly || p.quality !== "any"
+        ? ordered.filter((song) => matchesAudio(song, p.localOnly, p.quality))
+        : ordered,
+    [ordered, p.localOnly, p.quality],
   );
   const rows = useMemo(
     () =>
       filterTracks(
-        ordered,
+        available,
         p.search,
         p.key,
         hasTempo(p.tempo) ? p.tempo : "",
         percent(p.pct),
       ),
-    [ordered, p.key, p.pct, p.search, p.tempo],
+    [available, p.key, p.pct, p.search, p.tempo],
   );
   const track = actions
     ? lib.songs.find((t) => t.id === actions.id)
@@ -407,8 +465,9 @@ const WindowPane = memo(function WindowPane({
       window.removeEventListener("resize", place);
     };
   }, [showOptions]);
-  const enabled = !!(p.key || p.tempo),
-    filtered = !!(enabled || p.search);
+  const enabled = !!(p.key || p.tempo || p.localOnly || p.quality !== "any");
+  const clearFilters = () =>
+    update({ tempo: "", key: "", pct: "6", localOnly: false, quality: "any" });
   const [treePixels, setTreePixels] = useState(145);
   useLayoutEffect(() => {
     const left = tree.current?.querySelector(".sourceGrip");
@@ -460,6 +519,21 @@ const WindowPane = memo(function WindowPane({
         >
           {number + 1}
         </button>
+        <button
+          className="bare sideToggle"
+          aria-expanded={!p.sideHidden}
+          aria-controls={"sources-" + number}
+          data-id={"toggle-playlists-" + number}
+          aria-label={
+            (p.sideHidden ? "Show" : "Hide") +
+            " playlists in pane " +
+            (number + 1)
+          }
+          data-hint={p.sideHidden ? "Show playlists" : "Hide playlists"}
+          onClick={() => update({ sideHidden: !p.sideHidden })}
+        >
+          <Icon name="sidebar" size={16} />
+        </button>
         <div className="search">
           <Icon name="search" size={15} />
           <input
@@ -469,17 +543,12 @@ const WindowPane = memo(function WindowPane({
             value={p.search}
             onChange={(e) => update({ search: e.target.value })}
           />
-          {filtered ? (
+          {p.search ? (
             <button
               className="bare"
-              aria-label="Clear filters"
-              onClick={() =>
-                update({
-                  search: "",
-                  key: "",
-                  tempo: "",
-                })
-              }
+              aria-label="Clear search"
+              data-hint="Clear search"
+              onClick={() => update({ search: "" })}
             >
               <Icon name="close" size={13} />
             </button>
@@ -498,6 +567,16 @@ const WindowPane = memo(function WindowPane({
           data-id={"filters-" + number}
         >
           <Icon name="filter" size={15} /> <span>Filters</span>
+        </button>
+        <button
+          className="bare clearFilters"
+          aria-label="Clear filters"
+          data-id={"clear-filters-" + number}
+          data-hint="Clear filters and keep search"
+          disabled={!enabled && p.pct === "6"}
+          onClick={clearFilters}
+        >
+          <Icon name="clearFilter" size={16} />
         </button>
         {showFilters && (
           <div className="quick">
@@ -534,10 +613,18 @@ const WindowPane = memo(function WindowPane({
             </div>
           </div>
         )}
+        {!!playlist?.ids.length && syncButton}
         <span
           className="rowCount"
           data-hint={sorting ? "Sorting tracks…" : "Matches"}
         >
+          {checking && rows.length > 0 && (
+            <span
+              className="libraryBusy"
+              role="status"
+              aria-label="Loading tracks"
+            />
+          )}
           {rows.length}
         </span>
         {splitter}
@@ -610,10 +697,31 @@ const WindowPane = memo(function WindowPane({
                 </label>
               )}
             </div>
+            <div className="audioFilters">
+              <label>
+                <input
+                  type="checkbox"
+                  checked={p.localOnly}
+                  onChange={(e) => update({ localOnly: e.target.checked })}
+                />{" "}
+                Local audio only
+              </label>
+              <select
+                aria-label="Track quality"
+                value={p.quality}
+                onChange={(e) =>
+                  update({ quality: e.target.value as AudioQuality })
+                }
+              >
+                {Object.entries(qualities).map(([key, label]) => (
+                  <option key={key} value={key}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </div>
             <div className="filterButtons">
-              <button onClick={() => update({ tempo: "", key: "", pct: "6" })}>
-                Clear filters
-              </button>
+              <button onClick={clearFilters}>Clear filters</button>
               <span className="grow" />
               <button
                 data-id="applyFilters"
@@ -629,6 +737,7 @@ const WindowPane = memo(function WindowPane({
       <div
         className={
           "paneBody" +
+          (p.sideHidden ? " sideHidden" : "") +
           (focus === "playlists"
             ? " controllerTree"
             : focus === "tracks"
@@ -646,6 +755,8 @@ const WindowPane = memo(function WindowPane({
         }
       >
         <SourceTree
+          id={"sources-" + number}
+          hidden={p.sideHidden}
           byList={catalog.byList}
           walk={walk}
           lib={lib}
@@ -661,6 +772,7 @@ const WindowPane = memo(function WindowPane({
           <div className="fixedSource" aria-hidden />
         ) : (
           <div
+            inert={p.sideHidden}
             className="sourceGrip"
             role="separator"
             aria-label="Playlist width"
@@ -691,42 +803,53 @@ const WindowPane = memo(function WindowPane({
           />
         )}
         <CrateRows
+          sizes={p.sizes}
+          resize={locked ? undefined : (sizes) => update({ sizes })}
           numbers={p.numbers}
-          playlist={sorting ? undefined : catalog.byList.get(source)}
+          playlist={playlist}
+          sorting={sorting}
           emptyMessage={
-            sorting ? (
+            checking || sorting ? (
               <div className="emptyLibrary" role="status">
-                <span className="libraryBusy" /> Sorting tracks…
+                <span className="libraryBusy" aria-hidden="true" />
+                {checking ? "Loading tracks…" : "Sorting tracks…"}
               </div>
-            ) : catalog.byList.get(source)?.warning &&
-              !catalog.byList.get(source)?.ids.length ? (
+            ) : playlist?.warning && !playlist.ids.length ? (
               <div className="emptyLibrary" role="status">
-                {catalog.byList.get(source)?.warning}
+                {playlist.warning}
+                {syncButton}
+                {!syncButton &&
+                  source.startsWith("bp-rekordbox-") &&
+                  " Open it in Rekordbox to fill the cache."}
+              </div>
+            ) : lib.songs.length === 0 && browserMusic.selectaFiles ? (
+              <div className="emptyLibrary">
+                <button onClick={browserMusic.selectaFiles}>
+                  Add music files
+                </button>
+                {browserMusic.selectaVault && (
+                  <button onClick={browserMusic.selectaVault}>
+                    Open Vault
+                  </button>
+                )}
               </div>
             ) : lib.songs.length === 0 && lib.discovery?.personal ? (
               <div className="emptyLibrary" role="status">
-                {checking ? (
-                  <>
-                    <span className="libraryBusy" />
-                    Opening your collection…
-                  </>
-                ) : (
-                  <>
-                    <button className="bare" onClick={music}>
-                      <Icon name="folder" /> Add music folder
-                    </button>
-                    <button className="bare" onClick={xml}>
-                      Rekordbox…
-                    </button>
-                  </>
-                )}
+                <button className="bare" onClick={music}>
+                  <Icon name="folder" /> Add music folder
+                </button>
+                <button className="bare" onClick={xml}>
+                  Rekordbox…
+                </button>
               </div>
             ) : undefined
           }
           rows={rows}
           index={index}
           select={select}
-          open={(song) => put(undefined, song)}
+          open={(song, shift) =>
+            put(undefined, song, shift ? "shift" : "double")
+          }
           loaded={loaded}
           dense={dense}
           sort={p.sort}
@@ -856,7 +979,7 @@ type Props = {
   layout: Layout;
   ids: string;
   allowed: string;
-  put: (i: Side | undefined, t: Song) => void;
+  put: (i: Side | undefined, t: Song, gesture?: "double" | "shift") => void;
   xml: () => void;
   music: () => void;
   shared: boolean;
@@ -876,7 +999,14 @@ export const Browser = memo(function Browser({
   shared,
   demo,
 }: Props) {
-  const [state, set] = useState(read);
+  const [state, set] = useState(() => {
+    const saved = read();
+    return {
+      ...saved,
+      panes: saved.panes.map((p, identity) => ({ ...p, identity })),
+    };
+  });
+  const [arrange, arrangePanes] = useState<{ to: Split; picks: number[] }>();
   const grid = useRef<HTMLDivElement>(null),
     apis = useRef<(PaneApi | null)[]>([]);
   const active = useRef(state.active);
@@ -933,6 +1063,7 @@ export const Browser = memo(function Browser({
   }, [state]);
   const resize = useCallback(
     (mode: Split) => {
+      arrangePanes(undefined);
       set((old) => ({
         ...old,
         mode,
@@ -1014,6 +1145,58 @@ export const Browser = memo(function Browser({
   const count = paneCount[mode],
     tall = mode === "splitY" || mode === "quad",
     wide = mode === "splitX" || mode === "quad";
+  function chooseSlot(index: number) {
+    if (!arrange) return;
+    const { to, picks } = arrange;
+    if (picks.includes(index)) {
+      arrangePanes({ to, picks: picks.filter((n) => n !== index) });
+      return;
+    }
+    const selected = [...picks, index];
+    const size = paneCount[to];
+    if (selected.length < Math.min(count, size)) {
+      arrangePanes({ to, picks: selected });
+      return;
+    }
+    const order = paneOrder(count, size, selected);
+    set((old) => {
+      const next = order.indexOf(old.active);
+      return {
+        ...old,
+        mode: to,
+        active: next < size ? next : 0,
+        panes: order.map((i) => old.panes[i]),
+      };
+    });
+    arrangePanes(undefined);
+    go(undefined);
+  }
+  const growing = arrange && paneCount[arrange.to] > count;
+  const gridMode = growing ? arrange.to : mode;
+  function paneLabel(i: number) {
+    const pane = state.panes[i];
+    const name =
+      catalog.byList.get(pane.source)?.name ??
+      (pane.source === "all"
+        ? "All tracks"
+        : pane.source === "local"
+          ? "Local"
+          : pane.source === "demo"
+            ? "Practice"
+            : pane.source === "beatport"
+              ? "Beatport"
+              : pane.source);
+    return [
+      name,
+      pane.search,
+      pane.key,
+      pane.tempo && pane.tempo + " BPM",
+      pane.localOnly && "Local",
+      pane.quality !== "any" && qualities[pane.quality],
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  }
   function adjust(i: number, value: number) {
     if (!grid.current) return;
     const min = Math.min(
@@ -1123,7 +1306,14 @@ export const Browser = memo(function Browser({
                         data-id={"panes-" + n}
                         aria-pressed={mode === n}
                         aria-label={splitNames[n]}
-                        onClick={() => resize(n)}
+                        data-hint={
+                          splitNames[n] + " · Shift-click to arrange panes"
+                        }
+                        onClick={(e) => {
+                          if (e.shiftKey && (count > 1 || n !== "one"))
+                            arrangePanes({ to: n, picks: [] });
+                          else resize(n);
+                        }}
                       >
                         <Icon name={n} size={17} />
                       </button>
@@ -1156,7 +1346,7 @@ export const Browser = memo(function Browser({
                 ? byId.get(lib.catalog?.native_ids?.[held]?.id ?? held)
                 : undefined
             }
-            key={n}
+            key={state.panes[n].identity}
             lib={lib}
             pane={state.panes[n]}
             number={n}
@@ -1180,6 +1370,50 @@ export const Browser = memo(function Browser({
         {wide && grip(0)}
         {tall && grip(-1)}
       </div>
+      {arrange && (
+        <Pop title="Arrange panes" close={() => arrangePanes(undefined)}>
+          <div className="arrangePanes">
+            <p aria-live="polite">
+              {growing
+                ? "Place pane " +
+                  (arrange.picks.length + 1) +
+                  " · " +
+                  paneLabel(arrange.picks.length)
+                : "Choose pane " +
+                  (arrange.picks.length + 1) +
+                  " of " +
+                  paneCount[arrange.to] +
+                  " · " +
+                  splitNames[arrange.to]}
+            </p>
+            <div className={"paneMap " + gridMode}>
+              {sides.slice(0, paneCount[gridMode]).map((i) => {
+                const rank = arrange.picks.indexOf(i);
+                return (
+                  <button
+                    key={i}
+                    data-id={"arrange-" + i}
+                    aria-pressed={rank >= 0}
+                    onClick={() => chooseSlot(i)}
+                  >
+                    <b>
+                      {growing
+                        ? rank < 0
+                          ? "Place here"
+                          : "Pane " + (rank + 1)
+                        : "Pane " + (i + 1)}
+                    </b>
+                    {(!growing || rank >= 0) && (
+                      <span>{paneLabel(growing ? rank : i)}</span>
+                    )}
+                    {!growing && rank >= 0 && <strong>{rank + 1}</strong>}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </Pop>
+      )}
     </section>
   );
 });

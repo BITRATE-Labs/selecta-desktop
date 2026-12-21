@@ -222,6 +222,15 @@ fn main() -> Result<()> {
                     s.request(c)
                 }),
                 ["set", side, op, value] => change(side, op, value).and_then(|c| s.request(c)),
+                ["pointer"] => {
+                    s.pointer(selecta_room::stage::Pointer {
+                        target: 123,
+                        x: 225,
+                        y: 430,
+                        click: true,
+                    });
+                    Ok(())
+                }
                 ["frame"] => {
                     println!("FRAME {}", s.live.lock().mix.frame);
                     Ok(())

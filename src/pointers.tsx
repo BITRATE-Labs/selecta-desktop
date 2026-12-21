@@ -1,3 +1,4 @@
+import { controlId } from "./room-link";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { roleName, send, type Room, type RoomPointer } from "./api";
 import "./pointers.css";
@@ -58,11 +59,7 @@ const privateControl =
 function code(el: HTMLElement) {
   const token = el.dataset.point || el.dataset.midi;
   if (!token || privateControl.test(token)) return 0;
-  // Map the same control on different layouts. Only a number crosses the wire.
-  let n = 2166136261;
-  for (let i = 0; i < token.length; i++)
-    n = Math.imul(n ^ token.charCodeAt(i), 16777619);
-  return n >>> 0 || 1;
+  return controlId(token);
 }
 function anchor(target: EventTarget | null) {
   if (

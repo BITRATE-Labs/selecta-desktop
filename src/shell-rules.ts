@@ -71,6 +71,7 @@ export type RoomSettings = {
   listed: string;
   requests: boolean;
   reactions: boolean;
+  open_control?: boolean;
 };
 export type RoomRead =
   | {

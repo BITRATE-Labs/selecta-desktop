@@ -24,13 +24,15 @@ pub(super) fn overview(c: &Clip) -> Vec<[u8; 4]> {
     c.peaks
         .chunks(stride)
         .map(|block| {
-            let mut peak = [0; 4];
-            for x in block {
-                for j in 0..4 {
-                    peak[j] = peak[j].max(x[j]);
-                }
+            // Peak holds transients. Each colour stores sqrt(RMS), so
+            // average energy before packing, even for a short last block.
+            let mut bins = [0; 4];
+            bins[0] = block.iter().map(|x| x[0]).max().unwrap();
+            for j in 1..4 {
+                let sum: f64 = block.iter().map(|x| f64::from(x[j]).powi(4)).sum();
+                bins[j] = (sum / block.len() as f64).sqrt().sqrt().round() as u8;
             }
-            peak
+            bins
         })
         .collect()
 }
@@ -129,6 +131,15 @@ pub(super) fn near(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn overview_preserves_peak_but_averages_band_energy() {
+        let mut clip = Clip::new(Id([1; 32]), vec![[0., 0.]; 120]);
+        clip.peaks = vec![[255, 255, 0, 90]; 8193];
+        clip.peaks[1] = [0, 0, 255, 90];
+        let bins = overview(&clip);
+        assert_eq!(bins[0], [255, 214, 214, 90]);
+        assert_eq!(bins.last().unwrap(), &[255, 255, 0, 90]);
+    }
     #[test]
     fn halfway_seek_promotes_both_shoulders_before_the_intro() {
         let plan = near(PAGE * 400, 200 * PAGE, 5, false).collect::<Vec<_>>();

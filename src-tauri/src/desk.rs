@@ -7,6 +7,7 @@ mod hardware;
 mod input;
 mod monitor;
 mod obs;
+mod obs_control;
 mod preferences;
 mod preload;
 mod session;
@@ -14,6 +15,7 @@ mod stage;
 mod stems;
 mod takes;
 mod tracklist;
+mod visuals;
 use crate::{
     audio::{self, Audio, Route, Source},
     midi::{Gesture, Midi},
@@ -66,6 +68,15 @@ struct Moment {
     flagged: bool,
 }
 impl Data {
+    fn flags(&self, key: &str, frames: u64) -> Vec<u64> {
+        self.moments
+            .get(key)
+            .into_iter()
+            .flatten()
+            .filter(|p| p.flagged && p.at <= frames)
+            .map(|p| p.at)
+            .collect()
+    }
     fn points(&self, key: &str) -> Vec<Moment> {
         let mut points = self.moments.get(key).cloned().unwrap_or_default();
         if let Some(&at) = self.favorites.get(key)
@@ -164,6 +175,8 @@ pub struct Desk {
     recordings: takes::Recordings,
     preload: preload::Queue,
     obs: Mutex<Option<obs::Link>>,
+    obs_control: Mutex<obs_control::Control>,
+    visuals: visuals::Store,
     stage: Mutex<Option<stage::Link>>,
     agent: agent::Agent,
     rack: Mutex<cuts::Rack>,
@@ -285,6 +298,8 @@ impl Desk {
             recordings: takes::Recordings::open(&root),
             preload: Default::default(),
             obs: Mutex::default(),
+            obs_control: Mutex::default(),
+            visuals: visuals::Store::open(&root),
             stage: Mutex::default(),
             agent: Default::default(),
             root,
@@ -380,14 +395,7 @@ impl Desk {
             if let Ok(info) = takes::listed(&dir) {
                 let data = self.data.lock();
                 let favorite = data.favorites.get(&key).copied();
-                let flags: Vec<_> = data
-                    .moments
-                    .get(&key)
-                    .into_iter()
-                    .flatten()
-                    .filter(|p| p.flagged && p.at <= info.frames)
-                    .map(|p| p.at)
-                    .collect();
+                let flags = data.flags(&key, info.frames);
                 result.push(
                     json!({"name":key,"info":info,"favorite":favorite,"flags":flags,"folder":dir}),
                 )
@@ -400,13 +408,15 @@ impl Desk {
         *self.native.pending.lock() = [None; DECKS];
         self.midi.drain(false);
         session.live.lock().on_air = Some(self.plays.tx.clone());
-        self.obs.lock().take();
+        if let Some(link) = self.obs.lock().as_ref() {
+            link.follow(&session.live);
+        }
         *self.route.lock() = Source::Live(session.live.clone());
         self.core.enter(mode, session);
     }
     fn start(&self, s: &Session, replay: bool, wav: bool) -> Result<String> {
         ensure!(
-            self.audio.status.lock().running,
+            self.audio.status.lock().mixing(),
             "Open a working audio output first"
         );
         ensure!(
@@ -552,7 +562,7 @@ impl Desk {
             crate::logs::changed(
                 "room",
                 &format!(
-                    "room: {:?} {} · reconnects {} · {}",
+                    "room: {:?} {} Â· reconnects {} Â· {}",
                     room.role,
                     if room.online { "online" } else { "offline" },
                     room.reconnects,
@@ -580,8 +590,8 @@ impl Desk {
             }
             if room.group.is_none() && room.role == Actor::Solo {
                 result["samples"] = self.rack.lock().labels();
-                result["stems"] = self.stems.view(&board);
             }
+            result["stems"] = self.stems.view(&board);
         }
         self.panel(&mut result);
         self.settings(&mut result);
@@ -593,7 +603,7 @@ impl Desk {
         crate::logs::changed(
             "audio",
             &format!(
-                "audio: {} · {} outputs · {}",
+                "audio: {} Â· {} outputs Â· {}",
                 result["audio"]["detail"].as_str().unwrap_or_default(),
                 result["audio"]["devices"].as_array().map_or(0, Vec::len),
                 result["audio"]["error"].as_str().unwrap_or_default()
@@ -742,6 +752,14 @@ impl Desk {
                 return Ok(image.map_or(Value::Null, Value::String));
             }
             "obs" => return self.obs(&v),
+            "obs_control" => return self.obs_control(&v),
+            "visuals" => {
+                ensure!(
+                    crate::flags::on(crate::flags::Flag::Stage),
+                    "Stage is unavailable"
+                );
+                return self.visuals.command(&self.root, &v);
+            }
             "agent" => return self.agent(&v),
             "clip_open" | "clip_close" | "clip_preview" | "clip_stop" | "clip_wave"
             | "clip_save" => return self.clip_request(cmd, &v),
@@ -750,7 +768,10 @@ impl Desk {
                 let mut block = spectrum::buffer();
                 let route = self.route.lock().clone();
                 match route {
-                    Source::Live(l) => l.lock().spectrum.read(phones, &mut block),
+                    Source::Live(l) if phones || v["speakers"] == true => {
+                        l.lock().monitor_spectrum.read(phones, &mut block)
+                    }
+                    Source::Live(l) => l.lock().spectrum.read(false, &mut block),
                     Source::Review(r) => r.lock().spectrum.read(phones, &mut block),
                 }
                 return Ok(json!(spectrum::measure(&block)));
@@ -784,7 +805,7 @@ impl Desk {
                 if action != "status" {
                     crate::logs::line(&match &result {
                         Ok(s) => format!(
-                            "updates {action}: available {} · pending {}",
+                            "updates {action}: available {} Â· pending {}",
                             s["update"]["build"], s["pending"]
                         ),
                         Err(e) => format!("updates {action} failed. {e:#}"),
@@ -847,7 +868,7 @@ impl Desk {
                         .collect::<Vec<_>>()
                 ));
             }
-            // Help → Privacy. A fixed page; the guide isn't shipped because
+            // Help â†’ Privacy. A fixed page; the guide isn't shipped because
             // older updaters accept only the existing guide names.
             "privacy_page" => {
                 crate::https::open_in_browser(&url::Url::parse(
@@ -1008,6 +1029,8 @@ impl Desk {
                         session.live.lock().recorder.is_none(),
                         "Stop recording first"
                     );
+                } else if matches!(cmd, "room" | "join") {
+                    mode.room_switch(&v)?;
                 } else {
                     mode.replaceable()?;
                 }
@@ -1061,7 +1084,7 @@ impl Desk {
                             Arc::ptr_eq(&previous, &mode.session()?.live),
                             "Your session changed. Try again"
                         );
-                        mode.replaceable()?;
+                        mode.room_switch(&v)?;
                         ensure!(
                             !self.audio.armed(),
                             "Disconnect local line and mic inputs first"
@@ -1106,7 +1129,28 @@ impl Desk {
                 if session.status.lock().group.is_some() {
                     self.usage.enter(cmd == "room")
                 }
+                let carry =
+                    if cmd == "room" && v["bringTracks"] == true && !v["replaceDecks"].is_null() {
+                        mode.room_switch(&v)?;
+                        Some(mode.session()?.planned().decks)
+                    } else {
+                        None
+                    };
                 self.practice(&mut mode, session);
+                if let Some(decks) = carry {
+                    let room = mode.session()?;
+                    for (side, d) in decks.into_iter().enumerate() {
+                        if d.ready()
+                            && let Err(e) = self.submit_control(
+                                room,
+                                Change::select(side, d.id, d.marks, 0),
+                                None,
+                            )
+                        {
+                            self.warn(format!("Deck {} could not load: {e}", side + 1));
+                        }
+                    }
+                }
             }
             "audio_devices" => self.audio.refresh()?,
             "asio_drivers" => return Ok(json!(self.audio.drivers()?)),
@@ -1394,7 +1438,7 @@ impl Platform for Desk {
         self.audio.input_enabled(side) && self.audio.local.lock().input[side] == 1
     }
     fn running(&self) -> bool {
-        self.audio.status.lock().running
+        self.audio.status.lock().mixing()
     }
     fn mic(&self) -> bool {
         self.audio.mic_enabled()
@@ -1438,6 +1482,9 @@ mod review_tests {
         data.set_flag("mix", 0, true);
         let mut restored: Data =
             serde_json::from_slice(&serde_json::to_vec(&data).unwrap()).unwrap();
+        assert_eq!(restored.flags("mix", 47999), vec![0]);
+        assert_eq!(restored.flags("mix", 48000), vec![0, 48000]);
+        assert!(restored.flags("other", 48000).is_empty());
         let points = restored.points("mix");
         assert_eq!(points.len(), 2);
         assert!(points.iter().all(|p| p.flagged));

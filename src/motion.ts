@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { meterHeight, markerPosition, peakColor } from "./level-scale";
-import { meterLevel, type Side } from "./api";
+import { HitchWatch } from "./hitch-watch";
+import { meterLevel, send, type Side } from "./api";
 import { anchor, now, type Anchor, type Motion } from "./transport-view";
 
 // A single pending cursor read is enough, even when the window is busy.
@@ -25,6 +26,16 @@ export function measurePaints(on: boolean) {
   renders = on ? [] : undefined;
   return values;
 }
+const hitches = new HitchWatch();
+// Record only whether Alt coincided with a missed transport update.
+function observeAlt(e: KeyboardEvent) {
+  if (e.key === "Alt" && !e.repeat) hitches.alt(now());
+}
+window.addEventListener("keydown", observeAlt, true);
+window.addEventListener("keyup", observeAlt, true);
+document.addEventListener("visibilitychange", () =>
+  hitches.sample(now(), 0, false),
+);
 let fail = 0;
 export function listen(listener: Listener) {
   listeners.add(listener);
@@ -55,6 +66,12 @@ function pollFrame() {
     .then((packet) => {
       if (!live || serial !== generation) return;
       const ended = now();
+      const gap = hitches.sample(
+        ended,
+        ended - started,
+        active && !document.hidden,
+      );
+      if (gap) void send("log", { action: "ui", text: gap }).catch(() => {});
       if (trace && trace.length < 24000)
         trace.push([started, ended, packet?.at ?? -1]);
       if (

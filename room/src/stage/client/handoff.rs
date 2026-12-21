@@ -195,6 +195,7 @@ impl Client {
                 self.last_pulse = now;
                 self.route = next.route;
                 self.cookie = next.cookie;
+                self.studio_sent = Default::default();
                 *link = next.link;
                 *net = next.net;
                 self.approved.clear();

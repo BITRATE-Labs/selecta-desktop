@@ -69,7 +69,7 @@ function Wait-DeskLaunch([string]$Title) {
             if ($window.Current.ProcessId -eq $proc.Id) {
                 $toolbar = Get-DeskElement 'Recordings' -Button
                 $listView = Get-DeskElement 'Track list'
-                $track = Get-DeskElement "Track actions for $Title" -Button
+                $track = Get-DeskElement $Title
                 if ($toolbar -and $listView -and $track -and $toolbar.Current.IsEnabled -and !$toolbar.Current.IsOffscreen) {
                     $id = "$handle|" + ($toolbar.GetRuntimeId() -join '.') + '|' + ($listView.GetRuntimeId() -join '.') + '|' + ($track.GetRuntimeId() -join '.')
                     $checks++

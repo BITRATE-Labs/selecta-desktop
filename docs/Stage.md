@@ -4,14 +4,20 @@ Selecta can draw your decks as one video frame for a VRChat world's video player
 
 Testing builds only for now (feature flag `stage`).
 
-## Start it
+## Run the switcher
 
-1. Open **File → Settings → OBS & visuals**. Under **Stage page for OBS**, press **Start stage**.
+Open **Visuals** beside the display presets. [Run visuals during a set](manual.md#run-visuals-during-a-set) covers Preview, Take, Auto and OBS setup. Choose **Load layout** to recall a venue file, including your own Eclipse edits. **Save draft** stores both venues privately. Only **Take** or an enabled Auto cue updates the managed OBS picture.
+
+The OBS panel lets you connect on this computer, add or repair the selected venue scene, or set up audio alone. Verify the source preview and audio meters before switching OBS scenes. The Program monitor shows Selecta's output and does not include OBS overlays or confirm transmission.
+
+## Manual source setup
+
+1. Open **File → Settings → OBS & visuals → Advanced**. Under **Stage page for OBS**, press **Start stage**.
 2. Choose **ESRR** or **Orbit**, set title visibility, then press **Copy stage address**. Paste a fresh address into OBS after changing these options. Existing sources keep their previous settings.
 3. In OBS add a **Browser** source. Paste the address into **URL**, tick **Custom frame rate** and set **FPS** 30. Leave **Shutdown source when not visible** off. Set **Width** and **Height** to the layout's size: 1280 × 720 for `simple`, 1920 × 1080 for `orbit`.
 4. For Orbit, turn on **ADVANCED UV** on the world's Googie board (upper deck). Without it the world expects a plain 16:9 picture, so use `simple`.
 
-The page only reads. It cannot change anything in Selecta, and only programs on this computer can open it. Start the stage again after restarting Selecta; until then the page shows **STAGE STANDBY** and reconnects by itself.
+The page only reads. It cannot change anything in Selecta, and only programs on this computer can open it. Start the stage again after restarting Selecta; the page reconnects by itself. Venue presets go black when disconnected. Custom layouts show **STAGE STANDBY**.
 
 ## Layouts
 
@@ -26,7 +32,7 @@ Layouts are JSON files in the `Stage` folder of your profile. Selecta writes `si
   ] }
 ```
 
-`size` sets the frame (default `[1280, 720]`); the page draws at exactly that size. `orbit.json` is Orbit's packed layout at 1920 × 1080 (`orbit-advanced-1080-v3`): four pillar TVs with beat-driven contours, the DJ front screen (picture turned 90° clockwise into its tile), the laptop view, the four CDJ screens (decks 1–4 from the DJ's left), the ring strip split across `ring-a` and `ring-b`, and the reserved DMX strip kept black. Gutters between tiles stay black.
+`size` sets the frame (default `[1280, 720]`); the page draws at exactly that size. `orbit.json` is Orbit's packed layout at 1920 × 1080 (`orbit-advanced-1080-v3`): four pillar TVs with mirrored folds, the DJ front screen (picture turned 90° clockwise into its tile), the laptop view, the four CDJ screens (decks 3, 1, 2, 4 from the DJ's left), the ring strip split across `ring-a` and `ring-b`, and the reserved DMX strip kept black. Gutters between tiles stay black.
 
 Each zone:
 
@@ -42,23 +48,40 @@ Each zone:
 | `deck` | `1`–`16`, `"loudest"` or `"loudest2"` (ranked by post-fader level, with a margin so zones do not flicker). A deck number beyond the decks in use draws a dim card. |
 | `beats` | Waveform length in beats (`waveform` default 16, the strip in `deck` default 8). |
 | `scroll` | `waveform` only: `"left"` (default) or `"down"` (upright zone, music moving downward). |
-| `part`, `parts` | `ring` only: the zones of one logical strip, numbered from 0, left to right (default `parts` 2). Each zone shows its piece; the pieces join into one band. Until the audio-driven wash arrives the strip shows the loudest deck's colour flowing one stripe per beat. |
+| `part`, `parts` | `ring` only: the zones of one logical strip, numbered from 0, left to right (default `parts` 2). Each zone shows its piece; the pieces join into one band. A continuous crest travels around the room over 32 beats. |
 | `titles` | `deck` only: `"audible"` (default; a title appears once that deck has been heard, so a cued track is not spoiled), `"always"` or `"never"`. Private tracks always show **ID**. |
 | `text` | `text` only: up to 80 characters. |
 | `src` | `image`: a `.png`, `.jpg` or `.webp` file in the `Stage` folder. `clip`: a video file in `Stage/media`. |
+| `effects` | For clips and images, choose `off` (default), `pulse`, `prism` or `impact`. |
+| `intensity` | Effect strength from 0 to 1. The default is 0.65. |
+| `flashes` | Set to `true` to add brief highlights. Defaults to `false`. |
 | `color` | `blank` only: fill colour, default black. |
 
 A mistake in a layout (bad JSON, a zone outside the frame, a repeated id) is shown on the page in words instead of a blank frame.
 
+## Rehearsal
+
+Add `&demo=1` to a preset address for a silent 64-beat loop. The fabric narrows during the build and opens into an iris at the drop. Add `&beat=28` to hold the build or `&beat=32.5` to inspect the drop. Remove both parameters before the set.
+
 ## Orbit laptop
 
-The default shows generated DJ and VJ views side by side. You can choose either alone. For the real app, choose **Selecta window via OBS** and paste the updated address. Put a **Window Capture** restricted to Selecta below Stage. Fit the capture into a 512 × 300 box at x 0, y 780. Leave the rest of the background black. Check a local recording after minimizing or reopening Selecta. Any dialog in the captured window could appear on screen.
+In **Visuals → Orbit**, choose **Selecta window** in the laptop menu, then **Take & share window**. On Windows the live Orbit source fits the main Selecta view into the laptop, including your library, private titles and settings. Other apps stay out. The in-app monitors show a placeholder to avoid a repeating picture. Press **Stop sharing window** to switch the laptop back to DJ view. Restarting Selecta also stops sharing.
+
+**Track cards** puts the cover, title, artist and a three-band waveform on the laptop and each deck. The loading DJ appears in B2B when known. The cards reveal details once the track is heard and hide private tracks. Press **Take** to send them live. **Track list** changes only the laptop and keeps its title policy.
+
+The static source defaults to DJ and VJ views side by side. For manual OBS compositing, choose **Selecta window via OBS** and paste the updated address. Put a **Window Capture** restricted to Selecta below Stage. Fit the capture into a 512 × 300 box at x 0, y 780. Leave the rest of the background black. Check a local recording after minimizing or reopening Selecta. Any dialog in the captured window could appear on screen.
 
 The ESRR and Orbit choices use built-in layouts, leaving profile edits untouched. A URL with `?layout=orbit` continues to use the profile file. Set `titles=off` to hide automatic titles on that source. This affects the picture only. It cannot redact text in a window capture or clip.
 
 ## Clips
 
 A `clip` zone loops a video from `Stage/media`, muted (the stream's audio is the DJ mix), cropped to fill the zone. Orbit's optional loop expects `laptop.webm`; until the file is there it shows "put laptop.webm in Stage/media". Selecta does not supply clips.
+
+In **Visuals**, select a screen or group such as **Pillars**, then choose a clip or image. **Effects** shows how many selected screens contain footage. You can also select individual screens in **Layout**.
+
+**Pulse** pushes in with the kick and drifts with the mids. **Prism** separates colors on bright hits. **Impact** pulls in during a build and sends a zoom echo out on the drop. Adjust **Intensity** in Preview, then press **Take** to update Program. Changing an effect stops Auto. Switching clips keeps the effect on that screen.
+
+**Flashes** starts off. Enabling it adds brief highlights on strong downbeats or drops, which can affect photosensitive viewers. Choose **Off** to clear the effect and disable flashes, then **Take** to send the clean picture live.
 
 Use WebM (VP9). H.264 in OBS's browser source has not been checked. To convert a clip and drop its sound:
 
@@ -74,4 +97,4 @@ Add `?test=1` (for example `...?layout=orbit&test=1`). Every zone is drawn as a 
 
 ## What a deck zone shows
 
-On a small zone (under 150 px high or 240 px wide, such as Orbit's 212 × 116 CDJ screens): the deck colour, a big BPM, a PLAY / CUE / STOP block and a thick progress bar. On larger zones: a deck-colour band, a jog ring whose white segment turns at 33⅓ rpm with the track (cover art in the centre, a halo while playing), the BPM large with the key beside it, one title line, a PLAY / CUE / STOP pill, a progress bar and a short scrolling waveform with a white playhead.
+On a small zone (under 150 px high or 240 px wide, such as Orbit's 212 × 116 CDJ screens): the deck colour, a big BPM, an AIR / PLAY / CUE / STOP block and a thick progress bar. On larger zones: a deck-colour band, a jog ring whose white segment turns at 33⅓ rpm with the track (cover art in the centre, a halo while playing), the BPM large with the key beside it, one title line, a PLAY / CUE / STOP pill, a progress bar and a short scrolling waveform with a white playhead.

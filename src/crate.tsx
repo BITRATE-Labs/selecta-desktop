@@ -1,3 +1,4 @@
+import { startRowDrag } from "./row-drag";
 import { useTextScale } from "./display";
 import {
   memo,
@@ -125,6 +126,58 @@ function cell(t: Song, k: Field, camelot: boolean) {
   if (k === "cue" || k === "drop") return clock(Number(v));
   return String(v);
 }
+export type ColumnSizes = Partial<Record<Field, number>>;
+function ColumnGrip({
+  field,
+  onSize,
+}: {
+  field: Field;
+  onSize: (width?: number) => void;
+}) {
+  const drag = useRef<{ x: number; width: number } | null>(null);
+  const min = field === "title" ? 72 : 36;
+  function resize(px: number) {
+    onSize(Math.max(min, Math.min(1600, Math.round(px))));
+  }
+  return (
+    <div
+      className="columnGrip"
+      role="separator"
+      tabIndex={0}
+      aria-label={"Resize " + names[field]}
+      aria-orientation="vertical"
+      data-hint="Drag to resize · Double-click to reset"
+      onPointerDown={(e) => {
+        if (e.button !== 0) return;
+        e.stopPropagation();
+        e.currentTarget.setPointerCapture(e.pointerId);
+        drag.current = {
+          x: e.clientX,
+          width: e.currentTarget.parentElement!.getBoundingClientRect().width,
+        };
+      }}
+      onPointerMove={(e) => {
+        if (drag.current && e.currentTarget.hasPointerCapture(e.pointerId))
+          resize(drag.current.width + e.clientX - drag.current.x);
+      }}
+      onLostPointerCapture={() => {
+        drag.current = null;
+      }}
+      onDoubleClick={() => onSize()}
+      onKeyDown={(e) => {
+        if (!["ArrowLeft", "ArrowRight", "Home"].includes(e.key)) return;
+        e.stopPropagation();
+        e.preventDefault();
+        if (e.key === "Home") onSize();
+        else
+          resize(
+            e.currentTarget.parentElement!.getBoundingClientRect().width +
+              (e.key === "ArrowLeft" ? -10 : 10),
+          );
+      }}
+    />
+  );
+}
 export type Point = { x: number; y: number };
 export function here(e: MouseEvent<HTMLElement>): Point {
   e.stopPropagation();
@@ -136,7 +189,10 @@ export function here(e: MouseEvent<HTMLElement>): Point {
 }
 
 export const CrateRows = memo(function CrateRows({
-  playlist,
+  playlist: displayed,
+  sorting,
+  sizes,
+  resize,
   numbers,
   emptyMessage,
   rows,
@@ -154,11 +210,14 @@ export const CrateRows = memo(function CrateRows({
 }: {
   emptyMessage?: ReactNode;
   playlist?: Playlist;
+  sorting: boolean;
+  sizes: ColumnSizes;
+  resize?: (sizes: ColumnSizes) => void;
   numbers: boolean;
   rows: Song[];
   index: number;
   select: (id: string, occurrence: number) => void;
-  open: (song: Song) => void;
+  open: (song: Song, shift?: boolean) => void;
   loaded: Four<string>;
   show: Column[];
   dense: boolean;
@@ -173,7 +232,7 @@ export const CrateRows = memo(function CrateRows({
     row = Math.ceil((dense ? 22 : 28) * (1 + (scale - 1) * 0.82)),
     head = Math.ceil((dense ? 22 : 24) * (1 + (scale - 1) * 0.75));
   const width = (k: Field) =>
-    Math.ceil((widths[k] ?? 111) * (1 + (scale - 1) * 0.83));
+    sizes[k] ?? Math.ceil((widths[k] ?? 111) * (1 + (scale - 1) * 0.83));
   const [top, scroll] = useState(0),
     [height, measure] = useState(300),
     [line, insertion] = useState<number>();
@@ -218,15 +277,18 @@ export const CrateRows = memo(function CrateRows({
     rows.length < 80
       ? rows.length
       : Math.min(rows.length, start + Math.ceil(height / row) + 12);
+  // Keep playlist numbers and column widths stable during a background sort.
+  // As before, only allow playlist edits once the new order is committed.
+  const playlist = sorting ? undefined : displayed;
   const positions = useMemo(
-    () => playlist && playlistPositions(playlist.ids, rows),
-    [playlist, rows],
+    () => displayed && playlistPositions(displayed.ids, rows),
+    [displayed, rows],
   );
   const position = (n: number) => positions?.[n] ?? n;
-  const digits = String(playlist?.ids.length ?? rows.length).length;
+  const digits = String(displayed?.ids.length ?? rows.length).length;
   const gutter = numbers
     ? Math.ceil(
-        (Math.max(2, digits) * 8 + (playlist?.overlay ? 20 : 14)) * scale,
+        (Math.max(2, digits) * 8 + (displayed?.overlay ? 20 : 14)) * scale,
       )
     : 0;
   const keys: Field[] = ["title", ...show];
@@ -234,17 +296,17 @@ export const CrateRows = memo(function CrateRows({
     "--columns":
       (gutter ? gutter + "px " : "") +
       keys
-        .map(
-          (k) =>
-            "minmax(" +
-            width(k) +
-            "px," +
-            (k === "title" ? 2.2 : k === "artist" ? 1.35 : 0.45) +
-            "fr)",
+        .map((k) =>
+          sizes[k]
+            ? width(k) + "px"
+            : "minmax(" +
+              width(k) +
+              "px," +
+              (k === "title" ? 2.2 : k === "artist" ? 1.35 : 0.45) +
+              "fr)",
         )
-        .join(" ") +
-      " 25px",
-    "--min": keys.reduce((n, k) => n + width(k), 25 + gutter) + "px",
+        .join(" "),
+    "--min": keys.reduce((n, k) => n + width(k), gutter) + "px",
     "--row-height": row + "px",
     "--column-height": head + "px",
   } as CSSProperties;
@@ -310,9 +372,9 @@ export const CrateRows = memo(function CrateRows({
           <button
             data-id="sort-order"
             className="positionHead"
-            aria-label={playlist ? "Playlist position" : "Library order"}
+            aria-label={displayed ? "Playlist position" : "Library order"}
             data-hint={
-              playlist ? "Restore playlist order" : "Restore library order"
+              displayed ? "Restore playlist order" : "Restore library order"
             }
             data-sort={sort.by === "order" ? "ascending" : "none"}
             onClick={() => setSort({ by: "order", desc: false })}
@@ -333,26 +395,38 @@ export const CrateRows = memo(function CrateRows({
           ].includes(k);
           const active = sort.by === k;
           return (
-            <button
-              key={k}
-              data-id={"sort-" + k}
-              data-sort={
-                active ? (sort.desc ? "descending" : "ascending") : "none"
-              }
-              data-hint={
-                k === "plays" ? "Local plays plus imported plays" : undefined
-              }
-              onClick={() =>
-                setSort({ by: k, desc: active ? !sort.desc : first })
-              }
-            >
-              {names[k]}
-              {active && (
-                <span className={sort.desc ? "" : "ascending"}>
-                  <Icon name="down" size={10} />
-                </span>
+            <div className="columnHeading" key={k}>
+              <button
+                data-id={"sort-" + k}
+                data-sort={
+                  active ? (sort.desc ? "descending" : "ascending") : "none"
+                }
+                data-hint={
+                  k === "plays" ? "Local plays plus imported plays" : undefined
+                }
+                onClick={() =>
+                  setSort({ by: k, desc: active ? !sort.desc : first })
+                }
+              >
+                {names[k]}
+                {active && (
+                  <span className={sort.desc ? "" : "ascending"}>
+                    <Icon name="down" size={10} />
+                  </span>
+                )}
+              </button>
+              {resize && (
+                <ColumnGrip
+                  field={k}
+                  onSize={(value) => {
+                    const next = { ...sizes };
+                    if (value === undefined) delete next[k];
+                    else next[k] = value;
+                    resize(next);
+                  }}
+                />
               )}
-            </button>
+            </div>
           );
         })}
         <button
@@ -368,7 +442,7 @@ export const CrateRows = memo(function CrateRows({
         <div style={{ height: start * row }} />
         {rows.slice(start, end).map((t, j) => {
           const slot = position(start + j);
-          const added = playlist?.overlay?.placed.has(slot);
+          const added = displayed?.overlay?.placed.has(slot);
           const on = sides.filter((i) => loaded[i] === t.id);
           const label = on.length
             ? "Loaded on " +
@@ -376,6 +450,18 @@ export const CrateRows = memo(function CrateRows({
               on.map(letter).join(", ") +
               " · "
             : "";
+          const begin = (data: DataTransfer) => {
+            select(t.id, start + j);
+            return grabTrack(
+              data,
+              t,
+              playlist && {
+                list: playlist,
+                index: slot,
+                fixed: !!playlist.overlay && !added,
+              },
+            );
+          };
           return (
             <div
               key={t.id + "-" + (j + start)}
@@ -392,6 +478,8 @@ export const CrateRows = memo(function CrateRows({
               data-private={t.privateList || t.privateTrack || undefined}
               data-loaded={on.map(letter).join(",")}
               role="listitem"
+              tabIndex={start + j === index ? 0 : -1}
+              aria-haspopup="dialog"
               aria-label={
                 label +
                 t.title +
@@ -401,10 +489,21 @@ export const CrateRows = memo(function CrateRows({
               }
               aria-posinset={start + j + 1}
               aria-setsize={rows.length}
-              onClick={() => select(t.id, start + j)}
+              onClick={(e) => {
+                select(t.id, start + j);
+                if (
+                  e.shiftKey &&
+                  e.detail === 1 &&
+                  !e.button &&
+                  !(e.target as Element).closest("button") &&
+                  (!t.unavailable || t.beatport)
+                )
+                  open(t, true);
+              }}
               onDoubleClick={(e) => {
                 if (
                   e.button ||
+                  e.shiftKey ||
                   (e.target as Element).closest("button") ||
                   (t.unavailable && !t.beatport)
                 )
@@ -414,18 +513,15 @@ export const CrateRows = memo(function CrateRows({
               }}
               onContextMenu={(e) => menu(t, e, start + j)}
               draggable={!t.unavailable}
-              onDragStart={(e) => {
-                grabTrack(
-                  e.dataTransfer,
-                  t,
-                  playlist && {
-                    list: playlist,
-                    index: slot,
-                    fixed: !!playlist.overlay && !added,
-                  },
-                );
-                select(t.id, start + j);
+              onPointerDown={(e) => {
+                if (
+                  !t.unavailable &&
+                  root.current &&
+                  !(e.target as Element).closest("button")
+                )
+                  startRowDrag(e.nativeEvent, root.current, begin);
               }}
+              onDragStart={(e) => begin(e.dataTransfer)}
             >
               {numbers && (
                 <span
@@ -481,14 +577,6 @@ export const CrateRows = memo(function CrateRows({
                   {cell(t, k, camelot)}
                 </span>
               ))}
-              <button
-                type="button"
-                className="bare moreTrack"
-                aria-label={"Track actions for " + t.title}
-                onClick={(e) => menu(t, e, start + j)}
-              >
-                <Icon name="dots" size={14} />
-              </button>
             </div>
           );
         })}

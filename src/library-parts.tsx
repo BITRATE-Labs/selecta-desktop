@@ -1,3 +1,4 @@
+import { confirmAdditions } from "./playlist-duplicates";
 import {
   memo,
   useLayoutEffect,
@@ -6,6 +7,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { createPortal } from "react-dom";
 import {
   sides,
   songMap,
@@ -126,7 +128,8 @@ function Flyout({
   const dialog = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
     const d = dialog.current!;
-    d.showModal();
+    // Keep transport controls reachable while a library menu is open.
+    d.show();
     const arrange = () => {
       d.style.left =
         Math.max(6, Math.min(at.x, window.innerWidth - d.offsetWidth - 8)) +
@@ -145,22 +148,38 @@ function Flyout({
       d.close();
     };
   }, [at]);
-  return (
+  useLayoutEffect(() => {
+    const outside = (e: PointerEvent) => {
+      if (e.target instanceof Node && !dialog.current?.contains(e.target))
+        close();
+    };
+    const escape = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !document.querySelector(":modal")) {
+        e.preventDefault();
+        close();
+      }
+    };
+    document.addEventListener("pointerdown", outside, true);
+    document.addEventListener("keydown", escape, true);
+    return () => {
+      document.removeEventListener("pointerdown", outside, true);
+      document.removeEventListener("keydown", escape, true);
+    };
+  }, [close]);
+  return createPortal(
     <dialog
       className="libraryMenu"
       aria-label={label}
       ref={dialog}
       onCancel={close}
-      onPointerDown={(e) => {
-        if (e.target === dialog.current) close();
-      }}
       onContextMenu={(e) => {
         e.stopPropagation();
         e.preventDefault();
       }}
     >
       <div>{children}</div>
-    </dialog>
+    </dialog>,
+    document.body,
   );
 }
 
@@ -257,18 +276,30 @@ export function TrackOptions({
   const openBeatport = useContext(OpenBeatport);
   const lists = lib.catalog?.playlists ?? [];
   const current = lists.find((l) => l.key === source);
-  const pick = (key: string, add: boolean) =>
-    exactId(song.id)
-      .then((id) =>
-        send("playlist", {
-          action: add ? "include" : "remove_at",
-          key,
-          id,
-          index: add ? undefined : occurrence,
-        }),
-      )
-      .then(close)
+  const pick = (key: string, add: boolean) => {
+    close();
+    void exactId(song.id)
+      .then(async (id) => {
+        if (add) {
+          const list = lists.find((l) => l.key === key);
+          if (!list || !(await confirmAdditions(list, [id], song.id)).length)
+            return;
+          await send("playlist", {
+            action: "place",
+            key,
+            id,
+            allow_duplicates: list.ids.includes(id),
+          });
+        } else
+          await send("playlist", {
+            action: "remove_at",
+            key,
+            id,
+            index: occurrence,
+          });
+      })
       .catch(complain);
+  };
   return (
     <Flyout at={at} label="Track actions" close={close}>
       <div className="trackOptions">
@@ -366,7 +397,6 @@ export function TrackOptions({
                 key={l.key}
                 className="bare"
                 data-add={l.key}
-                disabled={l.ids.includes(song.id)}
                 onClick={() => pick(l.key, true)}
               >
                 <Icon
@@ -503,7 +533,16 @@ export function ListEdit({ job, close }: { job: EditList; close: () => void }) {
     </Pop>
   );
 }
+const playlistDrag = "application/x-selecta-playlist";
+function reorderPlaylist(key: string, anchor: string, after: boolean) {
+  if (key && key !== anchor)
+    void send("playlist", { action: "reorder", key, anchor, after }).catch(
+      complain,
+    );
+}
 type SourceProps = {
+  id: string;
+  hidden: boolean;
   byList: Map<string, Playlist>;
   walk: Ref<WalkSources>;
   controls?: ReactNode;
@@ -516,6 +555,8 @@ type SourceProps = {
   xml: () => void;
 };
 export const SourceTree = memo(function SourceTree({
+  id,
+  hidden,
   byList,
   walk,
   controls,
@@ -531,6 +572,8 @@ export const SourceTree = memo(function SourceTree({
   const openBeatport = useContext(OpenBeatport);
   const [find, searchLists] = useState<string | null>(null);
   const view = useSources(lib, practice, source, folders, walk, find ?? "");
+  const personal = lib.catalog?.playlists ?? [];
+  const menuIndex = personal.findIndex((l) => l.key === menu?.list.key);
   const playList = (key: string, kind: "list" | "demo" | "bpSet") => {
     const list = byList.get(key);
     if (!list) return null;
@@ -544,14 +587,31 @@ export const SourceTree = memo(function SourceTree({
       <div
         key={list.key}
         data-list={list.key}
+        draggable={key.startsWith("mine-")}
+        onDragStart={(e) => {
+          if (!key.startsWith("mine-")) return;
+          e.dataTransfer.effectAllowed = "move";
+          e.dataTransfer.setData(playlistDrag, key);
+        }}
         className={
           "playlistItem " +
           (list.overlay ? "linked " : "") +
           (source === list.key ? "chosen" : "") +
           (notCached(list) ? " notCached" : "")
         }
-        onContextMenu={kind === "list" ? (e) => actions(here(e)) : undefined}
+        onContextMenu={kind !== "demo" ? (e) => actions(here(e)) : undefined}
         onDragOver={(e) => {
+          if (
+            key.startsWith("mine-") &&
+            e.dataTransfer.types.includes(playlistDrag)
+          ) {
+            e.preventDefault();
+            e.dataTransfer.dropEffect = "move";
+            const rect = e.currentTarget.getBoundingClientRect();
+            e.currentTarget.dataset.insert =
+              e.clientY >= rect.top + rect.height / 2 ? "after" : "before";
+            return;
+          }
           if (acceptsPlaylist(e.dataTransfer, list)) {
             e.preventDefault();
             e.dataTransfer.dropEffect = movingRow(e.dataTransfer, list)
@@ -561,11 +621,27 @@ export const SourceTree = memo(function SourceTree({
           }
         }}
         onDragLeave={(e) => {
-          if (!e.currentTarget.contains(e.relatedTarget as Node | null))
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+            delete e.currentTarget.dataset.insert;
             e.currentTarget.classList.remove("dropping");
+          }
         }}
         onDrop={(e) => {
           e.currentTarget.classList.remove("dropping");
+          delete e.currentTarget.dataset.insert;
+          if (
+            key.startsWith("mine-") &&
+            e.dataTransfer.types.includes(playlistDrag)
+          ) {
+            e.preventDefault();
+            const rect = e.currentTarget.getBoundingClientRect();
+            reorderPlaylist(
+              e.dataTransfer.getData(playlistDrag),
+              key,
+              e.clientY >= rect.top + rect.height / 2,
+            );
+            return;
+          }
           if (!acceptsPlaylist(e.dataTransfer, list)) return;
           e.preventDefault();
           void placeTrack(e.dataTransfer, list).catch(complain);
@@ -590,19 +666,6 @@ export const SourceTree = memo(function SourceTree({
           !!list.overlay?.placed.size,
           !!list.warning && !notCached(list),
         )}
-
-        {(kind === "list" || (kind === "bpSet" && openBeatport)) && (
-          <button
-            type="button"
-            className="bare listDots"
-            aria-label={
-              (kind === "bpSet" ? "Manage " : "Options for ") + list.name
-            }
-            onClick={(e) => actions(here(e))}
-          >
-            <Icon name="dots" size={13} />
-          </button>
-        )}
       </div>
     );
   };
@@ -619,6 +682,7 @@ export const SourceTree = memo(function SourceTree({
         type="button"
         className="bare"
         data-source={value}
+        aria-label={name}
         key={value}
         aria-pressed={source === value}
         {...(hint ? card(name, hint) : {})}
@@ -678,18 +742,17 @@ export const SourceTree = memo(function SourceTree({
             className={
               "playlistItem " + (source === "beatport" ? "chosen" : "")
             }
+            onContextMenu={
+              openBeatport
+                ? (e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    openBeatport();
+                  }
+                : undefined
+            }
           >
             {item("beatport", "Beatport", "BP")}
-            {openBeatport && (
-              <button
-                type="button"
-                className="bare listDots"
-                aria-label="Open Beatport"
-                onClick={() => openBeatport()}
-              >
-                <Icon name="dots" size={13} />
-              </button>
-            )}
           </div>
         );
       case "external":
@@ -732,6 +795,8 @@ export const SourceTree = memo(function SourceTree({
     <nav
       ref={view.viewport}
       onScroll={view.onScroll}
+      id={id}
+      inert={hidden}
       className="sourceList"
       aria-label="Playlists and folders"
     >
@@ -865,6 +930,22 @@ export const SourceTree = memo(function SourceTree({
             </button>
             {menu.list.key.startsWith("mine-") ? (
               <>
+                {[-1, 1].map((step) => {
+                  const neighbor = personal[menuIndex + step];
+                  return (
+                    <button
+                      key={step}
+                      className="bare"
+                      disabled={menuIndex < 0 || !neighbor}
+                      onClick={() => {
+                        reorderPlaylist(menu.list.key, neighbor.key, step > 0);
+                        menuAt(undefined);
+                      }}
+                    >
+                      {step < 0 ? "Move up" : "Move down"}
+                    </button>
+                  );
+                })}
                 <button className="bare" onClick={() => change("rename")}>
                   Rename…
                 </button>

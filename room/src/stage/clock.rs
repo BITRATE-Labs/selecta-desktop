@@ -6,6 +6,7 @@ mod dispatch;
 mod handoff;
 mod members;
 mod samples;
+mod studio;
 pub(super) use handoff::{Standby, standby};
 mod transfer;
 use members::Membership;
@@ -135,6 +136,7 @@ struct Pending {
 }
 #[derive(Default)]
 struct Peer {
+    studio: [Option<StudioReport>; DECKS],
     person: Person,
     vote_after: u64,
     ports: Channel,
@@ -188,6 +190,8 @@ struct Clock {
     pending: HashMap<u64, Pending>,
     next: u32,
     tracks: [Option<Key>; DECKS],
+    // Several decks can share one cached edit but have different loaders.
+    loaded_by: [String; DECKS],
     cache: BTreeMap<Key, Slot>,
     next_key: Key,
     aims: [Aim; DECKS],
@@ -244,6 +248,9 @@ impl Clock {
             // A client's audio thread cannot consume any later command early.
             if now >= self.last + pulse {
                 self.advance(now)?;
+                if !self.moving() {
+                    self.refresh_studio()?;
+                }
                 self.last = now;
                 self.broadcast(&Msg::Pulse(now), true);
                 // A copy every third report can bridge a delayed control
@@ -587,6 +594,7 @@ impl Clock {
         self.interrupt("A connection changed. The clock stayed here.");
         self.pointers.forget(who);
         let p = self.participants.get_mut(&who).unwrap();
+        p.studio = Default::default();
         p.ports = Channel::default();
         p.person.live = false;
         p.person.connected = false;

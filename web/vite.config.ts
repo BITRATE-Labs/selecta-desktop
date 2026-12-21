@@ -1,9 +1,11 @@
 // The browser site. `npm run web:build` writes static files to web/dist.
+import { buildSync } from "esbuild";
 import { join } from "node:path";
 import { defineConfig, loadEnv } from "vite";
 
 export default defineConfig(({ mode, command }) => {
   const env = loadEnv(mode, import.meta.dirname, "VITE_");
+  const sdk = process.env.SELECTA_SDK_ROOT;
   const relay = env.VITE_SELECTA_RELAY || "selecta-rooms.basicbit.net";
   // A local `wrangler dev` relay (web/check-relay.mjs) has no TLS.
   const secure = !/^(127\.0\.0\.1|localhost):\d+$/.test(relay);
@@ -21,11 +23,12 @@ export default defineConfig(({ mode, command }) => {
     dev ? "style-src 'self' 'unsafe-inline'" : "style-src 'self'",
     // The desktop UI inlines its small SVG and PNG assets.
     "img-src 'self' data:",
-    `connect-src 'self' ${relaySrc}${loopback}${dev ? " ws://localhost:*" : ""}`,
+    `connect-src 'self' ${sdk ? "https://upbeat-cormorant-912.convex.cloud " : ""}${relaySrc}${loopback}${dev ? " ws://localhost:*" : ""}`,
     "base-uri 'none'",
     "form-action 'none'",
   ].join("; ");
   return {
+    define: { "import.meta.env.VAULT_ENABLED": JSON.stringify(!!sdk && !dev) },
     root: import.meta.dirname,
     envDir: import.meta.dirname,
     // Practice runs the desktop UI (../src); its one Tauri import is
@@ -42,7 +45,7 @@ export default defineConfig(({ mode, command }) => {
       rollupOptions: {
         input: {
           listen: join(import.meta.dirname, "index.html"),
-          practice: join(import.meta.dirname, "practice.html"),
+          app: join(import.meta.dirname, "app.html"),
         },
       },
     },
@@ -54,6 +57,31 @@ export default defineConfig(({ mode, command }) => {
         // Cloudflare Pages and Workers static assets read this file. A
         // header can also forbid framing, which a meta policy cannot.
         generateBundle() {
+          if (sdk) {
+            const built = buildSync({
+              entryPoints: [join(import.meta.dirname, "vault-transfer.mjs")],
+              alias: {
+                "vault-prepare": join(
+                  sdk,
+                  "packages/sdk/src/import/prepare.ts",
+                ),
+                "vault-transfer": join(
+                  sdk,
+                  "packages/sdk/src/vault/transfer.ts",
+                ),
+              },
+              bundle: true,
+              write: false,
+              format: "esm",
+              target: "es2022",
+              minify: true,
+            });
+            this.emitFile({
+              type: "asset",
+              fileName: "vault-transfer.js",
+              source: built.outputFiles[0].contents,
+            });
+          }
           this.emitFile({
             type: "asset",
             fileName: "_headers",

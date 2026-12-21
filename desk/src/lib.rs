@@ -62,6 +62,26 @@ impl Mode {
             bail!("Open a recording first")
         }
     }
+    /// Approval covers the solo decks shown in the prompt, including empty slots.
+    /// Recheck after network admission before replacing the live mixer.
+    pub fn room_switch(&self, v: &Value) -> Result<()> {
+        if v["replaceDecks"].is_null() {
+            return self.replaceable();
+        }
+        let expected: [Option<(Id, u64)>; DECKS] = field(v, "replaceDecks")?;
+        let s = self.session()?;
+        ensure!(
+            s.status.lock().role == Actor::Solo,
+            "Leave the current room first"
+        );
+        let matches =
+            |board: &Board| board.decks.map(|d| d.ready().then_some((d.id, d.rev))) == expected;
+        ensure!(matches(&s.planned()), "The decks changed. Try again.");
+        let live = s.live.lock();
+        ensure!(live.recorder.is_none(), "Stop recording first");
+        ensure!(matches(&live.mix.board), "The decks changed. Try again.");
+        Ok(())
+    }
     pub fn replaceable(&self) -> Result<()> {
         if let Self::Active(s) = self {
             let l = s.live.lock();
@@ -402,7 +422,15 @@ impl Core {
                         l.audition.as_ref().and_then(Audition::cue_token),
                     )
                 };
-                let result = json!({"token":token,"view":view,"record":record,"wait":wait,"drop":drop,"room":room,"plan":planned,"late":late,"audition":audition,"cue_preview":cue_preview});
+                let mut result = json!({"token":token,"view":view,"record":record,"wait":wait,"drop":drop,"room":room,"plan":planned,"late":late,"audition":audition,"cue_preview":cue_preview});
+                if room.online
+                    && room.group.as_ref().is_some_and(|g| {
+                        g.settings.listing.is_some() && g.settings.listed == "Listed"
+                    })
+                    && let Some(id) = selecta_room::stage::public_id(&room.invite)
+                {
+                    result["room"]["public_id"] = json!(id);
+                }
                 (result, Some((room, view.board)))
             }
             Mode::Review(key, p) => {
@@ -542,7 +570,20 @@ impl Core {
                         && marks.grid == entry.marks.grid
                         && marks.bpm == entry.marks.bpm),
             );
-            if m.empty_only {
+            if let Some(before) = m.smart_before {
+                let d = s.planned().decks[m.side];
+                ensure!(
+                    self.preferences.get().smart_load
+                        && d.rev == before
+                        && d.ready()
+                        && !d.holding
+                        && !d.offered
+                        && !d.jog.moving()
+                        && (!d.playing || d.fader == 0.),
+                    "The deck changed. Choose the track again"
+                );
+            }
+            if m.empty_only || m.smart_before.is_some() {
                 ensure!(
                     !host.checking(m.side) && !host.line(m.side),
                     "This deck is occupied"
@@ -669,7 +710,13 @@ impl Core {
         } else if matches!(m.op, Op::Sync | Op::Lock | Op::Assign) {
             // Don't remember a stale press or a gesture on somebody else's deck.
             let mut planned = s.planned();
-            planned.apply(s.status.lock().role, m)?;
+            let status = s.status.lock();
+            if status.shared_control() {
+                planned.apply_shared(status.role, m)?;
+            } else {
+                planned.apply(status.role, m)?;
+            }
+            drop(status);
             s.request(m)?;
             self.preferences.record(m);
         } else {
@@ -709,7 +756,8 @@ impl Core {
         );
         let status = s.status.lock().clone();
         ensure!(
-            status.online && (d.owner.is_none() || d.owner == Some(status.role)),
+            status.online
+                && (d.owner.is_none() || d.owner == Some(status.role) || status.shared_control()),
             "Take ownership of the deck first"
         );
         marks.validate(d.length)?;
@@ -765,7 +813,7 @@ impl Core {
             "Wait for the selected edit to be ready"
         );
         ensure!(
-            d.owner.is_none() || d.owner == Some(status.role),
+            d.owner.is_none() || d.owner == Some(status.role) || status.shared_control(),
             "Your friend owns this deck"
         );
         let next = s.planned().decks[i];

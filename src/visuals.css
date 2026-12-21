@@ -1,0 +1,212 @@
+.vjDesk {
+  position: fixed;
+  inset: max(43px, 2.75rem) 0 0;
+  z-index: 7;
+  display: flex;
+  flex-direction: column;
+  background: #0e1218;
+  color: var(--ink);
+  overflow: auto;
+}
+.vjDesk .vjHidden,
+.vjDesk.vjHidden {
+  position: fixed;
+  inset: auto auto 0 -1600px;
+  width: 1280px;
+  height: 720px;
+  pointer-events: none;
+  opacity: 0;
+}
+.vjBar,
+.vjQuick,
+.vjScreen > div:first-child,
+.vjWarning {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.vjBar,
+.vjWarning {
+  padding: 7px 12px;
+  flex-wrap: wrap;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+.vjBar strong {
+  font-size: 1.55rem;
+  margin-right: 10px;
+}
+.vjEffects,
+.vjEffects label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.vjEffects {
+  flex-wrap: wrap;
+}
+.vjEffects > span,
+.vjEffects label {
+  color: var(--muted);
+}
+.vjEffects label span {
+  min-width: 4.2rem;
+  font-variant-numeric: tabular-nums;
+}
+.vjEffects input[type="range"] {
+  width: clamp(9rem, 11vw, 16rem);
+  accent-color: var(--accent);
+}
+.vlInspector .vjEffects > span {
+  width: 100%;
+}
+.vlInspector .vjEffects label {
+  display: flex;
+  width: 100%;
+}
+.vlInspector .vjEffects input[type="range"] {
+  flex: 1;
+  min-width: 0;
+}
+.vjEffects button:last-child:not([aria-pressed="false"]) {
+  color: var(--amber);
+  border-color: currentColor;
+}
+.vjStatus {
+  color: var(--muted);
+  flex: 1;
+}
+.vjBar button,
+.vjBar select {
+  min-height: 29px;
+}
+.vjDesk button[aria-pressed="true"],
+.vjQuick button[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: #163b3b;
+  color: var(--accent);
+}
+.vjTake:not(:disabled) {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #09201e;
+  font-weight: 700;
+}
+.vjBar .vjTake {
+  min-width: 8rem;
+}
+.vjSwitch {
+  flex: 1;
+  min-height: 420px;
+  display: flex;
+  flex-direction: column;
+}
+.vjScreens {
+  flex: 1;
+  min-height: 190px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+  padding: 0 14px 12px;
+}
+.vjScreen {
+  display: grid;
+  grid-template-rows: 34px minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
+}
+.vjScreen > div:first-child {
+  justify-content: space-between;
+  color: var(--muted);
+}
+.vjScreen strong {
+  color: var(--accent);
+}
+.vjScreen:last-child strong {
+  color: var(--red);
+}
+.vjFrame {
+  background: black;
+  min-height: 0;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  border: 1px solid #37404d;
+}
+.vjFrame iframe {
+  min-height: 0;
+  min-width: 0;
+}
+.vjBank {
+  overflow: auto;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(146px, 1fr));
+  align-content: start;
+  gap: 10px;
+  padding: 12px;
+  flex: 0 1 clamp(132px, 26vh, 322px);
+}
+.vjTile {
+  position: relative;
+  min-width: 0;
+}
+.vjTile button:first-child {
+  display: block;
+  width: 100%;
+  padding: 3px;
+  text-align: left;
+}
+.vjTile :is(img, video, em) {
+  width: 100%;
+  aspect-ratio: 16/9;
+  object-fit: cover;
+  background: #090b0f;
+  display: block;
+}
+.vjTile span {
+  display: block;
+  padding: 4px 3px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.vjTile button + button {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  background: #11161dee;
+  font-size: 1.5rem;
+  padding: 0;
+  width: 25px;
+  height: 25px;
+}
+.vjWarning {
+  color: var(--amber);
+  justify-content: space-between;
+}
+.vjEmpty {
+  grid-column: 1/-1;
+  justify-self: start;
+  padding: 18px;
+}
+.vjObs {
+  padding: 16px;
+  overflow: auto;
+  width: min(840px, 100%);
+  margin: 0 auto;
+}
+.vjQuick {
+  gap: 2px;
+}
+@container title (max-width:1250px) {
+  .vjQuick {
+    display: none;
+  }
+}
+
+button.vjStopWindow {
+  color: #fff;
+  background: #942743;
+  border-color: #ef7896;
+  white-space: nowrap;
+}

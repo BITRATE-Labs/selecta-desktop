@@ -545,6 +545,7 @@
   letter-spacing: 1px;
 }
 .master {
+  cursor: pointer;
   flex: 1;
   min-height: 50px;
 }
@@ -558,27 +559,23 @@
 .masterScale .vu {
   width: 17px;
 }
-/* Upward boost shares the gain reduction strip, filling from the bottom. */
+/* Each half spans 12 dB. Both fills start at unity. */
 .masterScale .lift {
   display: flex;
+  flex-direction: column-reverse;
   position: relative;
 }
 .masterScale .lift .reduction {
   pointer-events: none;
-}
-.monitor .masterScale .reduction.boost {
-  position: absolute;
-  inset: 0;
-  width: auto;
-  background: none;
+  flex: 1;
 }
 .reduction.boost i {
-  background: #77afff;
+  background: var(--accent);
   transform-origin: center bottom;
 }
 .master > output.boosting,
 .master > output b {
-  color: #77afff;
+  color: var(--accent);
 }
 .master > output.boosting {
   font-weight: 700;
@@ -622,11 +619,13 @@
   }
 }
 .master > output {
+  /* Peak, boost and reduction use different font sizes. Their line box
+     must stay the same height so the meter never moves with the music. */
   contain: size layout;
-  height: 1lh;
+  flex: 0 0 1.4rem;
   width: 100%;
   text-align: center;
-  font: 1.1rem var(--mono);
+  font: 1.1rem/1.4rem var(--mono);
   color: #c8d4e0;
 }
 .headphones {
@@ -846,4 +845,36 @@ main:not(.values) .mixer:not([data-labels="full"]) .rotary .dial .dialTitle {
 }
 .channel .rotor:is(:hover, :focus-visible) > i {
   border-color: var(--color);
+}
+
+.faderEnds {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-self: center;
+  width: min(100%, 68px);
+  width: min(round(down, 100%, 2px), 68px);
+  gap: 2px;
+  flex: none;
+}
+.faderEnds button {
+  box-sizing: border-box;
+  width: 100%;
+  margin: 0;
+  display: grid;
+  place-items: center;
+  min-width: 0;
+  padding: 0;
+  min-height: 0;
+  height: clamp(18px, 4.6cqh, 25px);
+  color: #c6d2df;
+  background: #212934;
+  border: 1px solid #36404d;
+  box-shadow: none;
+}
+.faderEnds svg {
+  max-width: 100%;
+}
+.faderEnds button:enabled:is(:hover, :focus-visible) {
+  border-color: var(--color);
+  color: white;
 }

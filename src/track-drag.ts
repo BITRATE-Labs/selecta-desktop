@@ -1,3 +1,5 @@
+import { uniqueAdds } from "./library-drop";
+import { confirmAdditions } from "./playlist-duplicates";
 import { complain, send, type Song } from "./api";
 import { hasFiles, importDrop, dropSummary } from "./explorer";
 import { exactId } from "./rekordbox";
@@ -92,6 +94,7 @@ export function grabTrack(data: DataTransfer, song: Song, origin?: Origin) {
   }
   const card = dragCard(song);
   if (card) data.setDragImage(card, 8, 8);
+  return card;
 }
 
 export async function saveAddition(
@@ -121,12 +124,14 @@ export async function placeTrack(
   if (!acceptsPlaylist(data, list)) return;
   if (hasFiles(data)) {
     const result = await importDrop(data);
-    const ids = result.ids;
+    const ids = await confirmAdditions(list, result.ids);
+    if (!ids.length) return;
     try {
       if (list.overlay) await saveAddition(list, ids, undefined, anchor);
       else
         await send("playlist", {
           action: "insert",
+          allow_duplicates: uniqueAdds(list.ids, ids).length !== ids.length,
           key: list.key,
           ids,
           anchor,
@@ -156,10 +161,13 @@ export async function placeTrack(
   // Dropped back on itself.
   if (from !== undefined && anchor?.index === from) return;
   const id = await exactId(track);
+  if (from === undefined && !(await confirmAdditions(list, [id], track)).length)
+    return;
   if (list.overlay) await saveAddition(list, id, from, anchor);
   else
     await send("playlist", {
       action: "place",
+      allow_duplicates: from === undefined && list.ids.includes(id),
       key: list.key,
       id,
       anchor,

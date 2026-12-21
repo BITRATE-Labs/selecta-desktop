@@ -44,6 +44,20 @@ export function DeckDefaults({ settings }: { settings: DeckSettings }) {
           ? "Each deck remembers Sync, Key lock, its pad page and crossfader side. Set either switch above to apply it to all decks on the next load."
           : "Use these defaults for all decks. Every session starts with fresh pad pages and routing."}
       </p>
+      <label>
+        Smart deck loading
+        <input
+          data-id="smart-load"
+          type="checkbox"
+          checked={settings.smart_load}
+          onChange={(e) => change("smart_load", e.currentTarget.checked)}
+        />
+      </label>
+      <p>
+        Double-click or Shift-click to fill an empty deck first. When full,
+        reuse your playing deck with its fader at zero, then your stopped deck
+        with the most time in the mix.
+      </p>
       <details>
         <summary>Advanced</summary>
         <label>
@@ -88,8 +102,8 @@ export function StemSettings({ settings }: { settings: DeckSettings }) {
         />
       </label>
       <p>
-        Offline practice only. Each local track starts preparing as it loads and
-        uses Instant until a section is ready.
+        Prepare tracks on this computer as audio loads. Rooms use Instant until
+        everyone has matching Studio stems for the section.
       </p>
       {cache != null && (
         <details>

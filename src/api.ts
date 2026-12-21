@@ -121,6 +121,7 @@ export type RoomGroup = {
     listed: string;
     requests: boolean;
     reactions: boolean;
+    open_control?: boolean;
   };
   requests?: Role[];
   reactions?: { id: number; role: Role; kind: Reaction }[];
@@ -188,7 +189,13 @@ export function listening(s: Pick<Snapshot, "room">) {
   );
 }
 export function mayUse(d: Pick<Deck, "owner">, s: Pick<Snapshot, "room">) {
-  return d.owner ? d.owner === s.room?.role : !listening(s);
+  const r = s.room;
+  if (
+    r?.group?.settings?.open_control &&
+    r.group.people.some((p) => p.role === r.role && p.access !== "listener")
+  )
+    return true;
+  return d.owner ? d.owner === r?.role : !listening(s);
 }
 export function roomTrack(card: RoomCard, d: Deck): Song {
   return { ...card, marks: d.marks, tagged: true, path: "", remote: true };
@@ -359,6 +366,7 @@ export type MasterBus = {
   headroom: number;
   clip: boolean;
   rider: boolean;
+  rider_max: number;
   legacy?: boolean;
 };
 export type Phones = {
@@ -405,8 +413,17 @@ export type Levels = {
   limiting?: number;
   compression?: number;
   boost?: number;
+  /** Signed reduction in dB. Negative values add gain. */
   rider?: number;
+  rider_state?:
+    | "no_signal"
+    | "measuring"
+    | "at_level"
+    | "peak_guard"
+    | "lifting"
+    | "cutting";
   bands?: number[][];
+  band_peaks?: number[][];
   sampler?: number;
   a: number;
   b: number;
@@ -494,6 +511,7 @@ export function external(a: Audio, i: Side) {
 export type Audio = {
   detail: string;
   running: boolean;
+  continuing?: boolean;
   error: string;
   separate: boolean;
   choice: Choice;
@@ -502,6 +520,7 @@ export type Audio = {
   devices: { name: string; channels: number; rate: number }[];
 };
 export type Room = {
+  public_id?: string;
   group?: RoomGroup;
   blocked: number;
   role: Role;
@@ -523,6 +542,8 @@ export type DeckSettings = {
   lock: boolean;
   remember: boolean;
   live_eject: boolean;
+  smart_load: boolean;
+  confirm_close: boolean;
   studio: boolean;
   stem_cache: number;
   last: Four<{
@@ -541,6 +562,7 @@ export type StemProgress = {
   enabled: boolean;
   preparing: boolean;
   waiting: boolean;
+  waiting_audio: boolean;
   active: number | null;
   error: string | null;
 };

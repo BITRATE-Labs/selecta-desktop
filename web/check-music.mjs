@@ -161,7 +161,7 @@ console.log(JSON.stringify(result.decoders, null, 1));
 
 // 2. The page.
 const server = await serve(site);
-const url = `http://127.0.0.1:${server.address().port}/practice.html`;
+const url = `http://127.0.0.1:${server.address().port}/app.html`;
 const edge = await browser(join(out, "browser"), out);
 const { call, evaluate, shot } = edge.page;
 const { size, click, key, read, until } = controls(edge.page);
@@ -224,8 +224,7 @@ try {
   await size(1440, 900);
   result.open_ms = await open();
   note("desk open");
-  while ((await read("library")).demos.length < 4) await delay(100);
-  note("demo crate listed");
+  check(!(await read("library")).demos.length, "no generated tracks");
 
   // Add the generated tracks through the page's file input.
   const { root: doc } = await call("DOM.getDocument", { depth: -1 });
@@ -236,7 +235,7 @@ try {
   const files = tracks.map((t) => join(music, t.name));
   let t = performance.now();
   await call("DOM.setFileInputFiles", { nodeId, files });
-  while ((await songs()).length < 4 + tracks.length) {
+  while ((await songs()).length < tracks.length) {
     if (performance.now() - t > 300000) throw Error("Tracks did not arrive");
     await delay(200);
   }
@@ -309,7 +308,7 @@ try {
   );
   const all = await rowCount();
   result.search.all = all;
-  check(all === 4 + tracks.length, "clearing the search: " + all);
+  check(all === tracks.length, "clearing the search: " + all);
   await click(`[data-id="filters-0"]`);
   result.search.key = await choose(`select[aria-label="Pane key"]`, [
     "Am",
@@ -434,7 +433,7 @@ try {
   await key("a");
 
   // Every track through deck B, one after another: memory stays bounded.
-  const own = (await songs()).filter((r) => !lib.demos.includes(r.id));
+  const own = await songs();
   await evaluate(`selectaLoad.length = 0; true`);
   t = performance.now();
   // The UI's own request for "load on deck 2", without the clicks.

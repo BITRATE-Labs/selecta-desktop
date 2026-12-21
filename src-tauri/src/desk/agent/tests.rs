@@ -15,7 +15,7 @@ fn controls_cover_every_op_and_names_round_trip() {
         assert_eq!(parsed, op);
         assert_eq!(row.agents, not_for_agents(op).is_none(), "{}", row.name);
     }
-    assert_eq!(OPS.last(), Some(&Op::Rider));
+    assert_eq!(OPS.last(), Some(&Op::RiderMax));
     let list = controls();
     assert_eq!(list["controls"].as_array().unwrap().len(), OPS.len());
 }

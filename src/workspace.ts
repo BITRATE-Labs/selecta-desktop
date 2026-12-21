@@ -380,6 +380,33 @@ export async function workspace(name: string, notes: Report, h: Driver) {
     }
     return;
   }
+  const arrange = async (split: string, picks: number[]) => {
+    find(byId("panes-" + split)).dispatchEvent(
+      new MouseEvent("click", { bubbles: true, shiftKey: true }),
+    );
+    for (const pick of picks) await click("arrange-" + pick);
+  };
+  const searches = () =>
+    Array.from(
+      document.querySelectorAll<HTMLInputElement>(".shelf .search input"),
+      (e) => e.value,
+    );
+  const original = searches();
+  input(find<HTMLInputElement>(within(0, ".search input")), "left pane");
+  input(find<HTMLInputElement>(within(1, ".search input")), "right pane");
+  await arrange("quad", [3, 0]);
+  check(
+    searches()[3] === "left pane" && searches()[0] === "right pane",
+    "placed panes",
+  );
+  await arrange("splitX", [3, 0]);
+  check(
+    searches().join() === "left pane,right pane",
+    "kept panes in pick order",
+  );
+  original.forEach((value, i) =>
+    input(find<HTMLInputElement>(within(i, ".search input")), value),
+  );
   await click("menu-Library");
   const one = [
     ...document.querySelectorAll<HTMLButtonElement>(".menuList button"),

@@ -43,7 +43,8 @@ Open **B2B → Cursors** to hide the pointers and stop sharing yours. Selecta re
 - Load an edit onto a free deck. Use the overview to choose a beat even while the track is preparing, when a duration is available. The progress bar in **B2B** shows the common playable section. **Connection details → Recent transfers** shows which DJ is receiving which track and position.
 - Wait for **Ready** and press **Play**. A blocked press expires. Scrubbing a stopped deck prioritizes the new position and the audio on either side. If a jump during playback needs more audio, the current passage continues. Try the jump again once the destination is buffered.
 - To hear deck 2 privately, bring its channel fader down and light its headphone button. Check the separate output first. The first kick stays out of the master. When you're ready, raise the channel fader and swap the lows.
-- To give deck 2 to a friend while it plays, open **Pass deck** on deck 2 and choose their name. They can select **Accept deck** or **Decline**. You keep control until they accept. You can cancel a pending handoff.
+- New rooms let all admitted DJs control the decks. Only the owner can turn off **Let all DJs control every deck** in audience settings. This setting gives spectators no additional controls. Moving a fader or transport leaves the assigned DJ in place.
+- With shared control off, to give deck 2 to a friend while it plays, open **Pass deck** on deck 2 and choose their name. They can select **Accept deck** or **Decline**. You keep control until they accept. You can cancel a pending handoff.
 - Choose **Decks → Sampler** to [cut a sound](Library-and-pads.md#cut-a-sample). The room has its own pads. Your practice cuts stay local.
 
 ### Keep a dubplate private

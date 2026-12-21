@@ -30,6 +30,14 @@ impl Clock {
             .context("DJ left the room")?;
         let listener = p.person.access == Access::Listener;
         match msg {
+            Msg::Studio(report) => {
+                let side = report.side;
+                let d = self.board.decks.get(side).context("Invalid Studio deck")?;
+                if p.person.connected && p.person.live && report.matches(d) {
+                    p.studio[side] = Some(report);
+                }
+                return Ok(());
+            }
             Msg::React(kind) => {
                 self.react(who, kind);
                 return Ok(());
@@ -189,7 +197,7 @@ impl Clock {
     fn action(&mut self, who: Actor, m: Change, card: Option<Card>, ticket: u64) -> Result<()> {
         let i = m.side;
         ensure!(
-            i < DECKS && !matches!(m.op, Op::Ready | Op::Resume | Op::Retry),
+            i < DECKS && !matches!(m.op, Op::Ready | Op::Resume | Op::Retry | Op::DetailedParts),
             "Reserved operation"
         );
         let m = m.resolve(&self.board);
@@ -202,6 +210,7 @@ impl Clock {
                 .context("Choose your local track")?;
             let key = self.reserve(who, card, Reason::Load, ticket)?;
             self.tracks[i] = Some(key);
+            self.loaded_by[i] = self.participants[&who].person.name.clone();
             self.aims[i] = Aim::default();
             self.commit(who, m)?;
             self.prune();
@@ -233,6 +242,7 @@ impl Clock {
         {
             ensure!(
                 self.turn.timing.leader == Some(who)
+                    || self.shared_control(who)
                     || self.board.decks.iter().any(|d| d.owner == Some(who)),
                 "Take a deck or ask the leader to adjust the shared mixer"
             )
@@ -240,7 +250,9 @@ impl Clock {
         if m.op == Op::Seek && !d.playing && m.partner.is_none() && !d.jog.moving() {
             let key = self.tracks[i].context("Choose a track first")?;
             ensure!(
-                m.rev == d.rev && m.id == d.id && d.owner == Some(who),
+                m.rev == d.rev
+                    && m.id == d.id
+                    && (d.owner == Some(who) || self.shared_control(who)),
                 "Deck or owner changed. Seek again"
             );
             let slot = &self.cache[&key];
@@ -284,6 +296,7 @@ impl Clock {
                 | Op::CopyDeck
                 | Op::Scrub
                 | Op::ScrubTo
+                | Op::AlignPoint
         ) {
             ensure!(
                 self.aims[i].seek.is_none() && d.ready(),
@@ -326,9 +339,16 @@ impl Clock {
         }
         Ok(())
     }
+    fn shared_control(&self, who: Actor) -> bool {
+        self.settings.open_control && self.live(who) && self.access(who) != Access::Listener
+    }
     fn trial(&self, who: Actor, m: Change) -> Result<Board> {
         let mut b = self.board;
-        b.apply(who, m)?;
+        if self.shared_control(who) {
+            b.apply_shared(who, m)?;
+        } else {
+            b.apply(who, m)?;
+        }
         Ok(b)
     }
     pub(super) fn commit(&mut self, who: Actor, m: Change) -> Result<()> {
@@ -340,11 +360,17 @@ impl Clock {
         if m.replaces_partner() {
             let j = m.partner_side();
             self.tracks[j] = self.tracks[i];
+            self.loaded_by[j] = self.loaded_by[i].clone();
             self.aims[j] = Aim::default();
         }
         for side in 0..DECKS {
             let prior = self.board.decks[side];
             let next = b.decks[side];
+            if next.rev != prior.rev || next.id != prior.id {
+                for p in self.participants.values_mut() {
+                    p.studio[side] = None;
+                }
+            }
             if let Some(owner) = next.owner
                 && let Some(text) = b.sync_notice(&self.board, side)
             {

@@ -54,3 +54,8 @@ assert.equal(
   envelope(quiet, 3, 4, gain).height,
   envelope(quiet, 99, 100, gain).height,
 );
+const dense = Uint8Array.of(255, 199, 133, 105);
+assert.ok(
+  envelope(dense, 0, 1).height < 0.9,
+  "Sustained dense bands leave visible headroom",
+);

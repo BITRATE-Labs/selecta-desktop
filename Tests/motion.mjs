@@ -223,6 +223,46 @@ for (const fault of [
   assert.equal(edge.owed, -1000);
   edge.drag(500);
   assert.equal(edge.owed, 500 * fpp - 1000);
+
+  // The track keeps playing between pointer-down and the drag threshold.
+  // A 4 ms dispatch delay also lets the previous speed run into each tick.
+  const playing = chase(head.pos, wave.length, fpp, 48000);
+  playing.drag(40);
+  let actual = head.pos + 80 * 48,
+    previous = 1;
+  for (let t = 0; t < 24; t++) {
+    const report = anchor(
+      undefined,
+      tick(t * 768, {
+        pos: actual - previous * 48 * 3,
+        speed: previous,
+        remaining: t ? 4000 : 0,
+      }),
+      100 + t * 16 - 3,
+    );
+    const rendered = atScreen(report, wave, 100 + t * 16);
+    assert.ok(Math.abs(rendered - actual) < 0.01);
+    const speed = playing.tick(16, 20, { ...report.decks[0], pos: rendered });
+    actual += 48 * (previous * 4 + speed * 12);
+    previous = speed;
+  }
+  assert.ok(
+    Math.abs(actual - (head.pos + 40 * fpp)) < 1,
+    "a held drag must settle at the grabbed frame despite ongoing playback",
+  );
+  assert.equal(previous, 0);
+  // A report for the previous velocity can arrive after the pointer turns.
+  // It must not drive a second correction in the old direction.
+  const reversing = chase(head.pos, wave.length, fpp, 48000);
+  reversing.drag(40);
+  assert.equal(reversing.tick(16, 20), SCRUB_MAX);
+  reversing.drag(-40);
+  const reverse = reversing.tick(16, 20, {
+    pos: head.pos - 2000,
+    speed: -1,
+    remaining: 4000,
+  });
+  assert.ok(reverse < 0);
 }
 
 console.log(

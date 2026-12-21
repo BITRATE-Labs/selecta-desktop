@@ -51,6 +51,7 @@ impl LocalCopy {
 }
 #[derive(Default)]
 pub(crate) struct Source {
+    pub(super) automatic: Mutex<()>,
     pub(super) state: Mutex<Option<Arc<Edition>>>,
     others: Mutex<BTreeMap<Kind, Arc<Edition>>>,
     next: AtomicU64,

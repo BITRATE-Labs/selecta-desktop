@@ -10,8 +10,10 @@ import {
   type ReactionKind,
 } from "../../src/shell-rules";
 import "../../src/welcome.css";
+import { linkedRoom, listenerLink } from "../../src/room-link";
+import { Cursors } from "./spectator";
 import { Ear } from "./ear";
-import { invite, publicRooms, RELAY, type PublicRoom } from "./relay";
+import { invite, publicRooms, type PublicRoom } from "./relay";
 import {
   listenerModule,
   Listening,
@@ -49,16 +51,26 @@ const problems = (rooms: PublicRoom[]) =>
 type Listed = PublicRoom & { problem: string };
 function Home({ join }: { join: (code: string, name?: string) => void }) {
   const [code, setCode] = useState("");
+  const [target, select] = useState(() => linkedRoom(location.hash));
+  useEffect(() => {
+    const changed = () => select(linkedRoom(location.hash));
+    window.addEventListener("hashchange", changed);
+    return () => window.removeEventListener("hashchange", changed);
+  }, []);
+  const [chosen, choose] = useState<Listed>();
   const [rooms, setRooms] = useState<Listed[] | null | undefined>();
   useEffect(() => {
+    if (chosen && chosen.room === target) return;
     let live = true;
     const load = async () => {
       const list = await publicRooms();
       const why = list ? await problems(list).catch(() => []) : [];
-      if (live)
-        setRooms(
-          list?.map((r, i) => ({ ...r, problem: why[i] ?? "" })) ?? null,
-        );
+      if (!live) return;
+      const rows =
+        list?.map((r, i) => ({ ...r, problem: why[i] ?? "" })) ?? null;
+      setRooms(rows);
+      const linked = rows?.find((r) => r.room === target);
+      if (linked && !linked.problem) choose(linked);
     };
     void load();
     const t = setInterval(() => {
@@ -68,7 +80,44 @@ function Home({ join }: { join: (code: string, name?: string) => void }) {
       live = false;
       clearInterval(t);
     };
-  }, []);
+  }, [chosen, target]);
+  const match =
+    chosen && chosen.room === target
+      ? chosen
+      : rooms?.find((r) => r.room === target);
+  if (target) {
+    const back = () => {
+      history.replaceState(null, "", location.pathname);
+      choose(undefined);
+      select(undefined);
+    };
+    if (match && !match.problem)
+      return (
+        <Room
+          key={target}
+          code={invite(match)}
+          name={match.name}
+          leave={back}
+        />
+      );
+    return (
+      <main className="home">
+        <p role="status">
+          {rooms === undefined
+            ? "Looking for the room…"
+            : rooms === null
+              ? "Public rooms are unavailable right now."
+              : match
+                ? match.problem
+                : "This room has ended or is no longer public."}
+        </p>
+        <button onClick={back}>All rooms</button>
+        {match && match.problem.includes("Reload") && (
+          <button onClick={() => location.reload()}>Reload</button>
+        )}
+      </main>
+    );
+  }
   return (
     <main className="home">
       <form
@@ -89,12 +138,6 @@ function Home({ join }: { join: (code: string, name?: string) => void }) {
         />
         <button disabled={!code.trim()}>Listen</button>
       </form>
-      <p className="practice">
-        <a href="practice.html" data-id="practice">
-          Practice
-        </a>{" "}
-        on Selecta’s decks with the demo crate, in this tab.
-      </p>
       <section aria-labelledby="public-rooms">
         <h2 id="public-rooms">Public rooms</h2>
         {rooms === undefined ? (
@@ -120,6 +163,13 @@ function Home({ join }: { join: (code: string, name?: string) => void }) {
                   </span>
                   {r.problem && <small>{r.problem}</small>}
                 </span>
+                <a
+                  href={listenerLink(r.room, location.origin)}
+                  aria-label={"Listener link for " + r.name}
+                  title="Copy or share this listener link"
+                >
+                  Link
+                </a>
                 <button
                   disabled={!!r.problem}
                   aria-label={"Listen to " + r.name}
@@ -139,18 +189,11 @@ function Home({ join }: { join: (code: string, name?: string) => void }) {
 
 function Footer() {
   return (
-    <footer className="privacy">
-      <p>
-        This page connects only to this site and to the Selecta room relay at{" "}
-        {RELAY}. Room audio and track titles arrive encrypted and are decoded in
-        your browser. Nothing is uploaded, there are no analytics, and nothing
-        is stored after you close the tab.
-      </p>
-      <p>
-        To play, ask to play in a room, or join one with its code from{" "}
-        <a href="practice.html">Practice</a>. To start a room, use{" "}
-        <a href={DOWNLOAD}>Selecta for Windows</a>.
-      </p>
+    <footer className="appLinks">
+      <a href="/app" data-id="practice">
+        Open DJ app
+      </a>
+      <a href={DOWNLOAD}>Selecta for Windows</a>
     </footer>
   );
 }
@@ -349,6 +392,9 @@ function Room({
           {view && (
             <div className="stage">
               <Bubbles listen={listen} />
+              {status.kind === "listening" && (
+                <Cursors points={view.pointers} />
+              )}
               <ul className="decks">
                 {playing.length === 0 && (
                   <li className="quiet">No tracks loaded yet.</li>
@@ -524,7 +570,7 @@ function describe(s: Status): string {
 
 function App() {
   const problem = unsupported();
-  // A code is the room key. Never put it in the URL, where it would reach logs.
+  // Private DJ codes stay in memory. Links resolve public directory IDs only.
   const [room, setRoom] = useState<{ code: string; name?: string } | null>(
     null,
   );

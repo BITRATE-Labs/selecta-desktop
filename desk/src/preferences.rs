@@ -22,6 +22,8 @@ pub struct Settings {
     pub lock: bool,
     pub remember: bool,
     pub live_eject: bool,
+    pub smart_load: bool,
+    pub confirm_close: bool,
     /// Prepare Studio stems for each local track as it loads.
     pub studio: bool,
     /// Largest Studio stems cache in GB, or 0 for no limit.
@@ -39,6 +41,8 @@ impl Default for Settings {
             lock: false,
             remember: true,
             live_eject: false,
+            smart_load: true,
+            confirm_close: true,
             studio: true,
             stem_cache: 4,
             speakers: 1.,
@@ -116,6 +120,8 @@ impl Settings {
     fn set(&mut self, option: Choice, on: bool) {
         match option {
             Choice::Remember => self.remember = on,
+            Choice::ConfirmClose => self.confirm_close = on,
+            Choice::SmartLoad => self.smart_load = on,
             Choice::LiveEject => self.live_eject = on,
             Choice::Studio => self.studio = on,
             Choice::Sync => {
@@ -149,6 +155,8 @@ pub enum Choice {
     Lock,
     Remember,
     LiveEject,
+    SmartLoad,
+    ConfirmClose,
     Studio,
     Reset,
 }

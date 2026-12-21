@@ -15,8 +15,13 @@ pub const SCALE: f32 = 16384.;
 // cache file, waits for a job, or starts inference. A recorded move gates
 // which contiguous set of slots is audible, even on a later replay.
 use super::parts::Estimate;
+use sha2::{Digest, Sha256};
 use std::sync::OnceLock;
-type Region = Box<[[i16; 4]]>;
+#[derive(Debug)]
+struct Region {
+    samples: Box<[[i16; 4]]>,
+    fingerprint: Id,
+}
 #[derive(Default, Debug)]
 pub(crate) struct Store(OnceLock<Box<[OnceLock<Region>]>>);
 #[derive(Debug, Clone, Copy, Eq, PartialEq, Serialize, Deserialize)]
@@ -43,7 +48,10 @@ impl Clip {
         self.frames().div_ceil(CHUNK)
     }
     fn detail_region(&self, i: usize) -> Option<&[[i16; 4]]> {
-        Some(self.detail.0.get()?.get(i)?.get()?)
+        Some(&self.detail.0.get()?.get(i)?.get()?.samples)
+    }
+    pub fn detail_fingerprint(&self, i: usize) -> Option<Id> {
+        Some(self.detail.0.get()?.get(i)?.get()?.fingerprint)
     }
     pub fn detail_ready(&self, i: usize) -> bool {
         self.detail_region(i).is_some()
@@ -69,40 +77,56 @@ impl Clip {
     }
     pub fn detail_publish(&self, i: usize, bytes: &[u8]) -> Result<()> {
         ensure!(
-            !self.remote() && i < self.detail_len() && bytes.len() == BYTES,
+            i < self.detail_len() && bytes.len() == BYTES,
             "Invalid stem region"
         );
         let slots = self
             .detail
             .0
             .get_or_init(|| (0..self.detail_len()).map(|_| OnceLock::new()).collect());
-        slots[i].get_or_init(|| {
-            bytes
+        slots[i].get_or_init(|| Region {
+            fingerprint: Id(Sha256::digest(bytes).into()),
+            samples: bytes
                 .as_chunks::<8>()
                 .0
                 .iter()
                 .map(|v| std::array::from_fn(|j| i16::from_le_bytes([v[2 * j], v[2 * j + 1]])))
-                .collect()
+                .collect(),
         });
         Ok(())
     }
-    pub fn detail_input(&self, i: usize) -> Result<Vec<u8>> {
-        ensure!(
-            !self.remote() && i < self.detail_len(),
-            "Select a local region"
-        );
-        let mut out = vec![0; WINDOW * 8];
+    fn detail_window(&self, i: usize) -> Option<std::ops::Range<usize>> {
+        if i >= self.detail_len() {
+            return None;
+        }
         let from = (i * CHUNK).saturating_sub(CONTEXT);
-        let until = ((i + 1) * CHUNK + CONTEXT).min(self.data.len());
-        let offset = CONTEXT.saturating_sub(i * CHUNK) * 8;
-        for (x, s) in out[offset..]
-            .as_chunks_mut::<8>()
-            .0
-            .iter_mut()
-            .zip(&self.data[from..until])
-        {
-            x[..4].copy_from_slice(&s[0].to_le_bytes());
-            x[4..].copy_from_slice(&s[1].to_le_bytes());
+        let until = ((i + 1) * CHUNK + CONTEXT).min(self.frames());
+        Some(from..until)
+    }
+    pub fn detail_input_ready(&self, i: usize) -> bool {
+        self.detail_window(i).is_some_and(|range| {
+            !self.remote()
+                || (range.start / PAGE..range.end.div_ceil(PAGE)).all(|p| self.page(p).is_some())
+        })
+    }
+    pub fn detail_input(&self, i: usize) -> Result<Vec<u8>> {
+        let range = self
+            .detail_window(i)
+            .ok_or_else(|| anyhow::anyhow!("Invalid stem region"))?;
+        let mut out = vec![0; WINDOW * 8];
+        let mut offset = CONTEXT.saturating_sub(i * CHUNK) * 8;
+        // frame() counts playback misses and substitutes silence for missing pages.
+        for p in range.start / PAGE..range.end.div_ceil(PAGE) {
+            let page = self
+                .page(p)
+                .ok_or_else(|| anyhow::anyhow!("Stem input is not buffered"))?;
+            let from = range.start.saturating_sub(p * PAGE);
+            let until = (range.end - p * PAGE).min(page.len());
+            for s in &page[from..until] {
+                out[offset..offset + 4].copy_from_slice(&s[0].to_le_bytes());
+                out[offset + 4..offset + 8].copy_from_slice(&s[1].to_le_bytes());
+                offset += 8;
+            }
         }
         Ok(out)
     }
@@ -260,6 +284,60 @@ mod tests {
         assert!(q.measure(&c).unwrap().iter().all(|v| *v == 0));
         q.mask = 1;
         assert!(q.measure(&c).unwrap().chunks(4).all(|v| v[0] == 128));
+    }
+    #[test]
+    fn room_input_requires_all_context_and_pads_only_track_edges() {
+        let id = Id([40; 32]);
+        let frames = CHUNK * 2 + 13;
+        let c = Clip::paged(id, frames, vec![]).unwrap();
+        let data = (0..frames)
+            .map(|n| [n as f32 + 1., -(n as f32)])
+            .collect::<Vec<_>>();
+        let last = (CHUNK + CONTEXT - 1) / PAGE;
+        for (i, page) in data.chunks(PAGE).enumerate() {
+            if i != last {
+                c.publish(i, page.into()).unwrap();
+            }
+        }
+        assert!(!c.detail_input_ready(0));
+        assert!(!c.detail_input_ready(1));
+        assert!(c.detail_input_ready(2));
+        assert!(c.detail_input(0).is_err());
+        assert!(c.detail_input(1).is_err());
+        assert!(c.detail_input(2).is_ok());
+        assert_eq!(c.misses(), 0);
+        c.publish(last, data[last * PAGE..(last + 1) * PAGE].into())
+            .unwrap();
+        for i in 0..3 {
+            assert!(c.detail_input_ready(i));
+            let input = c.detail_input(i).unwrap();
+            assert_eq!(input.len(), WINDOW * 8);
+            for (j, sample) in input.as_chunks::<8>().0.iter().enumerate() {
+                let [l, r] = (i * CHUNK + j)
+                    .checked_sub(CONTEXT)
+                    .and_then(|n| data.get(n).copied())
+                    .unwrap_or_default();
+                assert_eq!(sample[..4], l.to_le_bytes());
+                assert_eq!(sample[4..], r.to_le_bytes());
+            }
+        }
+        assert!(!c.detail_input_ready(usize::MAX));
+        assert!(c.detail_input(3).is_err());
+        assert_eq!(c.misses(), 0);
+    }
+    #[test]
+    fn room_stems_keep_the_first_published_output() {
+        let c = Clip::paged(Id([41; 32]), CHUNK, vec![]).unwrap();
+        let bytes = filled(-1234);
+        assert_eq!(c.detail_fingerprint(0), None);
+        c.detail_publish(0, &bytes).unwrap();
+        c.detail_publish(0, &filled(100)).unwrap();
+        assert_eq!(c.detail_region(0).unwrap()[0], [-1234, -1234, 0, 0]);
+        assert_eq!(
+            c.detail_fingerprint(0),
+            Some(Id(Sha256::digest(&bytes).into()))
+        );
+        assert_eq!(c.detail_fingerprint(1), None);
     }
     #[test]
     fn remote_preview_never_reads_unprepared_audio() {

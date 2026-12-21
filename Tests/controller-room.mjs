@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import fs from "node:fs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { expectedSource } from "./expected-source.mjs";
 const read = (...args) => fs.readFileSync(path.join(...args), "utf8").trim();
 const json = (...args) => JSON.parse(read(...args));
 const jsonl = (...args) =>
@@ -20,16 +21,11 @@ export function roomEvidence(root, app) {
     .digest("hex");
   assert.equal(launch.sha256, sha);
   const catalog = json(app, "Crate", "crate.json");
-  function pcm(id) {
+  function pcm(id, version) {
     const song = catalog.find((x) => x.id === id);
     const wav = fs.readFileSync(path.join(app, "Crate", song.path));
     const start = wav.indexOf("data") + 8;
-    return (n, k) => {
-      const at = Math.floor(n),
-        fraction = n - at;
-      const v = (i) => wav.readInt16LE(start + 4 * i + 2 * k) / 32768;
-      return v(at) * (1 - fraction) + v(at + 1) * fraction;
-    };
+    return (n, k) => expectedSource(wav, start, n, k, version);
   }
   const results = {};
   let committed;
@@ -80,7 +76,8 @@ export function roomEvidence(root, app) {
     ]);
     if (committed) assert.deepEqual(actions, committed);
     committed = actions;
-    const [a, b] = report.ids.map(pcm);
+    const { version } = json(take, "take.json");
+    const [a, b] = report.ids.map((id) => pcm(id, version));
     const wav = fs.readFileSync(path.join(take, "master.wav"));
     const start = wav.indexOf("data") + 8;
     let frame = 0,

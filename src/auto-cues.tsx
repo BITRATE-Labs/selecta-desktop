@@ -26,6 +26,7 @@ function useDeckCard(
   side: Side,
   deck: Deck | undefined,
   catalog: Map<string, Song>,
+  shared: boolean,
 ) {
   const id = deck?.id;
   const song = id && deck?.length ? catalog.get(id) : undefined;
@@ -35,6 +36,7 @@ function useDeckCard(
     ? [
         id,
         rev,
+        shared,
         m?.bpm,
         m?.grid,
         m?.bar_offset ?? 0,
@@ -67,17 +69,13 @@ export function useAnalysis(
   snapshot: Snapshot | undefined,
   catalog: Map<string, Song>,
 ) {
-  const decks =
-    !snapshot ||
-    snapshot.review ||
-    (snapshot.room && snapshot.room.role !== "solo")
-      ? undefined
-      : snapshot.view.board.decks;
+  const decks = snapshot?.review ? undefined : snapshot?.view.board.decks;
+  const shared = !!snapshot?.room && snapshot.room.role !== "solo";
   return [
-    useDeckCard(0, decks?.[0], catalog),
-    useDeckCard(1, decks?.[1], catalog),
-    useDeckCard(2, decks?.[2], catalog),
-    useDeckCard(3, decks?.[3], catalog),
+    useDeckCard(0, decks?.[0], catalog, shared),
+    useDeckCard(1, decks?.[1], catalog, shared),
+    useDeckCard(2, decks?.[2], catalog, shared),
+    useDeckCard(3, decks?.[3], catalog, shared),
   ];
 }
 

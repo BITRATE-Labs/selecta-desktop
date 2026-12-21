@@ -1,5 +1,12 @@
 import { waveScales } from "./visible-audio";
-import { useEffect, useState, type CSSProperties } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type CSSProperties,
+} from "react";
 import { Icon, type Glyph } from "./icons";
 import { complain } from "./api";
 
@@ -145,16 +152,60 @@ export const initial: Record<View, Layout> = {
   },
 };
 const locationKey = "selecta-desktop.desk.2";
-function read(): Book {
-  const book: Book = { mode: "stack", pages: { ...initial } };
+export const presetNames = {
+  keyboard: "Keyboard & Mouse",
+  controller: "Controller",
+  practice: "Practice",
+  review: "Review",
+};
+export type Preset = keyof typeof presetNames;
+export const presets = Object.keys(presetNames) as Preset[];
+export const DisplayPreset = createContext<Preset>("keyboard");
+const presetKey = locationKey + ".preset";
+const bookKey = (p: Preset) =>
+  p === "keyboard" ? locationKey : locationKey + "." + p;
+export function presetDefaults(preset: Preset, view: View): Layout {
+  const base = initial[view];
+  switch (preset) {
+    case "keyboard":
+      return base;
+    case "controller":
+      return {
+        ...base,
+        pads: true,
+        pitch: false,
+      };
+    case "practice":
+      return { ...base, keys: true, phrases: true, guidance: true };
+    case "review":
+      return {
+        ...base,
+        waveHeight: 238,
+        pads: false,
+        pitch: false,
+        moves: true,
+        measurements: true,
+        phrases: true,
+      };
+  }
+}
+function read(preset: Preset): Book {
+  const book: Book = {
+    mode: preset === "practice" ? "mix" : "stack",
+    pages: {
+      stack: presetDefaults(preset, "stack"),
+      mix: presetDefaults(preset, "mix"),
+      browse: presetDefaults(preset, "browse"),
+    },
+  };
   try {
-    const saved = JSON.parse(localStorage.getItem(locationKey) || "null");
+    const saved = JSON.parse(localStorage.getItem(bookKey(preset)) || "null");
     if (!saved || !views.includes(saved.mode)) return book;
     book.mode = saved.mode;
     for (const m of views) {
       const savedPage = saved.pages?.[m];
       if (!savedPage) continue;
-      const checked = { ...initial[m] };
+      const checked = { ...book.pages[m] };
       for (const k of Object.keys(checked) as Array<keyof Layout>) {
         const v = savedPage[k];
         if (typeof v !== typeof checked[k]) continue;
@@ -189,6 +240,12 @@ function read(): Book {
           );
         }
       }
+      // The first Controller preset saved hidden banks even when untouched.
+      if (preset === "controller" && !saved.padLayout) {
+        checked.pads = true;
+        if (m === "stack" && checked.height === 280)
+          checked.height = initial.stack.height;
+      }
       book.pages[m] = checked;
     }
   } catch {
@@ -200,35 +257,77 @@ export type Update = (patch: Partial<Layout>) => void;
 // Sizes follow text size and the saved layout, never the window. A smaller
 // window takes room from the library first, then the lanes (style.css).
 const scaled = (px: number) => "calc(" + px + "px * var(--text-scale))";
-export function useLayout() {
-  const [book, write] = useState(read);
+function lastPreset(): Preset {
+  try {
+    return (
+      presets.find((p) => p === localStorage.getItem(presetKey)) ?? "keyboard"
+    );
+  } catch {
+    return "keyboard";
+  }
+}
+export function useLayout(reviewing = false) {
+  const [chosen, selectPreset] = useState(lastPreset);
+  const preset = reviewing ? "review" : chosen;
+  const [books, write] = useState(() => ({
+    keyboard: read("keyboard"),
+    controller: read("controller"),
+    practice: read("practice"),
+    review: read("review"),
+  }));
+  const book = books[preset];
   useEffect(() => {
     try {
-      localStorage.setItem(locationKey, JSON.stringify(book));
+      localStorage.setItem(presetKey, chosen);
+      for (const p of presets)
+        localStorage.setItem(
+          bookKey(p),
+          JSON.stringify(
+            p === "controller" ? { ...books[p], padLayout: 1 } : books[p],
+          ),
+        );
     } catch {
       complain("Window preferences could not be saved");
     }
-  }, [book]);
-  const view = book.mode,
-    layout = book.pages[view];
+  }, [books, chosen]);
+  const view = book.mode;
+  // MIDI labels and reset behavior follow the existing desk across presets.
+  const shared = books.keyboard.pages[books.keyboard.mode];
+  const layout = useMemo(
+    () => ({
+      ...book.pages[view],
+      camelot: shared.camelot,
+      quantize: shared.quantize,
+    }),
+    [book, view, shared.camelot, shared.quantize],
+  );
   const patch: Update = (values) =>
-    write((b) => ({
-      ...b,
-      pages: Object.fromEntries(
-        views.map((key) => [
-          key,
-          {
-            ...b.pages[key],
-            ...(key === b.mode ? values : {}),
-            ...(values.locked === undefined ? {} : { locked: values.locked }),
+    write((previous) => {
+      const next = { ...previous };
+      for (const p of presets) {
+        const current = previous[p];
+        const pages = { ...current.pages };
+        for (const key of views) {
+          pages[key] = {
+            ...pages[key],
+            ...(p === preset && key === view ? values : {}),
+            ...(p === preset && values.locked !== undefined
+              ? { locked: values.locked }
+              : {}),
             ...(values.camelot === undefined
               ? {}
               : { camelot: values.camelot }),
-          },
-        ]),
-      ) as Book["pages"],
-    }));
-  const selectView = (mode: View) => write((b) => ({ ...b, mode }));
+            ...(values.quantize === undefined
+              ? {}
+              : { quantize: values.quantize }),
+          };
+        }
+        next[p] = { ...current, pages };
+      }
+      return next;
+    });
+  const selectView = (mode: View) =>
+    write((b) => ({ ...b, [preset]: { ...b[preset], mode } }));
   const style = {
     "--a": hues[layout.colorA],
     "--b": hues[layout.colorB],
@@ -239,7 +338,7 @@ export function useLayout() {
     "--mixer-w": scaled(layout.mixerWidth),
     "--desk-h": scaled(layout.height),
   } as CSSProperties;
-  return { view, layout, patch, style, selectView };
+  return { view, layout, patch, style, selectView, preset, selectPreset };
 }
 
 export function ViewButtons({
@@ -352,6 +451,7 @@ export function LayoutPanel({
   tab: Pane;
   go: (p: Pane) => void;
 }) {
+  const preset = useContext(DisplayPreset);
   const [left, dock] = useState(false);
   useEffect(() => {
     const escape = (e: KeyboardEvent) => {
@@ -572,7 +672,7 @@ export function LayoutPanel({
           data-id="resetView"
           disabled={layout.locked}
           className="bare"
-          onClick={() => patch(initial[view])}
+          onClick={() => patch(presetDefaults(preset, view))}
         >
           <Icon name="reset" />
           Reset {viewName[view]}

@@ -285,6 +285,14 @@ impl Clock {
                 };
                 self.roster_changed = true;
             }
+            Manage::OpenControl { enabled } => {
+                ensure!(
+                    access == Access::Owner,
+                    "Only the owner can change deck access"
+                );
+                self.settings.open_control = enabled;
+                self.roster_changed = true;
+            }
             Manage::Settings {
                 requests,
                 reactions,

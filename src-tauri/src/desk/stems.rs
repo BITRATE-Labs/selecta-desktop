@@ -17,7 +17,7 @@ use std::{
 // room for live audio and the OS, even if a different application starts.
 const PREPARE_MIB: u64 = 2048;
 const ABORT_MIB: u64 = 768;
-// Bound resident memory for offline prep. This is separate from the
+// Bound resident memory for stem preparation. This is separate from the
 // standard 90-minute limit for playback.
 const LONGEST: usize = RATE as usize * 60 * 20;
 
@@ -38,6 +38,11 @@ fn signature(id: Id, index: usize, bytes: &[u8]) -> [u8; 32] {
 }
 fn persist(root: &Path, clip: &Clip, index: usize, bytes: &[u8]) -> Result<()> {
     ensure!(bytes.len() == BYTES, "Incomplete stem segment");
+    // Room IDs come from peers. Keep their generated regions on the clip
+    // itself, outside the persistent cache used by local tracks and replays.
+    if clip.remote() {
+        return clip.detail_publish(index, bytes);
+    }
     let file = slot(root, clip.id, index);
     fs::create_dir_all(file.parent().unwrap())?;
     let temp = file.with_extension("preparing");
@@ -181,6 +186,7 @@ struct Progress {
     enabled: bool,
     preparing: bool,
     waiting: bool,
+    waiting_audio: bool,
     ready: Vec<Span>,
     active: Option<usize>,
     error: Option<String>,
@@ -190,6 +196,7 @@ struct Track {
     clip: Weak<Clip>,
     progress: Progress,
     disk: Vec<usize>,
+    checked: bool,
     last: Option<Span>,
     requested: Option<std::time::Instant>,
     priority: u64,
@@ -201,14 +208,14 @@ impl Track {
             && self.clip.upgrade().is_some_and(|v| Arc::ptr_eq(c, &v))
     }
     /// A new track starts preparing when `auto` (the Studio preference).
-    fn update(&mut self, d: Deck, c: &Arc<Clip>, auto: bool) {
+    fn update(&mut self, d: Deck, c: &Arc<Clip>, auto: bool, enabled: bool) {
         if !self.matches(d, c) {
             *self = Self {
                 clip: Arc::downgrade(c),
                 progress: Progress {
                     id: d.id,
                     rev: d.rev,
-                    enabled: true,
+                    enabled,
                     preparing: auto,
                     ..Default::default()
                 },
@@ -220,7 +227,6 @@ impl Track {
 #[derive(Default)]
 struct State {
     tracks: [Track; DECKS],
-    checked: [Option<(Id, u64)>; DECKS],
     serial: u64,
     busy: bool,
     running: Option<Running>,
@@ -267,15 +273,30 @@ struct Task {
 fn focus(d: Deck) -> usize {
     (d.pos as usize).min(d.length.saturating_sub(1)) / CHUNK
 }
+fn deck_sources(mix: &Mixer, solo: bool) -> (Board, [Option<Arc<Clip>>; DECKS]) {
+    if solo {
+        let (_, _, board, clips) = mix.forecast();
+        (board, clips)
+    } else {
+        // Room readiness describes what is playing, even with a queued load.
+        (mix.board, mix.clips.clone())
+    }
+}
 fn choose_page(
     disk: &[usize],
-    target: usize,
+    target: Option<usize>,
     at: usize,
     can_compute: bool,
 ) -> Option<(usize, bool)> {
-    if disk.contains(&target) {
+    if disk.contains(&at) {
+        Some((at, false))
+    } else if let Some(target) = target
+        && disk.contains(&target)
+    {
         Some((target, false))
-    } else if can_compute {
+    } else if let Some(target) = target
+        && can_compute
+    {
         Some((target, true))
     } else {
         disk.iter()
@@ -290,11 +311,14 @@ fn next(c: &Clip, at: usize) -> Option<usize> {
         .into_iter()
         .chain(at + 2..count)
         .chain(0..at)
-        .find(|&i| i < count && !c.detail_ready(i))
+        .find(|&i| i < count && !c.detail_ready(i) && c.detail_input_ready(i))
 }
-fn files(root: &Path, id: Id, n: usize) -> Vec<usize> {
+fn files(root: &Path, clip: &Clip) -> Vec<usize> {
     let mut pages = vec![];
-    if let Ok(list) = fs::read_dir(slot(root, id, 0).parent().unwrap()) {
+    if clip.remote() {
+        return pages;
+    }
+    if let Ok(list) = fs::read_dir(slot(root, clip.id, 0).parent().unwrap()) {
         for row in list.flatten() {
             let p = row.path();
             if p.extension().is_some_and(|x| x == "bin")
@@ -302,7 +326,7 @@ fn files(root: &Path, id: Id, n: usize) -> Vec<usize> {
                     .file_stem()
                     .and_then(|v| v.to_str())
                     .and_then(|v| v.parse().ok())
-                    .filter(|&k| k < n)
+                    .filter(|&k| k < clip.detail_len())
             {
                 pages.push(k)
             }
@@ -339,8 +363,12 @@ impl Desk {
         }
         Ok(json!(self.trim_stems(v["clear"] == true)))
     }
-    fn stem_auto(&self, c: &Clip) -> bool {
-        self.stems.available && c.frames() <= LONGEST && self.preferences.get().studio
+    fn stem_defaults(&self, c: &Clip, solo: bool) -> (bool, bool) {
+        let studio = self.preferences.get().studio;
+        (
+            studio && self.stems.available && c.frames() <= LONGEST,
+            solo || studio,
+        )
     }
     pub(super) fn stem_request(&self, v: &Value) -> Result<()> {
         ensure!(
@@ -351,24 +379,21 @@ impl Desk {
         let action: &str = v["action"].as_str().context("Choose a stem action")?;
         let mode = self.mode.lock();
         let s = mode.session()?;
-        ensure!(
-            s.status.lock().role == Actor::Solo,
-            "Detailed stems are available in offline practice"
-        );
-        let (_, _, board, clips) = s.live.lock().mix.forecast();
+        let solo = s.status.lock().role == Actor::Solo;
+        let (board, clips) = deck_sources(&s.live.lock().mix, solo);
         let d = *board.decks.get(side).context("Choose a deck")?;
         ensure!(
             d.ready() && d.id == field::<Id>(v, "id")? && d.rev == field::<u64>(v, "rev")?,
             "This track changed"
         );
-        let c = clips[side].as_ref().context("Load a local file first")?;
-        ensure!(!c.remote() && c.id == d.id, "Choose a local track");
-        let auto = self.stem_auto(c);
+        let c = clips[side].as_ref().context("Waiting for track audio")?;
+        ensure!(c.id == d.id, "This track changed");
+        let (auto, enabled) = self.stem_defaults(c, solo);
         let mut state = self.stems.state.lock();
         state.serial += 1;
         let priority = state.serial;
         let job = &mut state.tracks[side];
-        job.update(d, c, auto);
+        job.update(d, c, auto, enabled);
         job.priority = priority;
         match action {
             "prepare" => {
@@ -389,6 +414,9 @@ impl Desk {
             "pause" => job.progress.preparing = false,
             _ => bail!("Unknown stem option"),
         }
+        if !solo {
+            s.studio_enabled(side, &d, c, job.progress.enabled);
+        }
         Ok(())
     }
     fn check_worker(&self) {
@@ -398,19 +426,14 @@ impl Desk {
             return;
         };
         let board = if let Ok(session) = mode.session() {
-            let Some(status) = session.status.try_lock() else {
+            let solo = match session.status.try_lock() {
+                Some(status) => status.role == Actor::Solo,
+                None => return,
+            };
+            let Some(live) = session.live.try_lock() else {
                 return;
             };
-            let solo = status.role == Actor::Solo;
-            drop(status);
-            if solo {
-                let Some(live) = session.live.try_lock() else {
-                    return;
-                };
-                Some(live.mix.forecast().2)
-            } else {
-                None
-            }
+            Some(deck_sources(&live.mix, solo).0)
         } else {
             None
         };
@@ -425,49 +448,39 @@ impl Desk {
         }
     }
     fn stem_scan(&self) -> Option<Task> {
-        let (live, board, clips) = {
+        let (live, board, clips, solo) = {
             let mode = self.mode.try_lock()?;
             let session = mode.session().ok()?;
-            if session.status.try_lock()?.role != Actor::Solo {
-                return None;
-            }
-            let (_, _, b, c) = session.live.try_lock()?.mix.forecast();
-            (Arc::downgrade(&session.live), b, c)
+            let solo = session.status.try_lock()?.role == Actor::Solo;
+            let (b, c) = deck_sources(&session.live.try_lock()?.mix, solo);
+            (Arc::downgrade(&session.live), b, c, solo)
         };
         let mut candidate = None;
         let mut rank = (false, false, 0);
         for (i, c) in clips.iter().enumerate() {
             let d = board.decks[i];
-            let Some(c) = c
-                .as_ref()
-                .filter(|c| d.ready() && d.id == c.id && !c.remote())
-            else {
+            let Some(c) = c.as_ref().filter(|c| d.ready() && d.id == c.id) else {
                 let mut st = self.stems.state.lock();
-                st.checked[i] = None;
                 st.tracks[i] = Track::default();
                 continue;
             };
             let read = {
-                let mut st = self.stems.state.lock();
-                if !st.tracks[i].matches(d, c) {
-                    st.checked[i] = None
-                }
-                st.checked[i] != Some((d.id, d.rev))
+                let st = self.stems.state.lock();
+                !st.tracks[i].matches(d, c) || !st.tracks[i].checked
             };
             // No file operation or large copy holds a UI, session or audio lock.
-            let disk = read.then(|| files(&self.root, c.id, c.detail_len()));
+            let disk = read.then(|| files(&self.root, c));
             let ready = c.detail_ranges();
             let at = focus(d);
-            let auto = self.stem_auto(c);
+            let (auto, enabled) = self.stem_defaults(c, solo);
+            let target = next(c, at);
             let mut st = self.stems.state.lock();
             let busy = st.busy;
-            if read {
-                st.checked[i] = Some((d.id, d.rev))
-            }
             let job = &mut st.tracks[i];
-            job.update(d, c, auto);
+            job.update(d, c, auto, enabled);
             if let Some(pages) = disk {
                 job.disk = pages;
+                job.checked = true;
             }
             job.disk.retain(|&i| !c.detail_ready(i));
             let p = &mut job.progress;
@@ -478,7 +491,16 @@ impl Desk {
             } else {
                 None
             };
-            if d.detail == area {
+            if !solo {
+                // The room negotiates a common span. Only solo playback sends
+                // DetailedParts directly to the mixer.
+                if let Some(mode) = self.mode.try_lock()
+                    && let Ok(session) = mode.session()
+                    && live.ptr_eq(&Arc::downgrade(&session.live))
+                {
+                    session.studio_enabled(i, &d, c, p.enabled);
+                }
+            } else if d.detail == area {
                 job.last = area;
                 job.requested = None;
             } else if job.last != area
@@ -501,13 +523,14 @@ impl Desk {
                 }
                 continue;
             }
-            let Some(target) = next(c, at) else {
-                if p.active.is_none() {
-                    p.preparing = false;
-                }
-                continue;
-            };
+            let complete = matches!(p.ready.as_slice(), [span] if span.from == 0 && span.until as usize == c.detail_len());
+            if complete && p.active.is_none() {
+                p.preparing = false;
+            }
+            p.waiting_audio = p.preparing && !complete && target.is_none() && p.active.is_none();
             let can_compute = !busy && p.preparing && !p.waiting;
+            // Cached playhead audio wins even when its model context has
+            // not arrived. Otherwise use the nearest complete input window.
             if let Some((page, compute)) = choose_page(&job.disk, target, at, can_compute) {
                 if !compute && (!p.enabled || !preload::headroom(512)) {
                     continue;
@@ -551,6 +574,9 @@ impl Desk {
         Some(t)
     }
     pub(super) fn stem_workers(self: &Arc<Self>) -> Result<()> {
+        if !crate::flags::on(crate::flags::Flag::Stems) {
+            return Ok(());
+        }
         let weak = Arc::downgrade(self);
         let (tx, rx) = bounded(1);
         let exe = self.stems.exe.clone();
@@ -607,7 +633,7 @@ impl Desk {
                         worker = None
                     }
                     let Some(desk) = target.upgrade() else { break };
-                    if result.is_ok() {
+                    if result.is_ok() && !t.clip.remote() {
                         desk.trim_stems(false);
                     }
                     let mut state = desk.stems.state.lock();
@@ -658,6 +684,110 @@ mod tests {
         Arc::new(Clip::new(Id([123; 32]), vec![[0.25; 2]; CHUNK * 6]))
     }
     #[test]
+    #[ignore = "requires SELECTA_STEM_WORKER pointing at a packaged SelectaParts.exe"]
+    fn packaged_stems_match_across_independent_local_and_paged_workers() -> Result<()> {
+        let exe = PathBuf::from(std::env::var_os("SELECTA_STEM_WORKER").context("Missing worker")?);
+        ensure!(preload::headroom(PREPARE_MIB), "Insufficient free memory");
+        let audio = (0..CHUNK + PAGE + 23)
+            .map(|i| {
+                let t = i as f32 * std::f32::consts::TAU / RATE as f32;
+                let kick = if i % 24000 < 3600 {
+                    (80. * t).sin() * 0.5
+                } else {
+                    0.
+                };
+                [kick + 0.2 * (440. * t).sin(), kick + 0.2 * (660. * t).sin()]
+            })
+            .collect();
+        let local = Clip::new(Id([13; 32]), audio);
+        let remote = Clip::paged(local.id, local.frames(), vec![])?;
+        for i in (0..local.frames().div_ceil(PAGE)).rev() {
+            remote.publish(i, local.page(i).unwrap().into())?;
+        }
+        let a = Worker::open(&exe)?.run(&local, 0)?;
+        let b = Worker::open(&exe)?.run(&remote, 0)?;
+        assert!(a.iter().any(|&v| v != 0));
+        assert!(a == b, "Workers produced different estimates");
+        local.detail_publish(0, &a)?;
+        remote.detail_publish(0, &b)?;
+        assert_eq!(local.detail_fingerprint(0), remote.detail_fingerprint(0));
+        eprintln!(
+            "Matched {} bytes, SHA256 {}",
+            a.len(),
+            local.detail_fingerprint(0).unwrap()
+        );
+        Ok(())
+    }
+    #[test]
+    fn queued_unload_keeps_room_readiness_on_the_playing_clip() -> Result<()> {
+        let mut mix = Mixer::default();
+        let c = job();
+        mix.board.decks[0].id = c.id;
+        mix.board.decks[0].length = c.frames();
+        mix.clips[0] = Some(c.clone());
+        mix.queue(Prepared {
+            event: Event {
+                at: 1000,
+                seq: 1,
+                who: Actor::Solo,
+                change: Change::new(0, Op::Unload, 0.),
+                board: Board::default(),
+            },
+            clips: Default::default(),
+        })?;
+        let (board, clips) = deck_sources(&mix, false);
+        assert_eq!(board.decks[0].id, c.id);
+        assert!(Arc::ptr_eq(clips[0].as_ref().unwrap(), &c));
+        assert!(deck_sources(&mix, true).1[0].is_none());
+        Ok(())
+    }
+    #[test]
+    fn room_preparation_waits_for_context_and_skips_gaps_without_playback_misses() -> Result<()> {
+        let clip = Clip::paged(Id([8; 32]), CHUNK * 3, vec![])?;
+        assert_eq!(next(&clip, 0), None);
+        let start = (CHUNK - detail::CONTEXT) / PAGE;
+        let end = (2 * CHUNK + detail::CONTEXT).div_ceil(PAGE);
+        for i in start..end - 1 {
+            clip.publish(i, vec![[0.; 2]; PAGE].into())?;
+        }
+        assert_eq!(next(&clip, 0), None);
+        clip.publish(end - 1, vec![[0.; 2]; PAGE].into())?;
+        assert_eq!(next(&clip, 0), Some(1));
+        assert_eq!(clip.misses(), 0);
+        Ok(())
+    }
+    #[test]
+    fn peer_supplied_ids_neither_read_nor_replace_local_stems() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let local = job();
+        let remote = Clip::paged(local.id, local.frames(), vec![])?;
+        let original = vec![1; BYTES];
+        persist(root.path(), &local, 0, &original)?;
+        assert!(files(root.path(), &remote).is_empty());
+        persist(root.path(), &remote, 0, &vec![2; BYTES])?;
+        assert!(remote.detail_ready(0));
+        assert_eq!(&fs::read(slot(root.path(), local.id, 0))?[32..], &original);
+        Ok(())
+    }
+    #[test]
+    fn room_consent_survives_scans_but_resets_on_replacement() {
+        let c = job();
+        let mut d = Deck {
+            id: c.id,
+            rev: 1,
+            ..Default::default()
+        };
+        let mut job = Track::default();
+        job.update(d, &c, false, false);
+        assert!(!job.progress.enabled);
+        job.progress.enabled = true;
+        job.update(d, &c, false, false);
+        assert!(job.progress.enabled);
+        d.rev += 1;
+        job.update(d, &c, false, false);
+        assert!(!job.progress.enabled);
+    }
+    #[test]
     fn seek_changes_priority_and_corrupt_or_wrong_page_never_becomes_ready() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let c = job();
@@ -706,10 +836,13 @@ mod tests {
     fn a_slow_estimate_never_blocks_an_already_saved_section() {
         // No new inference until the running one finishes. An exact cache
         // hit at a new position wins immediately, then the closest section.
-        assert_eq!(choose_page(&[2, 7, 8], 7, 7, false), Some((7, false)));
-        assert_eq!(choose_page(&[2, 7, 8], 5, 5, false), Some((7, false)));
-        assert_eq!(choose_page(&[2, 7, 8], 5, 5, true), Some((5, true)));
-        assert_eq!(choose_page(&[], 5, 5, false), None);
+        assert_eq!(choose_page(&[2, 7, 8], Some(7), 7, false), Some((7, false)));
+        assert_eq!(choose_page(&[2, 7, 8], Some(5), 5, false), Some((7, false)));
+        assert_eq!(choose_page(&[2, 7, 8], Some(5), 5, true), Some((5, true)));
+        assert_eq!(choose_page(&[], Some(5), 5, false), None);
+        assert_eq!(choose_page(&[7], Some(8), 7, true), Some((7, false)));
+        assert_eq!(choose_page(&[7], None, 7, true), Some((7, false)));
+        assert_eq!(choose_page(&[], None, 7, true), None);
     }
     #[test]
     fn same_title_or_later_revision_does_not_inherit_a_queued_job() {
@@ -720,15 +853,15 @@ mod tests {
             rev: 1,
             ..Default::default()
         };
-        t.update(d, &source, false);
+        t.update(d, &source, false, true);
         t.progress.preparing = true;
         d.rev += 1;
         assert!(!t.matches(d, &source));
-        t.update(d, &source, false);
+        t.update(d, &source, false, true);
         assert!(!t.progress.preparing);
         // Studio is the default: a new track starts preparing by itself.
         d.rev += 1;
-        t.update(d, &source, true);
+        t.update(d, &source, true, true);
         assert!(t.progress.preparing && t.progress.enabled);
         assert!(!t.matches(d, &job()));
     }

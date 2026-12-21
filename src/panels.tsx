@@ -29,9 +29,36 @@ import { AsioSetup } from "./audio-routing";
 import { JumpTest } from "./jump-check";
 import { Icon } from "./icons";
 import { StageOutput } from "./stage-output";
+import { ObsConnect } from "./obs-connect";
 import { AgentControl } from "./agent-control";
 type Close = { close: () => void };
 const quickProbe = "probesize=64 analyzeduration=10000";
+export function ObsSetup({ s }: { s: Snapshot }) {
+  const [venue, setVenue] = useState<"simple" | "orbit">("simple");
+  if (!on("stage")) return <ObsOutput s={s} />;
+  return (
+    <>
+      <label>
+        Venue
+        <select
+          value={venue}
+          onChange={(e) =>
+            setVenue(e.target.value === "orbit" ? "orbit" : "simple")
+          }
+        >
+          <option value="simple">ESRR · 1280 × 720</option>
+          <option value="orbit">Orbit · 1920 × 1080</option>
+        </select>
+      </label>
+      <ObsConnect venue={venue} />
+      <details>
+        <summary>Advanced · Manual source addresses</summary>
+        <ObsOutput s={s} />
+        <StageOutput />
+      </details>
+    </>
+  );
+}
 export function ObsOutput({ s }: { s: Snapshot }) {
   const [busy, setBusy] = useState(false);
   const [copied, showCopied] = useState<"address" | "options">();
@@ -86,7 +113,11 @@ export function ObsOutput({ s }: { s: Snapshot }) {
         </div>
         <button
           data-id="obs-toggle"
-          disabled={busy || !!s.review || (!enabled && !s.audio.running)}
+          disabled={
+            busy ||
+            !!s.review ||
+            (!enabled && !s.audio.running && !s.audio.continuing)
+          }
           className={enabled ? "" : "primary"}
           onClick={() => void toggle()}
         >
@@ -96,7 +127,7 @@ export function ObsOutput({ s }: { s: Snapshot }) {
       <p>
         {s.review
           ? "Return to the decks to send live audio."
-          : !s.audio.running
+          : !s.audio.running && !s.audio.continuing
             ? "Open an audio output before starting."
             : "Only the stereo master goes to OBS on this computer. Headphone cue and sample previews stay private."}
       </p>
@@ -140,8 +171,8 @@ export function ObsOutput({ s }: { s: Snapshot }) {
         />
       )}
       <p className="obsHelp">
-        Start the output for each session. The address stays the same on this
-        computer. Switching rooms or opening a recording stops the feed.
+        Master audio follows you between Solo and rooms. Opening a recording
+        stops the feed.
       </p>
       {s.obs?.missed ? (
         <p className="bad">
@@ -225,6 +256,20 @@ export function AudioSetup({ s, close }: { s: Snapshot } & Close) {
             </button>
           ))}
         </div>
+        <button
+          type="button"
+          data-id="audio-master-eq"
+          onClick={() => {
+            close();
+            requestAnimationFrame(() =>
+              document
+                .querySelector<HTMLButtonElement>('[data-id="output-master"]')
+                ?.click(),
+            );
+          }}
+        >
+          Master EQ
+        </button>
         <span className="outputStatus" aria-label="Current output">
           {audio.detail}
         </span>
@@ -235,8 +280,7 @@ export function AudioSetup({ s, close }: { s: Snapshot } & Close) {
         aria-labelledby="obs-tab"
         hidden={tab !== "obs"}
       >
-        {tab === "obs" && <ObsOutput s={s} />}
-        {tab === "obs" && on("stage") && <StageOutput />}
+        {tab === "obs" && <ObsSetup s={s} />}
         {tab === "obs" && on("agent") && <AgentControl />}
       </div>
       <div
@@ -304,8 +348,8 @@ export function AudioSetup({ s, close }: { s: Snapshot } & Close) {
               </select>
             </label>
             <p>
-              Reopening interrupts audio. If your device disconnects, cue stays
-              muted until you reopen the outputs.
+              If speakers disconnect, the mix continues for OBS, rooms and
+              recordings. Reopen outputs to hear it again.
             </p>
             {(error || audio.error) && (
               <p className="bad">{error || audio.error}</p>
@@ -899,10 +943,16 @@ export function firstFreeDeck(s: Snapshot) {
     );
   });
 }
-export function load(i: Side, song: Song, s: Snapshot, emptyOnly = false) {
+export function load(
+  i: Side,
+  song: Song,
+  s: Snapshot,
+  emptyOnly = false,
+  smart = false,
+) {
   if (song.unavailable) return Promise.reject(new Error(song.unavailable));
   const d = (s.plan || s.view.board).decks[i];
-  if (!canLoad(d, s))
+  if (!canLoad(d, s) && !(smart && d.playing && d.fader === 0 && mayUse(d, s)))
     return Promise.reject(new Error("Pause or take this deck first"));
   if (s.room?.group && (song.privateTrack || song.privateList)) {
     window.dispatchEvent(
@@ -913,6 +963,7 @@ export function load(i: Side, song: Song, s: Snapshot, emptyOnly = false) {
           invite: s.room.invite,
           before: d.rev,
           emptyOnly,
+          smart,
           epoch: rowSource(song.id) ? sourceEpoch(song.id) : undefined,
         },
       }),
@@ -926,6 +977,7 @@ export function load(i: Side, song: Song, s: Snapshot, emptyOnly = false) {
       epoch: sourceEpoch(song.id),
       before: d.rev,
       emptyOnly,
+      smart,
     });
   return issue("control", {
     change: {
@@ -933,6 +985,7 @@ export function load(i: Side, song: Song, s: Snapshot, emptyOnly = false) {
       op: "select",
       id: song.id || blank,
       empty_only: emptyOnly,
+      smart_before: smart ? d.rev : undefined,
     },
   });
 }

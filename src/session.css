@@ -157,6 +157,9 @@ dialog:has(.inRoom) .popHead > button:hover {
   box-shadow: 0 0 7px #61efab44;
 }
 .roomInvite {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
   position: relative;
   margin-left: auto;
 }

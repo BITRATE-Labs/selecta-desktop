@@ -43,15 +43,7 @@ impl Core {
             }
         };
         if let Some((status, live)) = session {
-            let bins = status
-                .lock()
-                .group
-                .as_ref()
-                .and_then(|g| g.previews.get(&id))
-                .cloned();
-            if let Some(bins) = bins {
-                return Ok(bins.as_flattened().to_vec());
-            }
+            // The compact room overview is for peers without local audio.
             let active = self.lib.cached(id).or_else(|| {
                 live.lock()
                     .mix
@@ -61,6 +53,21 @@ impl Core {
                     .find(|c| c.id == id)
                     .cloned()
             });
+            if let Some(clip) = active
+                .as_ref()
+                .filter(|c| !c.remote() && !c.peaks.is_empty())
+            {
+                return Ok(clip.peaks.as_flattened().to_vec());
+            }
+            let bins = status
+                .lock()
+                .group
+                .as_ref()
+                .and_then(|g| g.previews.get(&id))
+                .cloned();
+            if let Some(bins) = bins {
+                return Ok(bins.as_flattened().to_vec());
+            }
             if let Some(clip) = active.filter(|c| !c.peaks.is_empty()) {
                 return Ok(clip.peaks.as_flattened().to_vec());
             }

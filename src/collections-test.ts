@@ -182,7 +182,13 @@ export async function checkCollections(
   });
   check((await ordered(5))[1] === first, "misplaced local addition");
   await shot("shelves");
-  (await button(pane + '[aria-label="Options for Vinyl"]')).click();
+  (await button(pane + '[data-source="' + vinyl.key + '"]')).dispatchEvent(
+    new MouseEvent("contextmenu", {
+      bubbles: true,
+      cancelable: true,
+      button: 2,
+    }),
+  );
   await click("duplicate-list");
   await click("save-list");
   const copy = await wait(

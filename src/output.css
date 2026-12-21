@@ -104,32 +104,30 @@
 .busSpectrum output.bad {
   color: #ff898e;
 }
-.spectrumBars {
+.spectrumCurve {
   display: flex;
-  gap: 2px;
-  align-items: stretch;
+  position: relative;
   height: clamp(65px, 11vh, 142px);
   background: #0b121c url("./spectrum-ticks.svg") center / 100% 100% no-repeat;
   border-radius: 4px;
-  padding: 2px 2px 0;
+  overflow: hidden;
 }
-.spectrumBars i {
+.spectrumCurve svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  color: var(--accent);
+  pointer-events: none;
+}
+.spectrumCurve i {
   flex: 1;
-  display: grid;
-  --level: #538ffb;
 }
-.spectrumBars i.body {
-  --level: #ffa25d;
-}
-.spectrumBars i.air {
-  --level: #dae8f7;
-}
-.spectrumBars i b {
-  margin: 0;
-  transform-origin: bottom;
-  background: var(--level);
-  transition: transform 67ms linear;
-  border-radius: 2px 2px 0 0;
+.busSpectrum figcaption output {
+  display: inline-block;
+  min-width: 5ch;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
 }
 .spectrumLegend {
   position: relative;
@@ -486,4 +484,67 @@
   .outputPanel {
     max-height: calc(100vh - 14px);
   }
+}
+.gainAmount.autoGain > i {
+  position: relative;
+  height: 0.7rem;
+}
+.autoGain > i::after,
+.masterScale .lift::after {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 50%;
+  width: 1px;
+  background: #f2f7ff;
+  pointer-events: none;
+}
+.masterScale .lift::after {
+  inset: 50% 0 auto;
+  width: auto;
+  height: 1px;
+}
+.autoGain > i > i {
+  width: 50%;
+  transform-origin: right center;
+}
+.autoGain.lift > i > i {
+  margin-left: 50%;
+  transform-origin: left center;
+}
+.autoGain > i[aria-valuenow="0"] + output {
+  color: inherit;
+}
+
+.bandHistory {
+  grid-column: 1/-1;
+  display: grid;
+  gap: 0.4rem;
+}
+.bandHistory .busChoices {
+  justify-self: end;
+}
+.bandPlot {
+  display: grid;
+  grid-template-columns: 4.5rem minmax(0, 1fr);
+  grid-template-rows: repeat(3, 3.2rem);
+  align-items: center;
+}
+.bandPlot canvas {
+  grid-column: 2;
+  grid-row: 1/4;
+  width: 100%;
+  height: 100%;
+  background: repeating-linear-gradient(90deg, #263443 0 1px, #0b121b 1px 20%);
+}
+.bandHistory small {
+  display: flex;
+  gap: 1rem;
+  justify-content: flex-end;
+  color: var(--muted);
+}
+.bandHistory small span:first-child {
+  color: #55e6cc;
+}
+.bandHistory small span:nth-child(2) {
+  color: #ff845f;
 }

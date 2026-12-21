@@ -7,6 +7,7 @@ import {
   external,
   issue,
   letter,
+  mayUse,
   sides,
   type Side,
   type Deck,
@@ -98,8 +99,9 @@ export function StemCoverage({
       className="stemRanges"
       role="img"
       aria-label={
-        spans.map((r) => "Studio " + range(r.from, r.until)).join(", ") ||
-        "No prepared sections yet"
+        spans
+          .map((r) => "Prepared locally " + range(r.from, r.until))
+          .join(", ") || "No prepared sections yet"
       }
     >
       {spans.map(({ from, until }) => (
@@ -117,8 +119,8 @@ function Quality({ s, i }: { s: Snapshot; i: Side }) {
   const d = s.view.board.decks[i],
     state = s.stems?.decks[i];
   if (!d.length || s.review || !on("stems")) return null;
-  if (!s.stems)
-    return <small>Rooms use the same instant split for everyone.</small>;
+  if (!s.stems) return <small>Studio unavailable. Using Instant.</small>;
+  const shared = !!s.room && s.room.role !== "solo";
   const p = state?.id === d.id && state.rev === d.rev ? state : null;
   const spans = p?.ready ?? [];
   const done =
@@ -129,6 +131,11 @@ function Quality({ s, i }: { s: Snapshot; i: Side }) {
   const position = Math.floor(d.pos / stemFrames);
   const detail =
     d.detail && d.detail.from <= position && position < d.detail.until;
+  const waitingForRoom =
+    shared &&
+    p?.enabled &&
+    !detail &&
+    spans.some(({ from, until }) => from <= position && position < until);
   const send = (action: string) =>
     issue("stems", { action, side: i, id: d.id, rev: d.rev });
 
@@ -183,25 +190,33 @@ function Quality({ s, i }: { s: Snapshot; i: Side }) {
           )}
         </div>
       )}
-      {(working || spans.length > 0) && (
+      {(shared || working || spans.length > 0) && (
         <>
           <StemCoverage d={d} p={p} />
           <small className="stemReady">
             <strong>{detail ? "Studio" : "Instant"} here</strong>
-            {p?.waiting
-              ? "Waiting for free memory"
-              : working && p?.active != null
-                ? "Preparing " + range(p.active, p.active + 1)
-                : done
-                  ? "Full track ready"
-                  : working
-                    ? "Queued"
-                    : ""}
+            {p?.waiting_audio
+              ? "Waiting for audio"
+              : p?.waiting
+                ? "Waiting for free memory"
+                : working && p?.active != null
+                  ? "Preparing " + range(p.active, p.active + 1)
+                  : done
+                    ? shared
+                      ? "Full track ready locally"
+                      : "Full track ready"
+                    : working
+                      ? "Queued"
+                      : ""}
           </small>
           {!done && spans.length > 0 && (
             <small>
-              Ready {spans.map((r) => range(r.from, r.until)).join(", ")}
+              {shared ? "Ready locally" : "Ready"}{" "}
+              {spans.map((r) => range(r.from, r.until)).join(", ")}
             </small>
+          )}
+          {waitingForRoom && (
+            <small>Waiting for the room to match this section.</small>
           )}
         </>
       )}
@@ -230,7 +245,7 @@ export function TrackParts({
   const direct = external(s.audio, i);
   const blocked = readOnly || direct;
   const busy = other.playing || other.jog?.touch || other.jog?.reverse;
-  const owned = other.owner && other.owner !== s.room?.role;
+  const owned = other.owner && !mayUse(other, s);
   const leader = b.decks.some((x, k) => k !== j && x.sync && x.leader === j);
   const noMove =
     busy ||
@@ -339,8 +354,11 @@ export function TrackParts({
             <Icon name="close" />
           </button>
         </div>
-        <fieldset disabled={blocked}>
+        {/* Every desktop prepares its own copy, even on another DJ's deck. */}
+        <fieldset disabled={direct || !!s.checking?.[i]}>
           <Quality i={i} s={s} />
+        </fieldset>
+        <fieldset disabled={blocked}>
           <div className="partEqRow">
             <button
               data-id={"part-eq-" + i}
@@ -413,7 +431,7 @@ export function TrackParts({
             !!s.review ||
             (!dual &&
               (blocked ||
-                (!!pair.owner && pair.owner !== s.room?.role) ||
+                (!!pair.owner && !mayUse(pair, s)) ||
                 !pair.length ||
                 external(s.audio, linked)))
           }

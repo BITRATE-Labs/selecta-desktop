@@ -1,0 +1,931 @@
+import { useState, useRef, useEffect, useCallback } from "react";
+import { createPortal } from "react-dom";
+import { send } from "./api";
+import { StageMonitor } from "./stage-live-monitor";
+import { VisualLayout } from "./visual-layout";
+import { ObsConnect } from "./obs-connect";
+import { defaultIntensity, parseLayout, visualEffects } from "./stage-layout";
+import simple from "./stage-simple.json";
+import orbit from "./stage-orbit.json";
+import {
+  assign,
+  applyEffects,
+  footage,
+  type EffectChange,
+  autoCue,
+  stillOnCue,
+  chooseClip,
+  loadVenue,
+  sceneTargets,
+  transitionMs,
+  validMedia,
+  type MusicCue,
+  type Inventory,
+  type Draft,
+  type Program,
+  type VisualScene,
+  type Venue,
+  type Tag,
+} from "./visual-show";
+import "./visuals.css";
+
+type DeskShow = Draft & { program?: Program };
+type Stage = { url?: string; clients?: number };
+const builtIn = { simple, orbit } as unknown as Record<Venue, VisualScene>;
+const label = { simple: "ESRR", orbit: "Orbit" };
+const blank: Inventory = { media: [], layouts: {}, shows: {} };
+const effectHints = {
+  off: "Show the original footage and turn off flashes.",
+  pulse: "Push in with the kick and drift with the mids.",
+  prism: "Separate color channels on bright hits.",
+  impact: "Pull in through a build and send a zoom echo out on the drop.",
+};
+function FootageEffects({
+  draft,
+  selected,
+  change,
+}: {
+  draft: VisualScene;
+  selected: string[];
+  change: (values: EffectChange, undo?: boolean) => void;
+}) {
+  const dragging = useRef(false);
+  const targets = footage(draft, selected);
+  const [first] = targets;
+  if (!first)
+    return (
+      <small className="vjStatus">Select a clip or image to add effects.</small>
+    );
+  const enabled = targets.some((z) => (z.effects ?? "off") !== "off");
+  const intensity = Number(first.intensity ?? defaultIntensity);
+  const mixed = targets.some(
+    (z) => (z.intensity ?? defaultIntensity) !== intensity,
+  );
+  const flashes = targets.every((z) => z.flashes === true);
+  const someFlashes = targets.some((z) => z.flashes === true);
+  return (
+    <div className="vjEffects" role="group" aria-label="Audio-reactive effects">
+      <span>Effects · {targets.length}</span>
+      {visualEffects.map((effects) => (
+        <button
+          key={effects}
+          data-hint={effectHints[effects]}
+          aria-pressed={targets.every((z) => (z.effects ?? "off") === effects)}
+          onClick={() => change({ effects })}
+        >
+          {effects[0].toUpperCase() + effects.slice(1)}
+        </button>
+      ))}
+      <label>
+        Intensity
+        <input
+          type="range"
+          min={0}
+          max={100}
+          disabled={!enabled}
+          value={Math.round(intensity * 100)}
+          onChange={(e) => {
+            change(
+              { intensity: e.currentTarget.valueAsNumber / 100 },
+              !dragging.current,
+            );
+            dragging.current = e.currentTarget.matches(":active");
+          }}
+          onPointerUp={() => {
+            dragging.current = false;
+          }}
+          onPointerCancel={() => {
+            dragging.current = false;
+          }}
+          onBlur={() => {
+            dragging.current = false;
+          }}
+        />
+        <span>{mixed ? "Mixed" : Math.round(intensity * 100) + "%"}</span>
+      </label>
+      <button
+        disabled={!enabled}
+        aria-pressed={flashes ? true : someFlashes ? "mixed" : false}
+        data-hint="Add brief highlights on strong downbeats or drops. May cause discomfort for photosensitive viewers."
+        onClick={() => change({ flashes: !someFlashes })}
+      >
+        Flashes · {flashes ? "On" : someFlashes ? "Mixed" : "Off"}
+      </button>
+    </div>
+  );
+}
+function privateDraft(s: DeskShow): Draft {
+  const { draft, selected, banks, tags, bank } = s;
+  return { draft, selected, banks, tags, bank };
+}
+function Thumb({ file, base }: { file: string; base: string }) {
+  const src =
+    base +
+    (file.endsWith(".webm") ? "media/" : "image/") +
+    encodeURIComponent(file);
+  const [failed, fail] = useState(false);
+  if (failed) return <em>Unavailable</em>;
+  return file.endsWith(".webm") ? (
+    <video
+      muted
+      preload="metadata"
+      src={src + "#t=0.1"}
+      onError={() => fail(true)}
+    />
+  ) : (
+    <img loading="lazy" src={src} alt="" onError={() => fail(true)} />
+  );
+}
+
+export function Visuals() {
+  const [open, display] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+  const [stage, setStage] = useState<Stage>({});
+  const [data, setData] = useState<Inventory>(blank);
+  const [venue, changeVenue] = useState<Venue>("simple");
+  const [shows, setShows] = useState(() => ({
+    simple: loadVenue("simple", blank, builtIn.simple),
+    orbit: loadVenue("orbit", blank, builtIn.orbit),
+  }));
+  const [page, setPage] = useState<"switch" | "layout" | "obs">("switch");
+  const [auto, setAuto] = useState(false);
+  const [mode, setMode] = useState<"fade" | "cut">("fade");
+  const [pending, setPending] = useState(false);
+  const [ready, setReady] = useState<string>();
+  const [retry, retryPreview] = useState(0);
+  const edits = useRef(0);
+  const [error, warn] = useState("");
+  const [mediaError, badMedia] = useState("");
+  const [saved, setSaved] = useState(true);
+  const [history, remember] = useState<VisualScene[]>([]);
+  const [all, browse] = useState(false);
+  const [relink, setRelink] = useState("");
+  const music = useRef<MusicCue | undefined>(undefined);
+  const queued = useRef<
+    { layout: VisualScene; clock: MusicCue; at: number } | undefined
+  >(undefined);
+  const starting = useRef(false);
+  const saving = useRef(false);
+  const state = shows[venue],
+    { draft, program, selected, banks, bank, tags } = state;
+  const current = banks[bank];
+  const file = draft.zones.find(
+    (z) => selected.includes(z.id) && typeof z.src === "string",
+  )?.src as string | undefined;
+  const base = stage.url ?? "";
+  const laptop = draft.zones.find((z) => z.id === "laptop");
+  const sharesWindow = (scene?: VisualScene) =>
+    scene?.zones.some((z) => z.id === "laptop" && z.content === "window");
+  const needsWindowTake = sharesWindow(draft) && !sharesWindow(program?.layout);
+  const active = ready === JSON.stringify(draft) && !!base && !pending;
+  const stopAuto = () => {
+    setAuto(false);
+    queued.current = undefined;
+  };
+  const start = useCallback(async () => {
+    if (starting.current) return;
+    starting.current = true;
+    display(true);
+    warn("");
+    try {
+      const link = await send<Stage>("stage", { enable: true });
+      setStage(link);
+      if (!loaded) {
+        const list = await send<Inventory>("visuals", { action: "list" });
+        setData(list);
+        setShows({
+          simple: loadVenue("simple", list, builtIn.simple),
+          orbit: loadVenue("orbit", list, builtIn.orbit),
+        });
+        setLoaded(true);
+      }
+    } catch (e) {
+      warn(String(e));
+    } finally {
+      starting.current = false;
+    }
+  }, [loaded]);
+  useEffect(() => {
+    const show = () => void start();
+    window.addEventListener("open-visuals", show);
+    return () => window.removeEventListener("open-visuals", show);
+  }, [start]);
+  useEffect(() => {
+    if (!loaded) return;
+    let live = true;
+    const read = () =>
+      void send<Stage>("stage")
+        .then((s) => {
+          if (!live) return;
+          setStage((old) =>
+            old.url === s.url && old.clients === s.clients ? old : s,
+          );
+          if (!s.url) {
+            setAuto(false);
+            queued.current = undefined;
+            setReady(undefined);
+          }
+        })
+        .catch((e) => {
+          if (live) warn(String(e));
+        });
+    const timer = setInterval(read, 2500);
+    window.addEventListener("stage-change", read);
+    return () => {
+      live = false;
+      clearInterval(timer);
+      window.removeEventListener("stage-change", read);
+    };
+  }, [loaded]);
+  function patch(update: Partial<Draft>, undo = true) {
+    if (update.draft && undo) remember((h) => [...h.slice(-29), draft]);
+    setShows((s) => ({ ...s, [venue]: { ...s[venue], ...update } }));
+    edits.current++;
+    setSaved(false);
+  }
+  function edit(update: Partial<Draft>) {
+    stopAuto();
+    patch(update);
+  }
+  async function save() {
+    if (saving.current) return;
+    saving.current = true;
+    const revision = edits.current;
+    try {
+      parseLayout(draft);
+      await send("visuals", {
+        action: "save",
+        library: {
+          simple: privateDraft(shows.simple),
+          orbit: privateDraft(shows.orbit),
+        },
+      });
+      if (revision === edits.current) setSaved(true);
+      warn("");
+    } catch (e) {
+      warn(String(e));
+    } finally {
+      saving.current = false;
+    }
+  }
+  function selectScene(layout: VisualScene) {
+    try {
+      parseLayout(layout);
+      edit({ draft: layout, selected: sceneTargets(layout) });
+      warn("");
+    } catch (e) {
+      warn(String(e));
+    }
+  }
+  async function take(layout: VisualScene) {
+    if (pending || !base || layout !== draft) return;
+    setPending(true);
+    warn("");
+    try {
+      parseLayout(layout);
+      const snapshot = await send<Program>("visuals", {
+        action: "take",
+        venue,
+        layout,
+        fadeMs: transitionMs(
+          mode,
+          music.current?.playing ? music.current.bpm : 0,
+        ),
+      });
+      setShows((s) => ({ ...s, [venue]: { ...s[venue], program: snapshot } }));
+    } catch (e) {
+      stopAuto();
+      warn(String(e));
+    } finally {
+      setPending(false);
+    }
+  }
+  function cue(name: string, automatic = false) {
+    if (!selected.length) {
+      warn("Select a surface first.");
+      return;
+    }
+    if (!automatic) stopAuto();
+    const next = assign(draft, selected, name);
+    queued.current =
+      automatic && music.current
+        ? { layout: next, clock: music.current, at: performance.now() }
+        : undefined;
+    patch({ draft: next });
+    warn("");
+  }
+  function next(tag?: Tag) {
+    const name = chooseClip(current.clips, file, tags, tag);
+    if (name) cue(name, !!tag);
+  }
+  function onMusic(m: MusicCue) {
+    const tag = autoCue(music.current, m);
+    music.current = m;
+    const pendingCue = queued.current;
+    if (pendingCue) {
+      if (!stillOnCue(pendingCue.clock, m, performance.now() - pendingCue.at))
+        queued.current = undefined;
+      else if (
+        pendingCue.layout === draft &&
+        auto &&
+        active &&
+        !needsWindowTake
+      ) {
+        queued.current = undefined;
+        void take(draft);
+      }
+      return;
+    }
+    if (tag && auto && active && !needsWindowTake) next(tag);
+  }
+  function onReady(ok: boolean, message?: string) {
+    setReady(ok ? JSON.stringify(draft) : undefined);
+    badMedia(message ?? "");
+    if (message) {
+      stopAuto();
+      return;
+    }
+  }
+  function setClips(clips: string[]) {
+    edit({ banks: banks.map((b, i) => (i === bank ? { ...b, clips } : b)) });
+  }
+  async function addMedia() {
+    stopAuto();
+    warn("");
+    try {
+      const files = await send<string[]>("visuals", { action: "import" });
+      if (!files.length) return;
+      setData((d) => ({ ...d, media: [...new Set([...d.media, ...files])] }));
+      setClips([...new Set([...current.clips, ...files])]);
+      browse(false);
+    } catch (e) {
+      warn(String(e));
+    }
+  }
+  function replace(old: string, value: string) {
+    if (!old || !validMedia(value)) return;
+    const layout = assign(
+      draft,
+      draft.zones.filter((z) => z.src === old).map((z) => z.id),
+      value,
+    );
+    edit({
+      draft: layout,
+      banks: banks.map((b) => ({
+        ...b,
+        clips: [...new Set(b.clips.map((c) => (c === old ? value : c)))],
+      })),
+    });
+    setRelink("");
+  }
+  const effects = (
+    <FootageEffects
+      draft={draft}
+      selected={selected}
+      change={(values, undo) => {
+        stopAuto();
+        patch({ draft: applyEffects(draft, selected, values) }, undo);
+      }}
+    />
+  );
+  const groups = new Map<string, string[]>();
+  groups.set("Visuals", sceneTargets(draft));
+  for (const z of draft.zones) {
+    if (z.id === "dmx") continue;
+    const group =
+      typeof z.group === "string" && z.group
+        ? z.group
+        : z.id.startsWith("tv-") && z.id !== "tv-front"
+          ? "Pillars"
+          : z.id.startsWith("deck-")
+            ? "Decks"
+            : z.id.startsWith("ring-")
+              ? "Ring"
+              : z.id === "tv-front"
+                ? "Front"
+                : z.id === "laptop"
+                  ? "Laptop"
+                  : "";
+    if (group) groups.set(group, [...(groups.get(group) ?? []), z.id]);
+  }
+  const shared = shows.orbit.program;
+  const stopSharing = shared && sharesWindow(shared.layout) && (
+    <button
+      className="vjStopWindow"
+      disabled={pending}
+      onClick={async () => {
+        stopAuto();
+        setPending(true);
+        try {
+          const layout = {
+            ...shared.layout,
+            zones: shared.layout.zones.map((z) =>
+              z.id === "laptop"
+                ? { ...z, content: "mirror", split: "dj", display: "standard" }
+                : z,
+            ),
+          };
+          const snapshot = await send<Program>("visuals", {
+            action: "take",
+            venue: "orbit",
+            layout,
+            fadeMs: 0,
+          });
+          setShows((s) => ({ ...s, orbit: { ...s.orbit, program: snapshot } }));
+        } catch (e) {
+          display(true);
+          warn(String(e));
+        } finally {
+          setPending(false);
+        }
+      }}
+    >
+      Stop sharing window
+    </button>
+  );
+  const controls = (
+    <>
+      <button
+        type="button"
+        disabled={!selected.length || !chooseClip(current.clips, file, tags)}
+        onClick={() => next()}
+        data-hint="Preview the next clip"
+      >
+        Next
+      </button>
+      <button
+        type="button"
+        className="vjTake"
+        disabled={!active}
+        onClick={() => {
+          stopAuto();
+          void take(draft);
+        }}
+        data-hint="Send Preview to Program"
+      >
+        {needsWindowTake ? "Take & share window" : "Take"}
+      </button>
+      <button
+        type="button"
+        disabled={
+          !auto &&
+          (needsWindowTake ||
+            !active ||
+            current.clips.length < 2 ||
+            !selected.length)
+        }
+        aria-pressed={auto}
+        data-hint="Use two or more clips and a playing master with a beat grid"
+        onClick={() => (auto ? stopAuto() : setAuto(true))}
+      >
+        Auto
+      </button>
+    </>
+  );
+  return (
+    <>
+      <button
+        className="bare"
+        data-id="visuals"
+        aria-label="Visuals"
+        data-hint="Visuals"
+        onClick={() => (open ? display(false) : void start())}
+      >
+        <svg
+          width="18"
+          height="18"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.7"
+        >
+          <rect x="2" y="4" width="20" height="14" rx="2" />
+          <path d="M8 21h8M4 13l3-3 3 3 4-6 3 5 3-2" />
+        </svg>
+        <span>Visuals</span>
+      </button>
+      {!open && stopSharing}
+      {loaded && !open && <div className="vjQuick">{controls}</div>}
+      {(open || loaded) &&
+        createPortal(
+          <section
+            className={"vjDesk" + (open ? "" : " vjHidden")}
+            aria-label="Visuals workspace"
+            aria-hidden={!open}
+            inert={!open}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                e.stopPropagation();
+                display(false);
+              }
+              if (
+                (e.target as HTMLElement).matches(
+                  "input,select,textarea,button",
+                ) &&
+                (e.key === " " ||
+                  e.key === "Enter" ||
+                  (e.target as HTMLElement).matches("input,select,textarea"))
+              )
+                e.stopPropagation();
+            }}
+          >
+            <div className="vjBar">
+              <strong>Visuals</strong>
+              {stopSharing}
+              <select
+                aria-label="Venue"
+                disabled={pending}
+                value={venue}
+                onChange={(e) => {
+                  if (venue === e.target.value) return;
+                  stopAuto();
+                  music.current = undefined;
+                  remember([]);
+                  setReady(undefined);
+                  setRelink("");
+                  changeVenue(e.target.value as Venue);
+                }}
+              >
+                <option value="simple">ESRR · 1280 × 720</option>
+                <option value="orbit">Orbit · 1920 × 1080</option>
+              </select>
+              {(["switch", "layout", "obs"] as const).map((p, i) => (
+                <button
+                  key={p}
+                  aria-pressed={page === p}
+                  onClick={() => {
+                    if (p === "layout") stopAuto();
+                    setPage(p);
+                  }}
+                >
+                  {["Switcher", "Layout", "OBS"][i]}
+                </button>
+              ))}
+              <span className="vjStatus">
+                {base
+                  ? "Stage · " + (stage.clients ?? 0) + " viewers"
+                  : "Stage off"}
+              </span>
+              <button
+                disabled={!history.length}
+                onClick={() => {
+                  stopAuto();
+                  patch({ draft: history.at(-1)! }, false);
+                  remember((h) => h.slice(0, -1));
+                }}
+              >
+                Undo
+              </button>
+              <button disabled={!loaded || saved} onClick={() => void save()}>
+                {saved ? "Saved" : "Save draft"}
+              </button>
+              <button onClick={() => display(false)}>Back to decks</button>
+            </div>
+            {(error || mediaError) && (
+              <div className="vjWarning" role="alert">
+                {error || mediaError}{" "}
+                <button
+                  onClick={() => {
+                    warn("");
+                    badMedia("");
+                    retryPreview((n) => n + 1);
+                    void start();
+                  }}
+                >
+                  Retry
+                </button>
+              </div>
+            )}
+            {!base && <button onClick={() => void start()}>Start Stage</button>}
+            {loaded && base && (
+              <>
+                <div
+                  className={
+                    "vjSwitch" + (page !== "switch" ? " vjHidden" : "")
+                  }
+                  inert={page !== "switch"}
+                >
+                  <div className="vjScreens">
+                    <div className="vjScreen">
+                      <div>
+                        <strong>Preview</strong>
+                        <span>
+                          {ready === JSON.stringify(draft)
+                            ? "Ready"
+                            : mediaError
+                              ? "Unavailable"
+                              : "Loading"}
+                        </span>
+                      </div>
+                      <div className="vjFrame">
+                        <StageMonitor
+                          key={venue + retry}
+                          base={base}
+                          layout={draft}
+                          onReady={onReady}
+                          onMusic={onMusic}
+                        />
+                      </div>
+                    </div>
+                    <div className="vjScreen">
+                      <div>
+                        <strong>Program</strong>
+                        <span>
+                          {program
+                            ? label[venue] + " · " + program.revision
+                            : "Waiting for Take"}
+                        </span>
+                      </div>
+                      <div className="vjFrame">
+                        {program && (
+                          <iframe
+                            className="stageMonitor"
+                            aria-label="Program output"
+                            src={base + "?live=" + venue + "&monitor=1"}
+                            tabIndex={-1}
+                            style={{
+                              width: "100%",
+                              height: "100%",
+                              border: 0,
+                              pointerEvents: "none",
+                            }}
+                          />
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="vjBar">
+                    {Array.from(groups).map(([name, ids]) => (
+                      <button
+                        key={name}
+                        disabled={!ids.length}
+                        aria-pressed={
+                          ids.length === selected.length &&
+                          ids.every((id) => selected.includes(id))
+                        }
+                        onClick={() => edit({ selected: ids })}
+                      >
+                        {name}
+                      </button>
+                    ))}
+                    <span className="vjStatus">{selected.length} selected</span>
+                    <select
+                      aria-label="Transition"
+                      value={mode}
+                      onChange={(e) =>
+                        setMode(e.target.value === "cut" ? "cut" : "fade")
+                      }
+                    >
+                      <option value="cut">Cut</option>
+                      <option value="fade">Fade · 1 beat</option>
+                    </select>
+                    {controls}
+                  </div>
+                  <div className="vjBar">{effects}</div>
+
+                  <div className="vjBar">
+                    <select
+                      aria-label="Clip bank"
+                      value={all ? -1 : bank}
+                      onChange={(e) => {
+                        const n = Number(e.target.value);
+                        browse(n < 0);
+                        stopAuto();
+                        if (n >= 0) edit({ bank: n });
+                      }}
+                    >
+                      <option value={-1}>All media</option>
+                      {banks.map((b, i) => (
+                        <option value={i} key={i}>
+                          {b.name}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      onClick={() => {
+                        edit({
+                          bank: banks.length,
+                          banks: [
+                            ...banks,
+                            { name: "Bank " + (banks.length + 1), clips: [] },
+                          ],
+                        });
+                        browse(false);
+                      }}
+                    >
+                      + Bank
+                    </button>
+                    <button onClick={() => void addMedia()}>
+                      Import media
+                    </button>
+                    {all && <span>Add to {current.name}</span>}
+                    {file && (
+                      <>
+                        <select
+                          aria-label="Clip cue"
+                          value={tags[file] ?? "steady"}
+                          onChange={(e) =>
+                            edit({
+                              tags: { ...tags, [file]: e.target.value as Tag },
+                            })
+                          }
+                        >
+                          <option value="steady">Steady</option>
+                          <option value="build">Build</option>
+                          <option value="drop">Drop</option>
+                          <option value="breakdown">Breakdown</option>
+                        </select>
+                        <button onClick={() => setRelink(file)}>Relink</button>
+                      </>
+                    )}
+                    {relink && (
+                      <select
+                        aria-label="Replace media"
+                        value=""
+                        onChange={(e) => replace(relink, e.target.value)}
+                      >
+                        <option value="">Replace {relink} with…</option>
+                        {data.media.filter(validMedia).map((n) => (
+                          <option key={n}>{n}</option>
+                        ))}
+                      </select>
+                    )}
+                    <span className="vjStatus" />
+                    {venue === "orbit" && laptop && (
+                      <select
+                        aria-label="Laptop display"
+                        data-hint="Selecta window shows everything inside the app, including the library and settings. Take to share."
+                        value={
+                          laptop.content === "window"
+                            ? "window"
+                            : laptop.content === "mirror"
+                              ? laptop.display === "track"
+                                ? "track"
+                                : String(laptop.split ?? "dj|vj")
+                              : "custom"
+                        }
+                        onChange={(e) => {
+                          const mode = e.target.value;
+                          edit({
+                            draft: {
+                              ...draft,
+                              zones: draft.zones.map((z) =>
+                                z.id !== "laptop"
+                                  ? z
+                                  : {
+                                      ...z,
+                                      content:
+                                        mode === "window" ? "window" : "mirror",
+                                      display:
+                                        mode === "track" ? "track" : "standard",
+                                      split:
+                                        mode === "window" || mode === "track"
+                                          ? "dj"
+                                          : mode,
+                                    },
+                              ),
+                            },
+                          });
+                        }}
+                      >
+                        <option disabled value="custom">
+                          Laptop media
+                        </option>
+                        <option value="dj">DJ view</option>
+                        <option value="vj">VJ view</option>
+                        <option value="dj|vj">DJ + VJ</option>
+                        <option value="track">Track list</option>
+                        <option value="window">Selecta window</option>
+                      </select>
+                    )}
+                    {venue === "orbit" && (
+                      <button
+                        data-hint="Preview titles, artwork and the loading DJ on the laptop and decks after each track is heard. Undo to restore."
+                        onClick={() =>
+                          edit({
+                            draft: {
+                              ...draft,
+                              zones: draft.zones.map((z) =>
+                                z.id === "laptop" || /^deck-[1-4]$/.test(z.id)
+                                  ? {
+                                      ...z,
+                                      content:
+                                        z.id === "laptop" ? "mirror" : "deck",
+                                      display: "track",
+                                      titles:
+                                        z.titles === "never"
+                                          ? "never"
+                                          : "audible",
+                                    }
+                                  : z,
+                              ),
+                            },
+                          })
+                        }
+                      >
+                        Track cards
+                      </button>
+                    )}
+                    <select
+                      aria-label="Load layout"
+                      value=""
+                      onChange={(e) => {
+                        const name = e.target.value;
+                        if (name)
+                          selectScene(
+                            name === "default"
+                              ? builtIn[venue]
+                              : data.layouts[name],
+                          );
+                      }}
+                    >
+                      <option value="">Load layout…</option>
+                      <option value="default">{label[venue]} original</option>
+                      {Object.entries(data.layouts)
+                        .filter(
+                          ([, l]) =>
+                            l?.size?.[0] === builtIn[venue].size[0] &&
+                            l?.size?.[1] === builtIn[venue].size[1],
+                        )
+                        .map(([name]) => (
+                          <option key={name} value={name}>
+                            {name}
+                          </option>
+                        ))}
+                    </select>
+                  </div>
+                  <div className="vjBank">
+                    {(all ? data.media.filter(validMedia) : current.clips).map(
+                      (name) => (
+                        <div key={name} className="vjTile">
+                          <button
+                            aria-pressed={name === file}
+                            onClick={() => cue(name)}
+                            disabled={!selected.length}
+                            data-hint={name}
+                          >
+                            <Thumb file={name} base={base} />
+                            <span>{name}</span>
+                          </button>
+                          <button
+                            aria-label={
+                              current.clips.includes(name)
+                                ? "Remove from " + current.name
+                                : "Add to " + current.name
+                            }
+                            data-hint={
+                              current.clips.includes(name)
+                                ? "Remove from " + current.name
+                                : "Add to " + current.name
+                            }
+                            onClick={() =>
+                              setClips(
+                                current.clips.includes(name)
+                                  ? current.clips.filter((n) => n !== name)
+                                  : [...current.clips, name],
+                              )
+                            }
+                          >
+                            {current.clips.includes(name) ? "−" : "+"}
+                          </button>
+                        </div>
+                      ),
+                    )}
+                    {!(all ? data.media : current.clips).length && (
+                      <button
+                        className="vjEmpty"
+                        onClick={() =>
+                          data.media.length ? browse(true) : void addMedia()
+                        }
+                      >
+                        {data.media.length
+                          ? "Choose from All media"
+                          : "Import WebM, PNG or WebP"}
+                      </button>
+                    )}
+                  </div>
+                </div>
+                {page === "layout" && (
+                  <VisualLayout
+                    effects={effects}
+                    layout={draft}
+                    base={base}
+                    onChange={(layout) => edit({ draft: layout })}
+                    selected={selected}
+                    onSelect={(ids) => edit({ selected: ids })}
+                    media={data.media.filter(validMedia)}
+                  />
+                )}
+              </>
+            )}
+            {page === "obs" && (
+              <div className="vjObs">
+                <ObsConnect venue={venue} />
+              </div>
+            )}
+          </section>,
+          document.body,
+        )}
+    </>
+  );
+}
