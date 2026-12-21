@@ -350,6 +350,21 @@ try {
       30000,
     );
     const joinMs = Date.now() - t;
+    // The host supplies deck A. Its source is a DJ role, never a cue library.
+    await d.until(
+      "remote deck A",
+      (s) => !!room(s)?.group?.decks[0]?.source,
+      15000,
+    );
+    await d.click("[data-id=mode-0-hot]");
+    await waitFor(
+      "remote hot cue pads",
+      () =>
+        D.evaluate(
+          `document.querySelector('[data-id=mode-0-hot]')?.getAttribute('aria-pressed') === 'true' && !!document.querySelector('[data-id=pad-0-0]')`,
+        ),
+      5000,
+    );
     await say("pointer");
     await d.until(
       "remote DJ cursor",
@@ -362,6 +377,7 @@ try {
       4000,
     );
     await delay(800);
+    await d.click("[data-id=mode-0-jump]");
     await D.shot("a3-in-room");
     const me = room(s).group.people.find((p) => p.role === room(s).role);
     check(me.access === "member", "joined as " + me.access);

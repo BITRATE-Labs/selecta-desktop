@@ -198,7 +198,18 @@ export function mayUse(d: Pick<Deck, "owner">, s: Pick<Snapshot, "room">) {
   return d.owner ? d.owner === r?.role : !listening(s);
 }
 export function roomTrack(card: RoomCard, d: Deck): Song {
-  return { ...card, marks: d.marks, tagged: true, path: "", remote: true };
+  // Loading.source identifies the sending DJ. Song.source holds imported cues.
+  const { id, title, artist, key } = card;
+  return {
+    id,
+    title,
+    artist,
+    key,
+    marks: d.marks,
+    tagged: true,
+    path: "",
+    remote: true,
+  };
 }
 // Only the waveform can use a provisional length. Transport always reads the
 // real deck and requires a new Play gesture after the room has caught up.
