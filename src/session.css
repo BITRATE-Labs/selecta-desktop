@@ -714,3 +714,27 @@ button.bare.roomBack {
 .roomInvite button.inviteButton.primaryLink:hover {
   filter: brightness(1.1);
 }
+dialog:has(.invitePreview) {
+  width: min(350px, 94vw);
+  max-height: 90dvh;
+}
+dialog:has(.invitePreview)::backdrop {
+  background: #02060b55;
+  backdrop-filter: none;
+}
+.invitePreview {
+  display: grid;
+  gap: 14px;
+}
+.invitePreview label {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+.invitePreview input {
+  min-width: 0;
+  flex: 1;
+}
+.invitePreview button {
+  justify-content: center;
+}

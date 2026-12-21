@@ -6,29 +6,43 @@ export const bars = [
   [25, 23, "#538bff"],
 ] as const;
 export function logoPulse() {
-  const values = [0, 0, 0, 0];
-  let previous = 0,
-    brightness = 0;
+  const values = [0, 0, 0, 0],
+    velocity = [0, 0, 0, 0];
+  let last: number | undefined,
+    glow = 0,
+    slow = 0;
   return (time: number, volume: number, bass: number) => {
-    const dt = previous ? Math.min(120, Math.max(0, time - previous)) : 50;
-    previous = time;
-    let target = Math.min(1, Math.max(0, volume));
-    for (let i = 0; i < 4; i++) {
-      const v = values[i];
-      values[i] =
-        v + (target - v) * (1 - Math.exp(-dt / (target > v ? 28 : 115)));
-      target = v;
+    const dt = Math.min(120, Math.max(0, time - (last ?? time - 16)));
+    last = time;
+    const level = Math.min(1, Math.sqrt(Math.max(0, volume)));
+    const low = Math.min(1, Math.max(0, bass) * 2);
+    // Follow the body of the mix slowly so a loud master still has room to bounce.
+    for (let ms = dt; ms > 0; ms -= 8) {
+      const t = Math.min(ms, 8) / 1000;
+      slow += (level - slow) * (1 - Math.exp(-t * 3));
+      const hit = Math.max(0, level - slow);
+      let target = Math.min(1.2, level * 0.38 + hit * 2.4 + low * 0.42);
+      glow +=
+        (Math.min(0.82, low * 0.65 + hit * 0.85 + level * 0.12) - glow) *
+        (1 - Math.exp(-t * 19));
+      for (let i = 0; i < 4; i++) {
+        const v = values[i];
+        velocity[i] += ((target - v) * 1100 - velocity[i] * 35) * t;
+        values[i] = v + velocity[i] * t;
+        target = v;
+      }
     }
-    brightness +=
-      (Math.min(1, Math.max(0, bass)) - brightness) * (1 - Math.exp(-dt / 65));
     return bars.map(([x, h, color], i) => {
-      const height = Math.min(
-        24,
-        h +
-          (i % 2 ? 2 : 7) * values[i] -
-          3.5 * (values[(i + 2) % 4] - values[i]),
+      const height = Math.max(
+        8,
+        Math.min(
+          36,
+          h +
+            (i % 2 ? 10 : 15) * values[i] +
+            5 * (values[i] - values[(i + 2) % 4]),
+        ),
       );
-      return { x, color, height, y: 12 - height / 2, glow: brightness * 0.25 };
+      return { x, color, height, y: 12 - height / 2, glow };
     });
   };
 }

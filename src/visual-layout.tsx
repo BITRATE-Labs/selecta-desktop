@@ -425,7 +425,9 @@ export function VisualLayout({
                     if (e.detail === 0) select([z.id]);
                   }}
                 >
-                  <span>{z.id}</span>
+                  <span style={y < 26 ? { top: 0, bottom: "auto" } : undefined}>
+                    {z.id}
+                  </span>
                   {ids.includes(z.id) && <i data-resize />}
                 </button>
               );

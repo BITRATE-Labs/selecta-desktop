@@ -442,6 +442,124 @@ function Activity({ g, r, s }: Group & { s: Snapshot }) {
     </div>
   );
 }
+function InvitePreview({
+  code,
+  s,
+  close,
+}: {
+  code: string;
+  s: Snapshot;
+  close: () => void;
+}) {
+  const [nickname, rename] = useState("");
+  const [volume, level] = useState(0.5);
+  const [error, warn] = useState("");
+  const [connection, setConnection] = useState(0);
+  const [requested, request] = useState(false);
+  const [guest] = useState(
+    () =>
+      "Guest " +
+      crypto.getRandomValues(new Uint16Array(1))[0].toString(36).toUpperCase(),
+  );
+  const connected = useRef("");
+  const active = useRef(false);
+  const room = s.room?.group;
+  const title =
+    room?.settings?.listing ||
+    room?.people.find((p) => p.access === "owner")?.name ||
+    "Live room";
+  const enter = async (who: string) => {
+    if (active.current) return;
+    active.current = true;
+    warn("");
+    setConnection(1);
+    try {
+      if (connected.current) {
+        await send("offline", { endShared: false });
+        connected.current = "";
+      }
+      await send("speakers", { value: volume });
+      await send("join", {
+        invite: code,
+        name: who,
+        attempt: Date.now(),
+        profile: null,
+      });
+      connected.current = who;
+      setConnection(2);
+    } catch (err) {
+      setConnection(0);
+      request(false);
+      warn(String(err));
+    } finally {
+      active.current = false;
+    }
+  };
+  const initial = useRef(() => void enter(guest));
+  useEffect(() => {
+    const timer = setTimeout(initial.current, 0);
+    return () => clearTimeout(timer);
+  }, []);
+  useEffect(() => {
+    if (!requested || connection !== 2) return;
+    const chosen = djName(nickname) || guest;
+    if (chosen === connected.current) {
+      if (chosen !== guest) saveName(chosen);
+      close();
+    } else void enter(chosen);
+  });
+  const leave = () => {
+    void send("offline", { endShared: false }).catch(() => {});
+    close();
+  };
+  return (
+    <Pop title={title} close={leave}>
+      <form
+        className="invitePreview"
+        onSubmit={(e) => {
+          e.preventDefault();
+          request(true);
+          if (connection === 0) void enter(djName(nickname) || guest);
+        }}
+      >
+        <label>
+          Volume{" "}
+          <input
+            aria-label="Room volume"
+            type="range"
+            min="0"
+            max="1"
+            step=".01"
+            value={volume}
+            onChange={(e) => {
+              const value = +e.target.value;
+              level(value);
+              void issue("speakers", { value }, "speakers");
+            }}
+          />
+        </label>
+        <input
+          type="text"
+          aria-label="Nickname"
+          autoComplete="off"
+          placeholder="Nickname (optional)"
+          maxLength={nameLimit}
+          value={nickname}
+          onChange={(e) => rename(e.target.value)}
+        />
+        {error && <p role="alert">{error}</p>}
+        <button
+          type="submit"
+          data-id="watch-live"
+          className="primary"
+          disabled={requested}
+        >
+          {requested ? "Joining…" : error ? "Try again" : "Join room"}
+        </button>
+      </form>
+    </Pop>
+  );
+}
 export function RoomSetup({
   s,
   close,
@@ -453,6 +571,7 @@ export function RoomSetup({
 }) {
   const r = s.room!;
   const localTrial = !!lib.qa && !lib.qa.startsWith("internet-");
+  const [direct] = useState(() => djInvite(location.hash));
   const [invite, token] = useState(() => djInvite(location.hash) ?? "");
   const [profile] = useState(getVrdexProfile);
   const [shareProfile, share] = useState(!!profile);
@@ -588,6 +707,8 @@ export function RoomSetup({
       working(false);
     }
   }
+  if (direct && cantStart)
+    return <InvitePreview code={direct} s={s} close={close} />;
   return (
     <Pop
       title="B2B room"

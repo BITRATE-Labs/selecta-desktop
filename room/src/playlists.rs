@@ -94,6 +94,10 @@ pub enum Edit {
         id: Id,
         index: usize,
     },
+    RemoveRows {
+        key: String,
+        rows: Vec<(usize, Id)>,
+    },
     Move {
         key: String,
         from: usize,
@@ -281,6 +285,21 @@ impl Edit {
                 ids.remove(index);
                 Ok(key)
             }
+            Self::RemoveRows { key, rows } => {
+                let i = locate(native, &key)?;
+                let ids = &mut native[i].ids;
+                let mut remove = vec![false; ids.len()];
+                for (index, id) in rows {
+                    ensure!(
+                        ids.get(index) == Some(&id.to_string()) && !remove[index],
+                        "The playlist changed. Select the tracks again"
+                    );
+                    remove[index] = true;
+                }
+                let mut flags = remove.into_iter();
+                ids.retain(|_| !flags.next().unwrap());
+                Ok(key)
+            }
             Self::Move { key, from, to } => {
                 let i = locate(native, &key)?;
                 let ids = &mut native[i].ids;
@@ -429,6 +448,8 @@ mod tests {
             place(a, Some(0), Value::Null),
             place(Id([9; 32]), None, Value::Null),
             json!({"action":"remove_at","key":"mine-0","index":1,"id":b}),
+            json!({"action":"remove_rows","key":"mine-0","rows":[[0,b],[1,b]]}),
+            json!({"action":"remove_rows","key":"mine-0","rows":[[0,b],[0,b]]}),
             json!({"action":"place","key":"xml-1","id":a}),
             json!({"action":"move","key":"mine-0","from":0,"to":1}),
             json!({"action":"replace","key":"mine-0","ids":[a,Id([5;32])]}),
@@ -444,6 +465,12 @@ mod tests {
         )
         .unwrap();
         assert_eq!(native[0].ids, sequence(&[b, a, a]));
+        run(
+            json!({"action":"remove_rows","key":"mine-0","rows":[[2,a],[0,b]]}),
+            &mut native,
+        )
+        .unwrap();
+        assert_eq!(native[0].ids, sequence(&[a]));
         assert_eq!(imported.ids.len(), 3);
     }
 }

@@ -4,6 +4,7 @@ use tauri::WebviewWindow;
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Action {
+    RoomTitle(String),
     Maximized,
     Minimized,
     Minimize,
@@ -18,6 +19,16 @@ pub enum Action {
 pub fn caption(window: WebviewWindow, action: Action) -> Result<bool, String> {
     use Action::*;
     let result = match action {
+        RoomTitle(name) => {
+            let name: String = name.chars().filter(|c| !c.is_control()).take(40).collect();
+            let base = concat!("Selecta ", env!("CARGO_PKG_VERSION"));
+            let title = if name.is_empty() {
+                base.to_owned()
+            } else {
+                format!("{name} | {base}")
+            };
+            window.set_title(&title)
+        }
         Maximized => return window.is_maximized().map_err(|e| e.to_string()),
         Minimized => return window.is_minimized().map_err(|e| e.to_string()),
         Minimize => window.minimize(),

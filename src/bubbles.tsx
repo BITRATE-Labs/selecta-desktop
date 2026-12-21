@@ -23,23 +23,40 @@ export function Bubbles({
     return listen(({ kind }) => {
       const glyph = reactionKinds[kind as ReactionKind];
       const now = performance.now();
-      const i = claimSlot(ends, now);
-      if (!glyph || i < 0) return;
-      ends[i] = now + bubbleLife;
-      const node = nodes[i];
-      node.textContent = glyph;
-      node.dataset.kind = kind;
-      node.style.left = 6 + Math.random() * 88 + "%";
-      node.animate(
-        still.matches
-          ? [{ opacity: 0 }, { opacity: 1, offset: 0.2 }, { opacity: 0 }]
-          : [
-              { opacity: 0, transform: "translateY(4px) scale(0.8)" },
-              { opacity: 1, offset: 0.2 },
-              { opacity: 0, transform: "translateY(-18px) scale(1)" },
-            ],
-        { duration: bubbleLife, easing: "ease-out" },
-      );
+      const origin = 30 + Math.random() * 40;
+      for (const direction of still.matches ? [0] : [0, -1, 1, -2, 2]) {
+        const i = claimSlot(ends, now);
+        if (!glyph || i < 0) return;
+        ends[i] = now + bubbleLife;
+        const node = nodes[i];
+        node.textContent = glyph;
+        node.dataset.kind = kind;
+        node.style.left = origin + "%";
+        const dx = direction * 36;
+        const dy = 95 - Math.abs(direction) * 17 + Math.random() * 15;
+        node.animate(
+          still.matches
+            ? [{ opacity: 0 }, { opacity: 1, offset: 0.2 }, { opacity: 0 }]
+            : [
+                { opacity: 0, transform: "translate(-50%,0) scale(.4)" },
+                {
+                  opacity: 1,
+                  offset: 0.12,
+                  transform: `translate(calc(-50% + ${dx * 0.45}px),${-dy * 0.6}px) rotate(${direction * 10}deg) scale(1.15)`,
+                },
+                {
+                  opacity: 1,
+                  offset: 0.43,
+                  transform: `translate(calc(-50% + ${dx}px),${-dy}px) rotate(${direction * 15}deg) scale(1)`,
+                },
+                {
+                  opacity: 0,
+                  transform: `translate(calc(-50% + ${dx * 1.25}px),${-dy * 0.65}px) rotate(${direction * 21}deg) scale(.8)`,
+                },
+              ],
+          { duration: bubbleLife, easing: "ease-out" },
+        );
+      }
     });
   }, [listen]);
   return (

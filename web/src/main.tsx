@@ -226,7 +226,8 @@ function Room({
   leave: () => void;
 }) {
   const [status, setStatus] = useState<Status | null>(null);
-  const [volume, setVolume] = useState(0.8);
+  const [volume, setVolume] = useState(0.5);
+  const [locked, setLocked] = useState(false);
   const [feed, setFeed] = useState<Feed>(outside);
   const [gate, setGate] = useState<{ reason: string; then: Pending["then"] }>();
   const [asking, setAsking] = useState(false);
@@ -314,9 +315,20 @@ function Room({
     if (check) hook.selectaDrop = () => l.interrupt();
     l.gain.gain.value = volume;
     room.current = l;
+    const sync = () => {
+      if (room.current === l) setLocked(l.ctx.state === "suspended");
+    };
+    l.ctx.onstatechange = sync;
+    sync();
     l.start().catch((e) => l.stop("error", String(e?.message ?? e)));
   };
 
+  const launch = useRef(start);
+  useEffect(() => {
+    if (!linkedRoom(location.hash)) return;
+    const timer = setTimeout(() => launch.current(), 0);
+    return () => clearTimeout(timer);
+  }, []);
   // Listening needs no name. Reacting and asking to play do; the room fixes
   // a name at join, so the page rejoins with it and then does the action.
   const withName = (reason: string, then: Pending["then"]) => {
@@ -357,7 +369,17 @@ function Room({
     .replace(/[^0-9a-z]/gi, "")
     .slice(0, 4)
     .toUpperCase();
-  const title = name ?? (code.includes("/") ? "Local room" : "Room " + short);
+  const title =
+    feed.settings?.listing ??
+    name ??
+    (code.includes("/") ? "Local room" : "Room " + short);
+  useEffect(() => {
+    const old = document.title;
+    document.title = title + " | Selecta";
+    return () => {
+      document.title = old;
+    };
+  }, [title]);
   const view = status?.kind === "listening" ? status.view : shown.current;
   const stopped = status?.kind === "stopped" ? status : null;
   const playing =
@@ -393,6 +415,14 @@ function Room({
         </section>
       ) : (
         <>
+          {locked && (
+            <button
+              className="start"
+              onClick={() => void room.current?.ctx.resume()}
+            >
+              Enable sound
+            </button>
+          )}
           <p className={"state " + status.kind} aria-live="polite">
             {describe(status)}
           </p>

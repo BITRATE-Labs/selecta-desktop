@@ -293,12 +293,13 @@ const WindowPane = memo(function WindowPane({
     id: string;
     at: Point;
     occurrence?: number;
+    bulk?: Song[];
   }>();
   const [job, edit] = useState<EditList>();
   const closeJob = () => edit(undefined);
   const reveal = useCallback(
-    (t: Song, at: Point, occurrence?: number) =>
-      more({ id: t.id, at, occurrence }),
+    (t: Song, at: Point, occurrence?: number, bulk?: Song[]) =>
+      more({ id: t.id, at, occurrence, bulk }),
     [],
   );
   const pick = useCallback(
@@ -825,6 +826,7 @@ const WindowPane = memo(function WindowPane({
           />
         )}
         <CrateRows
+          source={source}
           sizes={p.sizes}
           resize={locked ? undefined : (sizes) => update({ sizes })}
           numbers={p.numbers}
@@ -908,6 +910,7 @@ const WindowPane = memo(function WindowPane({
           playlist={catalog.byList.get(source)}
           at={actions.at}
           occurrence={actions.occurrence}
+          bulk={actions.bulk}
           song={track}
           close={() => more(undefined)}
           lib={lib}

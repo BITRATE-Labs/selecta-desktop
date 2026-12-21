@@ -20,29 +20,50 @@ import { Icon } from "./icons";
 
 import { bars, logoPulse } from "./logo-bars";
 export function Logo({ levels }: { levels?: Snapshot["view"]["levels"] }) {
-  const [pulse] = useState(() => logoPulse());
   const group = useRef<SVGGElement>(null);
+  const input = useRef(levels);
+  useLayoutEffect(() => {
+    input.current = levels;
+  }, [levels]);
   useLayoutEffect(() => {
     const g = group.current;
-    if (!g || !levels) return;
-    const reduced = window.matchMedia(
-      "(prefers-reduced-motion: reduce)",
-    ).matches;
-    const frame = pulse(
-      performance.now(),
-      levels.master,
-      levels.band_peaks?.[0]?.[3] ?? 0,
-    );
-    frame.forEach(({ height, y, glow }, i) => {
-      const bar = g.children[i];
-      bar.setAttribute("height", String(reduced ? bars[i][1] : height));
-      bar.setAttribute("y", String(reduced ? 12 - bars[i][1] / 2 : y));
-      if (i === 0)
-        g.style.filter = reduced ? "none" : "brightness(" + (1 + glow) + ")";
-    });
-  }, [levels, pulse]);
+    if (!g || !input.current) return;
+    const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+    const pulse = logoPulse();
+    let frame = 0;
+    const paint = (time: number) => {
+      const l = input.current;
+      const motion = !reduced.matches;
+      const state = pulse(time, l?.master ?? 0, l?.band_peaks?.[0]?.[3] ?? 0);
+      state.forEach(({ height, y }, i) => {
+        const bar = g.children[i];
+        bar.setAttribute("height", String(motion ? height : bars[i][1]));
+        bar.setAttribute("y", String(motion ? y : 12 - bars[i][1] / 2));
+      });
+      const light = state[0].glow;
+      g.style.filter =
+        motion && light > 0.01
+          ? "brightness(" +
+            (1 + light) +
+            ") drop-shadow(0 0 2px rgba(150,120,255," +
+            light +
+            "))"
+          : "none";
+      if (motion) frame = requestAnimationFrame(paint);
+    };
+    const restart = () => {
+      cancelAnimationFrame(frame);
+      paint(performance.now());
+    };
+    reduced.addEventListener("change", restart);
+    restart();
+    return () => {
+      cancelAnimationFrame(frame);
+      reduced.removeEventListener("change", restart);
+    };
+  }, []);
   return (
-    <svg className="logo" aria-hidden="true" viewBox="0 0 33 24">
+    <svg className="logo" aria-hidden="true" viewBox="-4 -8 41 40">
       <g ref={group} transform="translate(3.8 0) skewX(-16)">
         {bars.map(([x, h, color]) => (
           <rect

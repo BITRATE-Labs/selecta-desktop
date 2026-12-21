@@ -107,6 +107,24 @@ export function Caption({
   update?: UpdateState;
   openUpdates: () => void;
 }) {
+  const group = s.room?.group;
+  const title =
+    group && !group.ended
+      ? group.settings?.listing ||
+        group.people.find((p) => p.access === "owner")?.name ||
+        "B2B room"
+      : "";
+  useEffect(() => {
+    const old = document.title;
+    if (title) document.title = title + " | Selecta";
+    if ("__TAURI_INTERNALS__" in window && title)
+      void invoke("caption", { action: { roomTitle: title } }).catch(complain);
+    return () => {
+      document.title = old;
+      if ("__TAURI_INTERNALS__" in window && title)
+        void invoke("caption", { action: { roomTitle: "" } }).catch(complain);
+    };
+  }, [title]);
   const [maximized, setMaximized] = useState(false);
   useEffect(() => {
     let query = 0;
@@ -172,10 +190,16 @@ export function Caption({
         >
           <Logo levels={s.view.levels} />
         </button>
-        <strong data-drag>
-          Selecta
-          {update && <small data-drag>{update.current.app}</small>}
-        </strong>
+        {title ? (
+          <span className="roomCaption" data-drag data-hint={title}>
+            {title}
+          </span>
+        ) : (
+          <strong data-drag>
+            Selecta
+            {update && <small data-drag>{update.current.app}</small>}
+          </strong>
+        )}
       </div>
       {children}
       <PlayRequests />

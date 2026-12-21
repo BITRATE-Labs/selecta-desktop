@@ -2,6 +2,12 @@
 
 Open **Help → Version and updates**. The app number tells you which fixes you have. The room number tells you whether you can play together. The 0.6.0 installer and 0.6.1 previews require a one-time manual upgrade. Every Windows build checks the public [GitHub releases](https://github.com/BITRATE-Labs/selecta-desktop/releases) and accepts only a release signed with the key built into it.
 
+## What's new in 0.7.5
+
+- Select playlist rows with Shift-click, Ctrl-click or Ctrl+A. Copy and paste tracks between playlists. Delete removes selected rows from your own playlist.
+- Room names appear in the title bar. Reactions now fan out in larger bursts.
+- The selected layer stays visible in the packed preview. The Selecta logo pulses with the music.
+
 ## What's new in 0.7.4
 
 - Mark mix links the preceding cues on playing decks. Recommended uses past combinations, key, tempo and artist.

@@ -80,7 +80,7 @@
 .vjBar select {
   min-height: 29px;
 }
-.vjDesk button[aria-pressed="true"],
+.vjDesk button[aria-pressed="true"]:not(.vlZone),
 .vjQuick button[aria-pressed="true"] {
   border-color: var(--accent);
   background: #163b3b;

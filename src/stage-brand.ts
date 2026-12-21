@@ -27,7 +27,7 @@ export function badge(
     ctx.roundRect(x, y, 4, height, 0.85);
     ctx.fillStyle = color;
     ctx.fill();
-    ctx.fillStyle = "rgba(255,255,255," + glow + ")";
+    ctx.fillStyle = "rgba(255,255,255," + glow * 0.84 + ")";
     ctx.fill();
   }
   ctx.restore();

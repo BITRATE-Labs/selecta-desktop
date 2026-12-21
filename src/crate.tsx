@@ -1,3 +1,4 @@
+import { useTrackSelection } from "./track-selection";
 import { startRowDrag } from "./row-drag";
 import { useTextScale } from "./display";
 import {
@@ -189,6 +190,7 @@ export function here(e: MouseEvent<HTMLElement>): Point {
 }
 
 export const CrateRows = memo(function CrateRows({
+  source,
   playlist: displayed,
   sorting,
   sizes,
@@ -208,6 +210,7 @@ export const CrateRows = memo(function CrateRows({
   actions,
   camelot,
 }: {
+  source: string;
   emptyMessage?: ReactNode;
   playlist?: Playlist;
   sorting: boolean;
@@ -224,7 +227,7 @@ export const CrateRows = memo(function CrateRows({
   sort: Sort;
   setSort: (s: Sort) => void;
   options: (p: Point) => void;
-  actions: (s: Song, p: Point, occurrence?: number) => void;
+  actions: (s: Song, p: Point, occurrence?: number, bulk?: Song[]) => void;
   camelot: boolean;
 }) {
   const root = useRef<HTMLDivElement>(null),
@@ -284,6 +287,15 @@ export const CrateRows = memo(function CrateRows({
     () => displayed && playlistPositions(displayed.ids, rows),
     [displayed, rows],
   );
+  const selection = useTrackSelection(
+    root,
+    source,
+    rows,
+    index,
+    playlist,
+    positions,
+    sorting,
+  );
   const position = (n: number) => positions?.[n] ?? n;
   const digits = String(displayed?.ids.length ?? rows.length).length;
   const gutter = numbers
@@ -312,7 +324,13 @@ export const CrateRows = memo(function CrateRows({
   } as CSSProperties;
   const menu = (t: Song, e: MouseEvent<HTMLElement>, pos: number) => {
     select(t.id, pos);
-    actions(t, here(e), playlist ? position(pos) : undefined);
+    const group = selection.items;
+    const bulk =
+      group?.has(pos) && group.size > 1
+        ? rows.filter((_, i) => group.has(i))
+        : undefined;
+    if (!bulk) selection.choose(pos, e);
+    actions(t, here(e), playlist ? position(pos) : undefined, bulk);
   };
   return (
     <div
@@ -467,7 +485,9 @@ export const CrateRows = memo(function CrateRows({
               key={t.id + "-" + (j + start)}
               className={[
                 "song",
-                start + j === index ? "selected" : "",
+                (selection.items?.has(start + j) ?? start + j === index)
+                  ? "selected"
+                  : "",
                 on.length ? "loaded " + cssSide(on[0]) : "",
                 t.unavailable ? "missing" : "",
               ].join(" ")}
@@ -490,7 +510,10 @@ export const CrateRows = memo(function CrateRows({
               aria-posinset={start + j + 1}
               aria-setsize={rows.length}
               onClick={(e) => {
+                if ((e.target as Element).closest("button")) return;
+                e.currentTarget.focus({ preventScroll: true });
                 select(t.id, start + j);
+                if (selection.choose(start + j, e)) return;
                 if (
                   e.shiftKey &&
                   e.detail === 1 &&
@@ -503,6 +526,8 @@ export const CrateRows = memo(function CrateRows({
               onDoubleClick={(e) => {
                 if (
                   e.button ||
+                  e.ctrlKey ||
+                  e.metaKey ||
                   e.shiftKey ||
                   (e.target as Element).closest("button") ||
                   (t.unavailable && !t.beatport)

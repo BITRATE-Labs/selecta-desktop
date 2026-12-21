@@ -139,7 +139,10 @@ export class Listening {
       listenerModule(),
       this.ctx.audioWorklet.addModule(workletUrl),
     ]);
-    await this.ctx.resume();
+    if (this.closed) return;
+    void this.ctx.resume().catch(() => {
+      /* A gesture can unlock playback. */
+    });
     this.node = new AudioWorkletNode(this.ctx, "selecta-listen", {
       numberOfInputs: 0,
       outputChannelCount: [2],

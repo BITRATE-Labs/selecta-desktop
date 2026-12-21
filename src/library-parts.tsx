@@ -1,3 +1,4 @@
+import { addTracks } from "./track-selection";
 import { confirmAdditions } from "./playlist-duplicates";
 import {
   memo,
@@ -255,6 +256,7 @@ export function Columns({
 }
 
 export function TrackOptions({
+  bulk,
   playlist,
   at,
   occurrence,
@@ -268,6 +270,7 @@ export function TrackOptions({
 }: {
   at: Point;
   occurrence?: number;
+  bulk?: Song[];
   playlist?: Playlist;
   song: Song;
   close: () => void;
@@ -301,6 +304,11 @@ export function TrackOptions({
   const current = lists.find((l) => l.key === source);
   const pick = (key: string, add: boolean) => {
     close();
+    if (bulk && add) {
+      const list = lists.find((l) => l.key === key);
+      if (list) void addTracks(list, bulk).catch(complain);
+      return;
+    }
     void exactId(song.id)
       .then(async (id) => {
         if (add) {
@@ -326,9 +334,9 @@ export function TrackOptions({
   return (
     <Flyout at={at} label="Track actions" close={close}>
       <div className="trackOptions">
-        <strong>{song.title}</strong>
+        <strong>{bulk ? bulk.length + " tracks" : song.title}</strong>
         {!song.unavailable && !song.remote && (
-          <details className="playlistPicker" open={source !== ""}>
+          <details className="playlistPicker" open={!!bulk || source !== ""}>
             <summary>Add to playlists</summary>
             <input
               type="search"
@@ -379,135 +387,145 @@ export function TrackOptions({
               })}
               {!matches.length && <small>No playlists found</small>}
             </div>
-            <button className="bare" onClick={() => rename(song.id)}>
-              <Icon name="plus" size={14} />
-              New playlist…
-            </button>
-          </details>
-        )}
-        {playlist?.overlay &&
-          occurrence != null &&
-          playlist.overlay.placed.get(occurrence)?.id === song.id && (
-            <button
-              data-id="remove-addition"
-              className="bare"
-              onClick={() =>
-                void saveAddition(playlist, song.id, occurrence, "remove")
-                  .then(close)
-                  .catch(complain)
-              }
-            >
-              <Icon name="minus" size={14} />
-              Remove local addition
-            </button>
-          )}
-        {song.beatport && /^[1-9]\d{0,9}$/.test(song.beatport.id) && (
-          <button
-            className="bare"
-            onClick={() => {
-              const id = song.beatport!.id;
-              close();
-              if (browserMusic.selectaFiles)
-                window.open(
-                  "https://www.beatport.com/track/-/" + id,
-                  "_blank",
-                  "noopener,noreferrer",
-                );
-              else
-                void callBP("open", { page: "store", track: id }).catch(
-                  complain,
-                );
-            }}
-          >
-            <Icon name="disc" size={14} />
-            Open in Beatport
-          </button>
-        )}
-        {song.beatport && openBeatport && (
-          <button
-            className="bare bpItemAction"
-            data-id="bp-copy-action"
-            onClick={() => {
-              close();
-              openBeatport({ track: song.beatport!.id });
-            }}
-          >
-            <Icon name={song.unavailable ? "update" : "disc"} size={15} />
-            {song.unavailable ? "Find a local copy…" : "Beatport source…"}
-          </button>
-        )}
-        {song.unavailable ? (
-          <p className="bad">{song.unavailable}</p>
-        ) : (
-          <>
-            {sides.map((i) => (
-              <button
-                key={i}
-                data-load={i}
-                className={"bare " + cssSide(i)}
-                disabled={!can[i]}
-                onClick={() => {
-                  put(i, song);
-                  close();
-                }}
-              >
-                <b>{letter(i)}</b>Load on deck {letter(i)}
-              </button>
-            ))}
-            {editSample && !song.remote && (
-              <button
-                className="bare"
-                data-id="sample-track"
-                onClick={() => {
-                  editSample({ id: song.id });
-                  close();
-                }}
-              >
-                <Icon name="pads" size={14} />
-                Open in sampler
+            {!bulk && (
+              <button className="bare" onClick={() => rename(song.id)}>
+                <Icon name="plus" size={14} />
+                New playlist…
               </button>
             )}
-            <button
-              className="bare"
-              data-id="private-track"
-              data-hint="Applies to this edit everywhere in the library"
-              onClick={() =>
-                exactId(song.id)
-                  .then((id) =>
-                    send("privacy", { id, private: !song.privateTrack }),
-                  )
-                  .then(close)
-                  .catch(complain)
-              }
-            >
-              <Icon name={song.privateTrack ? "unlock" : "lock"} />
-              {song.privateTrack ? "Remove track lock" : "Keep track private"}
-            </button>
-            {song.privateList && <small>Also private through a playlist</small>}
-            {current && occurrence != null && occurrence >= 0 && (
+          </details>
+        )}
+        {!bulk && (
+          <>
+            {playlist?.overlay &&
+              occurrence != null &&
+              playlist.overlay.placed.get(occurrence)?.id === song.id && (
+                <button
+                  data-id="remove-addition"
+                  className="bare"
+                  onClick={() =>
+                    void saveAddition(playlist, song.id, occurrence, "remove")
+                      .then(close)
+                      .catch(complain)
+                  }
+                >
+                  <Icon name="minus" size={14} />
+                  Remove local addition
+                </button>
+              )}
+            {song.beatport && /^[1-9]\d{0,9}$/.test(song.beatport.id) && (
               <button
-                data-id="remove-from-list"
                 className="bare"
-                onClick={() => pick(source, false)}
+                onClick={() => {
+                  const id = song.beatport!.id;
+                  close();
+                  if (browserMusic.selectaFiles)
+                    window.open(
+                      "https://www.beatport.com/track/-/" + id,
+                      "_blank",
+                      "noopener,noreferrer",
+                    );
+                  else
+                    void callBP("open", { page: "store", track: id }).catch(
+                      complain,
+                    );
+                }}
               >
-                <Icon name="minus" size={14} />
-                Remove this row
+                <Icon name="disc" size={14} />
+                Open in Beatport
               </button>
+            )}
+            {song.beatport && openBeatport && (
+              <button
+                className="bare bpItemAction"
+                data-id="bp-copy-action"
+                onClick={() => {
+                  close();
+                  openBeatport({ track: song.beatport!.id });
+                }}
+              >
+                <Icon name={song.unavailable ? "update" : "disc"} size={15} />
+                {song.unavailable ? "Find a local copy…" : "Beatport source…"}
+              </button>
+            )}
+            {song.unavailable ? (
+              <p className="bad">{song.unavailable}</p>
+            ) : (
+              <>
+                {sides.map((i) => (
+                  <button
+                    key={i}
+                    data-load={i}
+                    className={"bare " + cssSide(i)}
+                    disabled={!can[i]}
+                    onClick={() => {
+                      put(i, song);
+                      close();
+                    }}
+                  >
+                    <b>{letter(i)}</b>Load on deck {letter(i)}
+                  </button>
+                ))}
+                {editSample && !song.remote && (
+                  <button
+                    className="bare"
+                    data-id="sample-track"
+                    onClick={() => {
+                      editSample({ id: song.id });
+                      close();
+                    }}
+                  >
+                    <Icon name="pads" size={14} />
+                    Open in sampler
+                  </button>
+                )}
+                <button
+                  className="bare"
+                  data-id="private-track"
+                  data-hint="Applies to this edit everywhere in the library"
+                  onClick={() =>
+                    exactId(song.id)
+                      .then((id) =>
+                        send("privacy", { id, private: !song.privateTrack }),
+                      )
+                      .then(close)
+                      .catch(complain)
+                  }
+                >
+                  <Icon name={song.privateTrack ? "unlock" : "lock"} />
+                  {song.privateTrack
+                    ? "Remove track lock"
+                    : "Keep track private"}
+                </button>
+                {song.privateList && (
+                  <small>Also private through a playlist</small>
+                )}
+                {current && occurrence != null && occurrence >= 0 && (
+                  <button
+                    data-id="remove-from-list"
+                    className="bare"
+                    onClick={() => pick(source, false)}
+                  >
+                    <Icon name="minus" size={14} />
+                    Remove this row
+                  </button>
+                )}
+              </>
+            )}
+            {song.source && (
+              <details>
+                <summary>Source metadata</summary>
+                <dl>
+                  {Object.entries(song.source.fields).map(([k, v]) => (
+                    <div key={k}>
+                      <dt>{k}</dt>
+                      <dd>{v}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </details>
             )}
           </>
-        )}
-        {song.source && (
-          <details>
-            <summary>Source metadata</summary>
-            <dl>
-              {Object.entries(song.source.fields).map(([k, v]) => (
-                <div key={k}>
-                  <dt>{k}</dt>
-                  <dd>{v}</dd>
-                </div>
-              ))}
-            </dl>
-          </details>
         )}
       </div>
     </Flyout>
