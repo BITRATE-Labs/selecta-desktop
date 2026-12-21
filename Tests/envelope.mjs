@@ -13,6 +13,10 @@ for (let level = 1, prev = 0; level <= 255; level++) {
   assert.ok(Math.abs(a.mid - a.height) < 1e-12);
   prev = a.height;
 }
+const balanced = envelope(Uint8Array.of(230, 155, 155, 155), 0, 1);
+assert.ok(balanced.low / balanced.height > 0.38);
+assert.ok(balanced.mid > balanced.low && balanced.mid < balanced.height);
+assert.equal(envelope(Uint8Array.of(255, 0, 180, 200), 0, 1).low, 0);
 const hard = Uint8Array.of(255, 155, 134, 101);
 const soft = Uint8Array.of(255, 60, 49, 30);
 assert.ok(

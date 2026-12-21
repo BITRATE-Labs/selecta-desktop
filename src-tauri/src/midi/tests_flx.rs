@@ -860,3 +860,22 @@ fn flx_busy_then_released_toasts_once_each_way() {
     // Taken again after a loss (another app grabbed it on replug).
     assert!(busy.announce(&Absent).is_some());
 }
+
+#[test]
+fn all_color_lamps_start_dark_and_follow_bypass() {
+    let mut driver = feedback::Driver::default();
+    let mut panel = feedback::Panel::default();
+    let prefs = Preferences::default();
+    driver.draw(panel, prefs);
+    for i in 0..6 {
+        assert!(driver.packets.contains(&[0x96, i, 0]));
+    }
+    for (i, fx) in [2, 3, 4, 5, 6, 1].into_iter().enumerate() {
+        panel.board.fx = selecta_engine::ColorFx::ALL[fx];
+        driver.draw(panel, prefs);
+        assert!(driver.packets.contains(&[0x96, i as u8, 127]));
+        panel.board.fx = selecta_engine::ColorFx::Off;
+        driver.draw(panel, prefs);
+        assert!(driver.packets.contains(&[0x96, i as u8, 0]));
+    }
+}

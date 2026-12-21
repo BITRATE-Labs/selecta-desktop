@@ -120,3 +120,33 @@ test("nearby manual cues outrank automatic matches on either deck", () => {
     assert.deepEqual(snap(choices, choices).index, [0, 0]);
   }
 });
+
+test("synced Smart Snap corrects either side of the beat without moving the saved cues", () => {
+  const master = deck(10.125, true);
+  master.marks.grid = 0.125;
+  const follower = deck(10);
+  follower.marks.grid = 0.25;
+  follower.sync = true;
+  for (const error of [-0.04, 0.04]) {
+    const point = { at: 16.25 + error, key: "memory" };
+    const result = snap([{ at: 15.125 }], [point], master, follower);
+    assert.equal(result.destination, 11.25);
+    assert.equal(result.targetAt, 16.25);
+    assert.equal(point.at, 16.25 + error);
+  }
+  follower.sync = false;
+  assert.equal(
+    snap([{ at: 15.125 }], [{ at: 16.29 }], master, follower).destination,
+    16.29 - 5,
+  );
+});
+
+test("Smart Snap matches fractional phase across different source BPMs", () => {
+  const master = deck(10.125, true),
+    follower = deck(10);
+  master.marks.grid = 0;
+  follower.marks = { ...follower.marks, bpm: 60, grid: 0.1 };
+  follower.sync = true;
+  const result = snap([{ at: 15.04 }], [{ at: 21.12 }], master, follower);
+  assert.ok(Math.abs(result.destination - 11.35) < 1e-8);
+});

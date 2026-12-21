@@ -30,6 +30,11 @@ fn main() -> Result<()> {
         )?
     }
     .with_playout(playout);
+    let room = if detached && let Ok(raw) = std::env::var("SELECTA_ROOM_OUTPUT") {
+        room.with_output(serde_json::from_str(&raw)?)
+    } else {
+        room
+    };
     println!(
         "{}",
         if detached {

@@ -486,6 +486,7 @@ export type AsioPatch = {
   mic: number | null;
 };
 export type LocalAudio = {
+  mic_cue?: boolean;
   mic: number;
   mic_low: number;
   mic_high: number;
@@ -496,19 +497,34 @@ export type LocalAudio = {
   line: Four<boolean>;
 };
 export type Choice = {
+  speaker_cue?: boolean;
+  microphone?: string;
   main: string;
   phones: string;
   pair: number;
   asio?: AsioPatch;
 };
+export function monitoringCue(s: Snapshot) {
+  const h = s.view.phones;
+  return (
+    !s.review &&
+    (s.audio.separate ||
+      (!!s.audio.choice.speaker_cue &&
+        (h.cue.some(Boolean) || !!h.sampler || !!s.audio.local.mic_cue)))
+  );
+}
 export function hasInputs(a: Audio) {
   const p = a.choice.asio;
-  return !!p && (p.mic != null || p.channels.some((x) => x != null));
+  return (
+    !!a.choice.microphone ||
+    (!!p && (p.mic != null || p.channels.some((x) => x != null)))
+  );
 }
 export function external(a: Audio, i: Side) {
   return a.choice.asio?.channels[i] != null && a.local.input[i] === 1;
 }
 export type Audio = {
+  microphones?: string[];
   detail: string;
   running: boolean;
   continuing?: boolean;
@@ -662,6 +678,7 @@ export type ControllerSettings = {
   feedback: boolean;
   ticks: number;
   remaining: boolean;
+  jog_media: boolean;
   fader_start: boolean;
 };
 export type MidiRow = {
@@ -712,6 +729,7 @@ export type Midi = {
     turn: { side: Side | null; ticks: number } | null;
     device: string | null;
     lights: boolean;
+    screen_error?: boolean;
     stopped: boolean;
     notice: string;
     last: string;

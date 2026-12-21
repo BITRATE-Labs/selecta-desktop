@@ -135,7 +135,7 @@ function Align({ s, i, songs }: Props) {
         }
         publish({ sides, marks, index, first, choose });
       }
-      function choose(lane: number, point: number) {
+      function choose(lane: number, point: number, targetAt?: number) {
         if (ticket !== request.current) return;
         if (!first || first.lane === lane) {
           first = { lane, point };
@@ -158,7 +158,7 @@ function Align({ s, i, songs }: Props) {
             id: target.id,
             rev: target.rev,
             op: "align_point",
-            value: marks[lane][point].at,
+            value: targetAt ?? marks[lane][point].at,
             align: { leader, id: ref.id, rev: ref.rev, at },
           },
         });
@@ -184,7 +184,7 @@ function Align({ s, i, songs }: Props) {
           return;
         }
         first = { lane: a, point: pair.index[0] };
-        choose(b, pair.index[1]);
+        choose(b, pair.index[1], pair.targetAt);
       } else show();
     } catch (error) {
       if (ticket !== request.current) return;

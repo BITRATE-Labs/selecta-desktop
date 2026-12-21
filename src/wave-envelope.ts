@@ -42,9 +42,10 @@ export function envelope(
       : intensity <= 0.765
         ? intensity
         : 0.765 + (0.195 * (intensity - 0.765)) / (0.195 + intensity - 0.765);
-  const a = Math.sqrt(l),
-    b = Math.sqrt(m) * 1.16,
-    c = Math.sqrt(h) * 1.75;
+  // Keep sub-bass legible on short lanes. Weight only the color boundaries.
+  const a = Math.sqrt(l) * 1.35,
+    b = Math.sqrt(m),
+    c = Math.sqrt(h) * 1.1;
   const mag = Math.max(1e-6, a + b + c);
   return { height, low: (height * a) / mag, mid: (height * (a + b)) / mag };
 }

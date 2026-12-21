@@ -254,3 +254,17 @@ Selecta keeps a log in **Data/Logs** (installed copies: `%LOCALAPPDATA%\Selecta\
 Before anything is written, music paths become `<path>`, your Windows user folder becomes `%USERPROFILE%`, tracks appear only as a short ID and room codes, keys and tokens become `<redacted>`. The log may name your audio driver or controller.
 
 To report a problem, open **Help → Diagnostics → Review report**. The report adds the recent log lines and the last three crash files to the usual measurements. Read it, select **Save report**, and send the saved file from **Data/Checks** to the person helping you. Nothing is uploaded.
+
+## Microphone and monitor recovery
+
+In Solo, open **Audio**, choose a microphone and click **Open outputs**. Windows audio uses the first input channel. For ASIO, assign the mono mic channel. The mic starts muted. Route headphones to a separate pair or device to use **Cue** without sending your voice to the master. Set the level and EQ in Audio. Select **Mic** as the Beat FX target to hear the processed signal. Use **Mic** beside the speaker level to go live and **Mic on** to mute. Talkover lowers the music while you speak.
+
+Disconnect live inputs before joining a room or making a control-only recording. To record your voice, use a master audio recording. If the Windows speaker device drops out, the master clock continues and Selecta retries the same outputs every three seconds. The mic returns muted.
+
+Solo and rooms you create start with your saved master EQ and dynamics. Your own changes as room owner update those preferences. Joining another DJ's room uses that room's mix without replacing your defaults.
+
+### Cue through speakers
+
+In Audio outputs, set Headphones to **Cue through speakers** and open the outputs. Select a deck's headphone button to hear it even with its fader down. Turn on Master in the cue section to blend in the live mix with Mix. Clear the last cue to hear normal playback again.
+
+The speaker feed changes locally. Selecta's OBS feed, recordings and room keep the master. Anyone near the speakers can hear the cue, including a microphone or a desktop audio capture. Use headphones on that output when cueing a mic.

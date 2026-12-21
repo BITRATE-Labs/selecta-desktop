@@ -25,7 +25,7 @@ import {
 import { Pop } from "./widgets";
 import { ControllerProfile } from "./controller";
 import { on } from "./flags";
-import { AsioSetup } from "./audio-routing";
+import { AsioSetup, LivePanel } from "./audio-routing";
 import { JumpTest } from "./jump-check";
 import { Icon } from "./icons";
 import { StageOutput } from "./stage-output";
@@ -189,10 +189,13 @@ export function AudioSetup({ s, close }: { s: Snapshot } & Close) {
   const [tab, choose] = useState<"devices" | "obs">("devices");
   const [driver, setDriver] = useState(audio.choice.asio ? "asio" : "wasapi");
   const [main, set] = useState(audio.choice.main);
+  const [microphone, pickMic] = useState(audio.choice.microphone ?? "");
   const [cue, phones] = useState(
-    audio.choice.phones
-      ? "device/" + audio.choice.phones
-      : "pair/" + String(audio.choice.pair),
+    audio.choice.speaker_cue
+      ? "speakers"
+      : audio.choice.phones
+        ? "device/" + audio.choice.phones
+        : "pair/" + String(audio.choice.pair),
   );
   const channels = audio.devices.find((d) => d.name === main)?.channels || 2;
   const [error, warn] = useState("");
@@ -206,7 +209,9 @@ export function AudioSetup({ s, close }: { s: Snapshot } & Close) {
       await send("audio", {
         choice: {
           main,
+          microphone,
           pair,
+          speaker_cue: cue === "speakers",
           phones: cue.startsWith("device/") ? cue.slice(7) : "",
         },
       });
@@ -330,6 +335,7 @@ export function AudioSetup({ s, close }: { s: Snapshot } & Close) {
               Headphones
               <select value={cue} onChange={(e) => phones(e.target.value)}>
                 <option value="pair/0">Off</option>
+                <option value="speakers">Cue through speakers</option>
                 {Array.from(
                   { length: Math.floor(channels / 2) - 1 },
                   (_, i) => (
@@ -347,9 +353,39 @@ export function AudioSetup({ s, close }: { s: Snapshot } & Close) {
                   ))}
               </select>
             </label>
+            {cue === "speakers" && (
+              <p>
+                While Cue is on, everyone near your speakers hears the cue mix.
+                OBS, recordings and the room keep the master.
+              </p>
+            )}
+            {audio.microphones && (
+              <label>
+                Microphone � first channel
+                <select
+                  value={microphone}
+                  data-id="wasapi-mic"
+                  disabled={
+                    s.room?.role !== "solo" || !!s.review || !!s.record?.[1]
+                  }
+                  onChange={(e) => pickMic(e.target.value)}
+                >
+                  <option value="">Off</option>
+                  {audio.microphones.map((name, i) => (
+                    <option key={i} value={name}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
+                {s.room?.role !== "solo" && (
+                  <small>Microphone input is available in Solo.</small>
+                )}
+              </label>
+            )}
+            {audio.choice.microphone && <LivePanel s={s} />}
             <p>
-              If speakers disconnect, the mix continues for OBS, rooms and
-              recordings. Reopen outputs to hear it again.
+              If speakers disconnect, Selecta retries the same output while the
+              master mix continues.
             </p>
             {(error || audio.error) && (
               <p className="bad">{error || audio.error}</p>

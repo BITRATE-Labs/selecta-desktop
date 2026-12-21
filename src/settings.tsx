@@ -269,7 +269,11 @@ export function Settings({
               <p>{s.audio.detail}</p>
               <p>
                 {s.audio.choice.main || "System default"} ·{" "}
-                {s.audio.separate ? "Separate cue" : "Shared output"}
+                {s.audio.separate
+                  ? "Separate cue"
+                  : s.audio.choice.speaker_cue
+                    ? "Speaker cue"
+                    : "Shared output"}
               </p>
               <button onClick={() => show("audio")}>Configure outputs…</button>
               {output && !output.legacy && (

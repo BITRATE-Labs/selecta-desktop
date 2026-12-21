@@ -1990,19 +1990,51 @@ function App() {
                   </b>
                 ) : null}
                 {!review &&
-                  s.audio.choice.asio?.mic != null &&
-                  s.audio.local.mic !== 0 && (
-                    <button
-                      className="micOpen"
-                      data-id="mute-mic"
-                      data-hint="Mute microphone"
-                      onClick={() =>
-                        issue("local_audio", { side: 0, name: "mic", value: 0 })
-                      }
-                    >
-                      <Icon name="vocal" size={14} />
-                      {s.audio.local.mic === 2 ? "Talkover" : "Mic on"}
-                    </button>
+                  (s.audio.choice.microphone ||
+                    s.audio.choice.asio?.mic != null) && (
+                    <>
+                      <button
+                        className={s.audio.local.mic ? "micOpen" : "bare"}
+                        data-id={s.audio.local.mic ? "mute-mic" : "enable-mic"}
+                        aria-pressed={!!s.audio.local.mic}
+                        data-hint={
+                          s.audio.local.mic
+                            ? "Mute microphone"
+                            : "Send microphone to master"
+                        }
+                        onClick={() =>
+                          issue("local_audio", {
+                            side: 0,
+                            name: "mic",
+                            value: s.audio.local.mic ? 0 : 1,
+                          })
+                        }
+                      >
+                        <Icon name="vocal" size={14} />
+                        {s.audio.local.mic === 2
+                          ? "Talkover"
+                          : s.audio.local.mic
+                            ? "Mic on"
+                            : "Mic"}
+                      </button>
+                      {(s.audio.separate || s.audio.choice.speaker_cue) && (
+                        <button
+                          data-id="cue-mic"
+                          aria-label="Cue microphone"
+                          aria-pressed={!!s.audio.local.mic_cue}
+                          data-hint="Cue microphone in headphones"
+                          onClick={() =>
+                            issue("local_audio", {
+                              side: 0,
+                              name: "miccue",
+                              value: s.audio.local.mic_cue ? 0 : 1,
+                            })
+                          }
+                        >
+                          <Icon name="phones" size={14} />
+                        </button>
+                      )}
+                    </>
                   )}
                 <div
                   className={
@@ -2093,7 +2125,9 @@ function App() {
                         ? "Audio stopped"
                         : s.audio.separate
                           ? "Separate cue"
-                          : "Separate cue unavailable")}
+                          : s.audio.choice.speaker_cue
+                            ? "Speaker cue"
+                            : "Set up cue")}
                   </button>
                 )}
                 <button

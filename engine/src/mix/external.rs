@@ -11,6 +11,7 @@ pub struct LocalControls {
     pub speakers: f32,
     // 0 = off, 1 = on, 2 = talkover
     pub mic: u8,
+    pub mic_cue: bool,
     pub mic_low: f32,
     pub mic_high: f32,
     pub mic_level: f32,
@@ -23,6 +24,7 @@ impl Default for LocalControls {
             booth: 0.6,
             speakers: 1.,
             mic: 0,
+            mic_cue: false,
             mic_low: 1.,
             mic_high: 1.,
             mic_level: 0.6,
@@ -89,6 +91,7 @@ impl LiveMic {
     pub fn mix(
         &mut self,
         sum: &mut Stereo,
+        cue: &mut Stereo,
         raw: Stereo,
         controls: LocalControls,
         fx: BeatFx,
@@ -120,7 +123,12 @@ impl LiveMic {
             x = self.delay.process(x, fx, bpm)
         }
         for k in 0..2 {
-            sum[k] = sum[k] * (1. - self.reduction) + x[k]
+            if controls.mic_cue {
+                cue[k] += x[k];
+            }
+            if controls.mic != 0 {
+                sum[k] = sum[k] * (1. - self.reduction) + x[k];
+            }
         }
     }
 }

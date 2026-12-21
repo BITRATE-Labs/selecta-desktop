@@ -27,7 +27,11 @@ impl Desk {
             ip.map(|ip| ip.to_string())
                 .unwrap_or_else(|| "--code".into()),
         )
-        .arg("--from-desktop");
+        .arg("--from-desktop")
+        .env(
+            "SELECTA_ROOM_OUTPUT",
+            serde_json::to_string(&self.preferences.get().output)?,
+        );
         match playout {
             Playout::Internet | Playout::Standard => {}
             Playout::Short => {

@@ -1936,8 +1936,10 @@ impl Mixer {
             }
             self.route(i, d, if on { parts::ALL } else { fx_parts });
         }
-        self.mic
-            .prepare(input.mic && input.controls.mic != 0, self.board.beat_fx);
+        self.mic.prepare(
+            input.mic && (input.controls.mic != 0 || input.controls.mic_cue),
+            self.board.beat_fx,
+        );
         let b = &mut self.board;
         let moving = b.jog_mask();
         let live = b.live_mask();
@@ -2060,6 +2062,7 @@ impl Mixer {
             if input.mic {
                 self.mic.mix(
                     &mut sum,
+                    &mut cue,
                     external.map_or([0.; 2], |v| v.mic),
                     input.controls,
                     b.beat_fx,

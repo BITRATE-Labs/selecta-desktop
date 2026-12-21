@@ -157,7 +157,9 @@ export function BeatFx({ s }: { s: Snapshot }) {
                   "Deck 4",
                   "Master",
                   "Sampler",
-                  ...(s.audio.choice.asio?.mic != null || fx.target === 6
+                  ...(s.audio.choice.microphone ||
+                  s.audio.choice.asio?.mic != null ||
+                  fx.target === 6
                     ? ["Mic"]
                     : []),
                 ].map((n, i) => (
@@ -291,7 +293,24 @@ export function ControllerProfile({
             Time remaining
           </label>
         )}
+        {profile.model === "FLX10" && (
+          <label className="check">
+            <input
+              type="checkbox"
+              data-id="flx-media"
+              disabled={!settings.automatic || !settings.feedback}
+              checked={settings.jog_media}
+              onChange={(e) => change({ jog_media: e.target.checked })}
+            />
+            Waveforms &amp; cover art (beta)
+          </label>
+        )}
       </fieldset>
+      {settings.jog_media &&
+        profile.screen_error &&
+        profile.model === "FLX10" && (
+          <p className="bad">Jog screens unavailable. Retrying.</p>
+        )}
       {profile.notice && <p className="bad">{profile.notice}</p>}
       <details>
         <summary>Controller setup and jog sensitivity</summary>

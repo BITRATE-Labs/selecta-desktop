@@ -1,3 +1,4 @@
+import { monitoringCue } from "./api";
 import {
   type Snapshot,
   external,
@@ -214,6 +215,7 @@ export function Mixer({
   bass: () => void;
 }) {
   const { board: b, levels, phones: h } = s.view;
+  const cueActive = monitoringCue(s);
   const [bus, selectBus] = useState<Bus>("master");
   const bypass = b.output?.limiter === false;
   const ride = !bypass && b.output?.rider ? (levels.rider ?? 0) : 0;
@@ -253,7 +255,13 @@ export function Mixer({
         popoverTarget={outputId}
         onClick={() => selectBus(value)}
       >
-        {main ? "Master" : "Phones"}
+        {main
+          ? "Master"
+          : s.audio.separate
+            ? "Phones"
+            : cueActive
+              ? "Cue"
+              : "Spk"}
         {main && bypass && <strong aria-label="Limiter off">!</strong>}
         {main && s.record?.[2] && <i aria-label="Recording master" />}
         <Icon name="settings" size={12} />
@@ -413,9 +421,21 @@ export function Mixer({
               {outputLabel("phones")}
               <Meter
                 horizontal
-                bus={s.audio.separate && !s.review ? "phones" : undefined}
-                v={s.audio.separate ? levels.phones : 0}
-                label="Headphone level"
+                bus={
+                  s.audio.running && !s.review
+                    ? cueActive
+                      ? "phones"
+                      : "master"
+                    : undefined
+                }
+                v={
+                  !s.audio.running
+                    ? 0
+                    : cueActive
+                      ? levels.phones
+                      : levels.master
+                }
+                label={cueActive ? "Cue level" : "Master feed to speakers"}
               />
               <Dial
                 name="Mix"

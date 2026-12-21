@@ -95,13 +95,30 @@ export function smartSnap(
     return;
   const beat = (hz * 60) / masterBpm;
   let best:
-    | { destination: number; index: number[]; reason: string; cost: number }
+    | {
+        targetAt: number;
+        destination: number;
+        index: number[];
+        reason: string;
+        cost: number;
+      }
     | undefined;
   for (const [i, a] of lists[0].entries()) {
     const secondsA = (a.at - master.pos) / speedA / hz;
     if (secondsA <= 0) continue;
     for (const [j, b] of lists[1].entries()) {
-      const destination = b.at - ((a.at - master.pos) * speedB) / speedA;
+      // Keep the cue pair for scoring. Only shift the temporary alignment
+      // target by the shortest phase difference, in source track frames.
+      let targetAt = b.at;
+      if (follower.sync || (master.sync && masterBpm === followerBpm)) {
+        const step = (hz * 60) / follower.marks.bpm;
+        const aBeats =
+          ((a.at - master.marks.grid) * master.marks.bpm) / (hz * 60);
+        const delta = (b.at - follower.marks.grid) / step - aBeats;
+        targetAt -= (delta - Math.round(delta)) * step;
+        if (targetAt < follower.pos || targetAt >= follower.length) continue;
+      }
+      const destination = targetAt - ((a.at - master.pos) * speedB) / speedA;
       const origin = click?.at ?? follower.pos;
       if (destination < 0 || destination >= follower.length || b.at <= origin)
         continue;
@@ -149,7 +166,7 @@ export function smartSnap(
               : saved
                 ? "Nearby saved cues"
                 : "Nearby cues";
-        best = { destination, index: [i, j], reason, cost };
+        best = { targetAt, destination, index: [i, j], reason, cost };
       }
     }
   }

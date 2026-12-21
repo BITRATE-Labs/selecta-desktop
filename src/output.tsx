@@ -13,7 +13,7 @@ import { Icon } from "./icons";
 import { basePoints, Graphic, Spectrum } from "./sound-curve";
 import "./output.css";
 
-import { listening } from "./api";
+import { listening, monitoringCue } from "./api";
 
 export const outputId = "mix-output";
 export type Bus = "master" | "phones";
@@ -280,6 +280,7 @@ export function OutputPanel({
   const [confirm, ask] = useState(false);
   const m = board.output;
   const master = tab === "master";
+  const cueActive = monitoringCue(s);
   const group = s.room?.group;
   const blocked =
     master &&
@@ -354,15 +355,17 @@ export function OutputPanel({
                         : "Changes also apply to your master recording."
                     : s.audio.separate
                       ? "EQ affects your speakers and headphones. The master stays unchanged."
-                      : "EQ affects your speakers. The master stays unchanged. Cue still needs a separate output."}
+                      : s.audio.choice.speaker_cue
+                        ? "Cue replaces the mix on your speakers. EQ stays local."
+                        : "EQ affects your speakers only. Choose a cue output in Audio."}
               </p>
               <fieldset disabled={disabled} className="soundStrip">
                 <div className="toneColumn">
                   <Spectrum
-                    key={tab + String(s.audio.separate)}
+                    key={tab + String(cueActive)}
                     dynamics={master && m?.multiband ? levels.bands : undefined}
-                    phones={!master && s.audio.separate}
-                    speakers={!master && !s.audio.separate}
+                    phones={!master && cueActive}
+                    speakers={!master && !cueActive}
                   />
                   <div className="eqHeader">
                     <h3>Equalizer</h3>

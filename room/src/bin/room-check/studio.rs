@@ -88,3 +88,21 @@ fn studio_loopback_waits_for_each_desk_and_recovers_after_join() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn room_starts_with_the_creators_saved_master_and_keeps_it_on_join() -> Result<()> {
+    let mut output = selecta_engine::MasterBus::performance();
+    output.lift_threshold = -18.;
+    output.lift_max = 4.;
+    output.ceiling = -0.5;
+    let relay = Relay::bind(std::net::Ipv4Addr::LOCALHOST, 0)?.with_output(output);
+    let invite = relay.invite();
+    thread::spawn(move || relay.run(Duration::from_secs(1)));
+    let epoch = Instant::now();
+    let host = Desk::open(&invite, 0, None, epoch)?;
+    host.wait("creator's master", |s| s.board().output == output)?;
+    let peer = Desk::open(&invite, 1, None, epoch)?;
+    peer.wait("shared master", |s| s.board().output == output)?;
+    assert_eq!(host.board().output, output);
+    Ok(())
+}

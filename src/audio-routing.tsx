@@ -117,9 +117,11 @@ function Select({
     </label>
   );
 }
-function LivePanel({ s }: { s: Snapshot }) {
+export function LivePanel({ s }: { s: Snapshot }) {
   const a = s.audio;
-  const active = a.choice.asio;
+  const active =
+    a.choice.asio ??
+    (a.choice.microphone ? { mic: 0, channels: [], booth: null } : undefined);
   const l = a.local;
   if (!active || s.review) return null;
   const local = (name: string, value: number, side = 0) =>
@@ -139,6 +141,23 @@ function LivePanel({ s }: { s: Snapshot }) {
         {active.mic != null && (
           <div role="group" aria-label="Microphone">
             <Icon name="vocal" size={15} />
+            <button
+              data-id="mic-cue"
+              aria-pressed={
+                !!l.mic_cue && !!(a.separate || a.choice.speaker_cue)
+              }
+              disabled={!a.separate && !a.choice.speaker_cue}
+              data-hint={
+                a.separate
+                  ? "Listen to the mic in headphones"
+                  : a.choice.speaker_cue
+                    ? "Cue on speakers. Use headphones to avoid feedback."
+                    : "Choose a cue output first"
+              }
+              onClick={() => local("miccue", l.mic_cue ? 0 : 1)}
+            >
+              Cue
+            </button>
             {["Off", "On", "Talkover"].map((name, i) => (
               <button
                 key={name}

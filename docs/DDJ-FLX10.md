@@ -106,4 +106,10 @@ The audit reads the [AlphaTheta DDJ-FLX10 MIDI Message List E1](https://download
 
 The profile follows the hexadecimal status column, expands M11 across four decks and restricts M16 to channels 3 and 4. Some F13 and F14 selector annotations exceed a seven-bit MIDI byte. The app uses the documented note number with a legal nonzero value for selection and ignores zero releases.
 
-E1 supplies no command here for the Master Cue lamp, physical master meter, streamed artwork or waveform. The build sends only documented MIDI feedback. The package contains no driver installer, firmware, DMX control or proprietary display protocol. Screen modes, color palette, jog feel, physical routing and contact-to-headphone latency still need a controller.
+**Master meter.** The four channel meters accept MIDI. The physical master meter has no MIDI control (Pioneer E1, M21). When sound goes to another Windows device, read the master level in Selecta.
+
+**Jog screens (Windows beta).** In **Controllers**, enable **Lights & jog screens**, then **Waveforms & cover art**. Load a local track with an embedded cover. Switch the jog display between waveform and artwork views. The controller uses its own USB display interface. Leave the audio routing alone. If the display is wrong, turn off the beta option to keep ordinary lights and MIDI feedback.
+
+This uses the [community FLX10 display protocol](https://github.com/Veezuhz/Mixxx_FLX10_Controller_Mapping) documented by Veezuhz and Loui1979. Selecta sends a three-band waveform and a 240 × 240 JPEG when available. Tracks over roughly 7 minutes 17 seconds skip the waveform because the reported sample count would overflow. Physical display behavior still needs verification. The option does not install a driver or change the controller's saved backgrounds.
+
+**Sound Color FX.** New mixes start with no effect selected. Press a button to select an effect. Press it again to turn it off. When all six lamps are dark, the Color knobs have no effect.

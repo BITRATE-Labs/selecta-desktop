@@ -2,6 +2,7 @@
 //! fallback is allowed for a disconnected cue endpoint.
 mod asio;
 mod duplex;
+mod microphone;
 mod signals;
 mod virtual_device;
 use anyhow::{Context, Result, bail, ensure};
@@ -48,7 +49,7 @@ impl Source {
             Self::Review(r) => r.lock().render(frames),
         }
     }
-    fn render_device(&self, frames: &mut [Output], line: LineFeed<'_>, eq: &mut MonitorEq) {
+    fn render_device(&self, frames: &mut [Output], line: LineFeed<'_>, eq: &mut MonitorEq) -> bool {
         match self {
             Self::Live(l) => {
                 let mut live = l.lock();
@@ -56,6 +57,8 @@ impl Source {
                 // The recorder, Stage and OBS have already taken the clean master.
                 eq.speakers(frames, &live.mix.phones.eq);
                 live.monitor_spectrum.write(frames);
+                let h = &live.mix.phones;
+                h.cue.contains(&true) || h.sampler || (line.mic && line.controls.mic_cue)
             }
             Self::Review(p) => {
                 *eq = MonitorEq::default();
@@ -63,6 +66,7 @@ impl Source {
                 for frame in frames {
                     frame.booth = frame.master.map(|v| v * line.controls.booth);
                 }
+                false
             }
         }
     }
@@ -71,6 +75,10 @@ pub type Route = Arc<Mutex<Source>>;
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Choice {
+    #[serde(default)]
+    pub microphone: String,
+    #[serde(default)]
+    pub speaker_cue: bool,
     pub main: String,
     pub phones: String,
     pub pair: usize,
@@ -79,7 +87,7 @@ pub struct Choice {
 }
 impl Choice {
     pub fn armed(&self) -> bool {
-        self.asio.as_ref().is_some_and(asio::Patch::armed)
+        !self.microphone.is_empty() || self.asio.as_ref().is_some_and(asio::Patch::armed)
     }
 }
 #[derive(Clone, Serialize)]
@@ -92,6 +100,7 @@ pub struct DeviceInfo {
 pub struct Status {
     pub choice: Choice,
     pub devices: Vec<DeviceInfo>,
+    pub microphones: Vec<String>,
     pub running: bool,
     pub continuing: bool,
     pub separate: bool,
@@ -104,6 +113,15 @@ pub struct Status {
     pub simulated: Option<Vec<f32>>,
 }
 impl Status {
+    // Only a previously opened WASAPI master can opt into recovery.
+    // Never resolve a new default device or retry an explicit failed switch.
+    fn retry_output(&self) -> Option<Choice> {
+        (self.continuing
+            && !self.running
+            && self.choice.asio.is_none()
+            && !self.choice.main.is_empty())
+        .then(|| self.choice.clone())
+    }
     pub fn mixing(&self) -> bool {
         self.running || self.continuing
     }
@@ -283,7 +301,45 @@ impl Audio {
                 let backup = Backup::new(source.clone());
                 let mut streams = None;
                 let mut next = None;
-                while let Some(req) = next.take().or_else(|| rx.recv().ok()) {
+                let mut recoverable = false;
+                loop {
+                    let req = if let Some(req) = next.take() {
+                        req
+                    } else {
+                        match rx.recv_timeout(Duration::from_secs(3)) {
+                            Ok(req) => req,
+                            Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
+                            Err(crossbeam_channel::RecvTimeoutError::Timeout) => {
+                                if recoverable {
+                                    let retry = shared.lock().retry_output();
+                                    if let Some(choice) = retry {
+                                        drop(streams.take());
+                                        microphone::mute(&controls);
+                                        // Keep the backup rendering through failed attempts.
+                                        // The first real output callback takes the clock back.
+                                        if let Ok(v) = open(
+                                            choice,
+                                            &source,
+                                            &shared,
+                                            controls.clone(),
+                                            backup.clone(),
+                                        ) {
+                                            streams = Some(v);
+                                        } else {
+                                            backup.start();
+                                            let mut x = shared.lock();
+                                            x.running = false;
+                                            x.continuing = true;
+                                            x.separate = false;
+                                            x.error = RETRY_NOTICE.into();
+                                        }
+                                    }
+                                }
+                                continue;
+                            }
+                        }
+                    };
+                    recoverable = false;
                     let switching = streams.is_some() || *backup.active.lock();
                     drop(streams.take());
                     if req.choice.asio.is_some() {
@@ -314,6 +370,7 @@ impl Audio {
                         )
                         .map(|v| {
                             streams = Some(v);
+                            recoverable = true;
                             req.answer(Ok(()));
                         })
                     };
@@ -364,12 +421,8 @@ impl Audio {
         self.status.lock().choice.armed()
     }
     pub fn mic_enabled(&self) -> bool {
-        self.status
-            .lock()
-            .choice
-            .asio
-            .as_ref()
-            .is_some_and(|p| p.mic.is_some())
+        let s = self.status.lock();
+        !s.choice.microphone.is_empty() || s.choice.asio.as_ref().is_some_and(|p| p.mic.is_some())
     }
     pub fn input_enabled(&self, i: usize) -> bool {
         self.status
@@ -381,11 +434,25 @@ impl Audio {
     }
     pub fn local_control(&self, name: &str, i: usize, value: f64) -> Result<()> {
         ensure!(i < DECKS && value.is_finite(), "Invalid local input");
+        if name == "mic" && value > 0. && !self.mic_enabled() {
+            return Ok(());
+        }
+        if name == "miccue" && value > 0. {
+            ensure!(
+                {
+                    let s = self.status.lock();
+                    s.separate || (s.running && s.choice.speaker_cue)
+                },
+                "Choose a cue output first"
+            );
+            ensure!(self.mic_enabled(), "Choose a microphone first");
+        }
         let mut p = self.local.lock();
         match name {
             "input" if matches!(value, 0. | 1. | 2.) => p.input[i] = value as u8,
             "line" if i >= 2 => p.line[i] = value > 0.,
             "mic" if matches!(value, 0. | 1. | 2.) => p.mic = value as u8,
+            "miccue" => p.mic_cue = value > 0.,
             "booth" => p.booth = value.clamp(0., 1.) as f32,
             "miclow" => p.mic_low = value.clamp(0., 2.) as f32,
             "michigh" => p.mic_high = value.clamp(0., 2.) as f32,
@@ -429,24 +496,36 @@ impl Audio {
             return Ok(());
         }
         // A fresh thread, as for ASIO inspection: never the caller's COM state.
-        let found = thread::spawn(|| -> Result<Vec<DeviceInfo>> {
+        let (found, inputs) = thread::spawn(|| -> Result<(Vec<DeviceInfo>, Vec<String>)> {
             let host = cpal::host_from_id(cpal::HostId::Wasapi)?;
-            Ok(outputs(&host)?.into_iter().map(|d| d.0).collect())
+            let inputs = host
+                .input_devices()
+                .into_iter()
+                .flatten()
+                .filter_map(|d| d.name().ok())
+                .collect();
+            Ok((outputs(&host)?.into_iter().map(|d| d.0).collect(), inputs))
         })
         .join()
         .map_err(|_| anyhow::anyhow!("Could not list audio outputs"))??;
-        self.status.lock().devices = found;
+        let mut s = self.status.lock();
+        s.devices = found;
+        s.microphones = inputs;
         Ok(())
     }
     pub fn change(&self, c: Choice) -> Result<()> {
         let _guard = self.access.lock();
+        ensure!(
+            !c.speaker_cue || (c.asio.is_none() && c.phones.is_empty() && c.pair == 0),
+            "Choose one cue output"
+        );
         if let Some(ref p) = c.asio {
             ensure!(
                 crate::flags::on(crate::flags::Flag::Asio),
                 "ASIO is off in this build"
             );
             ensure!(
-                c.main.is_empty() && c.phones.is_empty() && c.pair == 0,
+                c.main.is_empty() && c.phones.is_empty() && c.pair == 0 && c.microphone.is_empty(),
                 "Choose a single Windows audio driver"
             );
             if self.isolated {
@@ -457,7 +536,7 @@ impl Audio {
         }
         // A fresh physical switch or explicit UI action is required after
         // arming a new microphone route.
-        self.local.lock().mic = 0;
+        microphone::mute(&self.local);
         let (done, rx) = bounded(1);
         self.tx
             .try_send(Request {
@@ -588,6 +667,8 @@ fn outputs(
     Ok(devices)
 }
 
+const RETRY_NOTICE: &str = "Speakers disconnected. Retrying while the master mix continues.";
+
 fn open(
     mut choice: Choice,
     route: &Route,
@@ -649,7 +730,7 @@ fn open(
                 backup.start();
                 x.running = false;
                 x.continuing = true;
-                x.error = "Speakers disconnected. Master mix continues. Reopen outputs.".into();
+                x.error = RETRY_NOTICE.into();
                 return;
             }
             if x.continuing {
@@ -676,7 +757,21 @@ fn open(
             on_loss(false),
         )?);
     }
-    let mut render = Renderer::new(route.clone(), main.rate, controls);
+    let mut mic_error = None;
+    let mut render = Renderer::new(route.clone(), main.rate, controls.clone());
+    render.speaker_cue = choice.speaker_cue;
+    if !choice.microphone.is_empty() {
+        match microphone::open(&host, &choice.microphone, controls, state.clone()) {
+            Ok((stream, read)) => {
+                streams.push(stream);
+                render.mic = Some(read);
+            }
+            Err(e) => {
+                choice.microphone.clear();
+                mic_error = Some(format!("Mic unavailable. {e}"));
+            }
+        }
+    }
     let enabled = gate.clone();
     let mut handoff = Some(backup.clone());
     let failed = lost.clone();
@@ -703,6 +798,9 @@ fn open(
     let mut x = state.lock();
     x.choice = choice;
     x.running = !lost.load(Ordering::Acquire);
+    if x.running && (!second || gate.load(Ordering::Acquire)) {
+        x.error = mic_error.unwrap_or_default();
+    }
     x.continuing = !x.running;
     x.separate = gate.load(Ordering::Acquire);
     x.detail = format!("WASAPI  •  {} Hz  •  {} ch", main.rate, main.channels);
@@ -764,6 +862,9 @@ fn build(
 // Small pull cache limits callback locking. Playback positions stay at 48 kHz.
 // EQ runs at mixer rate. Speaker volume follows device-rate conversion.
 struct Renderer {
+    speaker_cue: bool,
+    cue_mix: f32,
+    mic: Option<Monitor>,
     route: Route,
     controls: Arc<Mutex<LocalControls>>,
     speakers: Speakers,
@@ -783,6 +884,9 @@ impl Renderer {
             controls,
             speakers,
             eq: MonitorEq::default(),
+            speaker_cue: false,
+            cue_mix: 0.,
+            mic: None,
             block: [Output::default(); 96],
             at: 96,
             speed: HZ / rate as f64,
@@ -801,7 +905,35 @@ impl Renderer {
                 let ratio = src.clock_ratio();
                 self.output.follow(ratio.is_some());
                 self.speed = self.base * ratio.unwrap_or(1.);
-                src.render_device(&mut self.block, LineFeed::default(), &mut self.eq);
+                let selected = if let Some(mic) = &mut self.mic {
+                    let controls = *self.controls.lock();
+                    let mut frames = [ExternalFrame::default(); 96];
+                    for frame in &mut frames {
+                        frame.mic = mic.next();
+                    }
+                    src.render_device(
+                        &mut self.block,
+                        LineFeed {
+                            frames: &frames,
+                            mic: mic.gate.load(Ordering::Acquire),
+                            controls,
+                            ..Default::default()
+                        },
+                        &mut self.eq,
+                    )
+                } else {
+                    src.render_device(&mut self.block, LineFeed::default(), &mut self.eq)
+                };
+                // Crossfade the device copy over 5 ms after all master taps.
+                if self.speaker_cue {
+                    let target = if selected { 1. } else { 0. };
+                    for frame in &mut self.block {
+                        self.cue_mix += (target - self.cue_mix).clamp(-1. / 240., 1. / 240.);
+                        for (sample, cue) in frame.master.iter_mut().zip(frame.phones) {
+                            *sample += (cue - *sample) * self.cue_mix;
+                        }
+                    }
+                }
                 self.at = 0;
             }
             let sample = self.block[self.at];
@@ -854,6 +986,33 @@ impl Monitor {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn recovery_preserves_routes_and_never_selects_the_default() {
+        let mut s = super::Status {
+            continuing: true,
+            ..Default::default()
+        };
+        assert!(s.retry_output().is_none());
+        s.choice.main = "Virtual Desktop".into();
+        s.choice.phones = "Shure".into();
+        // Repeated failed lookups must not consume or change the route.
+        for gap in [18, 59] {
+            for _ in (0..gap).step_by(3) {
+                assert_eq!(s.retry_output().unwrap().main, "Virtual Desktop");
+            }
+        }
+        let r = s.retry_output().unwrap();
+        assert_eq!(
+            (r.main.as_str(), r.phones.as_str()),
+            ("Virtual Desktop", "Shure")
+        );
+        s.running = true;
+        assert!(s.retry_output().is_none());
+        s.running = false;
+        s.continuing = false;
+        assert!(s.retry_output().is_none());
+    }
+
     use super::*;
     fn sine(t: f64, hz: f64) -> f32 {
         (0.25 * (std::f64::consts::TAU * hz * t / HZ).sin()) as f32
@@ -931,6 +1090,36 @@ mod tests {
         assert!(l.mix.frame >= 4800);
         assert_eq!(rec.close()?.frames, l.mix.frame);
         Ok(())
+    }
+
+    #[test]
+    fn speaker_cue_switches_only_the_local_pair_and_restores_master() {
+        let route = two_signals();
+        let Source::Live(bus) = route.lock().clone() else {
+            unreachable!()
+        };
+        let mut clean = selecta_engine::spectrum::buffer();
+        bus.lock().spectrum.read(false, &mut clean);
+        let mut renderer = Renderer::new(route, RATE, Default::default());
+        renderer.speaker_cue = true;
+        for selected in [true, false] {
+            bus.lock().mix.phones.cue[1] = selected;
+            let mut peaks = [0f32; 2];
+            for i in 0..2400 {
+                let frame = renderer.next();
+                if i > 1200 {
+                    for (peak, v) in peaks.iter_mut().zip(frame.master) {
+                        *peak = peak.max(v.abs());
+                    }
+                }
+            }
+            assert!(peaks[usize::from(selected)] > 0.15, "{peaks:?}");
+            assert!(peaks[usize::from(!selected)] < 0.001, "{peaks:?}");
+            bus.lock().spectrum.read(false, &mut clean);
+            let tail = clean.iter().rev().take(960);
+            assert!(tail.clone().any(|v| v[0].abs() > 0.15));
+            assert!(tail.into_iter().all(|v| v[1].abs() < 0.001));
+        }
     }
 
     #[test]

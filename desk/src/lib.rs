@@ -702,11 +702,27 @@ impl Core {
             );
             ensure!(host.running(), "Open a working audio output first");
         }
-        if m.op.output_setting() && s.status.lock().role == Actor::Solo {
-            let mut planned = s.planned();
-            planned.apply(Actor::Solo, m)?;
+        if m.op.output_setting() {
+            let remember = {
+                let status = s.status.lock();
+                status.role == Actor::Solo
+                    || status.group.as_ref().is_some_and(|g| {
+                        g.people.iter().any(|p| {
+                            p.role == status.role && p.access == selecta_room::stage::Access::Owner
+                        })
+                    })
+            };
+            // A guest's settings stay in the room. Keep only the owner's
+            // own edits, never a whole board touched by another DJ.
+            let mut personal = Board {
+                output: self.preferences.get().output,
+                ..Default::default()
+            };
+            personal.apply(Actor::Solo, m)?;
             s.request(m)?;
-            self.preferences.output(planned.output);
+            if remember {
+                self.preferences.output(personal.output);
+            }
         } else if matches!(m.op, Op::Sync | Op::Lock | Op::Assign) {
             // Don't remember a stale press or a gesture on somebody else's deck.
             let mut planned = s.planned();

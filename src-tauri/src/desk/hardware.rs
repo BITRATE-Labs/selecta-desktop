@@ -678,6 +678,9 @@ impl Desk {
             "beatwheel" => (Op::BeatJump, x),
             "slip" => (Op::Slip, if d.jog.slip { 0. } else { 1. }),
             "reverse" => (Op::Reverse, if g.down { 1. } else { 0. }),
+            // An FLX10 position dump includes pitch for all four layers.
+            // An empty deck has no transport to change.
+            "pitch" if !d.ready() => return Ok(()),
             "pitch" => (Op::Pitch, center * d.range),
             "trim" => (Op::Trim, 1. + center),
             "low" => (Op::Low, 1. + center),

@@ -27,6 +27,26 @@ fn input(n: usize) -> Vec<ExternalFrame> {
         .collect()
 }
 #[test]
+fn mic_can_be_auditioned_without_reaching_master_or_booth() {
+    let frames = input(480);
+    let mut l = Live::default();
+    l.mix.phones.level = 1.;
+    let mut out = vec![Output::default(); frames.len()];
+    let mut f = feed(&frames);
+    f.channels = [false; DECKS];
+    f.controls.mic_cue = true;
+    l.render_local(&mut out, f);
+    for o in &out {
+        assert_eq!(o.master, [0.; 2]);
+        assert_eq!(o.booth, [0.; 2]);
+        assert!((o.phones[0] - 0.23).abs() < 1e-6);
+    }
+    f.controls.mic = 1;
+    l.render_local(&mut out, f);
+    assert!(out.iter().all(|o| o.master[0] > 0. && o.phones[0] > 0.));
+}
+
+#[test]
 fn line_and_mic_require_separate_permissions_and_never_leak_cue() {
     let frames = input(2109);
     let mut l = Live::default();

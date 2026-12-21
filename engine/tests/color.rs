@@ -171,7 +171,7 @@ fn a_shared_selector_cannot_override_a_friends_active_strip() {
     };
     let change = Change::new(0, Op::SelectFx, ColorFx::Noise.index() as f64);
     assert!(b.apply(Actor::Host, change).is_err());
-    assert_eq!(b.fx, ColorFx::Filter);
+    assert_eq!(b.fx, ColorFx::Off);
     assert!(b.apply(Actor::Host, Change::new(2, Op::Color, 0.)).is_err());
     b.apply(Actor::Friend, Change::new(2, Op::Color, 0.))
         .unwrap();

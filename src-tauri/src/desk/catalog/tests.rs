@@ -602,3 +602,22 @@ fn flx10_beat_fx_selectors_and_depth_reach_the_board() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn flx10_each_sound_color_button_toggles_on_then_off() -> Result<()> {
+    let desk = flx_decks(96_000)?;
+    let mut seq = 0;
+    assert_eq!(wait_for_midi(&desk, seq).fx, ColorFx::Off);
+    for (note, index) in [2, 3, 4, 5, 6, 1].into_iter().enumerate() {
+        for expected in [ColorFx::ALL[index], ColorFx::Off] {
+            desk.midi.test_message(
+                &desk,
+                "lab-flx",
+                vec![[0x96, note as u8, 127], [0x96, note as u8, 0]],
+            )?;
+            seq += 1;
+            assert_eq!(wait_for_midi(&desk, seq).fx, expected);
+        }
+    }
+    Ok(())
+}

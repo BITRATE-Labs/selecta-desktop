@@ -22,6 +22,7 @@ pub struct Preferences {
     pub automatic: bool,
     pub feedback: bool,
     pub remaining: bool,
+    pub jog_media: bool,
     pub fader_start: bool,
     pub ticks: u32,
 }
@@ -33,6 +34,7 @@ pub(crate) enum Setting {
     Automatic(bool),
     Feedback(bool),
     Remaining(bool),
+    JogMedia(bool),
     FaderStart(bool),
     Ticks(u32),
 }
@@ -42,6 +44,7 @@ impl Setting {
             Self::Automatic(on) => current.automatic = on,
             Self::Feedback(on) => current.feedback = on,
             Self::Remaining(on) => current.remaining = on,
+            Self::JogMedia(on) => current.jog_media = on,
             Self::FaderStart(on) => current.fader_start = on,
             Self::Ticks(n) => {
                 ensure!(
@@ -60,6 +63,7 @@ impl Default for Preferences {
             automatic: true,
             feedback: true,
             remaining: false,
+            jog_media: false,
             fader_start: false,
             ticks: 3600,
         }
@@ -71,6 +75,8 @@ pub struct Nav {
     pub side: usize,
     pub value: i32,
 }
+#[cfg(windows)]
+mod screens;
 type Wire = (Instant, Arc<str>, u64, [u8; 3]);
 struct Input {
     _connection: MidiInputConnection<()>,
@@ -192,6 +198,7 @@ pub(super) struct Status {
     model: Option<Model>,
     lights: bool,
     notice: String,
+    screen_error: bool,
     last: String,
     #[serde(skip)]
     delays: u64,
@@ -448,6 +455,8 @@ impl Midi {
             return;
         }
         let weak = Arc::downgrade(desk);
+        #[cfg(windows)]
+        screens::start(desk);
         let (tx, rx) = crossbeam_channel::bounded::<Wire>(1024);
         desk.midi.open.lock().sender = Some(tx);
         // No disk IO, MIDI sends, audio locks or UI calls in a device callback.

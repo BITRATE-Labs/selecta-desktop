@@ -41,6 +41,7 @@ impl Drop for CloseGuard {
 }
 
 pub struct Relay {
+    output: MasterBus,
     edge: Option<edge::Listener>,
     listener: TcpListener,
     route: Route,
@@ -62,6 +63,7 @@ impl Relay {
             admission: random(),
         };
         Ok(Self {
+            output: MasterBus::performance(),
             edge: None,
             listener,
             route,
@@ -84,6 +86,12 @@ impl Relay {
             self.invite()
         }
     }
+    pub fn with_output(mut self, output: MasterBus) -> Self {
+        if output.valid() && !output.legacy {
+            self.output = output;
+        }
+        self
+    }
     pub fn with_playout(mut self, playout: Playout) -> Self {
         self.playout = playout;
         self
@@ -101,6 +109,13 @@ impl Relay {
         socket::accept(self.listener, self.route, tx, stop.clone())?;
         scheduler::playback();
         let mut clock = Clock::new();
+        clock.board.output = self.output;
+        // A joining mixer is rebuilt from the journal, even before anyone
+        // has touched a deck. Seed the initial board with a neutral edit.
+        clock.commit(
+            Actor::System,
+            Change::new(0, Op::Headroom, self.output.headroom.into()),
+        )?;
         clock.registration = registration;
         clock.playout = self.playout;
         clock.members.admission = self.route.admission;
