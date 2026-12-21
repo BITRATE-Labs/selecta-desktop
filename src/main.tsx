@@ -1,4 +1,5 @@
 import "./upgrade-preferences";
+import { RoomToast } from "./room-toast";
 import { djInvite } from "./room-link";
 import { MixHistory } from "./smart-load";
 import { RoomPointers } from "./pointers";
@@ -2150,6 +2151,9 @@ function App() {
               )}
               {s.recordings?.stopped && (
                 <RecordStopped text={s.recordings.stopped} />
+              )}
+              {live && room.online && (
+                <RoomToast room={room} hidden={!!(busy || notice || crashed)} />
               )}
               {busy || notice ? (
                 <div className="toast" role="status" onClick={() => say("")}>

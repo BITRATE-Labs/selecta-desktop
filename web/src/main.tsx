@@ -1,3 +1,4 @@
+import { RoomToast } from "../../src/room-toast";
 import { StrictMode, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Bubbles } from "../../src/bubbles";
@@ -389,6 +390,9 @@ function Room({
   const ask = asking && feed.ask !== "declined" ? "pending" : feed.ask;
   return (
     <main className="room">
+      {status?.kind === "listening" && view && (
+        <RoomToast room={view} hidden={!!notice} />
+      )}
       <header>
         <h1>{title}</h1>
         <button className="plain" onClick={leave}>
