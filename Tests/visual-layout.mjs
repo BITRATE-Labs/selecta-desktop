@@ -7,6 +7,8 @@ import {
   pixels,
   editZones,
   dragZones,
+  snapDrag,
+  duplicateLayers,
   isolate,
   assignContent,
 } from "../src/visual-geometry.ts";
@@ -124,4 +126,61 @@ test("matching Orbit media joins by ID even without part metadata and keeps each
       ["tv-1"],
     );
   }
+});
+
+const scene = {
+  name: "Test",
+  size: [800, 400],
+  zones: [
+    {
+      id: "Logo1",
+      rect: [20, 30, 80, 60],
+      content: "image",
+      src: "brand.png",
+      inset: 0,
+      overlay: true,
+      stack: ["mirror", "bloom"],
+      mask: "mask.webm",
+    },
+    { id: "Logo2", rect: [220, 130, 100, 80], content: "blank", inset: 0 },
+  ],
+};
+test("snap moving edges, centers and resize handles, with a free drag override", () => {
+  const drag = (x, y, r = false, t = 6) =>
+    snapDrag(scene, ["Logo1"], x, y, r, t);
+  assert.deepEqual(drag(117, 39).layout.zones[0].rect, [140, 70, 80, 60]);
+  assert.deepEqual(drag(117, 39).guides, [220, 130]);
+  assert.deepEqual(
+    drag(117, 39, false, 0).layout.zones[0].rect,
+    [137, 69, 80, 60],
+  );
+  assert.deepEqual(drag(342, 0).layout.zones[0].rect, [360, 30, 80, 60]);
+  assert.deepEqual(
+    drag(121, 41, true).layout.zones[0].rect,
+    [20, 30, 200, 100],
+  );
+  assert.deepEqual(drag(113, 0).layout.zones[0].rect, [133, 30, 80, 60]);
+  assert.deepEqual(
+    snapDrag(scene, ["Logo1", "Logo2"], -18, -26, false, 6).layout.zones.map(
+      (z) => z.rect,
+    ),
+    [
+      [0, 0, 80, 60],
+      [200, 100, 100, 80],
+    ],
+  );
+});
+test("duplicate in stack order, preserve settings, keep copies independent and protect Orbit", () => {
+  const copy = duplicateLayers(scene, ["Logo2", "Logo1"]);
+  assert.deepEqual(copy.ids, ["Logo3", "Logo4"]);
+  assert.deepEqual(copy.layout.zones[2].rect, [36, 46, 80, 60]);
+  assert.equal(copy.layout.zones[2].mask, "mask.webm");
+  copy.layout.zones[2].stack.pop();
+  assert.equal(scene.zones[0].stack.length, 2);
+  assert.throws(() => duplicateLayers(orbit, ["tv-1"]));
+  assert.throws(() =>
+    duplicateLayers({ ...scene, zones: Array(64).fill(scene.zones[0]) }, [
+      "Logo1",
+    ]),
+  );
 });

@@ -200,3 +200,16 @@
 .layerTools button {
   flex: 1 0 auto;
 }
+.vlFrame .vlGuide {
+  position: absolute;
+  pointer-events: none;
+  z-index: 3;
+  background: #ffbf56;
+  box-shadow: 0 0 2px #070a0f;
+}
+.vlWork .vlRow button + button {
+  margin-left: 0;
+}
+.vlInspector .vlDuplicate {
+  width: 100%;
+}

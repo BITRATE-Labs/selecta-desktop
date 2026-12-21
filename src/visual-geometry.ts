@@ -133,3 +133,97 @@ export function isolate(layout: VisualScene, id: string): VisualScene {
     }),
   };
 }
+
+export function snapDrag(
+  layout: VisualScene,
+  ids: string[],
+  dx: number,
+  dy: number,
+  resize: boolean,
+  tolerance: number,
+) {
+  const selected = new Set(ids);
+  const moving = layout.zones
+    .filter((z) => selected.has(z.id))
+    .map((z) => pixels(z, layout.size));
+  const others = layout.zones
+    .filter((z) => !selected.has(z.id))
+    .map((z) => pixels(z, layout.size));
+  const guides: (number | undefined)[] = [];
+  const delta = [dx, dy];
+  if (moving.length && tolerance > 0)
+    for (const axis of [0, 1]) {
+      if (!delta[axis]) continue;
+      const edges = (r: number[]) => [
+        r[axis],
+        r[axis] + r[axis + 2] / 2,
+        r[axis] + r[axis + 2],
+      ];
+      const start = Math.min(...moving.map((r) => r[axis]));
+      const end = Math.max(...moving.map((r) => r[axis] + r[axis + 2]));
+      const points = resize
+        ? moving.map((r) => r[axis] + r[axis + 2])
+        : [start, (start + end) / 2, end];
+      const targets = [
+        ...edges([0, 0, ...layout.size]),
+        ...others.flatMap(edges),
+      ];
+      let distance = Infinity;
+      for (const target of targets)
+        for (const point of points) {
+          const offset = target - point - delta[axis];
+          if (Math.abs(offset) <= tolerance && Math.abs(offset) < distance) {
+            distance = Math.abs(offset);
+            guides[axis] = target;
+            if (axis === 0) dx = target - point;
+            else dy = target - point;
+          }
+        }
+    }
+  const next = dragZones(layout, ids, dx, dy, resize);
+  const first = next.zones.find((z) => selected.has(z.id));
+  if (first) {
+    const r = pixels(first, layout.size);
+    const i = resize ? 2 : 0;
+    if (Math.abs(r[i] - moving[0][i] - dx) > 1e-6) guides[0] = undefined;
+    if (Math.abs(r[i + 1] - moving[0][i + 1] - dy) > 1e-6)
+      guides[1] = undefined;
+  }
+  return { layout: next, guides };
+}
+
+export function duplicateLayers(layout: VisualScene, ids: string[]) {
+  if (layout.zones.some((z) => z.id === "dmx"))
+    throw Error("Duplicate layers in a full-screen layout.");
+  const originals = layout.zones.filter((z) => ids.includes(z.id));
+  if (!originals.length || originals.length + layout.zones.length > 64)
+    throw Error("Select layers that fit within the 64-layer limit.");
+  const used = new Set(layout.zones.map((z) => z.id));
+  const clones = originals.map((z) => {
+    const base = z.id.replace(/\d+$/, "").slice(0, 28) || "Layer";
+    let n = 1;
+    while (used.has(base + n)) n++;
+    const id = base + n;
+    used.add(id);
+    return { ...structuredClone(z), id, overlay: true };
+  });
+  const copied = clones.map((z) => z.id);
+  const offset = layout.size.map((size, axis) => {
+    const rects = clones.map((z) => pixels(z, layout.size));
+    const room = Math.min(...rects.map((r) => size - r[axis] - r[axis + 2]));
+    return room >= 16
+      ? 16
+      : Math.min(...rects.map((r) => r[axis])) >= 16
+        ? -16
+        : 0;
+  });
+  const result = dragZones(
+    { ...layout, zones: [...layout.zones, ...clones] },
+    copied,
+    offset[0],
+    offset[1],
+    false,
+  );
+  parseLayout(result);
+  return { layout: result, ids: copied };
+}

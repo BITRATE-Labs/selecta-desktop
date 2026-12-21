@@ -2,7 +2,7 @@
 import vertex from "./chrome.vert?raw";
 import fragment from "./chrome.frag?raw";
 import { logoPulse } from "./logo-bars";
-const pulse = logoPulse();
+const pulse = logoPulse("stage");
 export function badge(
   ctx: CanvasRenderingContext2D,
   w: number,
@@ -10,6 +10,7 @@ export function badge(
   energy = 0,
   bass = 0,
   t = performance.now(),
+  beat = 0,
 ) {
   const scale = Math.min(w / 236, h / 46);
   ctx.save();
@@ -22,7 +23,7 @@ export function badge(
   ctx.save();
   ctx.translate(15.8, 11);
   ctx.transform(1, 0, -Math.tan((16 * Math.PI) / 180), 1, 0, 0);
-  for (const { x, y, color, height, glow } of pulse(t, energy, bass)) {
+  for (const { x, y, color, height, glow } of pulse(t, energy, bass, beat)) {
     ctx.beginPath();
     ctx.roundRect(x, y, 4, height, 0.85);
     ctx.fillStyle = color;

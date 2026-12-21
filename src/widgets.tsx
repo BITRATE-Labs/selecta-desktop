@@ -29,7 +29,7 @@ export function Logo({ levels }: { levels?: Snapshot["view"]["levels"] }) {
     const g = group.current;
     if (!g || !input.current) return;
     const reduced = matchMedia("(prefers-reduced-motion: reduce)");
-    const pulse = logoPulse();
+    const pulse = logoPulse("header");
     let frame = 0;
     const paint = (time: number) => {
       const l = input.current;

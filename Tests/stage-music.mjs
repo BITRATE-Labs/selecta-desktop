@@ -1,5 +1,6 @@
 // Run directly with Node 24. Only the public analysis inputs are simulated.
 import assert from "node:assert/strict";
+import { logoPulse, bars } from "../src/logo-bars.ts";
 import { analyse, music } from "../src/stage-music.ts";
 let tick = 0;
 const beat = (48000 * 60) / 174;
@@ -141,3 +142,36 @@ assert.equal(
 step([deck("live", 34)], 1, bands);
 step([deck("live", 34.1)], 0, new Array(30).fill(-120));
 assert.equal(music.playing, false, "confirmed silence wins immediately");
+
+// Compare both marks on the same loud, steady mix, then let the springs settle.
+for (const fps of [30, 60, 120]) {
+  const simulate = (surface) => {
+    const pulse = logoPulse(surface);
+    const heights = bars.map(() => []);
+    let glow = 0;
+    for (let i = 0; i < fps * 5; i++) {
+      const t = (i * 1000) / fps;
+      const kick = Math.exp(-5 * (((t * 174) / 60000) % 1));
+      const frame = pulse(t, 0.55 + 0.25 * kick, 0.45 + 0.45 * kick, kick);
+      frame.forEach((bar, j) => {
+        assert.equal(bar.y + bar.height / 2, 12);
+        assert.equal(bar.x, bars[j][0]);
+        assert.ok(
+          bar.height >= 8 && bar.height <= (surface === "stage" ? 40 : 34),
+        );
+        if (i > fps * 2) heights[j].push(bar.height);
+      });
+      if (i > fps * 2) glow = Math.max(glow, frame[0].glow);
+    }
+    for (let i = 0; i < fps * 2; i++) pulse(5000 + (i * 1000) / fps, 0, 0);
+    pulse(7000, 0, 0).forEach((bar, j) => {
+      assert.ok(Math.abs(bar.height - bars[j][1]) < 0.001 && bar.glow < 0.001);
+    });
+    return { range: heights.map((h) => Math.max(...h) - Math.min(...h)), glow };
+  };
+  const title = simulate("header"),
+    badge = simulate("stage");
+  assert.ok(title.glow < 0.63 && badge.glow > 0.4);
+  title.range.forEach((v, i) => assert.ok(v > 0 && badge.range[i] > 2 * v));
+}
+console.log("Logo motion and settling passed at 30, 60 and 120 fps");

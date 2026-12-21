@@ -711,7 +711,7 @@ function content(
   }
   switch (zone.content) {
     case "badge":
-      return badge(ctx, w, h, music.energy, music.bass, s.t);
+      return badge(ctx, w, h, music.energy, music.bass, s.t, music.pulse);
     case "chrome": {
       if (!s.chrome) return;
       const logo = s.chrome(s.background ?? ctx.canvas, s.t, music.energy);

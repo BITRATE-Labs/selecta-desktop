@@ -17,7 +17,8 @@ import {
 import type { VisualScene } from "./visual-show";
 import {
   assignContent,
-  dragZones,
+  snapDrag,
+  duplicateLayers,
   editZones,
   isolate,
   pixels,
@@ -124,7 +125,15 @@ export function VisualLayout({
   const [uv, setUV] = useState(false);
   const [error, setError] = useState("");
   const [previewError, setPreviewError] = useState("");
-  const [ghost, setGhost] = useState<VisualScene>();
+  const [snap, setSnap] = useState(() => {
+    try {
+      return localStorage.getItem("selecta-visual-snap") !== "off";
+    } catch {
+      return true;
+    }
+  });
+  const [preview, setGhost] = useState<ReturnType<typeof snapDrag>>();
+  const ghost = preview?.layout;
   const drag = useRef<{
     x: number;
     y: number;
@@ -206,9 +215,21 @@ export function VisualLayout({
       setGhost(undefined);
       return;
     }
-    const change = () => dragZones(layout, d.ids, deltaX, deltaY, d.resize);
-    if (done) commit(change);
-    else setGhost(change());
+    try {
+      const change = snapDrag(
+        layout,
+        d.ids,
+        deltaX,
+        deltaY,
+        d.resize,
+        snap && !e.altKey ? (6 * w) / frame.width : 0,
+      );
+      if (done) commit(() => change.layout);
+      else setGhost(change);
+    } catch (err) {
+      setGhost(undefined);
+      setError(String(err));
+    }
   }
   const rect = primary ? pixels(primary, layout.size) : [];
   const coordinates =
@@ -278,6 +299,15 @@ export function VisualLayout({
     onChange({ ...layout, zones: [...layout.zones, layer] });
     select([id]);
   }
+  function duplicate() {
+    try {
+      const next = duplicateLayers(layout, ids);
+      onChange(next.layout);
+      select(next.ids);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }
   function moveLayer(delta: number) {
     const next = [...layout.zones],
       index = next.indexOf(primary);
@@ -308,7 +338,26 @@ export function VisualLayout({
     />
   );
   return (
-    <div className="visualLayout">
+    <div
+      className="visualLayout"
+      onKeyDown={(e) => {
+        if (
+          simple &&
+          ids.length &&
+          (e.ctrlKey || e.metaKey) &&
+          e.key.toLowerCase() === "d" &&
+          !e.altKey &&
+          !e.shiftKey &&
+          !(e.target as HTMLElement).closest(
+            "input,textarea,select,[contenteditable]",
+          )
+        ) {
+          e.preventDefault();
+          e.stopPropagation();
+          if (!e.repeat && !drag.current) duplicate();
+        }
+      }}
+    >
       <div className="vlList">
         {simple && (
           <>
@@ -375,6 +424,23 @@ export function VisualLayout({
           <small>
             {w} × {h}
           </small>
+          <button
+            aria-pressed={snap}
+            data-hint="Snap to edges and centers. Hold Alt to bypass."
+            onClick={() => {
+              setSnap(!snap);
+              try {
+                localStorage.setItem(
+                  "selecta-visual-snap",
+                  snap ? "off" : "on",
+                );
+              } catch {
+                /* This session only. */
+              }
+            }}
+          >
+            Snap
+          </button>
           <button aria-pressed={test} onClick={() => setTest(!test)}>
             Calibration
           </button>
@@ -432,11 +498,35 @@ export function VisualLayout({
                 </button>
               );
             })}
+            {preview?.guides.map((point, axis) =>
+              point == null ? null : (
+                <span
+                  key={axis}
+                  aria-hidden
+                  className="vlGuide"
+                  style={
+                    axis === 0
+                      ? {
+                          left: (100 * point) / w + "%",
+                          top: 0,
+                          height: "100%",
+                          width: 1,
+                        }
+                      : {
+                          top: (100 * point) / h + "%",
+                          left: 0,
+                          width: "100%",
+                          height: 1,
+                        }
+                  }
+                />
+              ),
+            )}
           </div>
         </div>
         <small>
-          Drag to move. Drag the lower right handle to resize. Shift-click to
-          select several surfaces.
+          Drag to move or use the corner to resize. Shift-click to select
+          several. {snap && "Hold Alt to move freely."}
         </small>
         {previewError && <div role="alert">{previewError}</div>}
         {error && <div role="alert">{error}</div>}
@@ -452,6 +542,15 @@ export function VisualLayout({
               {surface.zones.length > 1 ? "Joined ring" : primary.id} · isolated
               preview
             </small>
+            {simple && (
+              <button
+                className="vlDuplicate"
+                data-hint="Duplicate selected layers (Ctrl+D)"
+                onClick={duplicate}
+              >
+                Duplicate{ids.length > 1 ? " " + ids.length + " layers" : ""}
+              </button>
+            )}
             {simple && ids.length === 1 && (
               <div className="layerTools">
                 <button
