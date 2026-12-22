@@ -90,6 +90,7 @@ type Shelf = {
   sizes: ColumnSizes;
   localOnly: boolean;
   genre: string;
+  energy: number;
   quality: AudioQuality;
   dateField: DateField;
   period: Period;
@@ -109,6 +110,7 @@ const empty = (): Shelf => ({
   sizes: {},
   localOnly: false,
   genre: "",
+  energy: 0,
   quality: "any",
   dateField: "added",
   period: "any",
@@ -160,6 +162,7 @@ function read(): State {
       d.sideHidden = p.sideHidden === true;
       d.localOnly = p.localOnly === true;
       if (typeof d.genre !== "string") d.genre = "";
+      if (![0, 1, 2, 3, 4, 5].includes(d.energy)) d.energy = 0;
       if (!Object.hasOwn(qualities, d.quality)) d.quality = "any";
       if (!Object.hasOwn(dateFields, d.dateField)) d.dateField = "added";
       if (!Object.hasOwn(periods, d.period)) d.period = "any";
@@ -416,15 +419,24 @@ const WindowPane = memo(function WindowPane({
   );
   const available = useMemo(() => {
     const range = dateRange(p.period);
-    if (!range && !p.localOnly && !p.genre && p.quality === "any")
+    if (!range && !p.localOnly && !p.genre && !p.energy && p.quality === "any")
       return ordered;
     return ordered.filter(
       (song) =>
         matchesAudio(song, p.localOnly, p.quality) &&
         matchesGenre(song, p.genre) &&
+        (!p.energy || song.energy === p.energy) &&
         matchesDate(song, p.dateField, range),
     );
-  }, [ordered, p.localOnly, p.quality, p.dateField, p.period, p.genre]);
+  }, [
+    ordered,
+    p.localOnly,
+    p.quality,
+    p.dateField,
+    p.period,
+    p.genre,
+    p.energy,
+  ]);
   const rows = useMemo(
     () =>
       filterTracks(
@@ -546,6 +558,7 @@ const WindowPane = memo(function WindowPane({
     p.tempo ||
     p.localOnly ||
     p.genre ||
+    p.energy ||
     p.period !== "any" ||
     p.quality !== "any"
   );
@@ -556,6 +569,7 @@ const WindowPane = memo(function WindowPane({
       pct: "6",
       localOnly: false,
       genre: "",
+      energy: 0,
       quality: "any",
       period: "any",
       dateField: "added",
@@ -881,8 +895,8 @@ const WindowPane = memo(function WindowPane({
                 ))}
               </select>
             </div>
-            {styles.length > 0 && (
-              <div className="audioFilters">
+            <div className="audioFilters">
+              {styles.length > 0 && (
                 <select
                   aria-label="Genre"
                   value={p.genre}
@@ -893,8 +907,20 @@ const WindowPane = memo(function WindowPane({
                     <option key={name}>{name}</option>
                   ))}
                 </select>
-              </div>
-            )}
+              )}
+              <select
+                aria-label="Energy"
+                value={p.energy}
+                onChange={(e) => update({ energy: Number(e.target.value) })}
+              >
+                <option value={0}>Any energy</option>
+                {[1, 2, 3, 4, 5].map((n) => (
+                  <option key={n} value={n}>
+                    Energy {n} / 5
+                  </option>
+                ))}
+              </select>
+            </div>
             <div className="filterButtons">
               <button onClick={clearFilters}>Clear filters</button>
               <span className="grow" />

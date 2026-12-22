@@ -1,4 +1,5 @@
 import { addTracks } from "./track-selection";
+import { OpenTags } from "./tag-review";
 import { queueKey } from "./smart-load";
 import { confirmAdditions } from "./playlist-duplicates";
 import {
@@ -282,6 +283,7 @@ export function TrackOptions({
   can: Four<boolean>;
 }) {
   const editSample = useContext(OpenSampler);
+  const reviewTags = useContext(OpenTags);
   const openBeatport = useContext(OpenBeatport);
   const lists = lib.catalog?.playlists ?? [];
   const [query, search] = useState("");
@@ -336,6 +338,20 @@ export function TrackOptions({
     <Flyout at={at} label="Track actions" close={close}>
       <div className="trackOptions">
         <strong>{bulk ? bulk.length + " tracks" : song.title}</strong>
+        {reviewTags && !(bulk ?? [song]).some((t) => t.remote) && (
+          <button
+            type="button"
+            className="bare"
+            onClick={() => {
+              close();
+              reviewTags([
+                ...new Map((bulk ?? [song]).map((t) => [t.id, t])).values(),
+              ]);
+            }}
+          >
+            Review tags
+          </button>
+        )}
         {!song.unavailable && !song.remote && (
           <button
             type="button"

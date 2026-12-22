@@ -244,6 +244,7 @@ export type Analysis = Pick<Marks, "bpm" | "grid"> & {
   cues: AutoCue[];
 };
 export type Song = {
+  energy?: number;
   beatport?: import("./beatport").Recording;
   analysis?: Analysis | null;
   suggestions?: AutoCue[];

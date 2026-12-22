@@ -148,6 +148,10 @@ In the visual layout editor, use **Add layer** on a single-screen layout. **DJed
 
 Click **Mark mix** while tracks are playing. Selecta links the last cue on each playing deck, including muted decks. If there is no earlier cue, it marks the start. Load those tracks together to see matching diamonds on their waveforms. Smart Snap favors nearby cues you marked together. You can also click near an earlier match in the deck overview to jump back into that mix. Shift-click to seek freely. Cue names and colors stay intact. Marks stay on this device.
 
+Right-click one or more tracks and choose **Review tags**. Check the proposed title and artist against the original. Selecta uses repeated credits, filenames and existing metadata. It can suggest Jump Up, Liquid, Dancefloor or Neurofunk when the tags support it. Add your own genres separated by semicolons.
+
+Choose **Analyze waveform** to estimate energy from 1 to 5 for the current track. Adjust the rating by ear or leave it unrated. **Save & next** accepts one track at a time. **Skip** leaves it alone. Reopen **Review tags** and choose **Restore original** to remove saved edits. These changes stay in Selecta on this device. Clearing local app or browser data removes them. Use **Filters** to find tracks by energy or genre.
+
 **Recommended** favors combinations you marked and considers the master key, tempo, artist and genre. Hover over a title to see why it came up. If two tracks have each worked with at least two of the same partners, Selecta gives that pairing a smaller boost. Marking the same pair repeatedly counts once.
 
 Use **Filters** to narrow the list by genre, date, key or tempo. **Queue 5** appends up to five tracks in the order you see them, skipping tracks already queued. Hover over the button to check the titles. This leaves the decks alone. If Auto Mix is running, it can use the new entries.

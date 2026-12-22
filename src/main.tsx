@@ -167,6 +167,8 @@ const pairOptions = deckPairs(sides);
 import { MixProvider, MarkMix } from "./mix-context";
 import { SessionPlays, withAliases } from "./session-plays";
 import { TrackOptions, ListEdit } from "./library-parts";
+import { TagReview, OpenTags } from "./tag-review";
+import { applyTags, readTags, linkedTags, type LocalTags } from "./local-tags";
 function App() {
   const [trackMenu, showTrackMenu] = useState<{
     song: Song;
@@ -174,13 +176,33 @@ function App() {
   }>();
   const [newList, setNewList] = useState<string>();
   const [s, set] = useState<Snapshot>(),
-    [lib, library] = useState<Library>({
+    [rawLibrary, library] = useState<Library>({
       songs: [],
       demos: [],
       links: [],
       root: "",
       qa: "",
     });
+  const [tags, setTags] = useState<Map<string, LocalTags>>(() => {
+    try {
+      return readTags(localStorage);
+    } catch {
+      return new Map();
+    }
+  });
+  const lib = useMemo(() => {
+    if (!tags.size) return rawLibrary;
+    const edits = linkedTags(
+      tags,
+      rawLibrary.catalog?.native_ids,
+      songMap(rawLibrary.songs),
+    );
+    return {
+      ...rawLibrary,
+      songs: rawLibrary.songs.map((song) => applyTags(song, edits)),
+    };
+  }, [rawLibrary, tags]);
+  const [tagSelection, reviewTags] = useState<Song[]>([]);
   const [modal, show] = useState<Panel>(() =>
       djInvite(location.hash) ? "room" : "",
     ),
@@ -1229,7 +1251,7 @@ function App() {
       />
     </Suspense>
   );
-  return (
+  const desk = (
     <OpenSampler.Provider value={review ? null : editSample}>
       <DisplayPreset.Provider value={preset}>
         <TextScale.Provider value={textSize.scale}>
@@ -2441,6 +2463,20 @@ function App() {
         </TextScale.Provider>
       </DisplayPreset.Provider>
     </OpenSampler.Provider>
+  );
+  return (
+    <OpenTags.Provider value={reviewTags}>
+      {desk}
+      {tagSelection.length > 0 && (
+        <TagReview
+          tracks={tagSelection}
+          originals={songMap(rawLibrary.songs)}
+          bindings={rawLibrary.catalog?.native_ids}
+          close={() => reviewTags([])}
+          saved={setTags}
+        />
+      )}
+    </OpenTags.Provider>
   );
 }
 // The browser menu offers Copy image, Inspect and Reload. Keep it only for
