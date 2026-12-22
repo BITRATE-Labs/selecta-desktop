@@ -192,6 +192,7 @@ export function here(e: MouseEvent<HTMLElement>): Point {
 }
 
 export const CrateRows = memo(function CrateRows({
+  reasons,
   source,
   playlist: displayed,
   sorting,
@@ -213,6 +214,7 @@ export const CrateRows = memo(function CrateRows({
   camelot,
 }: {
   source: string;
+  reasons?: ReadonlyMap<string, string>;
   emptyMessage?: ReactNode;
   playlist?: Playlist;
   sorting: boolean;
@@ -566,6 +568,9 @@ export const CrateRows = memo(function CrateRows({
                 <span
                   key={k}
                   {...(k === "key" ? keyHint(t.key, camelot) : {})}
+                  {...(k === "title" && reasons?.has(t.id)
+                    ? { "data-hint": t.title + " · " + reasons.get(t.id) }
+                    : {})}
                   data-hint-clip={k === "title" || k === "artist" || undefined}
                   className={"cell " + k + (k === "title" ? " trackCell" : "")}
                 >

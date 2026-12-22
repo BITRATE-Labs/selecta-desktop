@@ -74,7 +74,68 @@ function keyWeight(a: string, b: string) {
   }
   return [1, 11].includes(Math.abs(n - k)) ? 25 : 0;
 }
-export function rank(
+export function genres(value = "") {
+  return value
+    .split(/[,;|]/)
+    .map((t) => t.trim())
+    .filter(Boolean);
+}
+export function matchesGenre(song: Song, genre: string) {
+  return (
+    !genre ||
+    genres(song.meta?.Genre).some(
+      (t) => t.toLowerCase() === genre.toLowerCase(),
+    )
+  );
+}
+export function queuePicks(
+  rows: Song[],
+  queued: string[],
+  native?: Record<string, { id: string }>,
+) {
+  const canonical = (id: string) => native?.[id]?.id ?? id;
+  const seen = new Set(queued.map(canonical));
+  const picks: Song[] = [];
+  for (const s of rows) {
+    const id = canonical(s.id);
+    if (s.remote || s.unavailable || seen.has(id)) continue;
+    seen.add(id);
+    picks.push(s);
+    if (picks.length === 5) break;
+  }
+  return picks;
+}
+// Count distinct common neighbours per deck. Repeated marks and several
+// unrelated decks must not manufacture a strong connection.
+function sharedPartners(
+  groups: Group[],
+  loaded: Set<string>,
+  direct: Map<string, number>,
+) {
+  const links = new Map<string, Set<string>>();
+  for (const group of groups) {
+    for (const { id } of group) {
+      const peers = links.get(id) ?? new Set<string>();
+      for (const other of group) if (other.id !== id) peers.add(other.id);
+      links.set(id, peers);
+    }
+  }
+  const best = new Map<string, number>();
+  for (const id of loaded) {
+    const counts = new Map<string, number>();
+    for (const partner of links.get(id) ?? []) {
+      if (loaded.has(partner)) continue;
+      for (const candidate of links.get(partner) ?? []) {
+        if (loaded.has(candidate) || direct.has(candidate)) continue;
+        const n = (counts.get(candidate) ?? 0) + 1;
+        counts.set(candidate, n);
+        if (n >= 2 && n > (best.get(candidate) ?? 0)) best.set(candidate, n);
+      }
+    }
+  }
+  return best;
+}
+export function recommend(
   rows: Song[],
   ids: string[],
   key: string,
@@ -85,7 +146,10 @@ export function rank(
   delays: number[] = [],
   previous = knownDrops(),
   played?: ReadonlySet<string>,
+  genre = "",
 ) {
+  const styles = new Set(genres(genre).map((t) => t.toLowerCase()));
+  const reasons = new Map<string, string>();
   const loaded = new Set(ids),
     matches = new Map<string, number>();
   for (const g of groups) {
@@ -95,6 +159,7 @@ export function rank(
       for (const p of g)
         matches.set(p.id, Math.max(matches.get(p.id) ?? 0, count));
   }
+  const shared = sharedPartners(groups, loaded, matches);
   const artists = new Set(
     artist
       .toLowerCase()
@@ -102,7 +167,7 @@ export function rank(
       .map((s) => s.trim())
       .filter(Boolean),
   );
-  return rows
+  const ranked = rows
     .filter((s) => !s.unavailable && !loaded.has(s.id) && !played?.has(s.id))
     .map((s) => {
       const delta =
@@ -120,11 +185,33 @@ export function rank(
         .toLowerCase()
         .split(/[,;&]/)
         .some((a) => artists.has(a.trim()));
+      const style = styles.size
+        ? genres(s.meta?.Genre).find((t) => styles.has(t.toLowerCase()))
+        : undefined;
+      const weight = keyWeight(key, wheel(s));
+      const common = shared.get(s.id) ?? 0;
+      const why = [
+        matches.has(s.id) && "Marked mix",
+        common > 0 && common + " shared mix partners",
+        delayed && "Matching drop delay",
+        weight === 40 && "Same key",
+        weight === 34 && "Parallel key",
+        weight === 30 && "Relative key",
+        weight === 25 && "Adjacent key",
+        tempo > 0 && s.marks.bpm + " BPM",
+        same && "Same artist",
+        style,
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      if (why) reasons.set(s.id, why);
       return {
         s,
         score:
           (matches.get(s.id) ?? 0) * 80 +
-          keyWeight(key, wheel(s)) +
+          Math.min(18, common * 5) +
+          weight +
+          (style ? 6 : 0) +
           tempo +
           (same ? 5 : 0) +
           (delayed ? 12 : 0),
@@ -133,4 +220,8 @@ export function rank(
     .filter((x) => x.score > 0)
     .sort((a, b) => b.score - a.score)
     .map((x) => x.s);
+  return { rows: ranked, reasons };
+}
+export function rank(...args: Parameters<typeof recommend>) {
+  return recommend(...args).rows;
 }

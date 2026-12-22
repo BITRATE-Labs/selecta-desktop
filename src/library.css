@@ -1234,6 +1234,7 @@ dialog.libraryMenu {
   font-size: 1.15rem;
 }
 .audioFilters select {
+  max-width: 100%;
   font-size: inherit;
   padding: 4px;
 }

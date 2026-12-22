@@ -148,7 +148,11 @@ In the visual layout editor, use **Add layer** on a single-screen layout. **DJed
 
 Click **Mark mix** while tracks are playing. Selecta links the last cue on each playing deck, including muted decks. If there is no earlier cue, it marks the start. Load those tracks together to see matching diamonds on their waveforms. Smart Snap favors nearby cues you marked together. You can also click near an earlier match in the deck overview to jump back into that mix. Shift-click to seek freely. Cue names and colors stay intact. Marks stay on this device.
 
-**Recommended** puts past combinations first and also considers the master key, tempo and artist. To save a track, right-click its deck title, choose **Add to playlists**, then search or pin a playlist. **Other copies** lists alternate files hidden from **All tracks**. Original files and playlist entries stay where they are.
+**Recommended** favors combinations you marked and considers the master key, tempo, artist and genre. Hover over a title to see why it came up. If two tracks have each worked with at least two of the same partners, Selecta gives that pairing a smaller boost. Marking the same pair repeatedly counts once.
+
+Use **Filters** to narrow the list by genre, date, key or tempo. **Queue 5** appends up to five tracks in the order you see them, skipping tracks already queued. Hover over the button to check the titles. This leaves the decks alone. If Auto Mix is running, it can use the new entries.
+
+To save a track, right-click its deck title, choose **Add to playlists**, then search or pin a playlist. **Other copies** lists alternate files hidden from **All tracks**. Original files and playlist entries stay where they are.
 
 Track titles turn red once you play them through the master. **Recommended** skips those tracks. Choose **Library → Start new history** to clear the red marks and include those tracks again. Playback continues, and your DJ play counts, recordings and marked mixes stay intact. A marked mix keeps its color while its matching points are visible.
 

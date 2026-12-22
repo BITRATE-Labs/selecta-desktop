@@ -1,0 +1,94 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { recommend, queuePicks, matchesGenre } from "../src/mix-marks.ts";
+const song = (id, genre = "") => ({
+  id,
+  artist: "Artist",
+  key: "7B",
+  marks: { bpm: 174 },
+  meta: { Genre: genre },
+});
+test("genre uses whole tags and supports multiple styles", () => {
+  const track = song("a", "DnB; Neurofunk, Dancefloor");
+  assert.ok(matchesGenre(track, "NEUROFUNK"));
+  assert.ok(matchesGenre(track, "dancefloor"));
+  assert.ok(!matchesGenre(track, "dance"));
+  assert.ok(matchesGenre({}, ""));
+});
+test("recommendations explain real signals and give a light genre preference", () => {
+  const rows = [
+    song("a"),
+    song("b", "DnB; Neurofunk"),
+    song("c"),
+    song("d", "Neurofunk"),
+  ];
+  const result = recommend(
+    rows,
+    ["master"],
+    "4A",
+    174,
+    "Artist",
+    [[{ id: "master" }, { id: "c" }]],
+    (s) => s.key,
+    [],
+    undefined,
+    new Set(["d"]),
+    "neurofunk",
+  );
+  assert.deepEqual(
+    result.rows.map((s) => s.id),
+    ["c", "b", "a"],
+  );
+  assert.match(result.reasons.get("c"), /Marked mix/);
+  assert.match(
+    result.reasons.get("b"),
+    /Parallel key.*174 BPM.*Same artist.*Neurofunk/,
+  );
+  assert.doesNotMatch(result.reasons.get("a"), /Neurofunk/);
+});
+test("filtered queue keeps visible order and skips queued aliases, duplicates, remote and missing files", () => {
+  const rows = [
+    song("rb:a"),
+    { ...song("x"), remote: true },
+    { ...song("y"), unavailable: "missing" },
+    ...["b", "b", "c", "d", "e", "f", "g"].map((id) => song(id)),
+  ];
+  assert.deepEqual(
+    queuePicks(rows, ["a"], { "rb:a": { id: "a" } }).map((s) => s.id),
+    ["b", "c", "d", "e", "f"],
+  );
+});
+test("learns new pairs from two distinct shared partners on one deck, without counting repeated marks", () => {
+  const group = (...ids) => ids.map((id) => ({ id, at: 0 }));
+  const groups = [
+    group("master", "x"),
+    group("master", "y"),
+    group("other", "z"),
+    group("repeat", "x"),
+    group("repeat", "x"),
+    group("split", "x"),
+    group("split", "z"),
+    group("new", "x", "y"),
+  ];
+  const rows = ["repeat", "split", "new", "x", "played"].map((id) => song(id));
+  const result = recommend(
+    rows,
+    ["master", "other"],
+    "4A",
+    174,
+    "",
+    groups,
+    (s) => s.key,
+    [],
+    undefined,
+    new Set(["played"]),
+  );
+  assert.deepEqual(
+    result.rows.map((s) => s.id),
+    ["x", "new", "repeat", "split"],
+  );
+  assert.match(result.reasons.get("new"), /2 shared mix partners/);
+  assert.doesNotMatch(result.reasons.get("repeat"), /shared/);
+  assert.doesNotMatch(result.reasons.get("split"), /shared/);
+  assert.doesNotMatch(result.reasons.get("x"), /shared/);
+});

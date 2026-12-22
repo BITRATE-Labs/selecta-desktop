@@ -30,6 +30,7 @@ export const MixContext = createContext({
   key: "",
   tempo: 0,
   artist: "",
+  genre: "",
   delays: [] as number[],
 });
 export const MarkContext = createContext<() => void>(() => {});
@@ -90,6 +91,7 @@ export function MixProvider({
   const tempo = d ? Math.round(bpm(board, index) * 2) / 2 : 0,
     artist = song?.artist ?? "";
   const localSong = song?.remote ? undefined : song;
+  const genre = localSong?.meta?.Genre ?? "";
   const delays = useMemo(
     () => (localSong ? dropPairs(localSong).map((p) => p.beats) : []),
     [localSong],
@@ -114,9 +116,10 @@ export function MixProvider({
       key,
       tempo,
       artist,
+      genre,
       delays,
     };
-  }, [groups, ids, key, tempo, artist, delays, display.tags]);
+  }, [groups, ids, key, tempo, artist, genre, delays, display.tags]);
   function mark() {
     const group = capture(board.decks, songs);
     if (!group.length) return;

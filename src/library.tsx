@@ -58,7 +58,8 @@ import {
   libraryIndex,
 } from "./library-parts";
 import { MixContext, PlayedContext } from "./mix-context";
-import { rank } from "./mix-marks";
+import { recommend, genres, matchesGenre, queuePicks } from "./mix-marks";
+import { addTracks } from "./track-selection";
 import { displayKey, keyHint } from "./music";
 import { queueKey } from "./smart-load";
 export const splits = ["one", "splitX", "splitY", "quad"] as const;
@@ -88,6 +89,7 @@ type Shelf = {
   sideWidth: number;
   sizes: ColumnSizes;
   localOnly: boolean;
+  genre: string;
   quality: AudioQuality;
   dateField: DateField;
   period: Period;
@@ -106,6 +108,7 @@ const empty = (): Shelf => ({
   sideWidth: 0,
   sizes: {},
   localOnly: false,
+  genre: "",
   quality: "any",
   dateField: "added",
   period: "any",
@@ -156,6 +159,7 @@ function read(): State {
       const d = { ...empty(), ...p };
       d.sideHidden = p.sideHidden === true;
       d.localOnly = p.localOnly === true;
+      if (typeof d.genre !== "string") d.genre = "";
       if (!Object.hasOwn(qualities, d.quality)) d.quality = "any";
       if (!Object.hasOwn(dateFields, d.dateField)) d.dateField = "added";
       if (!Object.hasOwn(periods, d.period)) d.period = "any";
@@ -383,10 +387,10 @@ const WindowPane = memo(function WindowPane({
     ) : null;
   const mix = useContext(MixContext);
   const played = useContext(PlayedContext);
-  const sourceRows = useMemo(
+  const { rows: sourceRows, reasons } = useMemo(
     () =>
       source === "recommended"
-        ? rank(
+        ? recommend(
             catalog.pick("all"),
             mix.ids,
             mix.key,
@@ -397,8 +401,9 @@ const WindowPane = memo(function WindowPane({
             mix.delays,
             undefined,
             played,
+            mix.genre,
           )
-        : catalog.pick(source),
+        : { rows: catalog.pick(source), reasons: undefined },
     [catalog, source, mix, played],
   );
   const { ordered, sorting } = useSongOrder(
@@ -411,13 +416,15 @@ const WindowPane = memo(function WindowPane({
   );
   const available = useMemo(() => {
     const range = dateRange(p.period);
-    if (!range && !p.localOnly && p.quality === "any") return ordered;
+    if (!range && !p.localOnly && !p.genre && p.quality === "any")
+      return ordered;
     return ordered.filter(
       (song) =>
         matchesAudio(song, p.localOnly, p.quality) &&
+        matchesGenre(song, p.genre) &&
         matchesDate(song, p.dateField, range),
     );
-  }, [ordered, p.localOnly, p.quality, p.dateField, p.period]);
+  }, [ordered, p.localOnly, p.quality, p.dateField, p.period, p.genre]);
   const rows = useMemo(
     () =>
       filterTracks(
@@ -501,6 +508,24 @@ const WindowPane = memo(function WindowPane({
   const filterButton = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const [showOptions, show] = useState(false);
+  const styles = useMemo(() => {
+    if (!showOptions) return [];
+    const labels = new Map<string, string>();
+    for (const song of sourceRows)
+      for (const name of genres(song.meta?.Genre))
+        labels.set(name.toLowerCase(), name);
+    if (p.genre) labels.set(p.genre.toLowerCase(), p.genre);
+    return [...labels.values()].sort((a, b) => a.localeCompare(b));
+  }, [showOptions, sourceRows, p.genre]);
+  const queue = catalog.byList.get(queueKey);
+  const [adding, setAdding] = useState(false);
+  const picks = useMemo(
+    () =>
+      source === "recommended" && !sorting
+        ? queuePicks(rows, queue?.ids ?? [], lib.catalog?.native_ids)
+        : [],
+    [source, sorting, rows, queue, lib.catalog?.native_ids],
+  );
   const settings = () => panel.current?.showPopover();
   useLayoutEffect(() => {
     if (!showOptions) return;
@@ -520,6 +545,7 @@ const WindowPane = memo(function WindowPane({
     p.key ||
     p.tempo ||
     p.localOnly ||
+    p.genre ||
     p.period !== "any" ||
     p.quality !== "any"
   );
@@ -529,6 +555,7 @@ const WindowPane = memo(function WindowPane({
       key: "",
       pct: "6",
       localOnly: false,
+      genre: "",
       quality: "any",
       period: "any",
       dateField: "added",
@@ -679,6 +706,31 @@ const WindowPane = memo(function WindowPane({
           </div>
         )}
         {!!playlist?.ids.length && syncButton}
+        {source === "recommended" && picks.length > 0 && (
+          <button
+            disabled={adding}
+            data-id={"queue-picks-" + number}
+            data-hint={
+              "Append in list order · " + picks.map((t) => t.title).join(" · ")
+            }
+            onClick={() => {
+              setAdding(true);
+              void addTracks(
+                queue ?? {
+                  key: queueKey,
+                  name: "Play queue",
+                  folder: [],
+                  ids: [],
+                },
+                picks,
+              )
+                .catch(complain)
+                .finally(() => setAdding(false));
+            }}
+          >
+            Queue {picks.length}
+          </button>
+        )}
         {playlist?.key === queueKey && (
           <button
             data-id={"load-queue-" + number}
@@ -829,6 +881,20 @@ const WindowPane = memo(function WindowPane({
                 ))}
               </select>
             </div>
+            {styles.length > 0 && (
+              <div className="audioFilters">
+                <select
+                  aria-label="Genre"
+                  value={p.genre}
+                  onChange={(e) => update({ genre: e.target.value })}
+                >
+                  <option value="">All genres</option>
+                  {styles.map((name) => (
+                    <option key={name}>{name}</option>
+                  ))}
+                </select>
+              </div>
+            )}
             <div className="filterButtons">
               <button onClick={clearFilters}>Clear filters</button>
               <span className="grow" />
@@ -913,6 +979,7 @@ const WindowPane = memo(function WindowPane({
           />
         )}
         <CrateRows
+          reasons={reasons}
           source={source}
           sizes={p.sizes}
           resize={locked ? undefined : (sizes) => update({ sizes })}
