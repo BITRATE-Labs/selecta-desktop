@@ -181,6 +181,54 @@ mod tests {
         e
     }
 
+    #[test]
+    #[ignore = "real time: run with --ignored using a paced desktop mixer"]
+    fn shared_library_load_uses_the_owners_file_and_the_requesters_deck() -> Result<()> {
+        let _room = ONE_ROOM.lock();
+        let dir = tempfile::tempdir()?;
+        let track = signal(dir.path(), 0);
+        let lib = Library::default();
+        let owner = Host::start(lib.clone(), Playout::Internet, false)?;
+        // Imports after joining must reach the room loader, too.
+        lib.entries.write().insert(track.id, track.clone());
+        let guest = Host::join(Library::default(), &owner.invite, "Guest", LIVE)?;
+        let from = guest.session.status.lock().role;
+        let to = owner.session.status.lock().role;
+        assert_ne!(
+            guest.session.library_generation(),
+            owner.session.library_generation()
+        );
+        guest.wait("owner supports sharing", LIVE, |s| {
+            s.library_peers() == [to]
+        })?;
+        owner.wait("guest supports sharing", LIVE, |s| {
+            s.library_peers() == [from]
+        })?;
+        let query = serde_json::json!({"from": to, "page": 1});
+        guest.session.send_library(to, query.clone())?;
+        owner.wait("clock attributed guest", LIVE, |s| {
+            s.drain_library() == [(from, query.clone())]
+        })?;
+        assert!(guest.session.drain_library().is_empty());
+        guest.session.request_library_load(to, 1, track.id)?;
+        owner.wait("owner received load", LIVE, |s| {
+            s.drain_library_loads() == [(from, 1, track.id)]
+        })?;
+        assert!(guest.session.planned().decks[1].owner.is_none());
+        owner.session.approve_library_load(from, 1, track.id)?;
+        for host in [&owner, &guest] {
+            host.wait("shared track prepared", LIVE, |s| {
+                let deck = s.planned().decks[1];
+                deck.ready()
+                    && deck.id == track.id
+                    && deck.owner == Some(from)
+                    && deck.has_grid == Some(track.has_grid)
+                    && deck.marks.bpm == track.marks.bpm
+            })?;
+        }
+        Ok(())
+    }
+
     // The same listener the browser runs, driven here by native sockets
     // and a paced 44.1 kHz "device". It must mix the host's exact frames.
     #[test]

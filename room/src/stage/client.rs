@@ -16,6 +16,7 @@ struct SessionLink {
     bulk: Port,
 }
 struct Client {
+    library_mail: Arc<Mutex<LibraryMail>>,
     studio_sent: [Option<StudioReport>; DECKS],
     route: Route,
     name: String,
@@ -148,7 +149,10 @@ impl Client {
             }),
             ..Default::default()
         }));
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let session = Session {
+            library_generation: NEXT.fetch_add(1, Ordering::Relaxed),
+            library_mail: Default::default(),
             tx,
             live: live.clone(),
             status: status.clone(),
@@ -162,6 +166,7 @@ impl Client {
         let (jobs, work) = bounded::<(Key, LoadJob)>(16);
         let (previews, background) = bounded::<(Key, LoadJob)>(8);
         let client = Client {
+            library_mail: session.library_mail.clone(),
             route,
             name,
             profile,
@@ -372,6 +377,7 @@ impl Client {
         self.waiting.clear();
         self.history.clear();
         self.approved.clear();
+        *self.library_mail.lock() = LibraryMail::default();
         self.sample_offers.clear();
         self.syncing = false;
         self.buffer_at = 0;
@@ -475,15 +481,48 @@ impl Client {
         }
         let ticket = self.ticket;
         let preview = matches!(a, Local::Prime(..));
-        let mut card = |id| -> Result<Card> {
-            let c = Card::from_entry(self.lib.lookup(id)?);
+        let mut card = |entry: Entry| {
+            let id = entry.id;
+            let c = Card::from_entry(entry);
             self.approved.insert(ticket, (id, preview));
             while self.approved.len() > 128 {
                 self.approved.pop_first();
             }
-            Ok(c)
+            c
         };
         match a {
+            Local::Library(to, body) => {
+                ensure!(
+                    link.control.peer.network.minor >= sharing::MINOR,
+                    "Update the room clock"
+                );
+                link.control.send(&Msg::Library(to, body))
+            }
+            Local::LibraryRequest(to, side, id, rev) => {
+                ensure!(
+                    link.control.peer.network.minor >= sharing::MINOR,
+                    "Update the room clock"
+                );
+                link.control.send(&Msg::LibraryRequest(to, side, id, rev))
+            }
+            Local::LibraryApproval(requester, side, id) => {
+                ensure!(
+                    link.control.peer.network.minor >= sharing::MINOR,
+                    "Update the room clock"
+                );
+                let entry = self.lib.lookup(id)?;
+                let marks = Box::new(entry.marks);
+                let has_grid = entry.has_grid;
+                let card = Box::new(card(entry));
+                link.control.send(&Msg::LibraryApproval {
+                    ticket,
+                    requester,
+                    side,
+                    card,
+                    marks,
+                    has_grid,
+                })
+            }
             Local::BufferHints(side, id, rev, positions) => {
                 // Old clocks do not advertise per-deck page ranges.
                 let supported = self
@@ -535,8 +574,9 @@ impl Client {
                 ticket,
                 // Do not decode an entire long recording on a hover.
                 card: id
-                    .map(card)
+                    .map(|id| self.lib.lookup(id))
                     .transpose()?
+                    .map(card)
                     .filter(|c| c.frames <= 15 * 60 * RATE as usize),
                 reason,
             }),
@@ -546,7 +586,7 @@ impl Client {
             Local::Change(mut m, retry) => {
                 let label = if m.op == Op::Select {
                     number_selection(&mut m, &mut self.issued, &self.live.lock().mix.forecast().2)?;
-                    Some(card(m.id)?)
+                    Some(card(self.lib.lookup(m.id)?))
                 } else {
                     None
                 };
@@ -662,6 +702,10 @@ impl Client {
     }
     fn message(&mut self, link: &SessionLink, msg: Msg) -> Result<()> {
         match msg {
+            Msg::Library(from, body) => self.library_mail.lock().receive(from, body),
+            Msg::LibraryRequest(from, side, id, _) => {
+                self.library_mail.lock().request(from, side, id)
+            }
             Msg::Welcome(who, keys, playout) => {
                 self.studio_sent = Default::default();
                 self.status.lock().studio = Default::default();

@@ -60,6 +60,14 @@ pub(crate) struct Source {
     scans: Mutex<VecDeque<resolve::Scan>>,
 }
 impl Source {
+    pub(super) fn originals(&self, link: &Linked) -> Option<Arc<Edition>> {
+        let current = self.state.lock().clone();
+        current
+            .iter()
+            .chain(self.others.lock().values())
+            .find(|e| e.file == link.file && e.stamp == link.stamp)
+            .cloned()
+    }
     pub(super) fn beatport_copy(&self, id: &str) -> Option<LocalCopy> {
         let current = self.state.lock().clone()?;
         let map = current.known.get_or_init(|| {

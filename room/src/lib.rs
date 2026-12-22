@@ -74,6 +74,8 @@ impl Status {
     }
 }
 pub struct Session {
+    library_mail: Arc<Mutex<stage::LibraryMail>>,
+    library_generation: u64,
     pub live: Arc<Mutex<Live>>,
     pub status: Arc<Mutex<Status>>,
     tx: Sender<Request>,
@@ -296,6 +298,8 @@ impl Session {
             status,
             stop,
             cut,
+            library_mail: Default::default(),
+            library_generation: 0,
             group: None,
             polled,
             room: None,

@@ -136,6 +136,59 @@ impl Clock {
             ensure!(allowed, "Listeners can’t change the mix. Ask to play first");
         }
         match msg {
+            Msg::Library(to, body) => {
+                ensure!(body.len() <= sharing::MAX_BYTES, "Library page too large");
+                self.check_library_pair(who, to)?;
+                self.participants[&to].send(&Msg::Library(who, body));
+            }
+            Msg::LibraryRequest(owner, side, id, rev) => {
+                self.check_library_pair(who, owner)?;
+                ensure!(
+                    side < DECKS && self.board.decks[side].rev == rev,
+                    "Deck changed"
+                );
+                let next = rev.checked_add(1).context("Selection counter exhausted")?;
+                self.trial(who, Change::select(side, id, Marks::default(), next))?;
+                self.participants.get_mut(&who).unwrap().library_requests[side] =
+                    Some(LibraryRequest {
+                        owner,
+                        id,
+                        rev,
+                        until: self.now + 30 * RATE as u64,
+                    });
+                self.participants[&owner].send(&Msg::LibraryRequest(who, side, id, rev));
+            }
+            Msg::LibraryApproval {
+                ticket,
+                requester,
+                side,
+                card,
+                marks,
+                has_grid,
+            } => {
+                ensure!(ticket > p.ticket, "Expired approval");
+                p.ticket = ticket;
+                self.check_library_pair(who, requester)?;
+                let pending = self
+                    .participants
+                    .get_mut(&requester)
+                    .unwrap()
+                    .library_requests
+                    .get_mut(side)
+                    .context("Invalid deck")?;
+                let request = pending
+                    .filter(|r| {
+                        r.owner == who
+                            && r.id == card.id
+                            && r.until > self.now
+                            && r.rev == self.board.decks[side].rev
+                    })
+                    .context("This DJ's request expired or changed")?;
+                *pending = None;
+                let mut m = Change::select(side, card.id, *marks, request.rev + 1);
+                m.has_grid = Some(has_grid);
+                self.load_from(requester, who, m, *card, ticket)?;
+            }
             Msg::Manage(choice) => {
                 ensure!(
                     !self.moving(),
@@ -231,6 +284,38 @@ impl Clock {
         }
         Ok(())
     }
+    fn check_library_pair(&self, from: Actor, to: Actor) -> Result<()> {
+        ensure!(
+            from != to
+                && [from, to].into_iter().all(|a| self
+                    .participants
+                    .get(&a)
+                    .is_some_and(|p| p.person.can_share())),
+            "Choose another connected DJ with library sharing"
+        );
+        Ok(())
+    }
+
+    fn load_from(
+        &mut self,
+        who: Actor,
+        source: Actor,
+        m: Change,
+        card: Card,
+        ticket: u64,
+    ) -> Result<()> {
+        let i = m.side;
+        self.trial(who, m)?;
+        self.interrupt("The track changed. Pass the clock once it’s ready.");
+        let key = self.reserve(source, card, Reason::Load, ticket)?;
+        self.tracks[i] = Some(key);
+        self.loaded_by[i] = self.participants[&who].person.name.clone();
+        self.aims[i] = Aim::default();
+        self.commit(who, m)?;
+        self.prune();
+        Ok(())
+    }
+
     fn action(&mut self, who: Actor, m: Change, card: Option<Card>, ticket: u64) -> Result<()> {
         let i = m.side;
         ensure!(
@@ -240,18 +325,10 @@ impl Clock {
         let m = m.resolve(&self.board);
         let d = self.board.decks[i];
         if m.op == Op::Select {
-            self.trial(who, m)?;
-            self.interrupt("The track changed. Pass the clock once it’s ready.");
             let card = card
                 .filter(|c| c.id == m.id)
                 .context("Choose your local track")?;
-            let key = self.reserve(who, card, Reason::Load, ticket)?;
-            self.tracks[i] = Some(key);
-            self.loaded_by[i] = self.participants[&who].person.name.clone();
-            self.aims[i] = Aim::default();
-            self.commit(who, m)?;
-            self.prune();
-            return Ok(());
+            return self.load_from(who, who, m, card, ticket);
         }
         if m.op == Op::Offer
             && let Some(a) = m.recipient

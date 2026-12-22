@@ -56,6 +56,8 @@ flowchart TD
 
 **Room codes** need the new desktop on each computer. A code replaces the old address-based invitation. Relay version 1 handles pairing. Both encrypted connections then check the mixer protocol before any music moves.
 
+**Room 2.12** adds optional library sharing for admitted DJs. The room clock and both desktops need 2.12 for sharing. Room 2.11 clients can still join.
+
 **Room 2.11** requires everyone to update, including browser listeners. Each desktop prepares Studio audio locally and reports when it is ready. The room clock coordinates when Studio starts. Prepared audio stays on each computer. While a browser listener is connected, the whole room uses Instant.
 
 **Room 2.10** adds master **Headroom** and **Soft clip**. Every computer in a room mixes the audio itself, so everyone needs the same master chain: a 2.9 app reports that the room needs a newer version.

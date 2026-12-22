@@ -159,6 +159,7 @@ Every command the desktop UI can send, and what the practice page does with it. 
 | `link` | later | Saved deck pairs are not available in the browser yet. |
 | `recall` | later | Saved deck pairs are not available in the browser yet. |
 | `dual` | later | Four-deck dual control is not available in the browser yet. |
+| `sharing` | later | Local library grants and device identities currently require the desktop. |
 | `clip_open` | later | Samples and clips are not available in the browser yet. |
 | `clip_close` | later | Samples and clips are not available in the browser yet. |
 | `clip_preview` | later | Samples and clips are not available in the browser yet. |

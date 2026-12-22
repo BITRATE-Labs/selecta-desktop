@@ -1,3 +1,4 @@
+import { sharedOrigin } from "./shared-browser";
 import { uniqueAdds } from "./library-drop";
 import { confirmAdditions } from "./playlist-duplicates";
 import { complain, send, type Song } from "./api";
@@ -7,6 +8,7 @@ import type { Playlist } from "./music";
 import { changeAdditions, type Placement } from "./playlist-additions";
 
 export const musicType = "application/x-selecta-desktop-track";
+const sharedType = "application/x-selecta-room-track";
 const positionType = "application/x-selecta-desktop-occurrence";
 const deckType = (i: number) => "application/x-selecta-desktop-deck-" + i;
 // Native drag types are ASCII and case-insensitive, while XML list keys are not.
@@ -31,6 +33,7 @@ export function acceptsPlaylist(data: DataTransfer, list: Playlist) {
   return (
     (list.overlay != null || list.key.startsWith("mine-")) &&
     (hasFiles(data) || data.types.includes(musicType)) &&
+    !data.types.includes(sharedType) &&
     !data.types.includes(fixedType(list.key))
   );
 }
@@ -81,7 +84,9 @@ function dragCard(t: Song) {
 }
 
 export function grabTrack(data: DataTransfer, song: Song, origin?: Origin) {
-  data.setData(musicType, song.id);
+  const room = sharedOrigin(song);
+  data.setData(musicType, room?.token ?? song.id);
+  if (room) data.setData(sharedType, "1");
   data.effectAllowed = "copy";
   if (origin && "deck" in origin) {
     data.setData(deckType(origin.deck), "1");

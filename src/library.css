@@ -733,7 +733,10 @@ main:has(
 .song.missing .trackCell {
   color: #ffb687;
 }
-.song.played .trackCell {
+.song.played.loaded .trackCell {
+  color: #a6afbb;
+}
+.song.played:not(.loaded) .trackCell {
   color: #ff828a;
 }
 .song .trackCell svg {

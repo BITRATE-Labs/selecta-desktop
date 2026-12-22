@@ -63,6 +63,8 @@ import { recordingPairs, subscribeSets } from "./set-history";
 import { recommend, genres, matchesGenre, queuePicks } from "./mix-marks";
 import { addTracks } from "./track-selection";
 import { displayKey, keyHint } from "./music";
+import { roomBrowser } from "./shared-browser";
+import { useSharedContents, useSharedCrates } from "./sharing";
 import { queueKey } from "./smart-load";
 export const splits = ["one", "splitX", "splitY", "quad"] as const;
 type Split = (typeof splits)[number];
@@ -265,10 +267,10 @@ function Tolerance({
     </div>
   );
 }
-const keysIn = (lib: Library, camelot: boolean) =>
+const keysIn = (songs: Song[], camelot: boolean) =>
   Array.from(
     new Set(
-      [...new Set(lib.songs.map((t) => t.key))]
+      [...new Set(songs.map((t) => t.key))]
         .map((k) => displayKey(k, camelot))
         .filter(Boolean),
     ),
@@ -299,6 +301,7 @@ type PanelProps = {
   showFilters: boolean;
   camelot: boolean;
   catalog: ReturnType<typeof libraryIndex>;
+  room: ReturnType<typeof roomBrowser>;
   keys: string[];
   xml: () => void;
   music: () => void;
@@ -334,7 +337,8 @@ const WindowPane = memo(function WindowPane({
   showFilters,
   camelot,
   catalog,
-  keys,
+  room,
+  keys: localKeys,
   xml,
   music,
   bind,
@@ -353,6 +357,7 @@ const WindowPane = memo(function WindowPane({
   const [columnsAt, pickColumns] = useState<Point>();
   const [actions, more] = useState<{
     id: string;
+    source: string;
     at: Point;
     occurrence?: number;
     bulk?: Song[];
@@ -361,8 +366,8 @@ const WindowPane = memo(function WindowPane({
   const closeJob = () => edit(undefined);
   const reveal = useCallback(
     (t: Song, at: Point, occurrence?: number, bulk?: Song[]) =>
-      more({ id: t.id, at, occurrence, bulk }),
-    [],
+      more({ id: t.id, source: p.source, at, occurrence, bulk }),
+    [p.source],
   );
   const pick = useCallback(
     (source: string) =>
@@ -371,13 +376,15 @@ const WindowPane = memo(function WindowPane({
         selected: "",
         sort: {
           by:
-            source === "recommended" || catalog.byList.has(source)
+            source === "recommended" ||
+            catalog.byList.has(source) ||
+            room.sources.has(source)
               ? "order"
               : "title",
           desc: false,
         },
       }),
-    [catalog, update],
+    [catalog, room, update],
   );
   const openBeatport = useContext(OpenBeatport);
   const sets = lib.catalog?.beatport?.sets;
@@ -390,7 +397,14 @@ const WindowPane = memo(function WindowPane({
     }
     prior.current = cached;
   }, [cached, p.source, sets, update]);
+  const remote = room.sources.get(p.source);
+  useSharedContents(remote);
+  const keys = useMemo(
+    () => (remote ? keysIn(remote.tracks, camelot) : localKeys),
+    [remote, camelot, localKeys],
+  );
   const validSource =
+    p.source.startsWith("room:") ||
     catalog.byList.has(p.source) ||
     (p.source === "other-copies" && catalog.hasCopies) ||
     ["all", "local", "recommended"].includes(p.source) ||
@@ -442,16 +456,16 @@ const WindowPane = memo(function WindowPane({
             mix.genre,
             recorded,
           )
-        : { rows: catalog.pick(source), reasons: undefined },
-    [catalog, source, mix, played, recorded],
+        : { rows: remote?.tracks ?? catalog.pick(source), reasons: undefined },
+    [catalog, source, mix, played, recorded, remote],
   );
   const { ordered, sorting } = useSongOrder(
     sourceRows,
     source,
     p.sort,
     camelot,
-    catalog.items,
-    lib.catalog?.native_ids,
+    remote?.items ?? catalog.items,
+    remote ? undefined : lib.catalog?.native_ids,
   );
   const available = useMemo(() => {
     const range = dateRange(p.period);
@@ -484,9 +498,12 @@ const WindowPane = memo(function WindowPane({
       ),
     [available, p.key, p.pct, p.search, p.tempo],
   );
-  const track = actions
-    ? lib.songs.find((t) => t.id === actions.id)
-    : undefined;
+  const track =
+    actions &&
+    actions.source === p.source &&
+    (!actions.source.startsWith("room:") || remote)
+      ? (remote?.items ?? catalog.items).get(actions.id)
+      : undefined;
   const selected = lib.catalog?.native_ids?.[p.selected]?.id ?? p.selected;
   const index = useMemo(() => {
     if (!selected) return 0;
@@ -506,10 +523,10 @@ const WindowPane = memo(function WindowPane({
       ? rows[index + 1]
       : undefined;
   usePreview("next", preview && active, next, 300);
-  useMusicPriority(rows, index, active);
+  useMusicPriority(rows, index, active && !remote);
   const reading = useMemo(
     () =>
-      !local || !active || sorting
+      !local || !active || sorting || remote
         ? []
         : readingOrder(
             rows,
@@ -517,7 +534,7 @@ const WindowPane = memo(function WindowPane({
             loaded,
             hovered,
           ),
-    [local, active, sorting, rows, index, selected, loaded, hovered],
+    [local, active, sorting, rows, index, selected, loaded, hovered, remote],
   );
   useReadAhead(local && active, lib, reading);
   const tree = useRef<HTMLDivElement>(null);
@@ -651,6 +668,7 @@ const WindowPane = memo(function WindowPane({
       }
       aria-busy={sorting}
       data-pane={number}
+      data-room-source={remote?.source}
       aria-label={"Library pane " + (number + 1)}
       onPointerDownCapture={() => activate(number)}
       onFocusCapture={() => activate(number)}
@@ -1013,6 +1031,7 @@ const WindowPane = memo(function WindowPane({
           id={"sources-" + number}
           hidden={p.sideHidden}
           hasCopies={catalog.hasCopies}
+          room={room.sources}
           byList={catalog.byList}
           walk={walk}
           lib={lib}
@@ -1071,6 +1090,21 @@ const WindowPane = memo(function WindowPane({
               <div className="emptyLibrary" role="status">
                 <span className="libraryBusy" aria-hidden="true" />
                 {checking ? "Loading tracks…" : "Sorting tracks…"}
+              </div>
+            ) : remote ? (
+              <div className="emptyLibrary" role="status">
+                {remote.loading
+                  ? "Loading shared tracks…"
+                  : remote.tracks.length
+                    ? "No shared tracks match these filters."
+                    : "This shared playlist is empty."}
+              </div>
+            ) : source.startsWith("room:") ? (
+              <div className="emptyLibrary" role="status">
+                This playlist is no longer shared.{" "}
+                <button className="bare" onClick={() => pick("all")}>
+                  Show all tracks
+                </button>
               </div>
             ) : playlist?.warning && !playlist.ids.length ? (
               <div className="emptyLibrary" role="status">
@@ -1134,13 +1168,14 @@ const WindowPane = memo(function WindowPane({
                 : {}),
             })
           }
-          ordered={catalog.byList.has(source)}
+          ordered={!!remote || catalog.byList.has(source)}
           resetSort={() => sort({ by: "order", desc: false })}
           close={() => pickColumns(undefined)}
         />
       )}
       {track && actions && (
         <TrackOptions
+          room={room.sources}
           playlist={catalog.byList.get(source)}
           at={actions.at}
           occurrence={actions.occurrence}
@@ -1165,6 +1200,7 @@ const WindowPane = memo(function WindowPane({
 export type BrowserApi = Omit<PaneApi, "encoder"> & {
   encoder: (by: number) => void;
   folders: () => void;
+  roomDrop: (token: string) => Song | undefined;
   observeFocus: (field: Element | null) => void;
   split: (n: Split) => void;
   searchPane: (n: number) => void;
@@ -1303,16 +1339,24 @@ export const Browser = memo(function Browser({
     () => [...allowed].map((c) => c === "1") as Four<boolean>,
     [allowed],
   );
+  const crates = useSharedCrates();
+  const room = useMemo(() => roomBrowser(crates), [crates]);
   const catalog = useMemo(() => libraryIndex(lib), [lib]);
   const byId = catalog.items;
   const keys = useMemo(
-    () => keysIn(lib, layout.camelot),
+    () => keysIn(lib.songs, layout.camelot),
     [lib, layout.camelot],
   );
   useEffect(() => {
     const save = () => {
       try {
-        localStorage.setItem(storage, JSON.stringify(state));
+        // A role can identify a different person in the next room.
+        const panes = state.panes.map((pane) =>
+          pane.source.startsWith("room:")
+            ? { ...pane, source: "all", selected: "", occurrence: undefined }
+            : pane,
+        );
+        localStorage.setItem(storage, JSON.stringify({ ...state, panes }));
       } catch {
         /* Browsing remains available in memory. */
       }
@@ -1354,6 +1398,7 @@ export const Browser = memo(function Browser({
   useImperativeHandle(
     bridge,
     () => ({
+      roomDrop: (token) => room.drops.get(token),
       observeFocus: (field) => {
         if (field === lastFocus.current) return;
         lastFocus.current = field;
@@ -1394,7 +1439,7 @@ export const Browser = memo(function Browser({
       },
       split: (n) => resize(n),
     }),
-    [resize, activate, go, state.mode],
+    [resize, activate, go, state.mode, room],
   );
   const change = useCallback(
     (i: number, patch: Partial<Shelf>) =>
@@ -1439,6 +1484,7 @@ export const Browser = memo(function Browser({
   function paneLabel(i: number) {
     const pane = state.panes[i];
     const name =
+      room.sources.get(pane.source)?.title ??
       catalog.byList.get(pane.source)?.name ??
       (pane.source === "other-copies"
         ? "Other copies"
@@ -1544,9 +1590,11 @@ export const Browser = memo(function Browser({
           preview || local
             ? (event) =>
                 point(
-                  (event.target as HTMLElement).closest<HTMLElement>(
-                    "[data-track]",
-                  )?.dataset.track ?? "",
+                  (event.target as HTMLElement).closest("[data-room-source]")
+                    ? ""
+                    : ((event.target as HTMLElement).closest<HTMLElement>(
+                        "[data-track]",
+                      )?.dataset.track ?? ""),
                 )
             : undefined
         }
@@ -1625,6 +1673,7 @@ export const Browser = memo(function Browser({
             loaded={loaded}
             can={can}
             put={put}
+            room={room}
             catalog={catalog}
             keys={keys}
             xml={xml}

@@ -199,6 +199,7 @@ impl Client {
                 *link = next.link;
                 *net = next.net;
                 self.approved.clear();
+                *self.library_mail.lock() = LibraryMail::default();
                 self.sample_offers.clear();
                 let slots = hand.mirror.back().map_or([None; DECKS], |m| m.slots);
                 let pads = self.status.lock().group.as_ref().unwrap().samples.clone();

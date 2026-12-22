@@ -12,7 +12,9 @@ import { providers, type Provider, type Playlist } from "./music";
 import { useTextScale } from "./display";
 
 import { playlistRows } from "./playlist-tree";
+import type { RoomSource } from "./shared-browser";
 type Entry =
+  | { kind: "room"; key: string; crate: RoomSource; depth: number }
   | { kind: "external"; key: Provider; depth: 0 }
   | {
       kind: "list" | "demo" | "bpSet";
@@ -44,6 +46,7 @@ export function useSources(
   folders: string[],
   walk: Ref<WalkSources>,
   find: string,
+  room: Map<string, RoomSource>,
 ) {
   const viewport = useRef<HTMLElement>(null),
     header = useRef<HTMLDivElement>(null);
@@ -67,6 +70,32 @@ export function useSources(
   const entries = useMemo(() => {
     const out: Entry[] = [];
     const query = find.trim().toLowerCase();
+    if (room.size) {
+      const open = folds.get("room") ?? true;
+      if (!query)
+        out.push({
+          kind: "branch",
+          key: "room",
+          name: "Shared in room",
+          depth: 0,
+          open,
+        });
+      if (open || query)
+        for (const crate of room.values()) {
+          if (
+            !query ||
+            [crate.name, crate.title].some((v) =>
+              v.toLowerCase().includes(query),
+            )
+          )
+            out.push({
+              kind: "room",
+              key: crate.source,
+              crate,
+              depth: query ? 0 : 1,
+            });
+        }
+    }
     if (query) {
       function matches(lists: Playlist[], kind: "list" | "demo" | "bpSet") {
         for (const list of lists)
@@ -159,6 +188,7 @@ export function useSources(
     return out;
   }, [
     find,
+    room,
     natives,
     connected,
     others,

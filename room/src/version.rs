@@ -13,7 +13,8 @@ pub const ROOM: Network = Network {
     // master chain, including after a handoff.
     // 2.11 adds Studio readiness and clock activation messages. Even
     // browsers playing in Instant mode must understand the new protocol.
-    minor: 11,
+    // 2.12 optionally routes private library messages between capable DJs.
+    minor: 12,
     min_minor: 11,
 };
 

@@ -1,3 +1,10 @@
+import {
+  openSharing,
+  sharedContribute,
+  sharedPreview,
+  sharedDownload,
+} from "./sharing";
+import type { RoomSource } from "./shared-browser";
 import { addTracks } from "./track-selection";
 import { OpenTags } from "./tag-review";
 import { queueKey } from "./smart-load";
@@ -257,7 +264,16 @@ export function Columns({
   );
 }
 
+async function contribute(crate: RoomSource, rows: Song[]) {
+  if (rows.some((t) => t.privateList || t.privateTrack))
+    throw new Error("Remove private tracks from the selection first.");
+  const ids: string[] = [];
+  for (const row of rows) ids.push(await exactId(row.id));
+  await sharedContribute(crate.owner, crate.key, ids);
+}
+
 export function TrackOptions({
+  room,
   bulk,
   playlist,
   at,
@@ -270,6 +286,7 @@ export function TrackOptions({
   put,
   can,
 }: {
+  room?: Map<string, RoomSource>;
   at: Point;
   occurrence?: number;
   bulk?: Song[];
@@ -299,6 +316,68 @@ export function TrackOptions({
       return [];
     }
   });
+  const remote = room?.get(source);
+  const contributions =
+    room &&
+    !(bulk ?? [song]).some(
+      (t) => t.remote || t.unavailable || t.privateTrack || t.privateList,
+    )
+      ? [...room.values()].filter((c) => c.contribute)
+      : [];
+  if (remote)
+    return (
+      <Flyout at={at} label="Shared track actions" close={close}>
+        <div className="trackOptions">
+          <strong>{song.title}</strong>
+          <small>
+            {remote.title} · {remote.name}
+          </small>
+          {remote.preview && (
+            <button
+              className="bare"
+              data-id="shared-preview"
+              onClick={() => {
+                close();
+                void sharedPreview(remote.owner, song.id).catch(complain);
+              }}
+            >
+              Preview
+            </button>
+          )}
+          {remote.dj &&
+            !song.unavailable &&
+            sides.map((i) => (
+              <button
+                key={i}
+                data-load={i}
+                className={"bare " + cssSide(i)}
+                disabled={!can[i]}
+                onClick={() => {
+                  put(i, song);
+                  close();
+                }}
+              >
+                <b>{letter(i)}</b>Load on deck {letter(i)}
+              </button>
+            ))}
+          {remote.download && (
+            <button
+              className="bare"
+              data-id="shared-download"
+              onClick={() => {
+                close();
+                void sharedDownload(remote.owner, song.id).catch(complain);
+              }}
+            >
+              Download
+            </button>
+          )}
+          {!remote.preview && !remote.dj && !remote.download && (
+            <small>Browse only</small>
+          )}
+        </div>
+      </Flyout>
+    );
   const matches = lists
     .filter((l) => l.name.toLowerCase().includes(query.trim().toLowerCase()))
     .sort(
@@ -338,6 +417,30 @@ export function TrackOptions({
     <Flyout at={at} label="Track actions" close={close}>
       <div className="trackOptions">
         <strong>{bulk ? bulk.length + " tracks" : song.title}</strong>
+        {contributions.length > 0 && (
+          <details className="playlistPicker">
+            <summary>Add to a shared playlist</summary>
+            <div className="playlistMatches">
+              {contributions.map((crate) => (
+                <div key={crate.source}>
+                  <button
+                    className="bare"
+                    data-contribute={crate.source}
+                    onClick={() => {
+                      close();
+                      void contribute(crate, bulk ?? [song]).catch(complain);
+                    }}
+                  >
+                    <Icon name="people" size={14} />
+                    <span>
+                      {crate.title} · {crate.name}
+                    </span>
+                  </button>
+                </div>
+              ))}
+            </div>
+          </details>
+        )}
         {reviewTags && !(bulk ?? [song]).some((t) => t.remote) && (
           <button
             type="button"
@@ -681,6 +784,7 @@ function reorderPlaylist(key: string, anchor: string, after: boolean) {
     );
 }
 type SourceProps = {
+  room: Map<string, RoomSource>;
   id: string;
   hidden: boolean;
   hasCopies: boolean;
@@ -696,6 +800,7 @@ type SourceProps = {
   xml: () => void;
 };
 export const SourceTree = memo(function SourceTree({
+  room,
   hasCopies,
   id,
   hidden,
@@ -710,10 +815,19 @@ export const SourceTree = memo(function SourceTree({
   folders,
   xml,
 }: SourceProps) {
+  const [allAt, setAllAt] = useState<Point>();
   const [menu, menuAt] = useState<{ list: Playlist; at: Point }>();
   const openBeatport = useContext(OpenBeatport);
   const [find, searchLists] = useState<string | null>(null);
-  const view = useSources(lib, practice, source, folders, walk, find ?? "");
+  const view = useSources(
+    lib,
+    practice,
+    source,
+    folders,
+    walk,
+    find ?? "",
+    room,
+  );
   const personal = lib.catalog?.playlists ?? [];
   const menuIndex = personal.findIndex((l) => l.key === menu?.list.key);
   const playList = (key: string, kind: "list" | "demo" | "bpSet") => {
@@ -824,6 +938,11 @@ export const SourceTree = memo(function SourceTree({
         type="button"
         className="bare"
         data-source={value}
+        onContextMenu={
+          value === "all" && !browserMusic.selectaFiles
+            ? (e) => setAllAt(here(e))
+            : undefined
+        }
         aria-label={name}
         key={value}
         aria-pressed={source === value}
@@ -859,6 +978,23 @@ export const SourceTree = memo(function SourceTree({
   }
   function render(row: (typeof view.entries)[number]) {
     switch (row.kind) {
+      case "room": {
+        const c = row.crate;
+        const access = [
+          c.preview && "Preview",
+          c.dj && "Load on decks",
+          c.download && "Download",
+          c.contribute && "Add tracks",
+        ]
+          .filter(Boolean)
+          .join(" · ");
+        return item(
+          row.key,
+          c.title + " · " + c.name,
+          "people",
+          access || "Browse only",
+        );
+      }
       case "branch":
         return (
           <button
@@ -1028,6 +1164,28 @@ export const SourceTree = memo(function SourceTree({
           ))}
         </div>
       </div>
+      {allAt && (
+        <Flyout
+          at={allAt}
+          label="Library options"
+          close={() => setAllAt(undefined)}
+        >
+          <div className="trackOptions">
+            <strong>All tracks</strong>
+            <button
+              className="bare"
+              data-id="share-library"
+              onClick={() => {
+                setAllAt(undefined);
+                openSharing("all");
+              }}
+            >
+              <Icon name="people" size={14} />
+              Share…
+            </button>
+          </div>
+        </Flyout>
+      )}
       {menu && (
         <Flyout
           at={menu.at}
@@ -1036,6 +1194,20 @@ export const SourceTree = memo(function SourceTree({
         >
           <div className="trackOptions">
             <strong>{menu.list.name}</strong>
+            {!browserMusic.selectaFiles &&
+              !lib.catalog?.private_lists?.includes(menu.list.key) && (
+                <button
+                  className="bare"
+                  data-id="share-list"
+                  onClick={() => {
+                    menuAt(undefined);
+                    openSharing(menu.list.key);
+                  }}
+                >
+                  <Icon name="people" size={14} />
+                  Share…
+                </button>
+              )}
             {openBeatport &&
               menu.list.ids.some(
                 (k) => songMap(lib.songs).get(k)?.beatport,

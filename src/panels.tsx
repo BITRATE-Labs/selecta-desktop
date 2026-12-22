@@ -1,3 +1,5 @@
+import { sharedOrigin } from "./shared-browser";
+import { sharedLoad } from "./sharing";
 import { readSets } from "./set-history";
 import { ClipEditor } from "./clip-editor";
 import { sourceEpoch, rowSource } from "./rekordbox";
@@ -1021,6 +1023,14 @@ export function load(
     !(smart && d.playing && d.fader === 0 && mayUse(d, s))
   )
     return Promise.reject(new Error("Pause or take this deck first"));
+  const shared = sharedOrigin(song);
+  if (shared) {
+    if (replace || d.playing)
+      return Promise.reject(
+        new Error("Pause this deck before loading a shared track"),
+      );
+    return sharedLoad(shared.owner, song.id, i);
+  }
   if (s.room?.group && (song.privateTrack || song.privateList)) {
     window.dispatchEvent(
       new CustomEvent("share-edit", {

@@ -10,6 +10,8 @@ mod guest;
 pub mod listen;
 mod media;
 mod pointers;
+mod sharing;
+pub(super) use sharing::LibraryMail;
 mod rejoin;
 pub use pointers::{Pointer, Visible};
 mod roles;
@@ -244,6 +246,9 @@ pub enum Reason {
     Hover,
 }
 pub(super) enum Local {
+    Library(Actor, String),
+    LibraryRequest(Actor, usize, Id, u64),
+    LibraryApproval(Actor, usize, Id),
     Pointer(Pointer),
     React(Reaction),
     // Local rehearsal only. Never serialized onto either socket.
@@ -269,6 +274,17 @@ struct Move {
 }
 #[derive(Debug, Serialize, Deserialize)]
 enum Msg {
+    // The first actor is the destination upstream and the authenticated sender downstream.
+    Library(Actor, String),
+    LibraryRequest(Actor, usize, Id, u64),
+    LibraryApproval {
+        ticket: u64,
+        requester: Actor,
+        side: usize,
+        card: Box<Card>,
+        marks: Box<Marks>,
+        has_grid: bool,
+    },
     Studio(StudioReport),
     BufferHints {
         side: usize,

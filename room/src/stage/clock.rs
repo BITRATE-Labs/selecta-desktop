@@ -149,8 +149,16 @@ struct Pending {
     ports: Channel,
     since: Instant,
 }
+#[derive(Clone, Copy)]
+struct LibraryRequest {
+    owner: Actor,
+    id: Id,
+    rev: u64,
+    until: u64,
+}
 #[derive(Default)]
 struct Peer {
+    library_requests: [Option<LibraryRequest>; DECKS],
     studio: [Option<StudioReport>; DECKS],
     person: Person,
     vote_after: u64,
@@ -630,6 +638,13 @@ impl Clock {
         };
         self.interrupt("A connection changed. The clock stayed here.");
         self.pointers.forget(who);
+        for (&actor, peer) in &mut self.participants {
+            for request in &mut peer.library_requests {
+                if actor == who || request.is_some_and(|r| r.owner == who) {
+                    *request = None;
+                }
+            }
+        }
         let p = self.participants.get_mut(&who).unwrap();
         p.studio = Default::default();
         p.ports = Channel::default();

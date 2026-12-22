@@ -1,3 +1,4 @@
+import { SharingHost, openSharing } from "./sharing";
 import {
   changeChoices,
   targets,
@@ -85,6 +86,7 @@ import { useTextSize, TextSize, TextScale } from "./display";
 import { Wave } from "./waves";
 import { Strip, Zoom, loadError, owned } from "./deck";
 import { hasFiles, useExplorer } from "./explorer";
+import { sharedOrigin } from "./shared-browser";
 import { acceptsTrack, musicType } from "./track-drag";
 import { deckTrack } from "./deck-drop";
 import { Settings, type SettingsSection } from "./settings";
@@ -404,7 +406,7 @@ function App() {
         return;
       }
       if (!now || !t || now.review) return;
-      const align = prepareLoad && gesture !== "paused";
+      const align = prepareLoad && gesture !== "paused" && !sharedOrigin(t);
       if (requested !== undefined) {
         const d = (now.plan ?? now.view.board).decks[requested];
         if (
@@ -413,6 +415,10 @@ function App() {
           external(now.audio, requested)
         ) {
           complain(loadBlock(d, now, requested) || "Deck unavailable");
+          return;
+        }
+        if (d.playing && sharedOrigin(t)) {
+          complain("Pause this deck before loading a shared track");
           return;
         }
         if (d.playing) {
@@ -1212,9 +1218,11 @@ function App() {
       );
       return;
     }
-    const t = deckTrack(id, byId, lib.catalog?.native_ids, () =>
-      browser.current?.track(),
-    );
+    const t = id?.startsWith("room:")
+      ? browser.current?.roomDrop(id)
+      : deckTrack(id, byId, lib.catalog?.native_ids, () =>
+          browser.current?.track(),
+        );
     if (id !== undefined && !t) {
       complain("Could not find that track. Drop it again");
       return;
@@ -1573,6 +1581,15 @@ function App() {
                       },
                     ],
                     Library: [
+                      ...(desktopSetup
+                        ? [
+                            {
+                              name: "Sharing…",
+                              run: () => openSharing("all"),
+                              unavailable: !!review,
+                            },
+                          ]
+                        : []),
                       {
                         name: "Start new history",
                         id: "reset-play-history",
@@ -2493,6 +2510,9 @@ function App() {
               )}
               {s.recordings?.stopped && (
                 <RecordStopped text={s.recordings.stopped} />
+              )}
+              {desktopSetup && (
+                <SharingHost active={!!session && !!room?.online} />
               )}
               {live && room.online && (
                 <RoomToast room={room} hidden={!!(busy || notice || crashed)} />

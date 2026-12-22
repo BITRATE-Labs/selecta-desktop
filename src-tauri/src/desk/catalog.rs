@@ -34,7 +34,7 @@ pub(super) struct Catalog {
     linked_only: BTreeSet<String>,
     pub source_paused: bool,
     pub local: Local,
-    playlists: Vec<List>,
+    pub(super) playlists: Vec<List>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     additions: Vec<additions::Layer>,
     selecta_links: HashMap<String, external::ListSource>,
@@ -150,6 +150,79 @@ impl Catalog {
         self.playlists
             .iter()
             .chain(self.sources().flat_map(|l| &l.lists))
+    }
+    pub(super) fn public_lists(&self) -> impl Iterator<Item = &List> {
+        self.lists()
+            .filter(|l| !self.private_lists.contains(&l.key))
+    }
+    pub(super) fn has_addition(&self, key: &str, id: Id) -> bool {
+        self.added_tracks()
+            .any(|(k, track)| k == key && track == id)
+    }
+    pub(super) fn shared_rows(&self, key: &str, native: &rekordbox::Source) -> Vec<String> {
+        let Some(list) = self.public_lists().find(|l| l.key == key) else {
+            return vec![];
+        };
+        if self.added_tracks().any(|(k, _)| k == key)
+            && let Some((source, _)) = self.source_list(key)
+        {
+            // Native overlay IDs have already been resolved. Addition anchors
+            // refer to the original database rows, including unresolved ones.
+            let edition = source.native.then(|| native.originals(source)).flatten();
+            if source.native && edition.is_none() {
+                return list.ids.clone();
+            }
+            let rows = edition.as_ref().map_or(&source.lists, |e| &e.index.lists);
+            if let Some(merged) = self.copy_including_additions(key, rows) {
+                return merged.ids;
+            }
+        }
+        list.ids.clone()
+    }
+    pub(super) fn visible_edit(&self, id: Id) -> bool {
+        if self.beatport.unavailable.contains(&id) || self.protected(id) {
+            return false;
+        }
+        let key = id.to_string();
+        !self.linked_only.contains(&key)
+            || self.sources().any(|s| s.items.contains_key(&key))
+            || self.added_tracks().any(|(_, track)| track == id)
+            || self.playlists.iter().any(|l| l.ids.contains(&key))
+    }
+    // Build a single exclusion set for bulk browsing so each private
+    // playlist is scanned once, even when browsing the whole collection.
+    pub(super) fn excluded_edits(&self) -> std::collections::HashSet<String> {
+        let mut excluded = self.inactive_edits();
+        excluded.extend(self.private_tracks.iter().cloned());
+        excluded.extend(self.beatport.unavailable.iter().map(Id::to_string));
+        for list in self.lists().filter(|l| self.private_lists.contains(&l.key)) {
+            excluded.extend(list.ids.iter().cloned());
+        }
+        for (k, id) in self.added_tracks() {
+            if self.private_lists.contains(k) {
+                excluded.insert(id.to_string());
+            }
+        }
+        excluded
+    }
+    fn inactive_edits(&self) -> std::collections::HashSet<String> {
+        let mut inactive: std::collections::HashSet<_> = self.linked_only.iter().cloned().collect();
+        if !inactive.is_empty() {
+            for source in self.sources() {
+                for key in source.items.keys() {
+                    inactive.remove(key);
+                }
+            }
+            for (_, id) in self.added_tracks() {
+                inactive.remove(&id.to_string());
+            }
+            for list in &self.playlists {
+                for key in &list.ids {
+                    inactive.remove(key);
+                }
+            }
+        }
+        inactive
     }
     pub(super) fn protected(&self, id: Id) -> bool {
         if self.private_lists.is_empty() && self.private_tracks.is_empty() {
@@ -297,24 +370,9 @@ impl Desk {
             let data = self.data.lock();
             let catalog = &data.catalog;
             let mut songs = self.lib.list();
-            if !catalog.linked_only.is_empty() {
-                let mut inactive = catalog.linked_only.clone();
-                for source in catalog.sources() {
-                    for key in source.items.keys() {
-                        inactive.remove(key);
-                    }
-                }
-                for (_, id) in catalog.added_tracks() {
-                    inactive.remove(&id.to_string());
-                }
-                for list in &catalog.playlists {
-                    for key in &list.ids {
-                        inactive.remove(key);
-                    }
-                }
-                if !inactive.is_empty() {
-                    songs.retain(|row| !inactive.contains(&row.id.to_string()));
-                }
+            let inactive = catalog.inactive_edits();
+            if !inactive.is_empty() {
+                songs.retain(|row| !inactive.contains(&row.id.to_string()));
             }
             let view = json!({"links":data.links,"catalog":catalog,"generation":self.generation.load(Ordering::Relaxed)});
             (view, songs)

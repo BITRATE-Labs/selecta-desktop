@@ -49,6 +49,16 @@ Open **B2B → Cursors** to hide the pointers and stop sharing yours. Selecta re
 - With shared control off, to give deck 2 to a friend while it plays, open **Pass deck** on deck 2 and choose their name. They can select **Accept deck** or **Decline**. You keep control until they accept. You can cancel a pending handoff.
 - Choose **Decks → Sampler** to [cut a sound](Library-and-pads.md#cut-a-sample). The room has its own pads. Your practice cuts stay local.
 
+### Share your library
+
+On Windows, open **Library → Sharing** or right-click a playlist and choose **Share**. Choose **All tracks** or one playlist. Start with **This session only** to give one connected DJ access. **All room DJs** includes DJs in future rooms. Listeners cannot browse your library. Private locks always win.
+
+To remember someone, compare the fingerprint in **Devices** with the one on their screen. Choose **Friend** for custom access or **Trusted friend** for browsing, previews and deck loads across the shareable library. Saving trust applies to that device, even if the DJ changes their name. A new device needs a new grant. Selecta exchanges a stable public device key with other compatible DJs in the room. The room clock forwards requests and responses.
+
+Playlist permissions take precedence for that list. Within each scope Selecta checks the session, device, trusted friends, all friends and room rules in that order. Hiding a playlist leaves individual tracks accessible through any other share that includes them. Choose **Block** for a specific exception.
+
+Open **Shared in room** in the library, choose a playlist and right-click a track for options. Previews play a short sample on this computer's default output. Loading sends the track to the room and leaves the deck paused. **Download** saves an original file in **Data/Downloads**. **Add tracks** appends matching tracks already on the owner's computer to a personal playlist. Both permissions start off. Withdrawing a grant stops future requests. It cannot recall audio that has already arrived. Sharing needs both desktops and the room clock online. It does not upload your library to Vault.
+
 ### Keep a dubplate private
 
 Check **Keep these tracks private** before choosing a folder. This applies to the exact files found at import time, including copies already in the library. Check it again when you import new files. You can also lock an individual track or playlist from its menu. A playlist lock follows its membership and protects the same edits in every pane.

@@ -11,6 +11,7 @@ mod obs_control;
 mod preferences;
 mod preload;
 mod session;
+mod sharing;
 mod stage;
 mod stems;
 mod takes;
@@ -155,6 +156,7 @@ impl Data {
 }
 pub struct Desk {
     core: Core,
+    sharing: Mutex<sharing::Sharing>,
     pub root: PathBuf,
     pub app_dir: PathBuf,
     pub headset: crate::headset::Monitor,
@@ -287,6 +289,7 @@ impl Desk {
         let audio = Audio::new(route.clone(), &qa, preferences.get().speakers);
         let midi = Arc::new(Midi::new(root.join("midi.json")));
         let desk = Arc::new(Self {
+            sharing: Default::default(),
             headset: Default::default(),
             rack: Mutex::new(cuts::Rack::new(&data.samples)),
             clip: Mutex::new(None),
@@ -749,6 +752,7 @@ impl Desk {
             ensure!(!self.midi.checking(), "Finish checking controls first");
         }
         match cmd {
+            "sharing" => return self.sharing.lock().request(self, &v),
             "buffer_hints" => {
                 let side = field(&v, "side")?;
                 let id = field(&v, "id")?;

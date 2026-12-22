@@ -544,3 +544,64 @@ fn buffer_hints_belong_to_one_current_deck_and_supplier() -> Result<()> {
     assert_eq!(c.aims[0].hints, [None; 8]);
     Ok(())
 }
+
+#[test]
+fn shared_load_requires_matching_consent_and_keeps_requester_in_control() {
+    let mut c = room();
+    let id = Id([44; 32]);
+    let approve = |ticket, side, id| Msg::LibraryApproval {
+        ticket,
+        requester: FRIEND,
+        side,
+        card: Box::new(Card {
+            id,
+            ..Default::default()
+        }),
+        marks: Box::default(),
+        has_grid: false,
+    };
+    assert!(c.command(OWNER, approve(1, 1, id)).is_err());
+    c.command(FRIEND, Msg::LibraryRequest(OWNER, 1, id, 0))
+        .unwrap();
+    assert!(c.command(OWNER, approve(2, 0, id)).is_err());
+    assert!(c.command(OWNER, approve(3, 1, Id([45; 32]))).is_err());
+    assert!(c.tracks[1].is_none());
+    c.command(OWNER, approve(4, 1, id)).unwrap();
+    assert_eq!(c.board.decks[1].owner, Some(FRIEND));
+    assert_eq!(c.cache[&c.tracks[1].unwrap()].source, OWNER);
+    assert!(c.command(OWNER, approve(5, 1, id)).is_err());
+    c.settings.open_control = false;
+    assert!(
+        c.command(OWNER, Msg::LibraryRequest(FRIEND, 1, id, 1))
+            .is_err()
+    );
+    c.command(FRIEND, Msg::LibraryRequest(OWNER, 0, id, 0))
+        .unwrap();
+    select(&mut c, FRIEND, 0, 46).unwrap();
+    assert!(c.command(OWNER, approve(6, 0, id)).is_err());
+    c.command(FRIEND, Msg::LibraryRequest(OWNER, 2, id, 0))
+        .unwrap();
+    c.now += 30 * RATE as u64;
+    assert!(c.command(OWNER, approve(7, 2, id)).is_err());
+}
+
+#[test]
+fn library_channel_excludes_listeners_legacy_and_spoofed_senders() {
+    let mut c = room();
+    let send = || Msg::Library(FRIEND, "[]".into());
+    c.command(OWNER, send()).unwrap();
+    assert!(c.command(FRIEND, send()).is_err());
+    assert!(
+        c.command(OWNER, Msg::Library(FRIEND, " ".repeat(65537)))
+            .is_err()
+    );
+    for actor in [OWNER, FRIEND] {
+        c.participants.get_mut(&actor).unwrap().person.access = Access::Listener;
+        assert!(c.command(OWNER, send()).is_err());
+        let p = &mut c.participants.get_mut(&actor).unwrap().person;
+        p.access = Access::Member;
+        p.build.network.minor = 11;
+        assert!(c.command(OWNER, send()).is_err());
+        c.participants.get_mut(&actor).unwrap().person.build = Build::default();
+    }
+}
