@@ -30,6 +30,7 @@ import { atFrame, stepBeat, visibleRange } from "./editor-time";
 import { current } from "./motion";
 import { atScreen, now } from "./transport-view";
 import "./editor.css";
+import type { Phrase } from "./anatomy";
 
 export type EditorProps = {
   i: Side;
@@ -290,7 +291,9 @@ export function EditorWave({
   snap,
   toggle,
   phrases,
+  anatomy,
 }: Pick<EditorProps, "i" | "d" | "song" | "phrases"> & {
+  anatomy?: Phrase[];
   marks: Marks;
   cursor: Cursor;
   snap: boolean;
@@ -312,7 +315,7 @@ export function EditorWave({
     at < Math.floor(fixed.start) || at > Math.ceil(fixed.start + fixed.span)
       ? visibleRange(at, length, beat, windowSize)
       : fixed;
-  const points = pins(song, marks);
+  const points = anatomy ? [] : pins(song, marks);
   const view = {
     start: Math.round(detail.start),
     span: Math.round(detail.span),
@@ -471,6 +474,24 @@ export function EditorWave({
             onChange={changeView}
             onTap={(f) => move(f)}
           />
+        )}
+        {anatomy?.map(
+          (p, i) =>
+            p.at >= start &&
+            p.at < start + span && (
+              <span
+                className="sectionPin"
+                key={p.at}
+                data-drop={p.kind === "drop"}
+                style={{ left: x(p.at) }}
+              >
+                {!overview && (
+                  <strong>
+                    P{i + 1} · {p.kind}
+                  </strong>
+                )}
+              </span>
+            ),
         )}
         {points.map(({ at: frame, type, label, end, art }, index) => {
           if (

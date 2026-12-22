@@ -566,3 +566,42 @@ dialog .editorPrecision label:not(.check) {
 .editorOverview .editorPin svg {
   display: none;
 }
+
+.phraseTools,
+.phraseRow {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.phraseTools button:nth-last-of-type(2) {
+  margin-left: auto;
+}
+.phraseRow {
+  padding: 4px 0;
+  border-top: 1px solid #344353;
+}
+.phraseRow strong {
+  min-width: 3em;
+  text-align: left;
+  color: #aee6f0;
+}
+.phraseRow small {
+  color: #b6c9de;
+  margin-right: auto;
+}
+.phraseRow[data-drop="true"] strong,
+.editorStrip .sectionPin[data-drop="true"] {
+  color: #e2baff;
+}
+.editorStrip .sectionPin {
+  color: #aee6f0;
+  border-left: 2px solid currentColor;
+}
+.sectionPin strong {
+  display: block;
+  padding: 2px 5px;
+  font-size: 0.85em;
+  white-space: nowrap;
+  background: #08101aeb;
+}

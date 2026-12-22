@@ -16,6 +16,7 @@ export type Lane = WaveId & {
   cue: number;
   drop: number;
   markers: boolean;
+  sections?: { at: number; label: string; drop: boolean }[];
   mixTags?: { at: number; color: string }[];
   longBars: boolean;
   phrases?: boolean;
@@ -165,6 +166,12 @@ export class Painter {
       this.current &&
       (lane.cue !== this.current.cue ||
         lane.drop !== this.current.drop ||
+        lane.sections?.length !== this.current.sections?.length ||
+        lane.sections?.some(
+          (p, i) =>
+            p.at !== this.current!.sections?.[i].at ||
+            p.label !== this.current!.sections?.[i].label,
+        ) ||
         lane.points.length !== this.current.points.length ||
         lane.points.some(
           (p, i) =>
@@ -421,6 +428,27 @@ export class Painter {
         ctx.fillText(label, x0 + 5, h - 8);
       }
     }
+    if (lane.sections) {
+      const font = Math.min(11 * text, Math.max(9, h * 0.23));
+      ctx.font = "bold " + font + "px Segoe UI";
+      ctx.textBaseline = "top";
+      let previous = -Infinity;
+      for (const p of lane.sections) {
+        const px = Math.round(x(p.at));
+        if (px < 0 || px > w) continue;
+        const ink = p.drop ? "#e2baff" : "#aee6f0";
+        ctx.fillStyle = ink;
+        ctx.fillRect(px - 1, 0, 2, Math.min(h, 16));
+        const width = ctx.measureText(p.label).width + 6;
+        const left = px - width - 7;
+        if (h < 20 || left < 0 || left < previous + 4) continue;
+        ctx.fillStyle = "#08101aeb";
+        ctx.fillRect(left, 0, width, font + 4);
+        ctx.fillStyle = ink;
+        ctx.fillText(p.label, left + 3, 1);
+        previous = px;
+      }
+    }
     if (!markers) return;
     // Memory is above the music, performance points below. The white
     // playhead is drawn on both edges independently of these saved marks.
@@ -501,7 +529,10 @@ export class Painter {
       else lastTop = px;
       cueSymbol(ctx, art, px + 6, hot ? h - size - 1 : 1, size);
     }
-    if (drop > 0 && drop !== cue) pip(drop, "#ccacff", false, "DROP");
+    if (lane.sections) {
+      for (const p of lane.sections)
+        if (p.drop && p.at !== cue) pip(p.at, "#ccacff", false);
+    } else if (drop > 0 && drop !== cue) pip(drop, "#ccacff", false, "DROP");
     pip(cue, "#ffc354", false, "Cue");
     // Separate diamonds leave the original cue flag and its color intact.
     if (lane.mixTags?.length) {

@@ -1,6 +1,11 @@
+import { anatomy, phraseStart, type Phrase } from "./anatomy.ts";
 import type { Group } from "./mix-marks";
 import type { Deck, Song, Side, Board } from "./api";
-import { landmarks, smartSnap } from "./smart-snap.ts";
+import { landmarks, preferEntry, smartSnap } from "./smart-snap.ts";
+
+import type { StartChoice } from "./start-choice.ts";
+
+type Start = StartChoice["start"];
 export function dropLeader(board: Board, side: Side) {
   const master = board.tempo_master;
   if (master != null && master !== side && board.decks[master]?.playing)
@@ -20,14 +25,47 @@ function busy(d: Deck) {
     d.has_grid === false
   );
 }
-export function planDrop(
+
+export function preparedPosition(
+  d: Deck,
+  song: Song | undefined,
+  start: Start,
+  hz: number,
+  rows = anatomy(song, d, hz),
+) {
+  if (start === "cue") return d.marks.cue;
+  if (start === "beginning") return 0;
+  if (start === "memory")
+    return landmarks(d, song, false).find((p) => p.key != null)?.at;
+  const drop = rows.find((p) => p.kind === "drop");
+  if (!drop) return;
+  if (start === "drop") return drop.at;
+  return phraseStart(
+    rows,
+    drop.at,
+    start === "two" ? 2 : 1,
+    (60 * hz) / d.marks.bpm,
+  );
+}
+
+type Match = {
+  at: number;
+  targetAt: number;
+  destination: number;
+  phrase: boolean;
+  saved: boolean;
+  cost: number;
+};
+function bestMatch(
   a: Deck,
   b: Deck,
   source: Song | undefined,
   incoming: Song | undefined,
   tempo: number,
   hz: number,
-  groups: Group[] = [],
+  groups: Group[],
+  start: Start,
+  rows: Phrase[],
 ) {
   if (
     !a.playing ||
@@ -40,78 +78,176 @@ export function planDrop(
     Math.abs(tempo / b.marks.bpm - 1) * 100 > b.range + 1e-7
   )
     return;
-  const beat = (60 * hz) / a.marks.bpm;
-  const marks = landmarks(a, source, true);
-  const target = landmarks(b, incoming, true).find(
-    (p) => p.role === "drop" && p.at > 0,
-  );
-
-  // A new load can rewind from a saved start cue. Score only the first drop,
-  // using the same beat-phase correction as Smart Snap.
+  const beat = (60 * hz) / a.marks.bpm,
+    step = (60 * hz) / b.marks.bpm;
   const follower = { ...b, sync: true, pos: 0 };
-  const match = (at: number, phrase: boolean, cue = target) => {
-    if (!cue || cue.at >= b.length) return;
-    if (at >= a.length || at - a.pos < 4 * beat) return;
+  let best: Match | undefined;
+  function consider(
+    at: number,
+    target: number,
+    kind: "saved" | "drop" | "second" | "phrase",
+    preferred: number,
+  ) {
+    const ahead = (at - a.pos) / beat;
+    if (ahead < 4 || at >= a.length || target <= 0 || target >= b.length)
+      return;
+    const point = (at: number) => ({ at, name: "Drop", role: "drop" });
     const pair = smartSnap(
-      [[{ at, name: "Drop", role: "drop" }], [cue]],
+      [[point(at)], [point(target)]],
       a,
       follower,
       tempo,
       tempo,
       hz,
     );
-    if (!pair) return;
-    return {
-      at,
-      targetAt: pair.targetAt,
-      destination: pair.destination,
-      phrase,
-    };
-  };
-  // Pair only points captured in the same mix. Duplicate copies of a song
-  // within a group have no unique source and destination.
-  if (a.id !== b.id) {
-    let saved: ReturnType<typeof match>;
+    if (!pair || pair.targetAt < b.pos) return;
+    const saved = kind === "saved";
+    // A full build is worth waiting for. Prefer a real drop on close calls,
+    // then its next phrase, then an ordinary section boundary.
+    const cost = saved
+      ? ahead
+      : Math.abs(preferred - ahead) +
+        (start === "drop" || kind === "drop" ? 0 : kind === "second" ? 12 : 40);
+    const earlier =
+      best && !saved
+        ? preferEntry(
+            pair.destination,
+            best.destination,
+            target - preferred * step,
+            step,
+          )
+        : undefined;
+    if (!best || (earlier ?? cost < best.cost))
+      best = {
+        at,
+        targetAt: pair.targetAt,
+        destination: pair.destination,
+        phrase: kind === "second" || kind === "phrase",
+        saved,
+        cost,
+      };
+  }
+  if (a.id !== b.id)
     for (const group of groups) {
-      const from = group.filter((p) => p.id === a.id);
-      const to = group.filter((p) => p.id === b.id);
-      if (
-        from.length !== 1 ||
-        to.length !== 1 ||
-        (saved && saved.at <= from[0].at)
-      )
-        continue;
-      const result = match(from[0].at, false, {
-        at: to[0].at,
-        name: "Mix",
-        role: "drop",
-      });
-      if (result) saved = result;
+      const from = group.filter((p) => p.id === a.id),
+        to = group.filter((p) => p.id === b.id);
+      if (from.length === 1 && to.length === 1)
+        consider(from[0].at, to[0].at, "saved", 0);
     }
-    if (saved) return saved;
-  }
+  if (best) return best;
+  const target = rows.find((p) => p.kind === "drop" && p.at > 0);
   if (!target) return;
-  const drops = marks.filter((p) => p.role === "drop");
-  const upcoming = drops.find((p) => p.at - a.pos >= 4 * beat);
-  const recent = drops.filter((p) => p.at <= a.pos + 4 * beat).at(-1);
-  if (recent) {
-    const expected = recent.at + 64 * beat;
-    const change = marks.find(
-      (p) => p.role === "change" && Math.abs(p.at - expected) <= 4 * beat,
-    );
-    const at = change?.at ?? expected;
+  const position = preparedPosition(b, incoming, start, hz, rows);
+  const preferred = Math.max(0, (target.at - (position ?? 0)) / step);
+  const marks = anatomy(source, a, hz);
+  for (const [i, p] of marks.entries()) {
+    if (p.kind !== "drop" && p.kind !== "phrase") continue;
+    const second = marks[i - 1]?.kind === "drop";
     if (
-      (!upcoming || upcoming.at > at + 4 * beat) &&
-      !marks.some(
-        (p) =>
-          p.at > recent.at &&
-          p.at <= at &&
-          ["break", "outro", "intro"].includes(p.role ?? ""),
-      )
-    ) {
-      const result = match(at, true);
-      if (result) return result;
-    }
+      p.kind === "phrase" &&
+      p.inferred &&
+      ["break", "outro"].includes(marks[i - 1]?.kind)
+    )
+      continue;
+    if (
+      (p.at - a.pos) / beat > preferred + 33 &&
+      (start === "one" || start === "two")
+    )
+      continue;
+    consider(
+      p.at,
+      target.at,
+      p.kind === "drop" ? "drop" : second ? "second" : "phrase",
+      preferred,
+    );
   }
-  if (upcoming) return match(upcoming.at, false);
+  return best;
+}
+export function planDrop(
+  a: Deck,
+  b: Deck,
+  source: Song | undefined,
+  incoming: Song | undefined,
+  tempo: number,
+  hz: number,
+  groups: Group[] = [],
+  start: Start = "one",
+) {
+  return bestMatch(
+    a,
+    b,
+    source,
+    incoming,
+    tempo,
+    hz,
+    groups,
+    start,
+    anatomy(incoming, b, hz),
+  );
+}
+
+// Sync follows the tempo source. A different deck can supply the musical
+// reference only when its beat clock agrees with that source.
+export function choosePhrase(
+  decks: Deck[],
+  songs: (Song | undefined)[],
+  side: Side,
+  leader: Side,
+  tempo: number,
+  hz: number,
+  groups: Group[],
+  start: Start,
+  eligible: (i: Side) => boolean = () => true,
+) {
+  const master = decks[leader],
+    b = decks[side];
+  const phase = (d: Deck) => ((d.pos - d.marks.grid) * d.marks.bpm) / (60 * hz);
+  const rows = anatomy(songs[side], b, hz);
+  const origin = preparedPosition(b, songs[side], start, hz, rows) ?? 0;
+  let best: (Match & { side: Side }) | undefined;
+  for (const [n, d] of decks.entries()) {
+    const i = n as Side;
+    if (side === i || !d.playing || !eligible(i)) continue;
+    if (i !== leader) {
+      const clock = d.sync ? decks[d.leader] : d;
+      if (!clock) continue;
+      const rate =
+        clock.held_bpm ?? clock.marks.bpm * (1 + (clock.pitch ?? 0) / 100);
+      const delta = phase(d) - phase(master);
+      if (!(
+        Math.abs(rate - tempo) < 0.01 &&
+        Math.abs(delta - Math.round(delta)) <= 0.05
+      ))
+        continue;
+    }
+    const match = bestMatch(
+      d,
+      b,
+      songs[i],
+      songs[side],
+      tempo,
+      hz,
+      groups,
+      start,
+      rows,
+    );
+    if (!match) continue;
+    const cost =
+      match.cost + (d.fader === 0 ? 16 : 0) + (i === leader ? 0 : 0.25);
+    const earlier =
+      best && !match.saved && !best.saved
+        ? preferEntry(
+            match.destination,
+            best.destination,
+            origin,
+            (60 * hz) / b.marks.bpm,
+          )
+        : undefined;
+    if (
+      !best ||
+      (match.saved !== best.saved ? match.saved : (earlier ?? cost < best.cost))
+    )
+      best = { ...match, cost, side: i };
+  }
+  return best;
 }

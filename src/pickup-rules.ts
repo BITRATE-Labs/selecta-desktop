@@ -1,10 +1,20 @@
 export type Policy = "assist" | "manual" | "hardware";
+export const startPoints = {
+  beginning: "Beginning of track",
+  cue: "Usual cue",
+  memory: "First memory cue",
+  two: "Two full phrases before first drop",
+  one: "One full phrase before first drop",
+  drop: "First drop",
+};
 export type ControlChoices = {
   policy: Policy;
   custom: Record<string, Policy>;
   ghosts: boolean;
   mute: boolean;
   live: boolean;
+  assisted: boolean;
+  start: keyof typeof startPoints;
 };
 export const defaults: ControlChoices = {
   policy: "assist",
@@ -12,6 +22,8 @@ export const defaults: ControlChoices = {
   ghosts: true,
   mute: false,
   live: true,
+  assisted: false,
+  start: "one",
 };
 export function mismatch(
   position: { value: number; waiting?: boolean } | undefined,

@@ -112,3 +112,150 @@ test("skip past, unreachable or unrelated doubles and never combine separate gro
   ];
   assert.equal(planDrop(a, b, {}, {}, 120, 48000, groups).at, 128 * beat);
 });
+import { choosePhrase, preparedPosition } from "../src/drop-align.ts";
+test("a 96-beat build fits the second phrase better than a drop in 24 beats", () => {
+  const a = deck(104),
+    b = deck(0, 160);
+  const incoming = { suggestions: [{ at: 128 * beat, kind: "change" }] };
+  const result = choosePhrase(
+    [a, b],
+    [{}, incoming],
+    1,
+    0,
+    120,
+    48000,
+    [],
+    "one",
+  );
+  assert.equal(result.at, 192 * beat);
+  assert.equal(result.destination, 72 * beat);
+  assert.equal(preparedPosition(b, incoming, "one", 48000), 64 * beat);
+});
+test("tempo master can be in a break while another deck supplies the drop", () => {
+  const a = deck(100, 0),
+    ref = deck(100, 156),
+    b = deck(0, 128);
+  const result = choosePhrase(
+    [a, ref, b],
+    [{ suggestions: [{ kind: "break", at: 96 * beat }] }, {}, {}],
+    2,
+    0,
+    120,
+    48000,
+    [],
+    "one",
+  );
+  assert.equal(result.side, 1);
+  assert.equal(result.at, 156 * beat);
+});
+test("ordinary phrases count when there is no drop on the reference", () => {
+  const result = choosePhrase(
+    [deck(100, 0), deck(0, 64)],
+    [{}, {}],
+    1,
+    0,
+    120,
+    48000,
+    [],
+    "one",
+  );
+  assert.equal(result.at, 128 * beat);
+});
+test("ignore mismatched tempo, off-phase and stopped sources", () => {
+  const a = deck(100),
+    b = deck(0, 64);
+  for (const other of [deck(100, 156, 140), deck(100.4, 156), deck(0, 56)]) {
+    assert.equal(
+      choosePhrase([a, other, b], [{}, {}, {}], 2, 0, 120, 48000, [], "one")
+        .side,
+      0,
+    );
+  }
+});
+test("saved mix on a different deck outranks the master's drop", () => {
+  const a = deck(100),
+    ref = deck(100, 142),
+    b = deck(0, 64);
+  const result = choosePhrase(
+    [a, ref, b],
+    [{}, {}, {}],
+    2,
+    0,
+    120,
+    48000,
+    [
+      [
+        { id: ref.id, at: 132 * beat },
+        { id: b.id, at: 60 * beat },
+      ],
+    ],
+    "one",
+  );
+  assert.equal(result.side, 1);
+  assert.equal(result.at, 132 * beat);
+});
+test("paused preparation respects first memory even with an earlier pad", () => {
+  const b = deck(0, 128);
+  assert.equal(
+    preparedPosition(
+      b,
+      {
+        mine: {
+          cues: [
+            { at: beat, slot: 0 },
+            { at: beat * 2, key: "m" },
+          ],
+        },
+      },
+      "memory",
+      48000,
+    ),
+    2 * beat,
+  );
+  assert.equal(preparedPosition(b, {}, "two", 48000), 0);
+  assert.equal(preparedPosition(b, {}, "drop", 48000), 128 * beat);
+});
+test("24 beats to the first drop can instead line up with the second phrase", () => {
+  const result = plan(deck(104), deck(0, 128));
+  assert.equal(result.at, 192 * beat);
+  assert.equal(result.destination, 40 * beat);
+});
+test("the first drop setting takes the earliest safe entry", () => {
+  const result = planDrop(
+    deck(104),
+    deck(0, 128),
+    {},
+    {},
+    120,
+    48000,
+    [],
+    "drop",
+  );
+  assert.equal(result.at, 128 * beat);
+});
+test("when the preferred entry is between two phrases, start earlier on the incoming track", () => {
+  for (const pos of [96, 96.4]) {
+    const result = plan(deck(pos), deck(0, 128));
+    assert.equal(result.at, 192 * beat);
+    assert.ok(result.destination < 64 * beat);
+  }
+});
+test("the earlier incoming entry also wins across two reference decks", () => {
+  const a = deck(96),
+    ref = deck(160, 256),
+    b = deck(0, 128);
+  // Master drops in 32, another deck has 96 beats until its next drop.
+
+  const result = choosePhrase(
+    [a, ref, b],
+    [{ suggestions: [{ kind: "break", at: 144 * beat }] }, {}, {}],
+    2,
+    0,
+    120,
+    48000,
+    [],
+    "one",
+  );
+  assert.equal(result.side, 1);
+  assert.equal(result.destination, 32 * beat);
+});

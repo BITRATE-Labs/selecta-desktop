@@ -7,6 +7,8 @@ import { AlignWave } from "./align-wave";
 import { Screen } from "./wave-screen";
 import { landmarks, smartSnap } from "./smart-snap";
 import { waveClick } from "./wave-markers";
+import { useAnatomy } from "./use-anatomy";
+import { phraseLabels } from "./anatomy-edits";
 import { invoke } from "@tauri-apps/api/core";
 import type { Bands } from "./wave-painter";
 import { current, listen } from "./motion";
@@ -107,6 +109,15 @@ export function Wave({
   } = d.marks;
   const { tags } = useContext(MixContext);
   const mixTags = tags.get(d.id);
+  const { rows } = useAnatomy(
+    song,
+    d,
+    stacked && !overview && !preparing && view.trackPhrases,
+  );
+  const sections = useMemo(
+    () => (rows.length ? phraseLabels(rows) : undefined),
+    [rows],
+  );
   const points = useMemo(() => {
     const mine = song?.mine?.cues ?? [];
     const hidden = new Set(song?.mine?.hidden);
@@ -227,6 +238,7 @@ export function Wave({
         half: overview || view.half,
         barOffset,
         phraseOffset,
+        sections,
         points,
         mixTags,
         ruler,
@@ -261,6 +273,7 @@ export function Wave({
     view.half,
     barOffset,
     phraseOffset,
+    sections,
     points,
     mixTags,
     ruler,

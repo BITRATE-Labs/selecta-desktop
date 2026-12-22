@@ -202,3 +202,23 @@ test("a saved mix breaks close ties without jumping to a distant phrase", () => 
   assert.equal(choose(16).reason, "Marked mix");
   assert.deepEqual(choose(95).index, [1, 1]);
 });
+test("32 beats either way favors rewinding, even within one beat of a tie", () => {
+  for (const extra of [0, 0.45]) {
+    const a = [{ at: 30 }, { at: 62 + extra }],
+      b = [{ at: 46 }];
+    for (const order of [a, [...a].reverse()]) {
+      const result = snap(order, b, deck(10), deck(10));
+      // Use enough elapsed time on the follower to rewind a full 32 beats.
+      const choice = snap(order, [{ at: 86 }], deck(10), deck(50));
+      assert.ok(Math.abs(choice.destination - (34 - extra)) < 1e-6);
+      assert.equal(result.destination, 26);
+    }
+  }
+});
+test("half a beat of sync correction favors the earlier beat", () => {
+  const a = deck(10),
+    b = deck(10);
+  a.marks.grid = b.marks.grid = 0;
+  b.sync = true;
+  assert.equal(snap([{ at: 15 }], [{ at: 16.25 }], a, b).targetAt, 16);
+});

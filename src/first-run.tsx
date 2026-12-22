@@ -32,8 +32,6 @@ export function finishSetup() {
 export function FirstRun({
   s,
   lib,
-  live,
-  changeLive,
   step,
   next,
   open,
@@ -41,8 +39,6 @@ export function FirstRun({
 }: {
   s: Snapshot;
   lib: Library;
-  live: boolean;
-  changeLive: (value: boolean) => void;
   step: 1 | 2;
   next: (step: 1 | 2) => void;
   open: (tool: SetupTool) => void;
@@ -111,24 +107,6 @@ export function FirstRun({
       <div className="firstRun">
         {step === 1 ? (
           <>
-            <p>
-              Mix solo or invite another DJ into a B2B room. You can start
-              without an account.
-            </p>
-            <label className="check">
-              <input
-                type="checkbox"
-                checked={live}
-                onChange={(e) => changeLive(e.target.checked)}
-              />
-              <span>
-                <strong>Live load</strong>
-                <small>
-                  When the master plays, matched tracks start in sync. An open
-                  fader makes them audible immediately unless Start muted is on.
-                </small>
-              </span>
-            </label>
             <LoadOptions wizard />
             <label className="check">
               <input

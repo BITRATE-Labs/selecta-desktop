@@ -24,7 +24,7 @@ export type Point = {
 };
 
 export function landmarks(
-  d: Deck,
+  d: Pick<Deck, "marks" | "length">,
   song: Song | undefined,
   auto: boolean,
   tags?: { at: number; group: number }[],
@@ -93,6 +93,19 @@ export function landmarks(
   return [...points.values()].sort((a, b) => a.at - b.at);
 }
 
+// Compare the two projected playheads, not the absolute cue times.
+// On a close split, give the DJ the extra run-up on the moving deck.
+export function preferEntry(
+  candidate: number,
+  current: number,
+  origin: number,
+  step: number,
+) {
+  const a = candidate - origin,
+    b = current - origin;
+  if (a * b < 0 && Math.abs(a + b) <= step + 1e-6) return a < 0;
+}
+
 // Score in master beats so the same move feels the same at any tempo.
 // Identity bonuses only outweigh a few beats of travel. A distant matching
 // pad should never pull the DJ across the track.
@@ -124,6 +137,7 @@ export function smartSnap(
         cost: number;
       }
     | undefined;
+  let bestMarked = false;
   for (const [i, a] of lists[0].entries()) {
     const secondsA = (a.at - master.pos) / speedA / hz;
     if (secondsA <= 0) continue;
@@ -136,7 +150,7 @@ export function smartSnap(
         const aBeats =
           ((a.at - master.marks.grid) * master.marks.bpm) / (hz * 60);
         const delta = (b.at - follower.marks.grid) / step - aBeats;
-        targetAt -= (delta - Math.round(delta)) * step;
+        targetAt -= (delta - Math.ceil(delta - 0.5)) * step;
         if (targetAt < origin || targetAt >= follower.length) continue;
       }
       const destination = targetAt - ((a.at - master.pos) * speedB) / speedA;
@@ -182,7 +196,12 @@ export function smartSnap(
         4.5 * manual -
         (marked ? 4 : 0) -
         (delayed ? 2 : 0);
-      if (!best || cost < best.cost) {
+      const earlier =
+        best && bestMarked === !!marked
+          ? preferEntry(destination, best.destination, origin, beat * speedB)
+          : undefined;
+      if (!best || (earlier ?? cost < best.cost)) {
+        bestMarked = !!marked;
         const reason = marked
           ? "Marked mix"
           : delayed

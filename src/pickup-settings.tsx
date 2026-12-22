@@ -9,7 +9,8 @@ import {
 } from "./api";
 import { bindingName } from "./midi-targets";
 import { useChoices, changeChoices } from "./control-choices";
-import { type Policy } from "./pickup-rules";
+import { startPoints, type Policy } from "./pickup-rules";
+import { chooseMode, startChoice, type StartChoice } from "./start-choice";
 import "./pickup.css";
 
 const presets = {
@@ -55,30 +56,74 @@ const modes = (
 );
 export function LoadOptions({ wizard = false }: { wizard?: boolean }) {
   const p = useChoices();
+  const { mode, start } = startChoice(p);
   return (
     <>
-      {!wizard && (
+      <div className="pickupSettings">
+        <label>
+          Track loading
+          <select
+            aria-label="Track loading"
+            value={mode}
+            onChange={(e) =>
+              chooseMode(e.currentTarget.value as StartChoice["mode"])
+            }
+          >
+            <option value="classic">Rekordbox-style</option>
+            <option value="assisted">Assisted</option>
+            <option value="auto">Automatic (Live load)</option>
+          </select>
+        </label>
+        <small>
+          {mode === "classic"
+            ? "Load paused at the usual cue."
+            : mode === "assisted"
+              ? "Prepare the start point and wait for Play."
+              : p.mute
+                ? "Matched tracks start in sync with the fader down. Otherwise they load paused."
+                : "Matched tracks play at the current fader level. Otherwise they load paused."}
+        </small>
+        {mode !== "classic" && (
+          <label>
+            {p.live ? "Preferred start" : "Start at"}
+            <select
+              aria-label="Track start point"
+              value={start}
+              onChange={(e) =>
+                changeChoices({
+                  start: e.currentTarget.value as StartChoice["start"],
+                })
+              }
+            >
+              {Object.entries(startPoints).map(([value, label]) => (
+                <option value={value} key={value}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {p.live && (
+          <small>
+            {start === "drop"
+              ? "Live load uses the shortest lead-in. Saved mixes take priority."
+              : "Live load can start later to align drops. Saved mixes take priority."}
+          </small>
+        )}
+      </div>
+      {p.live && (
         <label className="check">
           <input
             type="checkbox"
-            checked={p.live}
-            onChange={(e) => changeChoices({ live: e.target.checked })}
+            checked={p.mute}
+            onChange={(e) => changeChoices({ mute: e.target.checked })}
           />
-          Live load
+          <span>
+            Start muted
+            {wizard && <small>Lower the channel fader to zero on load.</small>}
+          </span>
         </label>
       )}
-      <label className="check">
-        <input
-          type="checkbox"
-          checked={p.mute}
-          disabled={!p.live}
-          onChange={(e) => changeChoices({ mute: e.target.checked })}
-        />
-        <span>
-          Start muted
-          {wizard && <small>Live load lowers the channel fader to zero.</small>}
-        </span>
-      </label>
     </>
   );
 }

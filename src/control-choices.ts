@@ -1,24 +1,34 @@
 import { useSyncExternalStore } from "react";
 import {
   defaults,
+  startPoints,
   lockedTarget,
   policyFor,
   controlKey,
   type ControlChoices,
-} from "./pickup-rules";
+} from "./pickup-rules.ts";
 import type { Snapshot } from "./api";
 const key = "selecta-control-choices-v1";
 const listeners = new Set<() => void>();
 function read(): ControlChoices {
+  let live = defaults.live;
   try {
+    const toggle = localStorage.getItem("selecta-live-load");
+    live = toggle !== "0";
     const p = JSON.parse(localStorage.getItem(key) ?? "{}");
+    if (toggle == null && p.live === false) live = false;
     return {
       ...defaults,
       ...p,
-      live: localStorage.getItem("selecta-live-load") !== "0",
+      live,
+      assisted: p.assisted === true,
+      start:
+        typeof p.start === "string" && Object.hasOwn(startPoints, p.start)
+          ? p.start
+          : defaults.start,
     };
   } catch {
-    return defaults;
+    return { ...defaults, live };
   }
 }
 let choices = read();

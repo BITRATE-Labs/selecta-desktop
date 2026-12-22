@@ -10,6 +10,8 @@ import {
 } from "./editor-wave";
 import { Suggestions } from "./auto-cues";
 import { nearestBeat } from "./editor-time";
+import { AnatomyEditor } from "./anatomy-editor";
+import { useAnatomy } from "./use-anatomy";
 
 type Change = { remove: string } | { rename: string; text: string };
 
@@ -28,7 +30,9 @@ export function CueList({
   const [error, warn] = useState("");
   const [pending, submitting] = useState(false);
   const [snap, toggle] = useState(false);
-  const [automatic, switchList] = useState(false);
+  const [tab, switchList] = useState<"saved" | "auto" | "anatomy">("saved");
+  const editing = tab === "anatomy";
+  const { rows, edits } = useAnatomy(song, d, editing);
   const suggestions = song.suggestions ?? [];
   const mine = song.mine?.cues ?? [],
     source = song.source?.cues ?? [];
@@ -82,77 +86,105 @@ export function CueList({
           snap={snap}
           toggle={() => toggle(!snap)}
           phrases={phrases}
+          anatomy={editing ? rows : undefined}
         />
-        <form
-          className="editorAdd"
-          onSubmit={(e) => {
-            e.preventDefault();
-            const follow = cursor.following && !snap;
-            void apply("store", "", {
-              name,
-              slot: slot === "" ? null : Number(slot),
-              // When following a playing deck the engine has a fresher position.
-              ...(follow ? {} : { at }),
-            });
-          }}
-        >
-          <input
-            aria-label="Cue name"
-            placeholder="Cue name (optional)"
-            maxLength={128}
-            value={name}
-            onChange={(e) => enter(e.target.value)}
-          />
-          <select
-            aria-label="Save as"
-            value={slot}
-            onChange={(e) => pick(e.target.value)}
+        {!editing && (
+          <form
+            className="editorAdd"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const follow = cursor.following && !snap;
+              void apply("store", "", {
+                name,
+                slot: slot === "" ? null : Number(slot),
+                // When following a playing deck the engine has a fresher position.
+                ...(follow ? {} : { at }),
+              });
+            }}
           >
-            <option value="">Memory cue</option>
-            {Array.from({ length: 16 }, (_, n) => (
-              <option
-                key={n}
-                value={n}
-                disabled={mine.some((p) => p.slot === n)}
-              >
-                Pad {n + 1}
-                {source.some((p) => p.slot === n) ? " · linked" : ""}
-              </option>
-            ))}
-          </select>
-          <button className="primary" data-id="store-cue" disabled={pending}>
-            <Icon name="plus" />
-            Save here
-          </button>
-        </form>
+            <input
+              aria-label="Cue name"
+              placeholder="Cue name (optional)"
+              maxLength={128}
+              value={name}
+              onChange={(e) => enter(e.target.value)}
+            />
+            <select
+              aria-label="Save as"
+              value={slot}
+              onChange={(e) => pick(e.target.value)}
+            >
+              <option value="">Memory cue</option>
+              {Array.from({ length: 16 }, (_, n) => (
+                <option
+                  key={n}
+                  value={n}
+                  disabled={mine.some((p) => p.slot === n)}
+                >
+                  Pad {n + 1}
+                  {source.some((p) => p.slot === n) ? " · linked" : ""}
+                </option>
+              ))}
+            </select>
+            <button className="primary" data-id="store-cue" disabled={pending}>
+              <Icon name="plus" />
+              Save here
+            </button>
+          </form>
+        )}
         {error && (
           <div role="alert" className="bad">
             {error}
           </div>
         )}
-        {suggestions.length > 0 && (
-          <div className="cueTabs" role="group" aria-label="Cue list">
-            <button
-              type="button"
-              className="bare"
-              aria-pressed={!automatic}
-              onClick={() => switchList(false)}
-            >
-              Saved cues
-            </button>
+        <div className="cueTabs" role="group" aria-label="Cue list">
+          <button
+            type="button"
+            className="bare"
+            aria-pressed={tab === "saved"}
+            onClick={() => switchList("saved")}
+          >
+            Saved cues
+          </button>
+          {suggestions.length > 0 && (
             <button
               type="button"
               className="bare"
               data-id="auto-cues"
-              aria-pressed={automatic}
-              onClick={() => switchList(true)}
+              aria-pressed={tab === "auto"}
+              onClick={() => switchList("auto")}
             >
               <span className="autoDiamond" aria-hidden="true" />
               Auto cues
             </button>
+          )}
+          <button
+            type="button"
+            className="bare"
+            aria-pressed={editing}
+            onClick={() => switchList("anatomy")}
+          >
+            Anatomy
+          </button>
+        </div>
+        {editing &&
+        (d.has_grid === false ||
+          song.has_grid === false ||
+          !(d.marks.bpm > 0)) ? (
+          <div className="editorEmpty">
+            Set a beatgrid before marking phrases.
           </div>
-        )}
-        {automatic && suggestions.length ? (
+        ) : editing ? (
+          <AnatomyEditor
+            key={song.id}
+            id={song.id}
+            deck={d}
+            rows={rows}
+            edits={edits}
+            move={cursor.move}
+            at={at}
+          />
+        ) : tab === "auto" && suggestions.length ? (
           <Suggestions
             side={i}
             snapshot={snapshot}

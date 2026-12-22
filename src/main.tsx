@@ -291,10 +291,11 @@ function App() {
   const byId = songMap(lib.songs);
   const autoMix = useAutoMix(s, lib);
   const analyzed = useAnalysis(s, byId);
-  const { live: liveLoad } = useChoices();
+  const { live: liveLoad, assisted, mute: muteLoad } = useChoices();
+  const prepareLoad = liveLoad || assisted;
   const physical = usePhysicalState(s?.midi_positions, targets(s));
   useLayoutEffect(() => setMapped(s), [s]);
-  const dropped = useDropAlign(s, analyzed, autoMix.on || !liveLoad);
+  const dropped = useDropAlign(s, analyzed, autoMix.on || !prepareLoad);
   const [mixHistory] = useState(() => new MixHistory());
   const [sessionPlays] = useState(() => new SessionPlays());
   const [played, setPlayed] = useState(sessionPlays.ids);
@@ -402,7 +403,7 @@ function App() {
         return;
       }
       if (!now || !t || now.review) return;
-      const align = liveLoad && gesture !== "paused";
+      const align = prepareLoad && gesture !== "paused";
       if (requested !== undefined) {
         const d = (now.plan ?? now.view.board).decks[requested];
         if (
@@ -497,7 +498,7 @@ function App() {
         });
       return true;
     },
-    [openBeatport, mixHistory, dropped, liveLoad],
+    [openBeatport, mixHistory, dropped, prepareLoad],
   );
   const dropFiles = useExplorer(latest, put, canRequestLoad);
   const close = useCallback(() => {
@@ -1274,7 +1275,7 @@ function App() {
                 smartPicks.current.delete(i);
                 dropped.current.delete(i);
                 const pending =
-                  liveLoad && replace.align
+                  prepareLoad && replace.align
                     ? armDrop(dropped.current, i, replace.song, now)
                     : undefined;
                 void load(i, replace.song, now, false, false, {
@@ -2141,7 +2142,15 @@ function App() {
                     className="bare"
                     data-id="live-load"
                     aria-pressed={liveLoad}
-                    data-hint="Start loads in sync at the current fader level. Saved mixes take priority. Alt-drag to load paused."
+                    data-hint={
+                      liveLoad
+                        ? muteLoad
+                          ? "Start in sync with the fader down. Alt-drag to load paused."
+                          : "Start in sync at the current fader level. Alt-drag to load paused."
+                        : assisted
+                          ? "Tracks load paused at your preferred start. Click to start in sync."
+                          : "Click to start new tracks in sync with the mix."
+                    }
                     onClick={() => changeLive(!liveLoad)}
                   >
                     Live load
@@ -2528,8 +2537,6 @@ function App() {
                 <FirstRun
                   s={s}
                   lib={lib}
-                  live={liveLoad}
-                  changeLive={changeLive}
                   step={setupStep}
                   next={stepSetup}
                   open={(tool) => {

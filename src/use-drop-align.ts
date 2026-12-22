@@ -12,7 +12,8 @@ import {
   type Snapshot,
   type Song,
 } from "./api";
-import { dropLeader, planDrop } from "./drop-align";
+import { dropLeader, choosePhrase, preparedPosition } from "./drop-align";
+import { startChoice, type StartChoice } from "./start-choice";
 import { savedMixes } from "./mix-context";
 import { rowSource } from "./rekordbox";
 
@@ -22,10 +23,9 @@ type Request = {
   before: number;
   id: string;
   invite?: string;
-  leader: Side;
-  source: string;
-  rev: number;
-  starts: number;
+  leader?: Side;
+  choice: StartChoice;
+  sources: { id: string; rev: number; starts: number; playing: boolean }[];
   expires: number;
   ready?: number;
   syncSent?: boolean;
@@ -44,21 +44,37 @@ export function useDropAlign(
     const now = performance.now(),
       board = s.view.board;
     for (const [side, r] of requests.current) {
-      const a = board.decks[r.leader],
-        b = board.decks[side],
+      const b = board.decks[side],
         planned = s.plan?.decks[side] ?? b;
       const cancel = () => requests.current.delete(side);
+      const choice = startChoice();
+      const unchanged = (i: Side) => {
+        const d = board.decks[i],
+          old = r.sources[i],
+          next = s.plan?.decks[i] ?? d;
+        return (
+          old?.playing &&
+          d.playing &&
+          d.id === old.id &&
+          d.rev === old.rev &&
+          d.starts === old.starts &&
+          !external(s.audio, i) &&
+          next.id === d.id &&
+          next.rev === d.rev &&
+          next.playing
+        );
+      };
       if (
-        liveLoadMode(getChoices(), targets(s), side) !==
-          (r.mute ? "muted" : "current") ||
+        choice.mode !== r.choice.mode ||
+        choice.start !== r.choice.start ||
+        (r.leader != null &&
+          (liveLoadMode(getChoices(), targets(s), side) !==
+            (r.mute ? "muted" : "current") ||
+            !unchanged(r.leader) ||
+            dropLeader(board, side) !== r.leader)) ||
         now > r.expires ||
         s.room.invite !== r.invite ||
-        a.id !== r.source ||
-        a.rev !== r.rev ||
-        a.starts !== r.starts ||
-        !a.playing ||
-        external(s.audio, side) ||
-        external(s.audio, r.leader)
+        external(s.audio, side)
       ) {
         cancel();
         continue;
@@ -80,24 +96,51 @@ export function useDropAlign(
         b.pos !== b.marks.cue ||
         !mayUse(b, s) ||
         b.offered ||
-        dropLeader(board, side) !== r.leader
+        b.jog?.touch ||
+        b.jog?.frames ||
+        b.loop_out > b.loop_in
       ) {
         cancel();
         continue;
       }
       r.ready ??= now;
-      const incoming = songs[side],
+      const incoming = songs[side];
+      const target = { side, id: b.id, rev: b.rev };
+      const waiting = now - r.ready < 1200;
+      const preparePaused = () => {
+        cancel();
+        const value = preparedPosition(b, incoming, choice.start, HZ);
+        if (value != null && value >= 0 && value < b.length && value !== b.pos)
+          void issue("control", { change: { ...target, op: "seek", value } });
+      };
+      if (r.leader == null) {
+        if (
+          waiting &&
+          !incoming?.suggestions &&
+          ["one", "two", "drop"].includes(choice.start)
+        )
+          continue;
+        preparePaused();
+        continue;
+      }
+      const a = board.decks[r.leader],
         source = songs[r.leader];
-      // Give the normal deck analysis a chance to supply the first drop.
-      if (!incoming?.suggestions && now - r.ready < 1200) continue;
-      const pair = planDrop(
-        a,
-        b,
-        source,
-        incoming,
+      if (
+        waiting &&
+        (!incoming?.suggestions ||
+          board.decks.some((d, i) => d.playing && !songs[i]?.suggestions))
+      )
+        continue;
+      const pair = choosePhrase(
+        board.decks,
+        songs,
+        side,
+        r.leader,
         bpm(board, r.leader),
         HZ,
         r.groups,
+        choice.start,
+        unchanged,
       );
       if (!pair) {
         if (
@@ -105,11 +148,12 @@ export function useDropAlign(
           (!incoming?.suggestions || !source?.suggestions)
         )
           continue;
-        cancel();
-        complain("Deck " + (side + 1) + " paused. No matching drop in range.");
+        preparePaused();
+        complain(
+          "Deck " + (side + 1) + " paused. No matching phrase in range.",
+        );
         continue;
       }
-      const target = { side, id: b.id, rev: b.rev };
       if (!b.sync || b.leader !== r.leader) {
         if (!r.syncSent) {
           r.syncSent = true;
@@ -126,12 +170,18 @@ export function useDropAlign(
       }
       cancel();
       if (!planned.sync || planned.leader !== r.leader) continue;
+      const reference = board.decks[pair.side];
       void issue("control", {
         change: {
           ...target,
           op: "align_point",
           value: pair.targetAt,
-          align: { leader: r.leader, id: a.id, rev: a.rev, at: pair.at },
+          align: {
+            leader: pair.side,
+            id: reference.id,
+            rev: reference.rev,
+            at: pair.at,
+          },
         },
       });
     }
@@ -148,24 +198,30 @@ export function armDrop(
   requests.delete(side);
   const mode = liveLoadMode(getChoices(), targets(s), side);
   const board = s.view.board,
-    leader = dropLeader(board, side);
+    choice = startChoice(),
+    leader = choice.mode === "auto" ? dropLeader(board, side) : undefined;
   if (
-    leader == null ||
-    mode === "paused" ||
+    choice.mode === "classic" ||
+    (choice.mode === "auto" && mode === "paused") ||
+    (leader == null && choice.start === "cue") ||
     (s.room?.group && (song.privateTrack || song.privateList))
   )
     return;
-  const ref = board.decks[leader];
+
   const pending: Request = {
-    mute: mode === "muted",
+    mute: leader != null && mode === "muted",
     groups: savedMixes(),
     id: rowSource(song.id) ? "" : song.id,
     before: board.decks[side].rev,
     invite: s.room?.invite,
     leader,
-    source: ref.id,
-    rev: ref.rev,
-    starts: ref.starts,
+    choice,
+    sources: board.decks.map(({ id, rev, starts, playing }) => ({
+      id,
+      rev,
+      starts,
+      playing,
+    })),
     expires: performance.now() + 12000,
   };
   requests.set(side, pending);
