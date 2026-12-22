@@ -2,6 +2,12 @@
 
 A static site for listening to a Selecta room in a desktop browser, and for playing in one. Type a room code or pick a public room, press **Start listening**, and hear the room's mix with who is on which deck. Listening is anonymous. Reacting or asking to play asks for a name, rejoins with it (a gap of a quarter second measured) and then does it. When the host accepts, the same page becomes Selecta's desk, in the room, without a reload: take a free deck and play your own track or a demo. From **Practice**, **B2B** opens the desktop's own room dialog: join with a code or from the public list. Starting a room needs Selecta for Windows (see `PARITY.md`, Hosting).
 
+## Windows download
+
+The room footer and shared links lead to `/download`. The page links directly to the Windows installer and portable ZIP on GitHub. Before deploying, check that the `%WINDOWS_RELEASE%` replacement in `web/vite.config.ts` names a published release with both files and `SHA256SUMS`. The desktop package version may be ahead of the public release.
+
+After building the site, run `node web/check-download.mjs` to check the links and layout in an isolated browser. It writes desktop and phone screenshots to a temporary directory and does not fetch the installer.
+
 ## Practice
 
 `/app` opens the same desk as the desktop app. Add local music or connect to Vault on builds that include it. Local tracks and edits stay in the browser unless you choose to share or upload them. The shared mixer runs in an AudioWorklet, with decoding on Workers. See `PARITY.md` for supported commands. The demo crate is available only to the local test harness.

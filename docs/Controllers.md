@@ -18,7 +18,8 @@ Turn Browse to select a track and press its deck's Load button. Use **MIDI Learn
 
 - Use decks 1 and 2. The pads address the first page of Hot Cue, Pad FX, Beat Jump and Sampler. Shift selects Keyboard, Pad FX 2, Beat Loop and Key Shift.
 - Press Smart CFX to turn the current channel effect off or back on. The first press from Off selects Filter. Hold Shift and press Smart CFX to cycle through effects. The lamp stays on while any effect is selected, including Filter.
-- Use the Beat Jump pads for 16-beat jumps. Shift reverses the jump direction. The Cue/Loop Call arrows navigate memory cues, or hot cues with Shift.
+- In Beat Jump, the default pad pairs jump back and forward by 1, 4, 16 and 64 beats. Press pad 5 to jump back 16 beats or pad 6 to jump forward 16 beats. Shift reverses the direction.
+- The Cue/Loop Call arrows navigate memory cues, or hot cues with Shift.
 - Smart Fader has no automatic mixing action. You can assign its button in MIDI Learn.
 - The controller uses the same start messages for channel and crossfader moves. Replacing the crossfader also blocks both channels' fader starts.
 

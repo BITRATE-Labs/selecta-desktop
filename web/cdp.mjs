@@ -14,6 +14,7 @@ const types = {
   ".css": "text/css",
   ".wasm": "application/wasm",
   ".svg": "image/svg+xml",
+  ".png": "image/png",
 };
 export async function serve(site) {
   const server = createServer((req, res) => {
@@ -21,8 +22,8 @@ export async function serve(site) {
       join(site, decodeURIComponent(new URL(req.url, "http://x").pathname)),
     );
     const file =
-      path === join(site, "app")
-        ? join(site, "app.html")
+      path === join(site, "app") || path === join(site, "download")
+        ? path + ".html"
         : path.startsWith(site) && existsSync(path) && extname(path)
           ? path
           : join(site, "index.html");

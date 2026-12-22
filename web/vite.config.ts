@@ -46,6 +46,7 @@ export default defineConfig(({ mode, command }) => {
         input: {
           listen: join(import.meta.dirname, "index.html"),
           app: join(import.meta.dirname, "app.html"),
+          download: join(import.meta.dirname, "download.html"),
         },
       },
     },
@@ -53,7 +54,11 @@ export default defineConfig(({ mode, command }) => {
     plugins: [
       {
         name: "selecta-csp",
-        transformIndexHtml: (html) => html.replace("%SELECTA_CSP%", csp),
+        // The desktop package version can be ahead of the published installer.
+        transformIndexHtml: (html) =>
+          html
+            .replace("%SELECTA_CSP%", csp)
+            .replaceAll("%WINDOWS_RELEASE%", "0.7.7"),
         // Cloudflare Pages and Workers static assets read this file. A
         // header can also forbid framing, which a meta policy cannot.
         generateBundle() {
@@ -89,6 +94,8 @@ export default defineConfig(({ mode, command }) => {
               "/",
               "  Cache-Control: no-store",
               "/app",
+              "  Cache-Control: no-store",
+              "/download",
               "  Cache-Control: no-store",
               "/listener.wasm",
               "  Cache-Control: no-cache",

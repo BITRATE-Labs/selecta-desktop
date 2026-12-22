@@ -32,8 +32,6 @@ import {
 import "./web.css";
 
 const deckName = "ABCD";
-const DOWNLOAD =
-  "https://github.com/BITRATE-Labs/selecta-desktop/releases/latest";
 const reactionNames: Record<ReactionKind, string> = {
   fire: "Fire",
   hands: "Hands up",
@@ -218,7 +216,9 @@ function Footer() {
       <a href="/app" data-id="practice">
         Open DJ app
       </a>
-      <a href={DOWNLOAD}>Selecta for Windows</a>
+      <a href="/download" className="desktopLink">
+        Download for Windows
+      </a>
     </footer>
   );
 }

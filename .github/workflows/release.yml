@@ -21,13 +21,35 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v6
+      # Publishing a locally signed draft can itself create the tag. Never
+      # rebuild or replace the assets already uploaded for this commit.
+      - name: Check for a locally prepared release
+        id: local
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $existing = gh release view $env:GITHUB_REF_NAME --json targetCommitish,assets 2>$null
+          if ($LASTEXITCODE) { exit 0 }
+          $release = $existing | ConvertFrom-Json
+          if ($release.targetCommitish -cne $env:GITHUB_SHA) { throw 'Release target differs from tag commit' }
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          if ($env:GITHUB_REF_NAME -cne "v$version") { throw 'Release version differs from tag' }
+          foreach ($file in "Selecta-$version-x64-Setup.exe", "Selecta-win-x64.zip", "SHA256SUMS", "channel.json") {
+            if ($file -cnotin $release.assets.name) { throw "Missing release asset $file" }
+          }
+          "prepared=true" >> $env:GITHUB_OUTPUT
       - uses: actions/setup-node@v6
+        if: steps.local.outputs.prepared != 'true'
         with:
           node-version: 24
       - uses: actions/setup-python@v6
+        if: steps.local.outputs.prepared != 'true'
         with:
           python-version: '3.12'
       - name: Choose version and notes
+        if: steps.local.outputs.prepared != 'true'
         shell: pwsh
         env:
           INPUT_NOTES: ${{ inputs.notes }}
@@ -45,6 +67,7 @@ jobs:
           "VERSION=$version" >> $env:GITHUB_ENV
           "NOTES=$notes" >> $env:GITHUB_ENV
       - name: Install NSIS and project dependencies
+        if: steps.local.outputs.prepared != 'true'
         shell: pwsh
         run: |
           choco install nsis --no-progress -y
@@ -57,9 +80,11 @@ jobs:
           ./Scripts/stem-runtime.ps1 -Fetch
           ./Scripts/openvr-runtime.ps1
       - name: Build the portable ZIP and installer
+        if: steps.local.outputs.prepared != 'true'
         shell: pwsh
         run: ./Scripts/stable.ps1 -Action Build
       - name: Sign the release notice and verify the channel
+        if: steps.local.outputs.prepared != 'true'
         shell: pwsh
         env:
           SELECTA_UPDATE_SIGNING_KEY: ${{ secrets.SELECTA_UPDATE_SIGNING_KEY }}
@@ -69,6 +94,7 @@ jobs:
           # committed feed and key, and that the notice verifies against that key.
           ./Scripts/stable.ps1 -Action Sign -Notes $env:NOTES
       - name: Create the draft release
+        if: steps.local.outputs.prepared != 'true'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}

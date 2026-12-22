@@ -2,6 +2,13 @@
 
 Open **Help → Version and updates**. The app number tells you which fixes you have. The room number tells you whether you can play together. The 0.6.0 installer and 0.6.1 previews require a one-time manual upgrade. Every Windows build checks the public [GitHub releases](https://github.com/BITRATE-Labs/selecta-desktop/releases) and accepts only a release signed with the key built into it.
 
+## What's new in 0.7.7
+
+- Share selected playlists with DJs in a room. Choose who can browse, preview, load or download tracks in Library > Sharing.
+- Set up a controller on first launch. Choose how knobs and faders take over when their positions differ from the mix.
+- Live Load starts incoming tracks in sync with a playing master. Turn it off to cue tracks manually.
+- Played tracks stay gray while loaded and turn red when unloaded from every deck.
+
 ## What's new in 0.7.6
 
 - Hold Shift and use the FLX10 jump arrows to move 16 beats. The arrows alone still move four beats.
