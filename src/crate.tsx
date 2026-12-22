@@ -1,8 +1,10 @@
 import { useTrackSelection } from "./track-selection";
+import { PlayedContext } from "./mix-context";
 import { startRowDrag } from "./row-drag";
 import { useTextScale } from "./display";
 import {
   memo,
+  useContext,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -230,6 +232,7 @@ export const CrateRows = memo(function CrateRows({
   actions: (s: Song, p: Point, occurrence?: number, bulk?: Song[]) => void;
   camelot: boolean;
 }) {
+  const played = useContext(PlayedContext);
   const root = useRef<HTMLDivElement>(null),
     scale = useTextScale(),
     row = Math.ceil((dense ? 22 : 28) * (1 + (scale - 1) * 0.82)),
@@ -489,6 +492,7 @@ export const CrateRows = memo(function CrateRows({
                   ? "selected"
                   : "",
                 on.length ? "loaded " + cssSide(on[0]) : "",
+                played.has(t.id) ? "played" : "",
                 t.unavailable ? "missing" : "",
               ].join(" ")}
               data-position={slot + 1}
@@ -502,6 +506,7 @@ export const CrateRows = memo(function CrateRows({
               aria-haspopup="dialog"
               aria-label={
                 label +
+                (played.has(t.id) ? "Played this session · " : "") +
                 t.title +
                 " · " +
                 t.artist +

@@ -695,6 +695,9 @@ main:has(
 .song.missing .trackCell {
   color: #ffb687;
 }
+.song.played .trackCell {
+  color: #ff828a;
+}
 .song .trackCell svg {
   vertical-align: calc(0.35em - 7px);
   margin-right: 4px;

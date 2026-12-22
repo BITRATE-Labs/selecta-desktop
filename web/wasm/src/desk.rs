@@ -25,7 +25,7 @@ use selecta_room::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::{cell::Cell, sync::Arc};
 
 pub const LATER: &str = "Not available in the browser yet";
@@ -87,6 +87,10 @@ struct Capture {
 
 pub struct Desk {
     core: Core,
+    play_tx: crossbeam_channel::Sender<Id>,
+    play_rx: crossbeam_channel::Receiver<Id>,
+    play_counts: HashMap<Id, u64>,
+    recent: VecDeque<(Id, u64)>,
     saved: Saved,
     /// Demo rows edited since the last save.
     edited: bool,
@@ -217,8 +221,14 @@ impl Desk {
         let saved = Saved::default();
         let preferences = Profile::new(value, Box::new(saved.clone()));
         let session = Session::polled(lib.clone(), value.offline(), Faults::default());
+        let (play_tx, play_rx) = crossbeam_channel::bounded(256);
+        session.live.lock().on_air = Some(play_tx.clone());
         let core = Core::new(lib, session, preferences, vec![], vec![], warning);
         let mut desk = Self {
+            play_tx,
+            play_rx,
+            play_counts: HashMap::new(),
+            recent: VecDeque::new(),
             speakers: Speakers::new(RATE, value.speakers),
             core,
             saved,
@@ -556,6 +566,7 @@ impl Desk {
             v["name"].as_str().unwrap_or(""),
         )?;
         session::previews(&s, !self.shelf.lock().previews_off);
+        s.live.lock().on_air = Some(self.play_tx.clone());
         // Device frames count on from the page's first quantum, so a check
         // can tell when each mixer second reached the speakers.
         self.output = Device::new(RATE);
@@ -595,6 +606,7 @@ impl Desk {
         }
         let offline = self.core.preferences.get().offline();
         let solo = Session::polled(self.core.lib.clone(), offline, Faults::default());
+        solo.live.lock().on_air = Some(self.play_tx.clone());
         self.core.enter(&mut mode, solo);
         self.joining = None;
     }
@@ -745,7 +757,7 @@ impl Desk {
         Ok(catalog::suggestions(&clip, marks, basis, draft))
     }
 
-    fn snapshot(&self, navigation: bool) -> Value {
+    fn snapshot(&mut self, navigation: bool) -> Value {
         let core = &self.core;
         let (mut r, _) = core.view();
         r["pads"] = json!(*core.pads.lock());
@@ -754,7 +766,15 @@ impl Desk {
             r["grids"] = progress;
         }
         r["generation"] = json!(self.generation);
-        r["recent"] = json!([]);
+        // Use the same audible-start signal as desktop. Counts last for this tab.
+        for id in self.play_rx.try_iter() {
+            let count = self.play_counts.entry(id).or_default();
+            *count += 1;
+            self.recent.retain(|(key, _)| *key != id);
+            self.recent.push_front((id, *count));
+            self.recent.truncate(8);
+        }
+        r["recent"] = json!(self.recent);
         core.settings(&mut r);
         let speakers = core.preferences.get().speakers;
         r["audio"] = json!({
@@ -787,7 +807,7 @@ impl Desk {
             "root": "",
             "qa": "",
             "generation": self.generation,
-            "totals": {},
+            "totals": self.play_counts,
             "catalog": {"local": shelf.local, "playlists": shelf.playlists, "jumps": shelf.jumps, "jumps2": shelf.jumps2,
                 "private_tracks": shelf.private, "previews_off": shelf.previews_off},
             "discovery": {"installed": false, "files": [], "personal": false},
@@ -1027,5 +1047,13 @@ mod tests {
         let cues = &lib["catalog"]["local"][id.to_string()]["cues"];
         assert_eq!(cues.as_array().unwrap().len(), 2);
         assert!(cues.as_array().unwrap().iter().any(|c| c["slot"] == 2));
+        assert_eq!(desk.snapshot(false)["recent"], json!([]));
+        desk.request(json!({"cmd":"control","change":Change::new(0,Op::Play,0.).on(&d)}))
+            .unwrap();
+        for _ in 0..200 {
+            desk.render(128, 0.);
+        }
+        assert_eq!(desk.snapshot(false)["recent"], json!([[id, 1]]));
+        assert_eq!(desk.collection()["totals"][id.to_string()], 1);
     }
 }

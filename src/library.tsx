@@ -57,7 +57,7 @@ import {
   type EditList,
   libraryIndex,
 } from "./library-parts";
-import { MixContext } from "./mix-context";
+import { MixContext, PlayedContext } from "./mix-context";
 import { rank } from "./mix-marks";
 import { displayKey, keyHint } from "./music";
 import { queueKey } from "./smart-load";
@@ -382,6 +382,7 @@ const WindowPane = memo(function WindowPane({
       </button>
     ) : null;
   const mix = useContext(MixContext);
+  const played = useContext(PlayedContext);
   const sourceRows = useMemo(
     () =>
       source === "recommended"
@@ -394,9 +395,11 @@ const WindowPane = memo(function WindowPane({
             mix.groups,
             (t) => displayKey(t.key),
             mix.delays,
+            undefined,
+            played,
           )
         : catalog.pick(source),
-    [catalog, source, mix],
+    [catalog, source, mix, played],
   );
   const { ordered, sorting } = useSongOrder(
     sourceRows,

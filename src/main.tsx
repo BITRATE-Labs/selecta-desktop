@@ -16,6 +16,7 @@ import {
   useRef,
   useEffect,
   useCallback,
+  useMemo,
   useLayoutEffect,
 } from "react";
 import { createRoot } from "react-dom/client";
@@ -164,6 +165,7 @@ const Beatport = lazy(() =>
 );
 const pairOptions = deckPairs(sides);
 import { MixProvider, MarkMix } from "./mix-context";
+import { SessionPlays, withAliases } from "./session-plays";
 import { TrackOptions, ListEdit } from "./library-parts";
 function App() {
   const [trackMenu, showTrackMenu] = useState<{
@@ -247,6 +249,12 @@ function App() {
   const browser = useRef<BrowserApi>(null);
   const latest = useRef(s);
   const [mixHistory] = useState(() => new MixHistory());
+  const [sessionPlays] = useState(() => new SessionPlays());
+  const [played, setPlayed] = useState(sessionPlays.ids);
+  const playedRows = useMemo(
+    () => withAliases(played, lib.catalog?.native_ids),
+    [played, lib.catalog?.native_ids],
+  );
   const [replace, askReplace] = useState<{
     side: Side;
     song: Song;
@@ -589,6 +597,7 @@ function App() {
         const recent = JSON.stringify(x.recent);
         if (recent !== counts) {
           counts = recent;
+          if (sessionPlays.observe(x.recent)) setPlayed(sessionPlays.ids);
           library((prev) => reconcilePlays(prev, x.recent));
         }
         const focused = document.activeElement;
@@ -625,7 +634,7 @@ function App() {
       window.clearTimeout(id);
       window.removeEventListener("notice", notify);
     };
-  }, [reload]);
+  }, [reload, sessionPlays]);
   useEffect(() => {
     if (!s?.record?.[1]) return;
     // Report the committed snapshot only after a paint opportunity. Do not infer it from the audio clock.
@@ -1224,7 +1233,7 @@ function App() {
     <OpenSampler.Provider value={review ? null : editSample}>
       <DisplayPreset.Provider value={preset}>
         <TextScale.Provider value={textSize.scale}>
-          <MixProvider board={b} songs={songs}>
+          <MixProvider board={b} songs={songs} played={playedRows}>
             <OpenBeatport.Provider value={openBeatport}>
               {trackMenu && (
                 <TrackOptions
@@ -1444,6 +1453,16 @@ function App() {
                       },
                     ],
                     Library: [
+                      {
+                        name: "Start new history",
+                        id: "reset-play-history",
+                        unavailable: !played.size,
+                        run: () => {
+                          sessionPlays.clear();
+                          setPlayed(sessionPlays.ids);
+                          complain("New play history started");
+                        },
+                      },
                       ...(browserMusic.selectaVault
                         ? [
                             {

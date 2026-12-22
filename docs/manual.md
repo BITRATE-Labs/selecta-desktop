@@ -150,6 +150,8 @@ Click **Mark mix** while tracks are playing. Selecta links the last cue on each 
 
 **Recommended** puts past combinations first and also considers the master key, tempo and artist. To save a track, right-click its deck title, choose **Add to playlists**, then search or pin a playlist. **Other copies** lists alternate files hidden from **All tracks**. Original files and playlist entries stay where they are.
 
+Track titles turn red once you play them through the master. **Recommended** skips those tracks. Choose **Library → Start new history** to clear the red marks and include those tracks again. Playback continues, and your DJ play counts, recordings and marked mixes stay intact. A marked mix keeps its color while its matching points are visible.
+
 In **Filters**, choose **Date added** or **Release date** and a time range. **Release or added** uses the date added only when the full release date is missing. These filters also work in **Recommended**.
 
 For a delayed drop, name a memory or hot cue **Drop** at the phrase start and another **Bass** where the bass lands. Smart Snap favors matching delays, including fractional beats. Recommended gives a boost to tracks within 6% of the master tempo with the same delay. Selecta also remembers delays found during solo analysis on this device.

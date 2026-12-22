@@ -33,6 +33,7 @@ export const MixContext = createContext({
   delays: [] as number[],
 });
 export const MarkContext = createContext<() => void>(() => {});
+export const PlayedContext = createContext<ReadonlySet<string>>(new Set());
 export function MarkMix({ playing }: { playing: boolean }) {
   const mark = useContext(MarkContext);
   return (
@@ -53,10 +54,12 @@ export function MarkMix({ playing }: { playing: boolean }) {
 export function MixProvider({
   board,
   songs,
+  played,
   children,
 }: {
   board: Board;
   songs: (Song | undefined)[];
+  played: ReadonlySet<string>;
   children: ReactNode;
 }) {
   const [groups, setGroups] = useState<Group[]>(() => {
@@ -91,18 +94,29 @@ export function MixProvider({
     () => (localSong ? dropPairs(localSong).map((p) => p.beats) : []),
     [localSong],
   );
+  const [display, setDisplay] = useState(() => ({
+    groups,
+    ids,
+    tags: activeTags(groups, JSON.parse(ids)),
+  }));
+  if (display.groups !== groups || display.ids !== ids)
+    setDisplay({
+      groups,
+      ids,
+      tags: activeTags(groups, JSON.parse(ids), display.tags),
+    });
   const value = useMemo(() => {
     const loaded: string[] = JSON.parse(ids);
     return {
       groups,
       ids: loaded,
-      tags: activeTags(groups, loaded),
+      tags: display.tags,
       key,
       tempo,
       artist,
       delays,
     };
-  }, [groups, ids, key, tempo, artist, delays]);
+  }, [groups, ids, key, tempo, artist, delays, display.tags]);
   function mark() {
     const group = capture(board.decks, songs);
     if (!group.length) return;
@@ -126,7 +140,9 @@ export function MixProvider({
   }
   return (
     <MixContext.Provider value={value}>
-      <MarkContext.Provider value={mark}>{children}</MarkContext.Provider>
+      <PlayedContext.Provider value={played}>
+        <MarkContext.Provider value={mark}>{children}</MarkContext.Provider>
+      </PlayedContext.Provider>
     </MixContext.Provider>
   );
 }

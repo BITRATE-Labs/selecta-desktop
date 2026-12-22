@@ -509,6 +509,16 @@ export async function collection(
       () => find(first + ".song.loaded.a .plays").textContent === "1",
       "first DJ play",
     );
+    await wait(
+      () => document.querySelector(first + ".song.loaded.a.played"),
+      "played title",
+    );
+    await click("menu-Library");
+    await click("reset-play-history");
+    await wait(
+      () => !document.querySelector(first + ".song.played"),
+      "fresh history",
+    );
     await live(0, "fader", 0);
     await sleep(150);
     await live(0, "fader", 1);
@@ -516,6 +526,10 @@ export async function collection(
     check(
       find(first + ".song.loaded.a .plays").textContent === "1",
       "fader reopened twice",
+    );
+    check(
+      !find(first + ".song.loaded.a").classList.contains("played"),
+      "old start returned after clearing history",
     );
     await click("play0");
     notes.assignment = (await lib()).catalog?.jumps;

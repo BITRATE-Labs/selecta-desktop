@@ -61,3 +61,23 @@ test("rank previous partners, parallel keys, tempo and artists without loaded tr
   assert.ok(result.indexOf("e") < result.indexOf("c"));
   assert.ok(!result.includes("a"));
 });
+test("marks retain their colors and stacking order while matching decks stay visible", () => {
+  const pair = (id) => [
+    { id: "a", at: 5 },
+    { id, at: 12 },
+  ];
+  const groups = [pair("b"), pair("c")];
+  const first = activeTags(groups, ["a", "b", "c"]);
+  const colors = (t) => t.get("a").map((p) => p.color);
+  const more = [pair("d"), ...structuredClone(groups)];
+  const second = activeTags(more, ["d", "c", "b", "a"], first);
+  assert.deepEqual(colors(second).slice(0, 2), colors(first));
+  assert.equal(new Set(colors(second)).size, 3);
+  assert.equal(second.get("d")[0].color, colors(second)[2]);
+  assert.equal(second.get("d")[0].group, 0);
+  const less = activeTags(more, ["a", "c", "d"], second);
+  assert.equal(less.get("c")[0].color, first.get("c")[0].color);
+  assert.equal(less.get("d")[0].color, second.get("d")[0].color);
+  const again = activeTags([pair("e"), ...more], ["e", "a", "c", "d"], less);
+  assert.equal(again.get("e")[0].color, first.get("b")[0].color);
+});
