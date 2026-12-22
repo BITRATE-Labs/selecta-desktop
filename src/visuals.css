@@ -210,3 +210,32 @@ button.vjStopWindow {
   border-color: #ef7896;
   white-space: nowrap;
 }
+.stacked:has(> .deckProgram) {
+  grid-template-columns: minmax(0, 1fr) min(23%, 420px);
+}
+.stacked:has(> .deckProgram.left) {
+  grid-template-columns: min(23%, 420px) minmax(0, 1fr);
+}
+.stacked > .deckProgram {
+  grid-area: 1 / 2 / -1 / 3;
+  min-width: 0;
+  overflow: hidden;
+  background: black;
+}
+.stacked > .deckProgram.left {
+  grid-column: 1 / 2;
+}
+.deckProgram > div {
+  position: absolute;
+  right: 5px;
+  top: 5px;
+  display: flex;
+  opacity: 0;
+  gap: 4px;
+}
+.deckProgram:is(:hover, :focus-within) > div {
+  opacity: 1;
+}
+.deckProgram button {
+  min-width: 26px;
+}

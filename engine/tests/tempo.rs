@@ -610,6 +610,57 @@ fn eject_is_explicit_solo_only_preserves_levels_and_cannot_target_a_newer_edit()
 }
 
 #[test]
+fn muted_select_is_opt_in_on_empty_and_stopped_decks_and_persists_through_ready() {
+    for (empty, smart) in [(true, false), (false, false), (false, true)] {
+        for mute in [false, true] {
+            let mut b = Board::default();
+            if !empty {
+                load(&mut b, 0, 174., false);
+            }
+            act(&mut b, 0, Op::Fader, 0.75);
+            act(&mut b, 0, Op::Trim, 1.25);
+            act(&mut b, 1, Op::Fader, 0.5);
+            let before = b.decks[0].rev;
+            let mut c = Change::select(0, Id([42; 32]), Marks::default(), before + 1);
+            c.empty_only = empty;
+            c.smart_before = smart.then_some(before);
+            c.mute_on_load = mute;
+            b.apply(Actor::Solo, c).unwrap();
+            let expected = if mute { 0. } else { 0.75 };
+            assert_eq!(b.decks[0].fader, expected);
+            b.apply(
+                Actor::System,
+                Change::new(0, Op::Ready, 480_000.).on(&b.decks[0]),
+            )
+            .unwrap();
+            assert_eq!(b.decks[0].fader, expected);
+            assert_eq!(b.decks[0].trim, 1.25);
+            assert_eq!(b.decks[1].fader, 0.5);
+            assert!(!b.decks[0].playing);
+        }
+    }
+}
+
+#[test]
+fn mute_on_load_never_authorizes_replacing_audible_or_stale_decks() {
+    let mut b = Board::default();
+    load(&mut b, 0, 174., false);
+    act(&mut b, 0, Op::Fader, 0.75);
+    let mut c = Change::select(0, Id([42; 32]), Marks::default(), 2);
+    c.mute_on_load = true;
+    c.smart_before = Some(0);
+    assert!(b.apply(Actor::Solo, c).is_err());
+    assert_eq!(b.decks[0].fader, 0.75);
+    act(&mut b, 0, Op::Play, 1.);
+    for smart in [None, Some(1)] {
+        c.smart_before = smart;
+        assert!(b.apply(Actor::Solo, c).is_err());
+        assert!(b.decks[0].playing);
+        assert_eq!(b.decks[0].fader, 0.75);
+    }
+}
+
+#[test]
 fn confirmed_live_load_is_bound_to_one_playing_revision_and_preserves_or_mutes_the_fader() {
     for mute in [false, true] {
         let mut b = Board::default();
@@ -672,4 +723,39 @@ fn room_snap_moves_only_the_djs_own_target() {
         ((170000. - b.decks[1].pos) / b.speed(1) - (110000. - source.pos) / b.speed(2)).abs()
             < 1e-6
     );
+}
+
+#[test]
+fn dropped_track_starts_once_in_sync_at_the_existing_fader_even_after_dispatch_delay() {
+    for level in [0., 0.43, 1.] {
+        let mut b = Board::default();
+        load(&mut b, 2, 174., true);
+        act(&mut b, 2, Op::Play, 1.);
+        load(&mut b, 1, 170., false);
+        act(&mut b, 1, Op::Fader, level);
+        let mut sync = Change::new(1, Op::Sync, 4.).on(&b.decks[1]);
+        sync.source_rev = Some(b.decks[2].rev);
+        b.apply(Actor::Solo, sync).unwrap();
+        assert!(!b.decks[1].playing);
+        let lead = b.decks[2];
+        let at = lead.marks.grid + 9. * beat(174.);
+        let target = b.decks[1].marks.grid + 11. * beat(170.);
+        let mut m = Change::new(1, Op::AlignPoint, target).on(&b.decks[1]);
+        m.align = Some(Alignment {
+            leader: 2,
+            id: lead.id,
+            rev: lead.rev,
+            at,
+        });
+        b.advance(4173);
+        let reference = b.decks[2];
+        b.apply(Actor::Solo, m).unwrap();
+        assert_eq!(b.decks[2], reference);
+        assert!(b.decks[1].playing && b.decks[1].follows(1));
+        assert_eq!(b.decks[1].fader, level as f32);
+        aligned(&b);
+        b.advance((at - reference.pos).round() as u64);
+        assert!((b.decks[1].pos - target).abs() < 1.);
+        assert!((b.decks[2].pos - at).abs() < 1.);
+    }
 }

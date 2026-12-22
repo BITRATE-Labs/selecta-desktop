@@ -1,3 +1,4 @@
+import { PhysicalRange } from "./physical";
 import { exactId } from "./rekordbox";
 import { createContext, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -546,7 +547,8 @@ export function SampleEditor({ s, lib, initial, close }: Props) {
             <h3>Sampler mix</h3>
             <label>
               Level
-              <input
+              <PhysicalRange
+                target="mix.samplelevel"
                 aria-label="Sampler level"
                 type="range"
                 min="0"

@@ -277,19 +277,47 @@ fn mixer_browser_and_effect_keys_are_independent() {
     ] {
         assert_eq!(press(s, n).target, target);
     }
-    for (s, n, shift, target) in [
-        (0x94, 0x63, 0x64, "mix.beatcycle"),
-        (0x96, 0x00, 0x08, "mix.colorcycle"),
-    ] {
-        for (code, value) in [(n, 1.), (shift, -1.)] {
-            let g = press(s, code);
-            assert_eq!(g.target, target);
-            assert_eq!(g.value, value);
-        }
+    for (code, value) in [(0x63, 1.), (0x64, -1.)] {
+        let g = press(0x94, code);
+        assert_eq!(g.target, "mix.beatcycle");
+        assert_eq!(g.value, value);
     }
     let off = message(&mut Decoder::default(), [0x96, 0x6d, 0], Instant::now()).unwrap();
     assert!(!off.down);
     assert_eq!(off.target, "mix.mobilemono");
+}
+
+#[test]
+fn smart_cfx_toggles_once_and_shift_selects_the_next_effect() {
+    for (n, action) in [(0x00, "mix.colortoggle"), (0x08, "mix.colorcycle")] {
+        let mut decoder = Decoder::default();
+        let now = Instant::now();
+        let g = message(&mut decoder, [0x96, n, 127], now).unwrap();
+        assert_eq!(g.target, action);
+        assert_eq!(g.value, 1.);
+        assert!(message(&mut decoder, [0x96, n, 0], now).is_none());
+    }
+}
+
+#[test]
+fn smart_cfx_lamp_tracks_filter_and_every_effect_after_reconnect() {
+    use selecta_engine::ColorFx;
+    let mut driver = Driver::default();
+    let mut p = Panel::default();
+    for fx in ColorFx::ALL {
+        p.board.fx = fx;
+        driver.invalidate();
+        let value = if fx == ColorFx::Off { 0 } else { 127 };
+        driver.draw(p, Preferences::default());
+        assert!(driver.packets.contains(&[0x96, 0, value]), "{fx:?}");
+        p.board.fx = ColorFx::Off;
+        driver.draw(p, Preferences::default());
+        if value != 0 {
+            assert_eq!(driver.packets, [[0x96, 0, 0]]);
+        } else {
+            assert!(driver.packets.is_empty());
+        }
+    }
 }
 
 fn reference(which: &str) -> BTreeSet<[u8; 2]> {

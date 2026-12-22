@@ -133,7 +133,10 @@ fn source_is_deferred_and_copy_prepares_occurrences_as_one_change() -> Result<()
 #[test]
 fn double_click_reserves_one_free_deck_per_file_even_before_the_first_paint() -> Result<()> {
     let (_root, desk, _db) = profile()?;
-    let a = json!({"epoch":1,"key":"rb:1","side":0,"before":0,"emptyOnly":true});
+    for d in &mut desk.mode.lock().session()?.live.lock().mix.board.decks {
+        d.fader = 1.;
+    }
+    let a = json!({"epoch":1,"key":"rb:1","side":0,"before":0,"emptyOnly":true,"muteOnLoad":true});
     let b = json!({"epoch":1,"key":"rb:2","side":0,"before":0,"emptyOnly":true});
     let first = desk.reserve_native(&a)?;
     let second = desk.reserve_native(&b)?;
@@ -161,6 +164,7 @@ fn double_click_reserves_one_free_deck_per_file_even_before_the_first_paint() ->
         let board = desk.mode.lock().session()?.planned();
         assert!(board.decks.iter().all(|d| !d.playing && d.starts == 0));
         if board.decks.map(|d| d.id) == ids {
+            assert_eq!(board.decks.map(|d| d.fader), [0., 1., 0., 1.]);
             break;
         }
         ensure!(
@@ -177,17 +181,18 @@ fn double_click_reserves_one_free_deck_per_file_even_before_the_first_paint() ->
 fn delayed_pick_and_stale_epoch_cannot_start_an_unwanted_edit() -> Result<()> {
     let (_root, desk, _db) = profile()?;
     let start = desk.mode.lock().session()?.planned().decks[0];
-    let a = json!({"epoch":1,"key":"rb:1","side":0,"before":start.rev});
+    let a = json!({"epoch":1,"key":"rb:1","side":0,"before":start.rev,"muteOnLoad":true});
     let b = json!({"epoch":1,"key":"rb:2","side":0,"before":start.rev});
     let late = desk.reserve_native(&a)?;
     let next = desk.reserve_native(&b)?;
-    desk.pick_native(&a, late)?;
+    assert_eq!(desk.pick_native(&a, late)?, Value::Null);
     assert_eq!(
         desk.mode.lock().session()?.planned().decks[0].rev,
         start.rev
     );
-    desk.pick_native(&b, next)?;
+    let picked = desk.pick_native(&b, next)?;
     let b_id = desk.data.lock().catalog.native_ids["rb:2"].id;
+    assert_eq!(picked, json!(b_id));
     // The session owns decoding. A successful pick only queues the change.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(4);
     let current = loop {
@@ -204,6 +209,10 @@ fn delayed_pick_and_stale_epoch_cannot_start_an_unwanted_edit() -> Result<()> {
     };
     assert_eq!(current.id, b_id);
     assert!(!current.playing);
+    assert_eq!(
+        current.fader, start.fader,
+        "a superseded pick must not mute the winner"
+    );
     desk.read_native("refresh", &Value::Null)?;
     assert!(desk.resolve_native(&a).is_err());
     assert!(desk.reserve_native(&a).is_err());

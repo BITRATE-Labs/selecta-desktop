@@ -1,0 +1,91 @@
+//! Common wire validation, physical key state and gesture mapping. Web MIDI
+//! supplies its monotonic packet time. WinMM supplies a native instant.
+use super::{Instant, Model, flx10, profile};
+use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
+#[derive(Debug, Clone, Serialize, Deserialize, Eq, PartialEq, Hash)]
+pub struct Key {
+    pub(super) port: String,
+    pub(super) status: u8,
+    pub(super) number: u8,
+}
+#[derive(Debug, Clone, Serialize)]
+pub struct Gesture {
+    pub target: String,
+    pub value: f64,
+    pub down: bool,
+    pub bank: Option<(u8, u8)>,
+    pub fine: bool,
+}
+
+pub(super) struct Event {
+    pub k: Key,
+    pub wire: flx10::Wire,
+    pub old: bool,
+    pub down: bool,
+}
+pub(super) fn decode(
+    decoder: Option<&mut profile::Decoder>,
+    held: &mut HashSet<Key>,
+    port: &str,
+    msg: &[u8],
+    now: Instant,
+) -> Option<Event> {
+    if msg.len() != 3 || msg[1] > 127 || msg[2] > 127 {
+        return None;
+    }
+    let (status, value) = match msg[0] & 0xf0 {
+        0x80 => (0x90 | msg[0] & 15, 0),
+        0x90 | 0xb0 | 0xe0 => (msg[0], msg[2]),
+        _ => return None,
+    };
+    let model = decoder.as_deref().map(profile::Decoder::model);
+    let wire = if status & 0xf0 == 0xe0 {
+        flx10::Wire {
+            number: 0,
+            raw: value,
+            amount: f64::from(u16::from(msg[1]) + 128 * u16::from(value)) / 16383.,
+            fine: true,
+        }
+    } else if let Some(d) = decoder {
+        d.decode(status, msg[1], value, now)?
+    } else {
+        flx10::Wire::plain(msg[1], value)
+    };
+    if matches!(model, Some(Model::Flx6 | Model::Flx10))
+        && (0x90..=0x93).contains(&status)
+        && wire.number == 60
+        && value == 0
+    {
+        // A held key may never issue a release on the old layer.
+        let pad = 0x97 + (status & 3) * 2;
+        held.retain(|k| {
+            k.port != port || !(k.status == status || k.status == pad || k.status == pad + 1)
+        });
+    }
+    let k = Key {
+        port: port.to_owned(),
+        status,
+        number: wire.number,
+    };
+    let down = wire.amount > 0.;
+    let old = held.contains(&k);
+    if down {
+        held.insert(k.clone());
+    } else {
+        held.remove(&k);
+    }
+    Some(Event { k, wire, old, down })
+}
+pub(super) fn native(
+    decoder: &profile::Decoder,
+    k: &Key,
+    wire: &flx10::Wire,
+    old: bool,
+    down: bool,
+) -> Option<Gesture> {
+    if k.status < 0xb0 && old == down && !decoder.model().continuous(k) {
+        return None;
+    }
+    decoder.native(k, wire)
+}

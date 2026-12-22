@@ -191,7 +191,7 @@ export function Caption({
           <Logo levels={s.view.levels} />
         </button>
         {title ? (
-          <span className="roomCaption" data-drag data-hint={title}>
+          <span className="roomCaption" data-drag data-hint-clip>
             {title}
           </span>
         ) : (

@@ -2,7 +2,7 @@
 //! the laptop live. HTTP workers wait for WebView2, never the UI thread.
 use super::*;
 
-const PERIOD: Duration = Duration::from_millis(125);
+const PERIOD: Duration = Duration::from_millis(60);
 const TIMEOUT: Duration = Duration::from_millis(500);
 type Allowed = Box<dyn Fn() -> bool + Send>;
 type Capture = Box<dyn Fn(Allowed) -> Option<Vec<u8>> + Send + Sync>;

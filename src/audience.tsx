@@ -13,6 +13,7 @@ import {
   sendReaction,
   setListing,
   setOpenControl,
+  setAutoApprove,
   setSettings,
   useRoomFeed,
 } from "./public-rooms";
@@ -221,6 +222,20 @@ function HostSettings() {
         />
         Allow requests to play
       </label>
+      {owner && s.requests && s.auto_approve != null && (
+        <label
+          className="check"
+          data-hint="Anyone who asks to play can DJ immediately, including guests without an account."
+        >
+          <input
+            type="checkbox"
+            data-id="auto-approve"
+            checked={s.auto_approve}
+            onChange={(e) => void setAutoApprove(e.target.checked)}
+          />
+          Automatically approve new DJ requests
+        </label>
+      )}
       <label className="check">
         <input
           type="checkbox"

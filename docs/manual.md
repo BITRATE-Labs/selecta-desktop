@@ -1,5 +1,14 @@
 # Selecta for Windows
 
+On your first desktop launch, choose **Live load** and **Smart Load**, then check speakers, controllers and music libraries. **Skip setup** opens the decks from either screen. Return through **Help → First-time setup**. Joining rooms and mixing locally do not require a Selecta account.
+
+In **Settings → Decks**, **Start muted** lowers the channel fader for Live load. The track can play silently until you raise that fader. If your controller preset prevents the move, Selecta leaves the track paused.
+
+Choose a controller preset during setup or in **Settings → Controllers**. **Assisted** allows automatic changes and uses Instant pickup. **Manual** allows mouse edits, blocks automatic moves of mapped controls and uses Catch. **Hardware only** locks mapped knobs and faders to the controller and uses Instant. These restrictions apply while the controller is connected. Sync can still follow another deck.
+
+Under **Knobs and faders**, pick a specific control and set who can move it and how it takes over. Red marks show physical positions that differ from the mix. **Instant** follows the next movement. **Catch** waits for the hardware to reach the current value. A synced deck can park its tempo slider. Follow the amber mark after leaving Sync. Choosing a preset again replaces individual choices.
+
+
 ## Save a moment from your set
 
 Press the gold **Flag** beside **Stop** to save a moment without interrupting your mix. Flags use this recording’s clock. Find them on the review timeline and under **Notes**. You can remove a flag without losing your note or favorite. For recordings with a WAV, click a flag in **Recordings** to trim around that moment.
@@ -125,6 +134,7 @@ Hold **Shift** as you begin to drag for finer tempo steps. Double-click the rail
 - **CUE** is the round button above Play. Hold it on a paused deck to play from the saved cue. Release to stop and return there. For private preview, close the channel fader and select its headphone button.
 - The **left and right arrows** step through saved memory cues, loops, the start cue and any saved drop. Open **Layout → Decks → Jump shortcuts** to move or hide the controls.
 - **In** marks a loop start. **Out** closes the loop. Use **½** or **2×** to change its length. The middle button exits the loop. On a synced deck or a deck that others follow, **Out** rounds the loop to the nearest pad length that fits in the track (1/16 to 128 beats). Leaving any loop puts a synced deck back on the master's beat.
+- **Live load** beside **Mark mix** starts on and remembers your choice. While the master plays, loading a track can start it immediately in sync at the existing fader level. Lower the fader first for a silent entry. Selecta tries the next reachable mix you marked together, then the first incoming drop against a drop or second phrase on the master. Without a safe match the track stays paused. Hold **Alt** while dropping to load without starting.
 - Press **Align** beside the memory cue arrows on a deck you control, solo or in a room. Likely matches are highlighted. Click an upcoming cue on either waveform to anchor it, then click a cue on another deck. The second deck moves immediately, even if it is the tempo master. The master assignment stays the same. Click another cue on the first deck to change the anchor or press **Escape** to cancel. The second deck plays or pauses to match the first. Exit loops before aligning. For automatic alignment, press **Smart Snap** beside Align on the deck you want to move. It picks upcoming cues and matches the tempo master’s play state in one click.
 - **Master** on a deck chooses the tempo source. The first loaded track gets it. When its channel closes or it stops, another playing deck with an open channel can take over. A headphone-only preview does not take over. The room leader still keeps time for the room.
 - **Sync** follows the master. Both tracks need a beat grid. If one is missing, set the first beat in **Grid & cues** and save. If the two tempos are too far apart, widen the follower's range and press **Sync** again. Selecta uses the displayed BPM without halving or doubling it. If a master change or tempo move exceeds the range, the follower leaves Sync and keeps its last tempo. Arm Sync on the master itself if you want that deck to follow when you switch masters. Open the arrow beside Sync to follow a different independent deck. A paused deck stays at its cue. Play on a follower lines it up with the nearest beat of the master, usually moving it by at most half a beat. At a track boundary it takes the nearest beat that fits. **Nudge** keys move it off the beat on purpose until the next Play, loop exit, Sync press, or jog or waveform release. The follower’s tempo fader and range are parked while it follows. They leave the shared BPM alone. Turning Sync off keeps the playing tempo until you take over with the fader.
@@ -164,7 +174,7 @@ In **Filters**, choose **Date added** or **Release date** and a time range. **Re
 
 For a delayed drop, name a memory or hot cue **Drop** at the phrase start and another **Bass** where the bass lands. Smart Snap favors matching delays, including fractional beats. Recommended gives a boost to tracks within 6% of the master tempo with the same delay. Selecta also remembers delays found during solo analysis on this device.
 
-Right-click one or more tracks and choose **Add to queue**. Open **Play queue** in Playlists and drag tracks into order. **Load next** uses the first track in queue order, even when you filter or sort the view. Hover to check the title. Loading leaves playback stopped. The track leaves the queue once the deck confirms the load.
+Right-click one or more tracks and choose **Add to queue**. Open **Play queue** in Playlists and drag tracks into order. **Load next** uses the first track in queue order, even when you filter or sort the view. Hover to check the title. **Live load** also applies to **Load next**. The track leaves the queue once the deck confirms the load.
 
 For hands-free playback in solo mode, enable Smart Load, center the crossfader, start one track and leave a deck empty. Click **Auto Mix** in the bottom bar. Selecta preloads the first queued track, starts it muted and crossfades over the final eight seconds. Each successful transition removes one track and frees the outgoing deck for the next load. **Stop Auto Mix** leaves both faders and playback where they are. Take over manually if you change the queue head or interrupt a fade.
 
@@ -222,6 +232,8 @@ For a local [OBS Media Source](Performance.md#send-the-master-to-obs-on-this-pc)
 4. **Layout** edits the preview. Select a screen, move or resize it, and use the test pattern to check orientation. **Save draft** keeps edits private. The last Take for each venue returns separately after restart.
 5. **Auto** uses the current bank. Add at least two clips. Tag clips for builds, drops or breakdowns. Auto follows 16-bar phrases when the playing deck has a reliable grid. Manual selection pauses Auto. **Back to decks** keeps the show running.
 
+To watch Program while mixing, choose **Monitor left** or **Monitor right** in Visuals, take a scene and return to Stacked. Hover over the monitor to swap sides or hide it. This shows the Selecta picture before OBS adds its own sources. Window capture can slow the interface and is omitted from the monitor to avoid capturing itself.
+
 The OBS password is saved in Windows Credential Manager only if you select that option. With automatic reconnection on, Selecta updates its live Stage pages after an upgrade when OBS is idle. If OBS was already streaming or recording, choose **Add to OBS / repair** once your outputs stop. Manual source addresses are under **Audio → OBS → Advanced**.
 <!-- /testing -->
 
@@ -237,7 +249,7 @@ Inputs use MIDI notes, 7-bit control changes and 14-bit pitch bend. The built-in
 
 ## A private set with a friend
 
-1. Open **B2B → Start a room**, choose **Start room** and use **Copy code**. Send the code privately. A friend opens **B2B → Join with a code**. You can each bring your own tracks from separate networks. The first computer keeps time until you pass leadership.
+1. Open **B2B → Start a room**. Use **Copy link** to share the decks or **Radio link** to share the player. Guests can also enter the six-character code under **Join with a code**. For an unlisted room, choose **Create room code** first. Guests start as listeners. The owner can approve requests individually or enable **Automatically approve new DJ requests** for this session. **Direct DJ access** skips approval for anyone holding that private link. The first computer keeps time until you pass leadership.
 2. Bring your own tracks. Selecting one for a deck shares audio with the room. Previews can send sections on hover or from the next playlist row. Turn them off in **Settings → Connections & privacy → Share previews in B2B** or use the lock on private tracks and playlists. Anyone who receives audio can record it.
 3. Load a free deck, wait for **Ready** and press **Play**. All admitted DJs can control every deck by default. The room owner can turn off **Let all DJs control every deck** in the audience settings. With it off, open **Pass deck** and choose a friend. You keep control until they press **Accept deck**. Use **Release** to free a stopped deck. Each person starts and stops their own recording.
 4. Use **B2B → People** to pass leadership, manage access or start a vote. Before quitting as leader, wait for the next DJ to accept and get the **Leader** badge. If your connection drops, keep the window open for automatic recovery. Start a new recording after reconnecting. The [room guide](Rooms.md) covers handoffs, partial tracks, shared audio and privacy.

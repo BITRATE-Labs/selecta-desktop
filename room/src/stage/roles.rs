@@ -43,6 +43,14 @@ pub enum Manage {
     Listing {
         name: Option<String>,
     },
+    /// Owner only. Opt into lookup by listener code without public discovery.
+    ListenerCode {
+        name: Option<String>,
+    },
+    /// Only the owner can turn on automatic acceptance of future requests.
+    AutoApprove {
+        enabled: bool,
+    },
     /// Owner or moderator. Both default to on.
     Settings {
         requests: bool,
@@ -66,6 +74,9 @@ pub struct Settings {
     pub listed: String,
     #[serde(default)]
     pub open_control: bool,
+    /// An absent field means an older clock does not support the command.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_approve: Option<bool>,
     pub requests: bool,
     pub reactions: bool,
 }
@@ -75,6 +86,7 @@ impl Default for Settings {
             listing: None,
             listed: String::new(),
             open_control: true,
+            auto_approve: None,
             requests: true,
             reactions: true,
         }

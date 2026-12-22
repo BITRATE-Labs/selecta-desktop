@@ -94,7 +94,7 @@ impl Session {
 
 // Build the reference labels from the same decoder that runs the hardware.
 // Use one primary address per action. Pads can have extra addresses by bank.
-fn defaults(model: Model) -> &'static BTreeMap<String, (u8, u8)> {
+pub(super) fn defaults(model: Model) -> &'static BTreeMap<String, (u8, u8)> {
     type Controls = OnceLock<BTreeMap<String, (u8, u8)>>;
     static FOUR: Controls = OnceLock::new();
     static SIX: Controls = OnceLock::new();

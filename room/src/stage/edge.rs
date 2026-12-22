@@ -214,6 +214,34 @@ pub struct PublicRoom {
     pub requests: bool,
 }
 impl PublicRoom {
+    fn valid(&self) -> bool {
+        [&self.room, &self.key].into_iter().all(|s| {
+            s.len() == 64
+                && s.bytes()
+                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        })
+    }
+    /// Check the relay result against the same public label displayed by
+    /// Selecta. Ambiguous short labels must never choose the first room.
+    pub fn checked(rooms: Vec<Self>, code: Option<&str>) -> Result<Vec<Self>> {
+        let Some(code) = code else {
+            return Ok(rooms.into_iter().filter(Self::valid).collect());
+        };
+        let code = listener_code(code)?;
+        if rooms.is_empty() {
+            return Ok(rooms);
+        }
+        ensure!(
+            rooms.len() == 1 && rooms[0].valid(),
+            "Ask for a new listener link"
+        );
+        let prefix = u64::from_str_radix(&rooms[0].room[..10], 16)?;
+        ensure!(
+            prefix % 36u64.pow(6) == u64::from_str_radix(&code, 36)?,
+            "Listener code did not match this room"
+        );
+        Ok(rooms)
+    }
     /// Pass this to the join command instead of a room code.
     pub fn invite(&self) -> String {
         format!("listen/{}/{}", self.room, self.key)
@@ -227,34 +255,68 @@ impl PublicRoom {
     }
 }
 pub fn public_rooms() -> Result<Vec<PublicRoom>> {
+    directory(None)
+}
+fn listener_code(code: &str) -> Result<String> {
+    let value = code.trim();
+    ensure!(
+        value.len() == 6 && value.bytes().all(|c| c.is_ascii_alphanumeric()),
+        "Enter the six letters or numbers of the listener code"
+    );
+    Ok(value.to_ascii_uppercase())
+}
+/// Only short listener labels can be put in the request path. Never send a
+/// DJ's invitation to the directory, even when it was pasted into this field.
+pub fn lookup_listener(code: &str) -> Result<Vec<PublicRoom>> {
+    directory(Some(&listener_code(code)?))
+}
+fn directory(code: Option<&str>) -> Result<Vec<PublicRoom>> {
     #[derive(Deserialize)]
     struct List {
         rooms: Vec<PublicRoom>,
     }
-    let mut ws = open(dial_request("/v1/rooms")?)?;
+    let path = code.map_or_else(
+        || "/v1/rooms".to_owned(),
+        |code| format!("/v1/rooms/{code}"),
+    );
+    let mut ws = open(dial_request(&path)?)?;
     let text = ws.read()?.into_text()?;
     let _ = ws.close(None);
     let list: List = serde_json::from_str(&text).context("Unexpected room list")?;
-    Ok(list
-        .rooms
-        .into_iter()
-        .filter(|r| {
-            r.room.len() == 64
-                && r.key.len() == 64
-                && (r.room.clone() + &r.key)
-                    .bytes()
-                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
-        })
-        .collect())
+    PublicRoom::checked(list.rooms, code)
 }
 
 /// What the room clock asks the relay to show in the public list.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub(super) struct Listing {
+    pub unlisted: bool,
     pub name: String,
     pub dj: String,
     pub listeners: usize,
     pub requests: bool,
+}
+impl Listing {
+    fn announce(&self, admission: Cookie) -> String {
+        // A legacy relay must reject the entire command, never silently
+        // ignore a new flag and publish an owner's unlisted room.
+        let verb = if self.unlisted {
+            "unlisted"
+        } else {
+            "announce"
+        };
+        format!(
+            "{verb} {}",
+            serde_json::json!({
+                "name": self.name,
+                "dj": self.dj,
+                "listeners": self.listeners,
+                "requests": self.requests,
+                "app": crate::version::APP,
+                "network": ROOM.stamp(),
+                "key": hex::encode(listen_key(admission)),
+            })
+        )
+    }
 }
 pub(super) enum Door {
     Rotate(Cookie),
@@ -276,7 +338,37 @@ pub(super) struct Registration {
     pub status: Arc<Mutex<String>>,
 }
 impl Registration {
+    #[cfg(test)]
+    pub(super) fn fixture() -> (Self, Receiver<Door>) {
+        let (change, rx) = crossbeam_channel::unbounded();
+        (
+            Self {
+                change,
+                status: Default::default(),
+            },
+            rx,
+        )
+    }
+    pub(super) fn report(&self, unlisted: bool, enabled: bool) -> String {
+        let status = self.status.lock();
+        if !unlisted {
+            return if status.as_str() == "Listener code active" {
+                String::new()
+            } else {
+                status.clone()
+            };
+        }
+        if !enabled {
+            return "Listener code off".into();
+        }
+        match status.as_str() {
+            "Listener code active" => status.clone(),
+            "" | "Listed" => "Starting listener code".into(),
+            reason => format!("Listener code failed: {reason}"),
+        }
+    }
     pub(super) fn rotate(&self, admission: Cookie) {
+        self.status.lock().clear();
         let _ = self.change.send(Door::Rotate(admission));
     }
     pub(super) fn list(&self, listing: Option<Listing>) {
@@ -323,6 +415,7 @@ impl Listener {
                     let next = self.accept(&rx, &tx);
                     let _ = self.socket.close(None);
                     self.shown = None;
+                    self.status.lock().clear();
                     if let Ok(Some(next)) = next {
                         self.admission = next;
                         self.owner = hex::encode(random::<32>());
@@ -372,19 +465,13 @@ impl Listener {
             // directory 30 seconds after the last one.
             let changed = self.listing != self.shown;
             if changed || sent.elapsed() >= Duration::from_secs(10) {
+                if self.shown.as_ref().is_some_and(|l| !l.unlisted)
+                    && self.listing.as_ref().is_some_and(|l| l.unlisted)
+                {
+                    self.socket.send(Message::text("unlist"))?;
+                }
                 let text = match &self.listing {
-                    Some(l) => format!(
-                        "announce {}",
-                        serde_json::json!({
-                            "name": l.name,
-                            "dj": l.dj,
-                            "listeners": l.listeners,
-                            "requests": l.requests,
-                            "app": crate::version::APP,
-                            "network": ROOM.stamp(),
-                            "key": hex::encode(listen_key(self.admission)),
-                        })
-                    ),
+                    Some(l) => l.announce(self.admission),
                     None if self.shown.is_some() => "unlist".into(),
                     None => "ping".into(),
                 };
@@ -412,6 +499,7 @@ impl Listener {
             if let Some(answer) = lane
                 .strip_prefix("refused ")
                 .or_else(|| (lane == "listed").then_some("Listed"))
+                .or_else(|| (lane == "shared").then_some("Listener code active"))
                 .or_else(|| (lane == "unlisted").then_some(""))
             {
                 *self.status.lock() = answer.chars().take(120).collect();
@@ -436,6 +524,67 @@ impl Listener {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn short_listener_lookup_is_exact_and_never_sends_a_dj_invitation() -> Result<()> {
+        let room = PublicRoom {
+            room: format!("abcdef1234{}", "0".repeat(54)),
+            key: "cd".repeat(32),
+            name: "Set".into(),
+            dj: "Alex".into(),
+            listeners: 1,
+            started: 1,
+            app: crate::version::APP.into(),
+            network: ROOM.stamp(),
+            requests: true,
+        };
+        assert_eq!(listener_code(" zf9yk4 ")?, "ZF9YK4");
+        let rows = PublicRoom::checked(vec![room.clone()], Some("zf9yk4"))?;
+        assert_eq!(
+            rows[0].invite(),
+            format!("listen/{}/{}", room.room, room.key)
+        );
+        assert!(PublicRoom::checked(vec![room.clone()], Some("A12345")).is_err());
+        assert!(PublicRoom::checked(vec![room.clone(), room.clone()], Some("ZF9YK4")).is_err());
+        assert!(PublicRoom::checked(vec![], Some("ZF9YK4"))?.is_empty());
+        let mut invalid = room.clone();
+        invalid.key = "invalid".into();
+        assert_eq!(
+            PublicRoom::checked(vec![room.clone(), invalid.clone()], None)?,
+            vec![room]
+        );
+        assert!(PublicRoom::checked(vec![invalid], Some("ZF9YK4")).is_err());
+        for input in [
+            "../abc",
+            "ABCDE",
+            "ABC1234",
+            "12#456",
+            "ZZZ 12",
+            &code(ticket()),
+        ] {
+            assert!(listener_code(input).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn unlisted_uses_a_separate_verb_and_only_the_listener_key() -> Result<()> {
+        let admission = ticket();
+        let mut listing = Listing {
+            unlisted: true,
+            name: "Set".into(),
+            ..Listing::default()
+        };
+        let wire = listing.announce(admission);
+        let value: serde_json::Value =
+            serde_json::from_str(wire.strip_prefix("unlisted ").unwrap())?;
+        assert_eq!(value["key"], hex::encode(listen_key(admission)));
+        assert!(!wire.contains(&code(admission)));
+        assert!(!wire.contains(&hex::encode(secret(admission))));
+        listing.unlisted = false;
+        assert!(listing.announce(admission).starts_with("announce "));
+        Ok(())
+    }
 
     #[test]
     fn slow_upload_keeps_one_complete_websocket_frame() {

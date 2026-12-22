@@ -1,3 +1,4 @@
+import { blocked } from "./control-choices";
 import type {
   Catalog,
   Fields,
@@ -122,6 +123,7 @@ export type RoomGroup = {
     requests: boolean;
     reactions: boolean;
     open_control?: boolean;
+    auto_approve?: boolean;
   };
   requests?: Role[];
   reactions?: { id: number; role: Role; kind: Reaction }[];
@@ -299,6 +301,7 @@ export type Library = {
   totals?: Record<string, number>;
 };
 export type Deck = {
+  has_grid?: boolean;
   id: string;
   rev: number;
   length: number;
@@ -594,7 +597,15 @@ export type StemProgress = {
   active: number | null;
   error: string | null;
 };
+export type PickupMode = "catch" | "instant";
+export type PickupPreferences = {
+  mode: PickupMode;
+  overrides: Record<string, PickupMode>;
+};
+export type MidiPosition = { value: number; waiting: boolean };
 export type Snapshot = {
+  midi_positions?: Record<string, MidiPosition>;
+  midi_targets?: string[];
   obs?: { connected: boolean; missed: number };
   stems?: { available: boolean; decks: Four<StemProgress | null> };
   deck_settings: DeckSettings;
@@ -719,6 +730,7 @@ export type JumpCheck = {
 };
 export type MidiModel = "FLX4" | "FLX6" | "FLX10";
 export type Midi = {
+  pickup?: PickupPreferences;
   pinned: boolean;
   check: null | {
     model: MidiModel;
@@ -754,7 +766,10 @@ export type Midi = {
 export const send = <T = void>(
   cmd: string,
   params: Record<string, unknown> = {},
-) => invoke<T>("request", { req: { cmd, ...stamp(cmd, params) } });
+) =>
+  blocked(cmd, params)
+    ? Promise.reject(new Error("This control is locked to hardware."))
+    : invoke<T>("request", { req: { cmd, ...stamp(cmd, params) } });
 // Send the first action immediately. A continuous drag may replace its own
 // last unsent position, but never a button press, an edit or another control.
 type Pending = {

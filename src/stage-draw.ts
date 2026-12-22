@@ -498,7 +498,8 @@ function testCard(ctx: Ctx, zone: Zone, index: number, w: number, h: number) {
 }
 
 export function drawScene(ctx: Ctx, layout: Layout, s: Scene) {
-  ctx.resetTransform();
+  const scale = ctx.canvas.width / layout.w;
+  ctx.setTransform(scale, 0, 0, ctx.canvas.height / layout.h, 0, 0);
   ctx.globalAlpha = 1;
   ctx.fillStyle = layout.background;
   ctx.fillRect(0, 0, layout.w, layout.h);
@@ -558,6 +559,7 @@ export function drawScene(ctx: Ctx, layout: Layout, s: Scene) {
             h,
             layout,
           ),
+        scale,
       );
     }
     ctx.restore();

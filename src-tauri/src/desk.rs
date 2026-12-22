@@ -592,6 +592,8 @@ impl Desk {
                 result["samples"] = self.rack.lock().labels();
             }
             result["stems"] = self.stems.view(&board);
+            let local = *self.audio.local.lock();
+            self.midi.telemetry(&mut result, &board, &local);
         }
         self.panel(&mut result);
         self.settings(&mut result);
@@ -855,7 +857,12 @@ impl Desk {
             "preview" | "manage" | "lead" | "react" => self.room_request(cmd, &v)?,
             // The public room list. Join one with {"cmd":"join","invite":room.invite}.
             "public_rooms" => {
-                let rooms = selecta_room::stage::public_rooms()?;
+                let rooms = match v.get("code") {
+                    None | Some(Value::Null) => selecta_room::stage::public_rooms()?,
+                    Some(code) => selecta_room::stage::lookup_listener(
+                        code.as_str().context("Invalid listener code")?,
+                    )?,
+                };
                 return Ok(json!(
                     rooms
                         .iter()
@@ -1202,6 +1209,7 @@ impl Desk {
                 .connect(Arc::downgrade(self), field(&v, "enable")?)?,
             "dual" => self.dual(field(&v, "side")?)?,
             "midi" => return Ok(self.midi.report()),
+            "midi_pickup" => self.midi.configure_pickup(&v)?,
             "midi_ports" => return self.midi.port_report(self),
             "midi_patch" => self.midi.choose_ports(self, field(&v, "patch")?)?,
             "midi_check" => {

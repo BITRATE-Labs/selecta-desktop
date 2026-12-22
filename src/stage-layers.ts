@@ -23,6 +23,7 @@ export function composite(
   music: Music,
   mask: CanvasImageSource | undefined,
   paint: (layer: CanvasRenderingContext2D) => void,
+  scale = 1,
 ) {
   // Stage smooths the band envelopes once, so tiled surfaces and both
   // sides of a transition follow the same attack and release.
@@ -34,10 +35,11 @@ export function composite(
   if (!z.stack.length && !mask && opacity === 1 && z.blend === "normal")
     return paint(ctx);
   scratch ??= [buffer(), buffer()];
-  const W = Math.ceil(w),
-    H = Math.ceil(h);
+  const W = Math.ceil(w * scale),
+    H = Math.ceil(h * scale);
   let source = scratch[0](W, H);
   source.save();
+  if (scale !== 1) source.scale(W / w, H / h);
   paint(source);
   source.restore();
   const kick = music.playing ? music.pulse * music.bass : 0;

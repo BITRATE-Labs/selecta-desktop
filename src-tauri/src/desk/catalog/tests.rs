@@ -411,6 +411,60 @@ fn flx_decks(length: usize) -> Result<Arc<Desk>> {
     Ok(desk)
 }
 
+#[test]
+fn pickup_tracks_the_physical_fader_without_moving_the_mix_until_crossing() -> Result<()> {
+    let desk = flx_decks(480_000)?;
+    let send = |n: u8| {
+        desk.midi
+            .test_message(&desk, "lab-flx", vec![[0xb0, 19, n], [0xb0, 51, 0]])
+    };
+    desk.dispatch(json!({"cmd":"midi_pickup","mode":"catch","overrides":{"mix.cross":"instant"}}))?;
+    assert_eq!(
+        desk.dispatch(json!({"cmd":"midi"}))?["pickup"]["mode"],
+        "catch"
+    );
+    let initial = desk.snapshot(false);
+    assert!(
+        initial["midi_targets"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("a.fader"))
+    );
+    assert!(
+        initial["midi_targets"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("mix.master"))
+    );
+    let live = desk.mode.lock().session()?.live.clone();
+    live.lock().mix.board.decks[0].fader = 0.5;
+    send(10)?;
+    send(11)?;
+    let first = desk.snapshot(false);
+    assert_eq!(first["midi_positions"]["a.fader"]["waiting"], true);
+    assert_eq!(live.lock().mix.board.decks[0].fader, 0.5);
+    send(73)?;
+    assert!(wait_for_midi(&desk, 1).decks[0].fader > 0.55);
+    assert_eq!(
+        desk.snapshot(false)["midi_positions"]["a.fader"]["waiting"],
+        false
+    );
+    live.lock().mix.board.decks[0].fader = 0.3;
+    assert_eq!(
+        desk.snapshot(false)["midi_positions"]["a.fader"]["waiting"],
+        true
+    );
+    send(80)?;
+    assert_eq!(live.lock().mix.board.decks[0].fader, 0.3);
+    desk.release_hardware();
+    send(1)?;
+    assert_eq!(
+        desk.snapshot(false)["midi_positions"]["a.fader"]["waiting"],
+        true
+    );
+    Ok(())
+}
+
 fn wait_for_midi(desk: &Desk, need: u64) -> Board {
     use std::time::{Duration, Instant};
     let live = desk.mode.lock().session().unwrap().live.clone();

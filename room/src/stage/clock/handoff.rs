@@ -137,6 +137,7 @@ impl Clock {
         }
         self.turn.timing.proposal = proposal;
         self.settings.listing = None;
+        self.clear_owner_permissions();
         ensure!(
             self.participants
                 .values()

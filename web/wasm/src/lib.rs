@@ -4,6 +4,8 @@
 //! desk (`desk_*`, see desk.rs). A Worker loads the same module to read,
 //! decode and measure tracks off the audio thread (`work_*`).
 mod desk;
+#[cfg(target_arch = "wasm32")]
+mod midi;
 use selecta_room::stage::listen::Listener;
 use std::cell::RefCell;
 

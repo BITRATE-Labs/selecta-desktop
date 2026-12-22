@@ -1,5 +1,7 @@
 //! Manual overrides take precedence over documented controller bindings.
 mod bench;
+#[cfg(test)]
+mod browser;
 pub mod feedback;
 pub mod flx10;
 mod flx4;
@@ -30,20 +32,10 @@ use std::{
     time::Instant,
 };
 
-#[derive(Debug, Clone, Serialize, Deserialize, Eq, PartialEq, Hash)]
-pub struct Key {
-    port: String,
-    status: u8,
-    number: u8,
-}
-#[derive(Debug, Clone)]
-pub struct Gesture {
-    pub target: String,
-    pub value: f64,
-    pub down: bool,
-    pub bank: Option<(u8, u8)>,
-    pub fine: bool,
-}
+mod packet;
+mod pickup;
+pub use packet::{Gesture, Key};
+pub(crate) use pickup::{board_axis, local_axis};
 #[derive(Default, Serialize)]
 pub struct Mapping {
     pub controls: BTreeMap<String, learn::Binding>,
@@ -57,51 +49,13 @@ pub struct Mapping {
 }
 impl Mapping {
     fn parse(&mut self, port: &str, msg: &[u8]) -> Option<Gesture> {
-        if msg.len() != 3 || msg[1] > 127 || msg[2] > 127 {
-            return None;
-        }
-        let (status, value) = match msg[0] & 0xf0 {
-            0x80 => (0x90 | msg[0] & 15, 0),
-            0x90 | 0xb0 | 0xe0 => (msg[0], msg[2]),
-            _ => return None,
-        };
-        let model = self.flx.get(port).map(profile::Decoder::model);
-        let wire = if status & 0xf0 == 0xe0 {
-            flx10::Wire {
-                number: 0,
-                raw: value,
-                amount: f64::from(u16::from(msg[1]) + 128 * u16::from(value)) / 16383.,
-                fine: true,
-            }
-        } else if let Some(d) = self.flx.get_mut(port) {
-            d.decode(status, msg[1], value, Instant::now())?
-        } else {
-            flx10::Wire::plain(msg[1], value)
-        };
-        if matches!(model, Some(Model::Flx6 | Model::Flx10))
-            && (0x90..=0x93).contains(&status)
-            && wire.number == 60
-            && value == 0
-        {
-            // A held key may never issue a release on the old layer.
-            let pad = 0x97 + (status & 3) * 2;
-            self.down.retain(|k| {
-                k.port != port || !(k.status == status || k.status == pad || k.status == pad + 1)
-            });
-        }
-        let k = Key {
-            port: port.to_owned(),
-            status,
-            number: wire.number,
-        };
-        let note = status < 0xb0;
-        let down = wire.amount > 0.;
-        let old = self.down.contains(&k);
-        if down {
-            self.down.insert(k.clone());
-        } else {
-            self.down.remove(&k);
-        }
+        let packet::Event { k, wire, old, down } = packet::decode(
+            self.flx.get_mut(port),
+            &mut self.down,
+            port,
+            msg,
+            Instant::now(),
+        )?;
         if self.suppressed.contains(&k) {
             if !down {
                 self.suppressed.remove(&k);
@@ -130,11 +84,9 @@ impl Mapping {
                 fine: wire.fine,
             });
         }
-        let model = model?;
-        if note && old == down && !model.continuous(&k) {
-            return None;
-        }
-        let g = self.flx.get(port)?.native(&k, &wire)?;
+        let decoder = self.flx.get(port)?;
+        let model = decoder.model();
+        let g = packet::native(decoder, &k, &wire, old, down)?;
         // Fader Start is a different message from the fader's position.
         // The FLX4 doesn't distinguish channel and crossfader starts. On an
         // FLX6 the same physical strip also controls the sampler level.
@@ -185,6 +137,7 @@ pub struct Midi {
     open: Mutex<runtime::Links>,
     out: Mutex<runtime::Output>,
     settings: Mutex<Preferences>,
+    pickup: Mutex<pickup::Pickup>,
     runtime: Mutex<runtime::Status>,
     check: Mutex<Option<bench::Check>>,
     trace: Mutex<trace::Monitor>,
@@ -212,6 +165,7 @@ impl Midi {
             .unwrap_or_default();
         Self {
             writer: Mutex::default(),
+            pickup: Mutex::new(pickup::Pickup::read(&path)),
             patch: Mutex::new(patch),
             path,
             state: Mutex::new(Mapping {

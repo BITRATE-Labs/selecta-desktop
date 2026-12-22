@@ -1,7 +1,7 @@
 // Practice: the desktop UI (../../src) on the browser desk. A click starts
 // the audio (browsers require one) and the worklet's desk, then the desktop
 // app renders into #root as it does on Windows.
-import { djInvite } from "../../src/room-link";
+import { deskInvite } from "../../src/room-link";
 import { useEffect, useCallback, useRef, StrictMode, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { unsupported } from "./room";
@@ -44,7 +44,7 @@ function Start() {
   const [state, set] = useState<"idle" | "preparing" | string>("idle");
   const problem = unsupported();
   const started = useRef(false);
-  const invitation = djInvite(location.hash);
+  const invitation = deskInvite(location.hash);
   const go = useCallback(async () => {
     if (started.current) return;
     started.current = true;

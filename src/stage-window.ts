@@ -27,13 +27,17 @@ export class WindowFrames {
     }
     if (!this.pending && time >= this.next) {
       const request = (this.pending = {});
-      this.next = time + 125;
+      const started = performance.now();
+      this.next = time + 62.5;
       void this.capture().then(
         (image) => {
           if (this.pending !== request) return image.close();
           this.pending = undefined;
           this.current?.close();
           this.current = image;
+          // Leave room for mixing and input when WebView capture is slow.
+          const cost = performance.now() - started;
+          this.next = time + Math.min(250, Math.max(62.5, cost * 2));
         },
         () => {
           if (this.pending !== request) return;

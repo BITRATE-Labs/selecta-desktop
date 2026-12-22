@@ -12,6 +12,7 @@ import { parseLayout, type Layout, type Zone } from "./stage-layout";
 import { drawScene, problem, standby, type DeckView } from "./stage-draw";
 import simple from "./stage-simple.json";
 import orbit from "./stage-orbit.json";
+import { monitorSize } from "./stage-resolution";
 
 type Deck = {
   id: string;
@@ -53,8 +54,8 @@ type Packet = {
 const query = new URLSearchParams(location.search);
 const venue = query.get("live");
 const live = venue === "simple" || venue === "orbit";
-const monitor =
-  !live && query.get("monitor") === "1" && window.parent !== window;
+const embedded = query.get("monitor") === "1" && window.parent !== window;
+const monitor = !live && embedded;
 let port: MessagePort | undefined;
 const demo = !live && !monitor && query.get("demo") === "1";
 const shot = demo && query.has("beat") ? Number(query.get("beat")) : NaN;
@@ -145,8 +146,7 @@ function connect() {
         ["show", "spectrum", "wash", "mirror"].includes(z.content),
     );
   const events = new EventSource(
-    monitor ||
-      (live && query.get("monitor") === "1" && window.parent !== window)
+    embedded
       ? "state?spectrum=1&monitor=1"
       : live || meter
         ? "state?spectrum=1"
@@ -313,6 +313,7 @@ function clearLiveOutput() {
   packet = undefined;
   frame = undefined;
   heardAt = -Infinity;
+  ctx.resetTransform();
   ctx.fillStyle = "#000";
   ctx.fillRect(0, 0, canvas.width, canvas.height);
 }
@@ -324,6 +325,7 @@ function paint() {
     // A stalled stream may resume without resending the layout. Blank it
     // while it is stale and dispose media on actual EventSource loss.
     windows.read(false, t);
+    ctx.resetTransform();
     ctx.fillStyle = "#000";
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     return;
@@ -339,8 +341,11 @@ function paint() {
   );
   const w = scene?.w ?? (venue === "orbit" ? 1920 : 1280),
     h = scene?.h ?? (venue === "orbit" ? 1080 : 720);
-  if (canvas.width !== w) canvas.width = w;
-  if (canvas.height !== h) canvas.height = h;
+  const [width, height] = embedded
+    ? monitorSize(w, h, innerWidth, innerHeight, devicePixelRatio)
+    : [w, h];
+  if (canvas.width !== width) canvas.width = width;
+  if (canvas.height !== height) canvas.height = height;
   if (!scene && (live || monitor)) {
     ctx.fillStyle = "#000";
     ctx.fillRect(0, 0, w, h);
@@ -394,11 +399,11 @@ function paint() {
     const old = program.outgoing;
     if (old) {
       drawScene(ctx, old.layout, { ...state, ...old });
-      if (blend.width !== w) blend.width = w;
-      if (blend.height !== h) blend.height = h;
+      if (blend.width !== width) blend.width = width;
+      if (blend.height !== height) blend.height = height;
       drawScene(blend.getContext("2d")!, scene, { ...state, ...active });
       ctx.globalAlpha = alpha;
-      ctx.drawImage(blend, 0, 0);
+      ctx.drawImage(blend, 0, 0, w, h);
       ctx.globalAlpha = 1;
     } else drawScene(ctx, scene, { ...state, ...active });
     return;
@@ -444,7 +449,7 @@ async function start() {
     else if (window.parent !== window)
       canvas.style.cssText = "width:100vw;height:100vh;object-fit:contain";
     connect();
-    if (window.parent !== window && query.get("monitor") === "1") {
+    if (embedded) {
       visibleMonitor = false;
       new IntersectionObserver(([entry]) => {
         const resume = entry.isIntersecting && !visibleMonitor;

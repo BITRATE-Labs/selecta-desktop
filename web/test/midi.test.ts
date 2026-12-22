@@ -1,0 +1,444 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { MidiPorts } from "../src/midi-ports.ts";
+import {
+  Controller,
+  midiTargets,
+  pickupPreferences,
+} from "../src/midi-controls.ts";
+import type { Snapshot } from "../../src/api";
+
+function pickupRig() {
+  const requests: Record<string, unknown>[] = [];
+  const controller = new Controller((req) => requests.push(req));
+  const deck = {
+    id: "track",
+    rev: 1,
+    length: 1000,
+    range: 6,
+    pitch: 0,
+    low: 1,
+    mid: 1,
+    high: 1,
+    trim: 1,
+    color: 0,
+    fader: 0.5,
+  };
+  const snapshot = {
+    view: {
+      board: {
+        decks: [deck],
+        fx: "filter",
+        master: 0.75,
+        cross: 0,
+        sampler: { level: 0.5 },
+        beat_fx: { depth: 0.5 },
+      },
+      phones: { level: 0.5, blend: 0.5 },
+    },
+    pads: { banks: [], quant: [] },
+  } as unknown as Snapshot;
+  controller.observe(snapshot);
+  const send = (target: string, value: number) =>
+    controller.accept({ target, value, bank: null, fine: false, down: true });
+  return { controller, deck, snapshot, requests, send };
+}
+test("software locks only apply to mapped controller targets before the first input", () => {
+  assert.deepEqual(midiTargets(), []);
+  assert.deepEqual(midiTargets("unknown"), []);
+  const two = midiTargets("FLX4");
+  assert.equal(two.length, 19);
+  assert.ok(!two.includes("c.pitch") && !two.includes("mix.samplelevel"));
+  for (const model of ["FLX6", "FLX10"]) {
+    const targets = midiTargets(model);
+    assert.equal(new Set(targets).size, 34);
+    assert.ok(
+      targets.includes("d.pitch") && targets.includes("mix.samplelevel"),
+    );
+  }
+  assert.deepEqual(
+    pickupPreferences({ overrides: { "a.play": "catch", "a.trim": "catch" } }),
+    { mode: "instant", overrides: { "a.trim": "catch" } },
+  );
+});
+test("Instant is the default and reports normalized physical positions", () => {
+  const { controller, snapshot, requests, send } = pickupRig();
+  send("a.fader", 0.1);
+  send("mix.cross", 0.2);
+  send("a.play", 1);
+  controller.observe(snapshot);
+  assert.equal(requests.length, 3);
+  assert.deepEqual(snapshot.midi_positions, {
+    "a.fader": { value: 0.1, waiting: false },
+    "mix.cross": { value: 0.2, waiting: false },
+  });
+  controller.release();
+  controller.observe(snapshot);
+  assert.deepEqual(snapshot.midi_positions, {});
+});
+test("intermediate worklet replies keep a fast sweep active, but slow external drift rearms it", () => {
+  const { controller, snapshot, requests, send, deck } = pickupRig();
+  controller.setPickup({ mode: "catch", overrides: {} });
+  send("a.fader", 0.5);
+  send("a.fader", 0.65);
+  send("a.fader", 0.8);
+  deck.fader = 0.65;
+  controller.observe(snapshot);
+  send("a.fader", 0.9);
+  assert.equal(requests.length, 4);
+  deck.fader = 0.9;
+  controller.observe(snapshot);
+  for (let i = 0; i < 5; i++) {
+    deck.fader -= 0.005;
+    controller.observe(snapshot);
+  }
+  assert.equal(snapshot.midi_positions?.["a.fader"]?.waiting, true);
+});
+test("Catch blocks distant controls, accepts crossings and rearms after a software change", () => {
+  const { controller, snapshot, requests, send, deck } = pickupRig();
+  controller.setPickup({
+    mode: "catch",
+    overrides: { "mix.cross": "instant" },
+  });
+  send("a.fader", 0.1);
+  send("mix.cross", 0.8);
+  send("a.play", 1);
+  controller.observe(snapshot);
+  assert.equal(requests.length, 2);
+  assert.deepEqual(snapshot.midi_positions?.["a.fader"], {
+    value: 0.1,
+    waiting: true,
+  });
+  send("a.fader", 0.6);
+  send("a.fader", 0.75);
+  assert.equal(requests.length, 4);
+  deck.fader = 0.75;
+  controller.observe(snapshot);
+  deck.fader = 0.25;
+  controller.observe(snapshot);
+  assert.equal(snapshot.midi_positions?.["a.fader"]?.waiting, true);
+  send("a.fader", 0.6);
+  assert.equal(requests.length, 4);
+  send("a.fader", 0.25 + 1 / 127);
+  assert.equal(requests.length, 5);
+  controller.release();
+  send("a.fader", 0);
+  assert.equal(requests.length, 5);
+});
+test("a moving software target cannot forge a crossing, and Catch can be enabled per control", () => {
+  const { controller, snapshot, requests, send, deck } = pickupRig();
+  controller.setPickup({ mode: "instant", overrides: { "a.fader": "catch" } });
+  send("a.fader", 0.1);
+  deck.fader = 0.2;
+  controller.observe(snapshot);
+  send("a.fader", 0.3);
+  assert.equal(requests.length, 0);
+  send("a.fader", 0.15);
+  assert.equal(requests.length, 1);
+});
+test("pitch follows the parked manual position and leaves BPM handoffs to the engine", () => {
+  const { controller, snapshot, send, requests } = pickupRig();
+  const deck = snapshot.view.board.decks[0];
+  deck.pitch = -3;
+  deck.sync = true;
+  deck.leader = 1;
+  controller.setPickup({ mode: "catch", overrides: {} });
+  send("a.pitch", 0.75);
+  assert.equal(requests.length, 0);
+  send("a.pitch", 0.25);
+  assert.equal(requests.length, 1);
+  controller.release();
+  deck.held_bpm = 172;
+  send("a.pitch", 0.9);
+  assert.equal(requests.length, 2);
+});
+test("each continuous hardware control uses its own normalized software range", () => {
+  const { controller, requests, send } = pickupRig();
+  controller.setPickup({ mode: "catch", overrides: {} });
+  for (const key of [
+    "a.trim",
+    "a.low",
+    "a.mid",
+    "a.high",
+    "a.color",
+    "a.fader",
+    "a.pitch",
+    "mix.cross",
+    "mix.master",
+    "mix.samplelevel",
+    "mix.beatdepth",
+    "mix.phones",
+    "mix.blend",
+  ]) {
+    const before = requests.length;
+    send(key, 0.1);
+    assert.equal(requests.length, before, key);
+    send(key, 0.495);
+    assert.equal(requests.length, before + 1, key);
+  }
+});
+
+function rig() {
+  const sent: number[][] = [],
+    received: unknown[] = [],
+    changes: string[] = [];
+  const port = (id: string, name: string) => ({
+    id,
+    name,
+    state: "connected",
+    connection: "closed",
+    onmidimessage: null as null | ((e: unknown) => void),
+    open: async () => {},
+    close: async () => {},
+    send: (bytes: number[]) => sent.push(bytes),
+  });
+  const input = port("i", "DDJ-FLX4"),
+    output = port("o", "DDJ-FLX4");
+  const access = {
+    inputs: new Map([["i", input]]),
+    outputs: new Map([["o", output]]),
+    sysexEnabled: false,
+    onstatechange: null as null | (() => void),
+  };
+  const session = new MidiPorts(
+    (req) => {
+      if (req.op === "detect")
+        return {
+          model: req.name === "DDJ-FLX4" ? "FLX4" : undefined,
+          messages: [],
+        };
+      if (req.op === "input") received.push(req);
+      return {
+        model: "FLX4",
+        messages:
+          req.op === "connect"
+            ? [[240, 1, 247]]
+            : [[144, 1, req.op === "disconnect" ? 0 : 127]],
+      };
+    },
+    () => {},
+    () => changes.push("release"),
+    () => {},
+  );
+  return { input, output, access, session, sent, received, changes };
+}
+test("input, feedback and shutdown use only the selected endpoints", async () => {
+  const { input, access, session, sent, received, changes } = rig();
+  await session.enable(access as unknown as MIDIAccess);
+  assert.deepEqual(sent, []);
+  input.onmidimessage!({ data: new Uint8Array([144, 11, 127]), timeStamp: 3 });
+  assert.equal(received.length, 1);
+  session.feedback({});
+  assert.deepEqual(sent.at(-1), [144, 1, 127]);
+  session.stop();
+  assert.equal(input.onmidimessage, null);
+  assert.deepEqual(sent.at(-1), [144, 1, 0]);
+  assert.equal(access.onstatechange, null);
+  assert.deepEqual(changes, ["release"]);
+});
+test("a disconnected input releases controls and reconnects only to the same port", async () => {
+  const { input, access, session, changes } = rig();
+  access.sysexEnabled = true;
+  await session.enable(access as unknown as MIDIAccess);
+  input.state = "disconnected";
+  access.onstatechange!();
+  assert.equal(input.onmidimessage, null);
+  assert.deepEqual(changes, ["release"]);
+  input.state = "connected";
+  access.onstatechange!();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(typeof input.onmidimessage, "function");
+  session.stop();
+});
+test("ambiguous identical units require explicit selection", async () => {
+  const { access, input, session } = rig();
+  access.inputs.set("i2", { ...input, id: "i2" });
+  await session.enable(access as unknown as MIDIAccess);
+  assert.equal(input.onmidimessage, null);
+  session.stop();
+});
+test("deck actions carry edit identity, center EQ is neutral and disconnect releases touch", () => {
+  const requests: unknown[] = [];
+  const control = new Controller((r) => requests.push(r));
+  const d = { id: "a track", rev: 5, playing: false, length: 300000 };
+  control.observe({
+    view: { board: { decks: [d], fx: "filter" } },
+    pads: { shift: [], quant: [], banks: [], pages: [] },
+  } as never);
+  const event = (name: string, value = 1) =>
+    control.accept({
+      target: "a." + name,
+      value,
+      down: true,
+      fine: false,
+      bank: null,
+    });
+  event("play");
+  event("low", 64 / 127);
+  event("left16");
+  event("touch");
+  control.release();
+  assert.deepEqual(
+    requests.map((r) => {
+      const { op, value, rev } = (
+        r as { change: { op: string; value: number; rev: number } }
+      ).change;
+      return [op, value, rev];
+    }),
+    [
+      ["play", 0, 5],
+      ["low", 1, 5],
+      ["beat_jump", -16, 5],
+      ["touch", 1, 5],
+      ["let_go", 0, 5],
+    ],
+  );
+});
+
+import { readFileSync } from "node:fs";
+import { PracticeDesk } from "../src/practice-wasm.ts";
+import type { Request, Response } from "../src/midi-ports.ts";
+test("the shipped WASM maps all three controllers onto checked desk commands and returns real lights", () => {
+  const module = new WebAssembly.Module(
+    readFileSync(new URL("../public/listener.wasm", import.meta.url)),
+  );
+  const json = (v: unknown) => new TextEncoder().encode(JSON.stringify(v));
+  const parse = (r: { ok: boolean; data: Uint8Array }) => {
+    const value = new TextDecoder().decode(r.data);
+    assert.ok(r.ok, value);
+    return JSON.parse(value);
+  };
+  const desk = new PracticeDesk(module, new Uint8Array(32));
+  const none = new Uint8Array();
+  assert.ok(desk.open(none, none, none, json([])).ok);
+  const ask = (r: Record<string, unknown>) => parse(desk.request(json(r)));
+  const control = new Controller(ask);
+  const map = new PracticeDesk(module, new Uint8Array(32));
+  const decode = (r: Request): Response => parse(map.midi(json(r)));
+  for (const model of ["FLX4", "FLX6", "FLX10"]) {
+    const name = "DDJ-" + model;
+    assert.equal(decode({ op: "detect", name }).model, model);
+    assert.equal(decode({ op: "connect", name }).model, model);
+    const snapshot = ask({ cmd: "snapshot", navigation: true });
+    const panel = control.observe(snapshot);
+    assert.ok(decode({ op: "feedback", panel }).messages.length > 0);
+    const gesture = decode({
+      op: "input",
+      bytes: [144, 84, 127],
+      now: 1,
+    }).gesture!;
+    assert.equal(gesture.target, "a.cue");
+    control.accept(gesture);
+    assert.equal(
+      ask({ cmd: "snapshot" }).view.phones.cue[0],
+      !snapshot.view.phones.cue[0],
+    );
+    control.setPickup({ mode: "catch", overrides: {} });
+    const low = () => {
+      const snap = ask({ cmd: "snapshot" });
+      return (snap.plan ?? snap.view.board).decks[0].low;
+    };
+    const initial = low();
+    const knob = (msb: number) => {
+      decode({ op: "input", bytes: [0xb0, 0x0f, msb], now: 2 });
+      const event = decode({
+        op: "input",
+        bytes: [0xb0, 0x2f, 0],
+        now: 3,
+      }).gesture!;
+      assert.equal(event.target, "a.low");
+      control.accept(event);
+    };
+    knob(10);
+    assert.equal(low(), initial);
+    knob(90);
+    assert.ok(
+      low() > 1,
+      model +
+        " expected high EQ after crossing " +
+        initial +
+        " but got " +
+        low(),
+    );
+    control.release();
+    control.setPickup({ mode: "instant", overrides: {} });
+    knob(64);
+    control.release();
+    assert.ok(decode({ op: "disconnect" }).messages.length > 0);
+  }
+});
+
+test("reading initial positions requires an explicit opt-in as well as permission", async () => {
+  for (const permission of [false, true])
+    for (const optIn of [false, true]) {
+      const { session, access, sent } = rig();
+      access.sysexEnabled = permission;
+      await session.enable(access as unknown as MIDIAccess, optIn);
+      assert.equal(
+        sent.some((m) => m[0] === 240),
+        permission && optIn,
+      );
+      session.stop();
+    }
+});
+test("a busy port is cleaned up without opening unrelated devices", async () => {
+  const { input, session, access } = rig();
+  input.open = async () => {
+    throw new Error("busy");
+  };
+  await session.enable(access as unknown as MIDIAccess);
+  assert.ok(session.error);
+  assert.equal(input.onmidimessage, null);
+  assert.equal(access.onstatechange, null);
+});
+test("a late output gets lights after the input connects", async () => {
+  const { session, access, output, sent } = rig();
+  output.state = "disconnected";
+  await session.enable(access as unknown as MIDIAccess);
+  assert.equal(session.connected?.output, undefined);
+  output.state = "connected";
+  access.onstatechange!();
+  await new Promise((r) => setTimeout(r, 0));
+  session.feedback({});
+  assert.deepEqual(sent.at(-1), [144, 1, 127]);
+  session.stop();
+});
+test("an old pending open cannot take over after disconnect", async () => {
+  const { session, access, input } = rig();
+  let complete = () => {};
+  input.open = () =>
+    new Promise<void>((ok) => {
+      complete = ok;
+    });
+  const pending = session.enable(access as unknown as MIDIAccess);
+  session.stop();
+  complete();
+  await pending;
+  assert.equal(input.onmidimessage, null);
+  assert.equal(session.connected, undefined);
+});
+test("FLX4 color changes bypass, restore and cycle without selecting Off", () => {
+  const requests: Record<string, unknown>[] = [];
+  const control = new Controller((r) => requests.push(r));
+  for (const [name, fx] of [
+    ["colortoggle", "space"],
+    ["colortoggle", "off"],
+    ["colorcycle", "noise"],
+  ]) {
+    control.observe({
+      view: { board: { decks: [{}], fx } },
+      pads: { banks: [] },
+    } as never);
+    control.accept({
+      target: "mix." + name,
+      down: true,
+      bank: null,
+      fine: false,
+      value: 1,
+    });
+  }
+  assert.deepEqual(
+    requests.map((r) => (r.change as { value: number }).value),
+    [0, 2, 1],
+  );
+});

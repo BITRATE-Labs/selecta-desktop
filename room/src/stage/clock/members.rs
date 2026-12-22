@@ -106,7 +106,12 @@ impl Clock {
             .get(&who)
             .is_some_and(|p| p.person.live && p.person.connected)
     }
+    pub(super) fn clear_owner_permissions(&mut self) {
+        self.listener_name = None;
+        self.settings.auto_approve = Some(false);
+    }
     fn owner(&mut self, who: Actor) {
+        self.clear_owner_permissions();
         for (&id, p) in &mut self.participants {
             if id == who {
                 p.person.access = Access::Owner
@@ -120,6 +125,9 @@ impl Clock {
         self.update(&format!("{} now owns this room.", self.name(who)));
     }
     pub(super) fn successor(&mut self, departed: Actor, access: Access) {
+        if access == Access::Owner {
+            self.clear_owner_permissions();
+        }
         if self
             .members
             .poll
@@ -283,6 +291,40 @@ impl Clock {
                     }
                     None => None,
                 };
+                self.listener_name = None;
+                self.roster_changed = true;
+            }
+            Manage::ListenerCode { name } => {
+                ensure!(
+                    access == Access::Owner,
+                    "Only the owner can share a listener code"
+                );
+                ensure!(self.settings.listing.is_none(), "Unlist the room first");
+                let door = self
+                    .registration
+                    .as_ref()
+                    .context("This room has no listener code")?;
+                self.listener_name = match name {
+                    Some(name) => {
+                        let name = label(&name, 40);
+                        ensure!(!name.is_empty(), "Name the room first");
+                        Some(name)
+                    }
+                    None => None,
+                };
+                door.status.lock().clear();
+                self.roster_changed = true;
+            }
+            Manage::AutoApprove { enabled } => {
+                ensure!(
+                    access == Access::Owner,
+                    "Only the owner can automatically accept DJs"
+                );
+                ensure!(
+                    !enabled || self.settings.requests,
+                    "Turn on requests to play first"
+                );
+                self.settings.auto_approve = Some(enabled);
                 self.roster_changed = true;
             }
             Manage::OpenControl { enabled } => {
@@ -305,6 +347,7 @@ impl Clock {
                 self.settings.reactions = reactions;
                 if !requests {
                     self.asks.clear();
+                    self.settings.auto_approve = Some(false);
                 }
                 self.roster_changed = true;
             }
@@ -330,8 +373,12 @@ impl Clock {
                     self.asks.len() < MAX_ASKS,
                     "The host has several requests already. Try again later"
                 );
-                self.asks.push(who);
-                self.update(&format!("{} asks to play.", self.name(who)));
+                if self.settings.auto_approve == Some(true) {
+                    self.accept_listener(who);
+                } else {
+                    self.asks.push(who);
+                    self.update(&format!("{} asks to play.", self.name(who)));
+                }
             }
             Manage::Answer { target, accept } => {
                 ensure!(
@@ -341,8 +388,7 @@ impl Clock {
                 ensure!(self.asks.contains(&target), "That request has ended");
                 self.asks.retain(|a| *a != target);
                 if accept {
-                    self.participants.get_mut(&target).unwrap().person.access = Access::Member;
-                    self.update(&format!("{} joined the DJs.", self.name(target)));
+                    self.accept_listener(target);
                 } else {
                     self.cooldown.insert(target, self.now + COOLDOWN);
                     self.notice(target, "The host can’t take requests right now");
@@ -351,6 +397,10 @@ impl Clock {
             }
         }
         Ok(())
+    }
+    fn accept_listener(&mut self, target: Actor) {
+        self.participants.get_mut(&target).unwrap().person.access = Access::Member;
+        self.update(&format!("{} joined the DJs.", self.name(target)));
     }
     fn remove(&mut self, target: Actor, by_vote: bool) -> Result<()> {
         ensure!(

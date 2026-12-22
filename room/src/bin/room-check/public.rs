@@ -2,7 +2,9 @@
 //! process. `public` needs SELECTA_ROOMS_LOCAL pointing at a local
 //! `wrangler dev` relay and starts a second process that joins from the list.
 use super::*;
-use selecta_room::stage::{Access, Manage, Reaction, local_listener, public_rooms};
+use selecta_room::stage::{
+    Access, Manage, Reaction, local_listener, lookup_listener, public_id, public_rooms,
+};
 
 fn access(d: &Desk, who: Actor) -> Option<Access> {
     d.metrics()
@@ -65,8 +67,27 @@ pub(super) fn local() -> Result<()> {
 }
 
 pub(super) fn host() -> Result<()> {
+    ensure!(
+        std::env::var("SELECTA_ROOMS_LOCAL")
+            .ok()
+            .and_then(|s| s.parse::<std::net::SocketAddrV4>().ok())
+            .is_some_and(|addr| addr.ip().is_loopback()),
+        "Run the directory check against a local relay"
+    );
     let name = format!("Check {}", std::process::id());
     let relay = Relay::coded()?.with_playout(playout());
+    let id = public_id(&relay.invite()).context("Missing public room ID")?;
+    let mut prefix = u64::from_str_radix(&id[..10], 16)?;
+    let mut code = String::new();
+    for _ in 0..6 {
+        code.insert(
+            0,
+            char::from_digit((prefix % 36) as u32, 36)
+                .unwrap()
+                .to_ascii_uppercase(),
+        );
+        prefix /= 36;
+    }
     let home = relay.bootstrap();
     let clock = thread::spawn(move || relay.run(Duration::from_secs(2)));
     let epoch = Instant::now();
@@ -87,6 +108,36 @@ pub(super) fn host() -> Result<()> {
         public_rooms().is_ok_and(|list| list.iter().all(|r| r.name != name))
     })?;
     eprintln!("Unlisted");
+    owner.wait("public code removed", |_| {
+        lookup_listener(&code).is_ok_and(|rooms| rooms.is_empty())
+    })?;
+    owner.room.manage(Manage::ListenerCode {
+        name: Some(name.clone()),
+    })?;
+    owner.wait("listener code registration", |d| {
+        d.metrics().settings.listed == "Listener code active"
+    })?;
+    ensure!(
+        public_rooms()?.iter().all(|room| room.room != id),
+        "Unlisted room was published"
+    );
+    let rooms = lookup_listener(&code)?;
+    ensure!(
+        rooms.len() == 1 && rooms[0].room == id && rooms[0].name == name,
+        "Wrong unlisted room"
+    );
+    owner.room.manage(Manage::AutoApprove { enabled: true })?;
+    owner.wait("automatic approval enabled", |d| {
+        d.metrics().settings.auto_approve == Some(true)
+    })?;
+    let guest = Desk::open(&rooms[0].invite(), 2, None, Instant::now())?;
+    listen(None, &guest)?;
+    owner.room.manage(Manage::ListenerCode { name: None })?;
+    owner.wait("listener code removed", |_| {
+        lookup_listener(&code).is_ok_and(|rooms| rooms.is_empty())
+    })?;
+    eprintln!("Unlisted listener joined, requested play, was promoted, and sharing stopped");
+    drop(guest);
     drop(owner);
     let _ = clock.join();
     Ok(())

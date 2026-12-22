@@ -1,3 +1,5 @@
+import { getChoices, targets } from "./control-choices";
+import { canAutomate, controlKey } from "./pickup-rules";
 import { useRef, useState, useLayoutEffect } from "react";
 import {
   bpm,
@@ -56,6 +58,8 @@ export function useAutoMix(s: Snapshot | undefined, lib: Library) {
         },
       );
     }
+    const allowed = (side: number) =>
+      canAutomate(getChoices(), targets(s), controlKey(side, "fader"));
     try {
       if (r.deadline && now > r.deadline)
         throw Error("Timed out waiting for the deck or queue.");
@@ -104,6 +108,8 @@ export function useAutoMix(s: Snapshot | undefined, lib: Library) {
         if (d.assign && Math.abs(board.cross) > 0.05)
           throw Error("Center the crossfader first.");
         r.mix = startMix(decks, target, id);
+        if (!allowed(target) || !allowed(r.mix.source))
+          throw Error("Controller settings prevent automatic fades.");
         r.deadline = now + 30000;
         dispatch(load(target, song, s, !r.recycle, !!r.recycle));
         return;
@@ -117,6 +123,8 @@ export function useAutoMix(s: Snapshot | undefined, lib: Library) {
         ((a.assign || b.assign) && Math.abs(board.cross) > 0.05)
       )
         throw Error("Check the mixer routing.");
+      if (!allowed(m.source) || !allowed(m.target))
+        throw Error("Controller settings prevent automatic fades.");
       if (r.pending) {
         if (
           Math.abs(a.fader - r.pending.from) > 0.001 ||

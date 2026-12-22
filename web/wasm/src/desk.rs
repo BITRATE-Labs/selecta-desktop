@@ -504,6 +504,8 @@ impl Desk {
             // this build can join, as the desktop does.
             "public_rooms" => {
                 let rooms: Vec<PublicRoom> = field(v, "rooms")?;
+                let code: Option<String> = serde_json::from_value(v["code"].clone())?;
+                let rooms = PublicRoom::checked(rooms, code.as_deref())?;
                 let rooms: Vec<Value> = rooms
                     .iter()
                     .map(|r| {
@@ -694,13 +696,25 @@ impl Desk {
     fn cues(&mut self, v: &Value) -> Result<()> {
         let i = field::<usize>(v, "side")?;
         let d = self.core.prepared(i)?;
-        let jump = if v["action"] == "memory" {
+        let jump = if matches!(v["action"].as_str(), Some("memory" | "adjacent")) {
             ensure!(
                 d.id == field::<Id>(v, "id")? && d.rev == field::<u64>(v, "rev")?,
                 "Track changed. Press again."
             );
-            catalog::memory_cue(&mut self.shelf.lock().local, &d)?;
-            None
+            let mut shelf = self.shelf.lock();
+            if v["action"] == "adjacent" {
+                Some(catalog::adjacent(
+                    &shelf.local,
+                    std::iter::empty(),
+                    i,
+                    &d,
+                    field(v, "forward")?,
+                    field(v, "hot_only")?,
+                )?)
+            } else {
+                catalog::memory_cue(&mut shelf.local, &d)?;
+                None
+            }
         } else {
             ensure!(
                 d.id == field::<Id>(v, "id")? && d.rev == field::<u64>(v, "rev")?,
@@ -996,6 +1010,27 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    #[test]
+    fn browser_select_applies_mute_only_when_requested() {
+        let (mut row, _) = study(1).unwrap();
+        row.path = "Music/Study.wav".into();
+        for mute in [false, true] {
+            let mut desk = Desk::open(b"", b"", b"", b"[]").unwrap();
+            desk.request(json!({"cmd": "add_rows", "rows": [row], "analyze": true}))
+                .unwrap();
+            let mut change = json!({"op":"select","side":0,"id":row.id});
+            if mute {
+                change["mute_on_load"] = json!(true);
+            }
+            desk.request(json!({"cmd":"control", "change":change}))
+                .unwrap();
+            let board = desk.core.mode.lock().session().unwrap().planned();
+            assert_eq!(board.decks[0].id, row.id);
+            assert_eq!(board.decks[0].fader, if mute { 0. } else { 1. });
+            assert!(!board.decks[0].playing);
+        }
+    }
+
     /// Own music in a tab: a row joins, its load waits for the clip the page
     /// decodes, hot cues and memory cues land in the saved catalogue, and the
     /// catalogue opens again after a reload.
@@ -1055,5 +1090,24 @@ mod tests {
         }
         assert_eq!(desk.snapshot(false)["recent"], json!([[id, 1]]));
         assert_eq!(desk.collection()["totals"][id.to_string()], 1);
+        let before = desk.core.prepared(0).unwrap();
+        let mut previous = json!({"cmd":"cues","action":"adjacent","side":0,
+            "id":id,"rev":before.rev + 1,"forward":false,"hot_only":true});
+        assert!(
+            desk.request(previous.clone())
+                .unwrap_err()
+                .to_string()
+                .contains("Track changed")
+        );
+        previous["rev"] = json!(before.rev);
+        desk.request(previous.clone()).unwrap();
+        for _ in 0..100 {
+            desk.render(128, 0.);
+        }
+        let after = desk.core.prepared(0).unwrap();
+        assert!(after.pos < before.pos);
+        previous["hot_only"] = json!(false);
+        previous["rev"] = json!(after.rev);
+        desk.request(previous).unwrap();
     }
 }

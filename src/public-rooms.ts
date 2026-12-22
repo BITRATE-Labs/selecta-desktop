@@ -8,7 +8,8 @@ import type { Listing } from "./room-preferences";
 export type { Listing } from "./room-preferences";
 export type Bubble = { kind: string; from: string };
 
-export const listPublicRooms = () => send<PublicRoom[]>("public_rooms");
+export const listPublicRooms = (code?: string) =>
+  send<PublicRoom[]>("public_rooms", code ? { code } : {});
 const manage = (change: object) => issue("manage", { change });
 // Owner only, and only rooms with a code. The relay's answer arrives as
 // settings.listed.
@@ -16,6 +17,8 @@ export const setListing = (name: string | null) =>
   manage({ action: "listing", name });
 export const setOpenControl = (enabled: boolean) =>
   manage({ action: "open_control", enabled });
+export const setAutoApprove = (enabled: boolean) =>
+  manage({ action: "auto_approve", enabled });
 export const setSettings = (requests: boolean, reactions: boolean) =>
   manage({ action: "settings", requests, reactions });
 export const respond = (target: string, accept: boolean) =>

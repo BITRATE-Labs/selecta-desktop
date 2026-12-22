@@ -248,9 +248,9 @@ try {
     "a public link opens anonymous listening without a DJ code",
     async () => {
       const hash = await A.evaluate(
-        `document.querySelector('li[data-room="Web check"] a').hash`,
+        `document.querySelector('li[data-room="Web check"] a[href*="#listen="]').hash`,
       );
-      if (!/^#listen=[a-f0-9]{64}$/.test(hash))
+      if (!/^#listen=[A-Z0-9]{6}$/.test(hash))
         throw Error("Invalid spectator link");
       await load(A, hash);
       await until(

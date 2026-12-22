@@ -12,14 +12,16 @@ import {
 } from "../../src/shell-rules";
 import "../../src/welcome.css";
 import {
-  djInvite,
-  findPublic,
+  deskInvite,
+  roomLink,
+  pastedCode,
   linkedRoom,
+  resolvePublic,
   listenerLink,
 } from "../../src/room-link";
 import { Cursors } from "./spectator";
 import { Ear } from "./ear";
-import { invite, publicRooms, type PublicRoom } from "./relay";
+import { invite, lookupRoom, publicRooms, type PublicRoom } from "./relay";
 import {
   listenerModule,
   Listening,
@@ -63,20 +65,28 @@ function Home({ join }: { join: (code: string, name?: string) => void }) {
     window.addEventListener("hashchange", changed);
     return () => window.removeEventListener("hashchange", changed);
   }, []);
-  const [chosen, choose] = useState<Listed>();
+  const [chosen, choose] = useState<{ target: string; room: Listed }>();
   const [rooms, setRooms] = useState<Listed[] | null | undefined>();
   useEffect(() => {
-    if (chosen && chosen.room === target) return;
+    if (chosen && chosen.target === target) return;
     let live = true;
     const load = async () => {
-      const list = await publicRooms();
+      const short = target?.length === 6;
+      const single = short ? await lookupRoom(target) : undefined;
+      const list = short
+        ? single === null
+          ? null
+          : single
+            ? [single]
+            : []
+        : await publicRooms();
       const why = list ? await problems(list).catch(() => []) : [];
       if (!live) return;
       const rows =
         list?.map((r, i) => ({ ...r, problem: why[i] ?? "" })) ?? null;
       setRooms(rows);
-      const linked = rows?.find((r) => r.room === target);
-      if (linked && !linked.problem) choose(linked);
+      const linked = resolvePublic(rows ?? [], target);
+      if (target && linked && !linked.problem) choose({ target, room: linked });
     };
     void load();
     const t = setInterval(() => {
@@ -88,9 +98,9 @@ function Home({ join }: { join: (code: string, name?: string) => void }) {
     };
   }, [chosen, target]);
   const match =
-    chosen && chosen.room === target
-      ? chosen
-      : rooms?.find((r) => r.room === target);
+    chosen && chosen.target === target
+      ? chosen.room
+      : resolvePublic(rooms ?? [], target);
   if (target) {
     const back = () => {
       history.replaceState(null, "", location.pathname);
@@ -115,7 +125,7 @@ function Home({ join }: { join: (code: string, name?: string) => void }) {
               ? "Public rooms are unavailable right now."
               : match
                 ? match.problem
-                : "This room has ended or is no longer public."}
+                : "Room unavailable. Check the code or ask for a new link."}
         </p>
         <button onClick={back}>All rooms</button>
         {match && match.problem.includes("Reload") && (
@@ -129,9 +139,10 @@ function Home({ join }: { join: (code: string, name?: string) => void }) {
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          const match = findPublic(rooms ?? [], code);
-          if (match) join(invite(match), match.name);
-          else if (code.trim()) join(code.trim());
+          const entry = pastedCode(code).trim();
+          if (/^[a-z0-9]{6}$/i.test(entry))
+            location.hash = "listen=" + entry.toUpperCase();
+          else if (entry) join(entry);
         }}
       >
         <input
@@ -172,11 +183,17 @@ function Home({ join }: { join: (code: string, name?: string) => void }) {
                   {r.problem && <small>{r.problem}</small>}
                 </span>
                 <a
+                  href={roomLink(r.room, location.origin)}
+                  aria-label={"Open decks for " + r.name}
+                >
+                  Decks
+                </a>
+                <a
                   href={listenerLink(r.room, location.origin)}
                   aria-label={"Listener link for " + r.name}
                   title="Copy or share this listener link"
                 >
-                  Link
+                  Radio link
                 </a>
                 <button
                   disabled={!!r.problem}
@@ -288,7 +305,8 @@ function Room({
     feedRef.current = outside;
     setFeed(outside);
     shown.current = null;
-    const check = location.hash.startsWith("#check");
+    const check =
+      location.hash.startsWith("#check") && !linkedRoom(location.hash);
     // The audio checks (web/check-audio.mjs, web/check-relay.mjs) collect
     // mixer digests here.
     const hook = window as {
@@ -628,7 +646,7 @@ function App() {
   );
 }
 
-const invitation = djInvite(location.hash);
+const invitation = deskInvite(location.hash);
 if (invitation) location.replace("/app#join=" + invitation);
 const root = createRoot(document.getElementById("root")!);
 root.render(

@@ -251,7 +251,8 @@ impl Midi {
         let ports = self.ports.lock().clone();
         let settings = self.prefs();
         let check = self.inspection();
-        json!({"ports":ports,"mapping":&*self.state.lock(),"profile":status,"settings":settings,"check":check,"pinned":self.patch.lock().manual()})
+        let pickup = self.pickup.lock().preferences.clone();
+        json!({"ports":ports,"mapping":&*self.state.lock(),"profile":status,"settings":settings,"pickup":pickup,"check":check,"pinned":self.patch.lock().manual()})
     }
     pub(crate) fn configure(&self, desk: &Arc<Desk>, change: Setting) -> Result<()> {
         {
@@ -357,7 +358,11 @@ impl Midi {
         if matches!(msg, [0x93 | 0x83, 13, _])
             && let Some(d) = self.state.lock().flx.get_mut(port)
         {
+            let sampler = d.sampler();
             d.layer(msg);
+            if sampler != d.sampler() {
+                self.pickup.lock().sampler_changed();
+            }
         }
         if self.trace.lock().read(at, port, msg) {
             return Ok(());
@@ -385,7 +390,7 @@ impl Midi {
         let gesture = self.state.lock().parse(port, msg);
         if let Some(g) = gesture {
             self.runtime.lock().last = g.target.clone();
-            desk.midi_gesture(g)?
+            desk.midi_gesture(port, g)?
         }
         Ok(())
     }
@@ -783,6 +788,7 @@ impl Midi {
         // A new input or output: adopt the hardware's switch and fader positions.
         // The reply is ordinary input and goes through the usual mapping.
         if fresh && let Some(request) = active_model.and_then(Model::state_request) {
+            self.pickup.lock().begin_dump();
             let sent = if let Some((_, conn)) = out.connection.as_mut() {
                 conn.send(request).is_ok()
             } else if let Some((scan, port, _)) = desired

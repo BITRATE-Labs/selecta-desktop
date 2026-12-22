@@ -1,12 +1,24 @@
+import {
+  changeChoices,
+  targets,
+  useChoices,
+  setMapped,
+  isLocked,
+} from "./control-choices";
+import { PhysicalContext, usePhysicalState } from "./physical";
+import { controlKey } from "./pickup-rules";
+import { desktopSetup, FirstRun, finishSetup, setupHistory } from "./first-run";
+import { offerSetup } from "./first-run-rules";
 import "./upgrade-preferences";
 import { RoomToast } from "./room-toast";
-import { djInvite } from "./room-link";
+import { deskInvite } from "./room-link";
 import { MixHistory, loadedPick, queueKey } from "./smart-load";
 import { useAutoMix } from "./use-auto-mix";
 import { deckOrder, deckPairs } from "./deck-order";
 import { RoomPointers } from "./pointers";
 import { AgentFlashes } from "./agent-flash";
 import { useAnalysis } from "./auto-cues";
+import { useDropAlign, armDrop } from "./use-drop-align";
 import { Visuals } from "./visuals";
 import { reconnectObs } from "./obs-connect";
 import {
@@ -134,6 +146,7 @@ import { useWaveZoom } from "./wave-gesture";
 import { ClipEditor } from "./clip-editor";
 
 type Panel =
+  | "setup"
   | "xml"
   | "linked-libraries"
   | "folders"
@@ -203,8 +216,12 @@ function App() {
     };
   }, [rawLibrary, tags]);
   const [tagSelection, reviewTags] = useState<Song[]>([]);
+  const [priorSetup] = useState(setupHistory);
+  const [setupStep, stepSetup] = useState<1 | 2>(1);
+  const returnSetup = useRef(false);
+  const checkedSetup = useRef(false);
   const [modal, show] = useState<Panel>(() =>
-      djInvite(location.hash) ? "room" : "",
+      deskInvite(location.hash) ? "room" : "",
     ),
     [notice, say] = useState(""),
     [crashed, crash] = useState(false),
@@ -268,8 +285,16 @@ function App() {
   }, [layout.quantize, layout.camelot, reviewing]);
   const navigate = useRef<(x: Snapshot) => void>(() => {});
   const [busy, doing] = useState("");
+  const [monitorHost, setMonitorHost] = useState<HTMLDivElement | null>(null);
   const browser = useRef<BrowserApi>(null);
   const latest = useRef(s);
+  const byId = songMap(lib.songs);
+  const autoMix = useAutoMix(s, lib);
+  const analyzed = useAnalysis(s, byId);
+  const { live: liveLoad } = useChoices();
+  const physical = usePhysicalState(s?.midi_positions, targets(s));
+  useLayoutEffect(() => setMapped(s), [s]);
+  const dropped = useDropAlign(s, analyzed, autoMix.on || !liveLoad);
   const [mixHistory] = useState(() => new MixHistory());
   const [sessionPlays] = useState(() => new SessionPlays());
   const [played, setPlayed] = useState(sessionPlays.ids);
@@ -283,6 +308,7 @@ function App() {
     before: number;
     id: string;
     invite?: string;
+    align?: boolean;
   }>();
   useEffect(() => {
     if (!replace) return;
@@ -363,7 +389,7 @@ function App() {
     (
       requested: Side | undefined,
       t?: Song,
-      gesture?: "double" | "shift" | "queue",
+      gesture?: "double" | "shift" | "queue" | "drop" | "paused",
     ) => {
       const now = latest.current;
       if (gesture === "shift" && !now?.deck_settings.smart_load) return;
@@ -376,6 +402,7 @@ function App() {
         return;
       }
       if (!now || !t || now.review) return;
+      const align = liveLoad && gesture !== "paused";
       if (requested !== undefined) {
         const d = (now.plan ?? now.view.board).decks[requested];
         if (
@@ -388,6 +415,7 @@ function App() {
         }
         if (d.playing) {
           askReplace({
+            align,
             side: requested,
             song: t,
             before: d.rev,
@@ -448,18 +476,38 @@ function App() {
       )
         smartPicks.current.set(i, pick);
       else smartPicks.current.delete(i);
-      load(i, t, now, requested === undefined && !smart, !!smart).catch(
-        (error) => {
+      dropped.current.delete(i);
+      const pending = align ? armDrop(dropped.current, i, t, now) : undefined;
+      load(
+        i,
+        t,
+        now,
+        requested === undefined && !smart,
+        !!smart,
+        undefined,
+        pending?.mute,
+      )
+        .then((id) => {
+          if (pending && typeof id === "string") pending.id = id;
+        })
+        .catch((error) => {
+          if (dropped.current.get(i) === pending) dropped.current.delete(i);
           if (smartPicks.current.get(i) === pick) smartPicks.current.delete(i);
           complain(error);
-        },
-      );
+        });
       return true;
     },
-    [openBeatport, mixHistory],
+    [openBeatport, mixHistory, dropped, liveLoad],
   );
   const dropFiles = useExplorer(latest, put, canRequestLoad);
-  const close = useCallback(() => show(""), []);
+  const close = useCallback(() => {
+    show(returnSetup.current ? "setup" : "");
+    returnSetup.current = false;
+  }, []);
+  function changeLive(value: boolean) {
+    dropped.current.clear();
+    changeChoices({ live: value });
+  }
   const loadFromBeatport = useCallback(
     (song: Song) => {
       if (put(undefined, song)) close();
@@ -469,15 +517,12 @@ function App() {
   const timer = useRef(0),
     last = useRef(0),
     launched = useRef(false);
-  const byId = songMap(lib.songs);
-  const autoMix = useAutoMix(s, lib);
-  const analyzed = useAnalysis(s, byId);
   const loadExample = useCallback(() => {
     const state = latest.current;
     if (!state || state.review) return;
     for (const i of [0, 1] as Side[])
       if (canLoad((state.plan || state.view.board).decks[i], state))
-        put(i, byId.get(lib.demos[i]));
+        put(i, byId.get(lib.demos[i]), "paused");
   }, [lib.demos, byId, put]);
   const recallPair = useCallback(
     (n: number) => {
@@ -503,6 +548,27 @@ function App() {
       if (serial === request.current) setReadingLibrary(false);
     }
   }, []);
+  useEffect(() => {
+    if (checkedSetup.current || !s || readingLibrary || lib.generation == null)
+      return;
+    checkedSetup.current = true;
+    if (
+      offerSetup({
+        ...priorSetup,
+        desktop: desktopSetup,
+        invite: !!deskInvite(location.hash),
+        qa: !!lib.qa,
+        active: !!(
+          modal ||
+          s.room?.group ||
+          s.review ||
+          s.record ||
+          s.view.board.decks.some((d) => d.playing)
+        ),
+      })
+    )
+      show("setup");
+  }, [s, readingLibrary, lib.generation, lib.qa, modal, priorSetup]);
   const update = useUpdateCheck(lib.generation != null && !lib.qa);
   const autoChecked = useRef(false);
   const [openingSources, setOpeningSources] = useState(false);
@@ -1135,7 +1201,7 @@ function App() {
     !review &&
     !s.checking?.[i] &&
     !external(s.audio, i);
-  const loadTrack = (i: Side, id?: string) => {
+  const loadTrack = (i: Side, id?: string, align?: boolean) => {
     if (id !== undefined && !can(i)) {
       complain(
         review
@@ -1151,7 +1217,7 @@ function App() {
       complain("Could not find that track. Drop it again");
       return;
     }
-    return put(i, t);
+    return put(i, t, align === false ? "paused" : align ? "drop" : undefined);
   };
   const stacked = mode === "stack" && layout.detail;
   const order = deckOrder(sides, layout.mirror, layout.flipRows);
@@ -1200,12 +1266,29 @@ function App() {
                   external(now.audio, i)
                 )
                   return;
+                if (mute && isLocked(controlKey(i, "fader"))) {
+                  complain("Channel fader is locked to hardware.");
+                  return;
+                }
                 if (autoMix.on) autoMix.toggle();
                 smartPicks.current.delete(i);
+                dropped.current.delete(i);
+                const pending =
+                  liveLoad && replace.align
+                    ? armDrop(dropped.current, i, replace.song, now)
+                    : undefined;
                 void load(i, replace.song, now, false, false, {
                   before: replace.before,
-                  mute,
-                }).catch(complain);
+                  mute: mute || !!pending?.mute,
+                })
+                  .then((id) => {
+                    if (pending && typeof id === "string") pending.id = id;
+                  })
+                  .catch((error) => {
+                    if (dropped.current.get(i) === pending)
+                      dropped.current.delete(i);
+                    complain(error);
+                  });
               },
             }
           : undefined
@@ -1614,6 +1697,17 @@ function App() {
                       },
                     ],
                     Help: [
+                      ...(desktopSetup
+                        ? [
+                            {
+                              name: "First-time setup…",
+                              run: () => {
+                                stepSetup(1);
+                                show("setup");
+                              },
+                            },
+                          ]
+                        : []),
                       {
                         name: "Keyboard and practice",
                         icon: "keyboard",
@@ -1753,7 +1847,7 @@ function App() {
                   </>
                 )}
                 <nav>
-                  {on("stage") && <Visuals />}
+                  {on("stage") && <Visuals monitorHost={monitorHost} />}
                   <label
                     className="presetPicker"
                     data-hint={presetNames[preset]}
@@ -1805,10 +1899,18 @@ function App() {
                   </button>
                   <button
                     className="bare"
-                    aria-label="MIDI Learn"
-                    data-id="map-decks"
+                    aria-label={
+                      browserMusic.selectaMidi
+                        ? "Connect controller"
+                        : "MIDI Learn"
+                    }
+                    data-id={
+                      browserMusic.selectaMidi ? "browser-midi" : "map-decks"
+                    }
                     disabled={!!review}
-                    onClick={() => show("mapping")}
+                    onClick={() =>
+                      show(browserMusic.selectaMidi ? "midi" : "mapping")
+                    }
                   >
                     <Icon name="midi" size={19} />
                     <span>MIDI</span>
@@ -1854,7 +1956,7 @@ function App() {
               </Caption>
               <div className="performance">
                 {stacked && (
-                  <div className="stacked">
+                  <div className="stacked" ref={setMonitorHost}>
                     {order.map((i) => (
                       <div
                         key={i + "-" + b.decks[i].id}
@@ -1883,12 +1985,16 @@ function App() {
                           e.currentTarget.classList.remove("dropWave");
                           if (hasFiles(e.dataTransfer)) {
                             e.preventDefault();
-                            dropFiles(i, e.dataTransfer, can(i));
+                            dropFiles(i, e.dataTransfer, can(i), !e.altKey);
                             return;
                           }
                           if (!acceptsTrack(e.dataTransfer, i)) return;
                           e.preventDefault();
-                          loadTrack(i, e.dataTransfer.getData(musicType));
+                          loadTrack(
+                            i,
+                            e.dataTransfer.getData(musicType),
+                            !e.altKey,
+                          );
                         }}
                       >
                         <Wave
@@ -2029,6 +2135,17 @@ function App() {
                 {live && !!s.late && <b className="bad">{s.late} late moves</b>}
                 {layout.detail && (
                   <Zoom layout={layout} patch={patch} maximum={maximumZoom} />
+                )}
+                {!review && (
+                  <button
+                    className="bare"
+                    data-id="live-load"
+                    aria-pressed={liveLoad}
+                    data-hint="Start loads in sync at the current fader level. Saved mixes take priority. Alt-drag to load paused."
+                    onClick={() => changeLive(!liveLoad)}
+                  >
+                    Live load
+                  </button>
                 )}
                 <MarkMix playing={b.decks.some((deck) => deck.playing)} />
                 {!review && layout.link && (
@@ -2407,6 +2524,26 @@ function App() {
               {modal === "jumps" && (
                 <JumpSetup lib={lib} close={close} initial={jumpPage} />
               )}
+              {modal === "setup" && desktopSetup && (
+                <FirstRun
+                  s={s}
+                  lib={lib}
+                  live={liveLoad}
+                  changeLive={changeLive}
+                  step={setupStep}
+                  next={stepSetup}
+                  open={(tool) => {
+                    returnSetup.current = true;
+                    if (tool === "beatport") openBeatport();
+                    else show(tool);
+                  }}
+                  finish={() => {
+                    finishSetup();
+                    returnSetup.current = false;
+                    close();
+                  }}
+                />
+              )}
               {modal === "music" && (
                 <Pop title="Music folders" close={close}>
                   <MusicFolders />
@@ -2466,7 +2603,9 @@ function App() {
   );
   return (
     <OpenTags.Provider value={reviewTags}>
-      {desk}
+      <PhysicalContext.Provider value={physical}>
+        {desk}
+      </PhysicalContext.Provider>
       {tagSelection.length > 0 && (
         <TagReview
           tracks={tagSelection}

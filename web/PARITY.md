@@ -13,7 +13,7 @@ How it is built:
 - **`Session::polled`** in `room/`: the offline coordinator without threads. Nothing happens until `pump`, which commits requests and runs loads inline. The desktop still starts `Session::solo` with its threads.
 - **`web/wasm/src/desk.rs`**: the browser desk on the shared core and the demo crate. `demo::study` makes each track's WAV bytes and samples, so the IDs, rows, samples and waveforms are the desktop's (checked by a native test against `demo::generate` and the decoder).
 - **Threading.** The desk runs in the AudioWorklet next to the mixer, as the listener does, with no `SharedArrayBuffer`: the page's commands arrive as messages between render quanta, and the mixer's event queue hands changes to the audio, as on the desktop. No cross-origin isolation is needed, so hosting needs nothing new. Moving the desk to a Worker with a shared ring is the upgrade if command handling ever shows up in the load.
-- **`web/src/tauri.ts`** stands in for `@tauri-apps/api/core` (a Vite alias in `web/vite.config.ts`). It reads the command table below from this file at build time, answers each command from the desk, the page, or with the row's reason. A tab has no window, so the window buttons are hidden; title bar buttons for rooms, recording, audio devices and MIDI are hidden by `practice.css`; their menu items say why when chosen.
+- **`web/src/tauri.ts`** stands in for `@tauri-apps/api/core` (a Vite alias in `web/vite.config.ts`). It reads the command table below from this file at build time, answers each command from the desk, the page, or with the row's reason. A tab has no window, so the window buttons are hidden; the MIDI button opens Web MIDI controller settings. Recording, native device settings and MIDI Learn are hidden in the title bar.
 - **wasm SIMD** (`+simd128`, rustfft's `wasm_simd`) for key lock. Every current browser has it.
 
 Measured (`web/check-practice.mjs`, `web/bench-practice.mjs`, headless Edge and Node on this machine):
@@ -197,14 +197,15 @@ Every command the desktop UI can send, and what the practice page does with it. 
 | `preview` | desk | Previews of your next or hovered track, as on the desktop. |
 | `pointer` | desk | Shared pointers, as on the desktop. |
 | `public_rooms` | desk | The page reads the relay's list; the desk says which rooms this build can join. |
-| `devices` | later | Controllers are not available in the browser yet. |
-| `midi` | later | Controllers are not available in the browser yet. |
-| `midi_ports` | later | Controllers are not available in the browser yet. |
-| `midi_patch` | later | Controllers are not available in the browser yet. |
-| `midi_check` | later | Controllers are not available in the browser yet. |
-| `calibrate` | later | Controllers are not available in the browser yet. |
-| `midi_options` | later | Controllers are not available in the browser yet. |
-| `binding` | later | Controllers are not available in the browser yet. |
+| `devices` | later | Custom MIDI mapping and desktop port settings need Selecta for Windows. |
+| `midi` | page | Web MIDI pickup preferences. |
+| `midi_pickup` | page | Save the default and per-control pickup modes in this browser. |
+| `midi_ports` | later | Custom MIDI mapping and desktop port settings need Selecta for Windows. |
+| `midi_patch` | later | Custom MIDI mapping and desktop port settings need Selecta for Windows. |
+| `midi_check` | later | Custom MIDI mapping and desktop port settings need Selecta for Windows. |
+| `calibrate` | later | Custom MIDI mapping and desktop port settings need Selecta for Windows. |
+| `midi_options` | later | Custom MIDI mapping and desktop port settings need Selecta for Windows. |
+| `binding` | later | Custom MIDI mapping and desktop port settings need Selecta for Windows. |
 | `diagnostics` | later | Diagnostics are not available in the browser yet. |
 | `host` | never | Hosting a room's clock in a tab is not planned (see Hosting). Needs Selecta for Windows. |
 | `audio` | never | Audio devices, ASIO and line inputs: the browser has one output. Needs Selecta for Windows. |
@@ -265,8 +266,7 @@ Menu items that lead to a refused command. The menus show them disabled, with th
 | `music-folders-open` | `beatport` |
 | `Open recording` | `takes` |
 | `Audio outputs` | `audio` |
-| `MIDI Learn…` | `midi` |
-| `midi-settings` | `midi` |
+| `MIDI Learn…` | `binding` |
 | `Sampler…` | `sample_open` |
 | `Link marks` | `link` |
 | `xml` | `xml` |
@@ -294,7 +294,7 @@ Menu items that lead to a refused command. The menus show them disabled, with th
 | Library | `library` `import` `drop_files` `prepare_local` `previews` `privacy` `playlist` `cues` `cover` `analysis` `cancel_grids` `native_resolve` `xml` `cancel_xml` `cancel_import`, direct `library_index` | Decoding (symphonia, already in the engine) and analysis in a Web Worker. Files through the File System Access API (`showDirectoryPicker`, Chromium) or `<input type=file>` elsewhere, re-granted each visit. Catalog and analysis cache in OPFS or IndexedDB instead of the profile folder. rekordbox and VirtualDJ/Serato imports read files the person picks; their database readers are platform-independent. |
 | Clips, samples, cues | `clip_open` `clip_close` `clip_preview` `clip_stop` `clip_wave` `clip_save` `clip_copy` `sample_open` `sample_wave` `sample_edit` `sample_listen` `sample_stop` `cue_listen` `cue_stop` | wasm desk logic and the worklet. `clip_copy` uses the Windows clipboard; the browser can copy a WAV blob with the async Clipboard API only where `ClipboardItem` accepts audio, so offer a download instead. |
 | Recording and review | `start` `stop` `record_flag` `takes` `recordings` `review` `listen` `seek` `moment` `export` `retry` `tracklist_sources` `tracklist_preview` `tracklist_save` `tracklist_copy` | Recorder writes to OPFS from a Worker; exports become downloads. Replay review is engine code. |
-| MIDI | `devices` `midi` `midi_ports` `midi_patch` `midi_check` `calibrate` `midi_options` `midi_view` `binding` | Web MIDI (Chromium, Firefox with a prompt; not Safari) behind the same port interface `midir` fills on the desktop. The FLX4/6/10 mappings and MIDI Learn are platform-independent. |
+| MIDI | `devices` `midi` `midi_ports` `midi_patch` `midi_check` `calibrate` `midi_options` `midi_view` `binding` | Web MIDI uses the shared FLX4/6/10 profiles in a separate page-side WASM instance. Built-in controls send checked desk commands. MIDI Learn and custom mappings remain desktop only. |
 | Audio devices and video | `audio` `audio_devices` `asio_drivers` `asio_inspect` `local_audio` `headset` `headset_state` `obs`, direct `headset_pixels` | Not planned. ASIO, line inputs, OpenVR and OBS need the desktop. The browser has one output device per context and the system default input. |
 | Accounts and services | `beatport` `selecta` `selecta_apply` `selecta_download` `vrdex` `vrdex_picture` `vrdex_sets` | Not planned in the browser for now. Beatport sign-in and downloads need a server for OAuth and CORS; VRDex and Selecta services would need their own CORS rules. |
 | Stems | `stems` `stem_cache`, direct `part_window` | Blocked. The desktop runs ONNX Runtime natively. The browser would need onnxruntime-web on WebGPU, a large model download per visit and storage for results. |
@@ -319,7 +319,8 @@ The earlier report's table was not committed, so this one is rebuilt from the co
 | rekordbox, VirtualDJ, Serato, M3U import | Yes | No | Later (picked files only) |
 | Record, replay review, export, tracklists | Yes | No | S4 |
 | Headphone cue on a second output | Yes | No | S5 (Chromium only) |
-| MIDI controllers, MIDI Learn | Yes | No | S5 (Web MIDI) |
+| MIDI controllers | Yes | FLX4, FLX6 and FLX10 via Web MIDI | Supported controls use the desk's existing commands. |
+| MIDI Learn | Yes | No | Custom mappings remain desktop only. |
 | Host a room | Yes | No: "Start a room needs Selecta for Windows" | Not planned (see Hosting) |
 | Stems | Yes | No | Blocked |
 | ASIO, line and mic inputs, OBS, VR headset | Yes | No | Not planned |
@@ -334,7 +335,7 @@ Each slice ends in something a person can try on the website.
 2. **S2, your own music (done).** See the S2 section. *Try it:* import a music folder or drop files, mix your tracks; reload and find the library still there.
 3. **S3, take a deck in a room (done).** A sans-IO DJ client (`client.rs` the way `listen.rs` is) driven by the page's WebSockets, with the desk's `Session` on top. Supplying your own track means decoding it in the browser and serving its pages. *Try it:* ask to play from the website, be accepted, take the free deck and play a track from your folder.
 4. **S4, record and review (1 to 2 weeks).** *Try it:* record a set, review it, download the WAV and tracklist.
-5. **S5, controllers and headphones (2 to 3 weeks).** Web MIDI ports behind the MIDI layer, a second output with `setSinkId`. *Try it:* plug in a DDJ-FLX4 in Chrome and cue in headphones.
+5. **S5, controllers and headphones (2 to 3 weeks).** Built-in Web MIDI ports are available. A separate cue output still needs browser audio routing. *Try it:* plug in a DDJ-FLX4 in Chrome and cue in headphones.
 
 ## Crate restructuring
 

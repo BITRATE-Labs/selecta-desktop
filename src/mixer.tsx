@@ -1,3 +1,4 @@
+import { useLocked } from "./physical";
 import { monitoringCue, sides } from "./api";
 import { mixerOrder } from "./deck-order";
 import {
@@ -84,6 +85,7 @@ function Channel({
     label = letter(i),
     v = meterLevel(s.view.levels, i);
   const muted = !!s.review || !mayUse(d, s);
+  const faderLocked = useLocked("abcd"[i] + ".fader");
   const keyboard = useContext(DisplayPreset) === "keyboard";
   const EQ = layout.knobs ? Dial : Fader;
   const fx = s.view.board.fx;
@@ -156,7 +158,7 @@ function Channel({
           {[0, 1].map((value) => (
             <button
               key={value}
-              disabled={muted}
+              disabled={muted || faderLocked}
               data-id={"fader-" + (value ? "max" : "min") + i}
               aria-label={
                 "Channel " +
@@ -269,6 +271,7 @@ export function Mixer({
       </button>
     );
   };
+  const crossLocked = useLocked("mix.cross");
   const disabled = !!s.review || !!listening(s);
   const inUse = b.decks.findIndex(
     (d) => d.playing && d.color !== 0 && d.owner && !mayUse(d, s),
@@ -544,7 +547,7 @@ export function Mixer({
                 type="button"
                 className="bare"
                 aria-label="Center crossfader"
-                disabled={disabled}
+                disabled={disabled || crossLocked}
                 data-midi="mix.center"
                 data-id="centerCross"
                 onClick={() => slide(0, b.decks[0], "cross", 0)}

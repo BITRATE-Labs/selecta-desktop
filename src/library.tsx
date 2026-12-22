@@ -752,7 +752,7 @@ const WindowPane = memo(function WindowPane({
             data-hint={
               queueHead?.unavailable ||
               (queueHead
-                ? "Load " + queueHead.title + " without starting playback"
+                ? "Load " + queueHead.title
                 : playlist.ids.length
                   ? "First track unavailable"
                   : "Queue empty")

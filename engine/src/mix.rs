@@ -929,11 +929,7 @@ impl Board {
                     has_grid: m.has_grid,
                     sync: m.load.sync,
                     leader: if m.load.sync { i } else { i ^ 1 },
-                    fader: if m.replace_before.is_some() && m.mute_on_load {
-                        0.
-                    } else {
-                        d.fader
-                    },
+                    fader: if m.mute_on_load { 0. } else { d.fader },
                     trim: d.trim,
                     low: d.low,
                     mid: d.mid,

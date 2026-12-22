@@ -192,6 +192,8 @@ struct Aim {
 #[derive(Default)]
 struct Clock {
     registration: Option<edge::Registration>,
+    // The owner's opt-in belongs to this clock, never a handoff or recording.
+    listener_name: Option<String>,
     samples: Vec<RoomPad>,
     playout: Playout,
     now: u64,
@@ -235,6 +237,10 @@ const MAX_LISTENERS: usize = 8;
 impl Clock {
     fn new() -> Self {
         Self {
+            settings: Settings {
+                auto_approve: Some(false),
+                ..Settings::default()
+            },
             board: Board {
                 output: MasterBus::performance(),
                 ..Default::default()
@@ -542,23 +548,29 @@ impl Clock {
             .collect();
         let mut settings = self.settings.clone();
         if let Some(door) = &self.registration {
-            settings.listed = door.status.lock().clone();
-            door.list(settings.listing.as_ref().map(|name| {
-                edge::Listing {
-                    name: name.clone(),
-                    dj: self
-                        .participants
-                        .values()
-                        .find(|p| p.person.access == Access::Owner)
-                        .map_or_else(String::new, |p| p.person.name.clone()),
-                    listeners: self
-                        .participants
-                        .values()
-                        .filter(|p| p.person.access == Access::Listener && p.person.connected)
-                        .count(),
-                    requests: settings.requests,
-                }
-            }));
+            let unlisted = settings.listing.is_none();
+            settings.listed = door.report(unlisted, self.listener_name.is_some());
+            door.list(
+                settings
+                    .listing
+                    .as_ref()
+                    .or(self.listener_name.as_ref())
+                    .map(|name| edge::Listing {
+                        unlisted,
+                        name: name.clone(),
+                        dj: self
+                            .participants
+                            .values()
+                            .find(|p| p.person.access == Access::Owner)
+                            .map_or_else(String::new, |p| p.person.name.clone()),
+                        listeners: self
+                            .participants
+                            .values()
+                            .filter(|p| p.person.access == Access::Listener && p.person.connected)
+                            .count(),
+                        requests: settings.requests,
+                    }),
+            );
         }
         self.broadcast(
             &Msg::Roster {

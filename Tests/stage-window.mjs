@@ -22,3 +22,14 @@ assert.equal(frames.read(false, 180), undefined);
 console.log(
   "Window capture stops and discards in-flight frames on a scene change.",
 );
+const fast = new WindowFrames(async () => {
+  calls++;
+  return { close() {} };
+});
+const before = calls;
+fast.read(true, 0);
+await tick();
+fast.read(true, 65);
+await tick();
+assert.equal(calls - before, 2);
+fast.read(false, 66);

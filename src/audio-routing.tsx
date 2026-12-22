@@ -1,3 +1,4 @@
+import { PhysicalRange } from "./physical";
 import { useEffect, useState } from "react";
 import {
   issue,
@@ -177,7 +178,8 @@ export function LivePanel({ s }: { s: Snapshot }) {
           .map(([key, label, value, max]) => (
             <label key={key}>
               {label}
-              <input
+              <PhysicalRange
+                target={"mix." + key}
                 type="range"
                 value={value}
                 min={0}

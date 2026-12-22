@@ -1,9 +1,11 @@
 import {
   djLink,
-  djInvite,
+  deskInvite,
   listenerLink,
+  roomLink,
+  pastedCode,
   publicCode,
-  findPublic,
+  resolvePublic,
 } from "./room-link";
 import { roomDefaults, rememberRoom } from "./room-preferences";
 import { PointerToggle } from "./pointers";
@@ -173,59 +175,129 @@ function Invite({ room }: { room: Room }) {
     }
   }
   const invitation = djLink(room.invite);
-  const link = room.public_id && listenerLink(room.public_id);
+  const settings = room.group?.settings;
+  const owner = room.group?.people.find(
+    (p) => p.role === room.role && p.access === "owner",
+  );
+  const status = settings?.listed ?? "";
+  const pending = status === "Starting listener code";
+  const hidden = status === "Listener code active";
+  const failed = status.startsWith("Listener code failed");
+  const offer =
+    owner && settings?.listing === null && status === "Listener code off";
+  const id = !pending && !failed && room.public_id;
+  const code = id && publicCode(id);
+  const link = id && roomLink(id);
+  const radio = id && listenerLink(id);
+  const changeCode = (enabled: boolean) =>
+    void issue("manage", {
+      change: {
+        action: "listener_code",
+        name: enabled
+          ? djName(roomDefaults().name) || owner?.name || "Room"
+          : null,
+      },
+    });
   useEffect(() => {
     if (!copied) return;
     const stop = window.setTimeout(() => copy(""), 2200);
     return () => window.clearTimeout(stop);
   }, [copied]);
+  function button(
+    text: string,
+    value: string,
+    id: string,
+    hint: string,
+    style = "",
+  ) {
+    return (
+      <button
+        className={"inviteButton " + style}
+        data-id={id}
+        disabled={!room.online}
+        data-hint={hint}
+        onClick={() => void share(value)}
+      >
+        <Icon name={copied === value ? "check" : "copy"} size={16} />
+        {copied === value ? "Copied" : text}
+      </button>
+    );
+  }
+  if (!invitation && !link && !offer && !pending && !failed) return null;
   return (
     <div className="roomInvite">
-      {invitation && (
+      {offer && (
         <button
           className="inviteButton primaryLink"
-          data-id="copy-link"
+          data-id="enable-room-code"
           disabled={!room.online}
-          data-hint="Anyone with this link can join as a DJ."
-          onClick={() => void share(invitation)}
+          data-hint="Anyone with the code can listen. This room stays off the public list."
+          onClick={() => changeCode(true)}
         >
-          <Icon name={copied === invitation ? "check" : "copy"} size={16} />
-          {copied === invitation ? "Copied" : "Copy link"}
+          Create room code
         </button>
       )}
-      <div className="codeGroup">
-        <code className="roomCode">{room.invite}</code>
+      {pending && <span role="status">Creating room code…</span>}
+      {failed && <span role="alert">{status}</span>}
+      {link && code && radio && (
+        <>
+          {button(
+            "Copy link",
+            link,
+            "copy-link",
+            "Guests open the decks as listeners.",
+            "primaryLink",
+          )}
+          <div className="codeGroup">
+            <code className="roomCode">{code}</code>
+            {button("Copy code", code, "copy-invite", "Join as a listener")}
+          </div>
+          {button(
+            "Radio link",
+            radio,
+            "copy-listener",
+            "Listen without the deck controls",
+            "listenerInvite",
+          )}
+        </>
+      )}
+      {owner && (hidden || pending || failed) && (
         <button
           className="inviteButton"
-          disabled={!room.invite || (!!room.group && !room.online)}
-          data-id="copy-invite"
-          aria-label="Copy room code"
-          onClick={() => void share(room.invite)}
+          onClick={() => changeCode(false)}
+          data-hint="Stops new code lookups. Current listeners stay connected."
         >
-          <Icon name={copied === room.invite ? "check" : "copy"} size={16} />
-          <span aria-live="polite" className="codeAction">
-            {copied === room.invite ? "Copied" : "Copy code"}
-          </span>
+          {hidden ? "Disable code" : failed ? "Dismiss" : "Cancel"}
         </button>
-      </div>
-      {link && (
-        <button
-          className="inviteButton listenerInvite"
-          data-id="copy-listener"
-          data-hint="Anyone with this link can listen while the room is public."
-          onClick={() => void share(link)}
-        >
-          <Icon name={copied === link ? "check" : "copy"} size={16} />
-          {copied === link ? "Copied" : "Listener link"}
-          <code>{publicCode(room.public_id!)}</code>
-        </button>
+      )}
+      {invitation && (
+        <details className="directInvite">
+          <summary>Direct DJ access</summary>
+          <div>
+            {button(
+              "Copy DJ link",
+              invitation,
+              "copy-dj-link",
+              "Anyone with this link can join as a DJ without approval.",
+            )}
+            <div className="codeGroup">
+              <code className="roomCode">{room.invite}</code>
+              {button(
+                "Copy DJ code",
+                room.invite,
+                "copy-dj-code",
+                "Bypass DJ approval",
+              )}
+            </div>
+          </div>
+        </details>
       )}
       {manual && (
         <label className="manualInvite">
           Press Ctrl+C to copy
           <input
             readOnly
-            aria-label={manual === link ? "Listener link" : "Room code"}
+            aria-label="Copy invitation"
             autoFocus
             onFocus={(e) => e.target.select()}
             value={manual}
@@ -447,6 +519,19 @@ function Activity({ g, r, s }: Group & { s: Snapshot }) {
     </div>
   );
 }
+async function resolveInvite(code: string) {
+  const input = pastedCode(code).trim();
+  const short = /^[a-z0-9]{6}$/i.test(input);
+  if (!short && !/^[a-f0-9]{64}$/.test(input)) return input;
+  const match = resolvePublic(
+    await listPublicRooms(short ? input.toUpperCase() : undefined),
+    input,
+  );
+  if (!match || !match.invite.startsWith("listen/"))
+    throw Error("Room unavailable. Check the code or ask for a new link.");
+  if (match.problem) throw Error(match.problem);
+  return match.invite;
+}
 function InvitePreview({
   code,
   s,
@@ -468,6 +553,8 @@ function InvitePreview({
   );
   const connected = useRef("");
   const active = useRef(false);
+  const cancelled = useRef(false);
+  const currentVolume = useRef(volume);
   const room = s.room?.group;
   const title =
     room?.settings?.listing ||
@@ -483,13 +570,18 @@ function InvitePreview({
         await send("offline", { endShared: false });
         connected.current = "";
       }
-      await send("speakers", { value: volume });
+      const invite = await resolveInvite(code);
+      if (cancelled.current) return;
+      await send("speakers", { value: currentVolume.current });
+      if (cancelled.current) return;
       await send("join", {
-        invite: code,
+        invite,
         name: who,
         attempt: Date.now(),
         profile: null,
       });
+      if (cancelled.current) return;
+      joinedWith(invite.startsWith("listen/") ? invite : "");
       connected.current = who;
       setConnection(2);
     } catch (err) {
@@ -514,6 +606,7 @@ function InvitePreview({
     } else void enter(chosen);
   });
   const leave = () => {
+    cancelled.current = true;
     void send("offline", { endShared: false }).catch(() => {});
     close();
   };
@@ -538,6 +631,7 @@ function InvitePreview({
             value={volume}
             onChange={(e) => {
               const value = +e.target.value;
+              currentVolume.current = value;
               level(value);
               void issue("speakers", { value }, "speakers");
             }}
@@ -576,8 +670,8 @@ export function RoomSetup({
 }) {
   const r = s.room!;
   const localTrial = !!lib.qa && !lib.qa.startsWith("internet-");
-  const [direct] = useState(() => djInvite(location.hash));
-  const [invite, token] = useState(() => djInvite(location.hash) ?? "");
+  const [direct] = useState(() => deskInvite(location.hash));
+  const [invite, token] = useState(() => deskInvite(location.hash) ?? "");
   const [profile] = useState(getVrdexProfile);
   const [shareProfile, share] = useState(!!profile);
   const [name, rename] = useState(savedName);
@@ -607,7 +701,7 @@ export function RoomSetup({
     cantStart || invite ? "join" : "room",
   );
   useEffect(() => {
-    if (djInvite(location.hash))
+    if (deskInvite(location.hash))
       history.replaceState(null, "", location.pathname);
   }, []);
   const [buffer, setBuffer] = useState("standard");
@@ -635,6 +729,7 @@ export function RoomSetup({
     if (
       (cmd === "room" || cmd === "join") &&
       !listen &&
+      !(cmd === "join" && /^[a-z0-9]{6}$/i.test(pastedCode(code).trim())) &&
       !djName(who) &&
       !lib.qa
     ) {
@@ -676,12 +771,7 @@ export function RoomSetup({
       if (cmd === "offline" && (confirmLeave || r.group?.ended) && s.record)
         await send("stop");
       if (cmd !== "offline" && !localTrial) attempt.current = Date.now();
-      if (cmd === "join" && /^[a-z0-9]{6}$/i.test(code.trim())) {
-        const match = findPublic(await listPublicRooms(), code);
-        if (!match)
-          throw Error("No unique public room found. Ask for the link.");
-        code = match.invite;
-      }
+      if (cmd === "join") code = await resolveInvite(code);
       await send(cmd, {
         attempt: attempt.current,
         replaceDecks: confirmed?.decks,
@@ -852,10 +942,10 @@ export function RoomSetup({
                 disabled={busy}
                 data-id="enter-invite"
                 className="codeEntry"
-                placeholder="Paste or type a code"
+                placeholder="Paste a link or enter a code"
                 autoComplete="off"
                 spellCheck={false}
-                maxLength={localTrial ? 256 : 64}
+                maxLength={256}
                 value={invite}
                 autoFocus
                 onChange={(e) => {
@@ -891,9 +981,9 @@ export function RoomSetup({
             </select>
           )}
           <p className="roomHint">
-            {tab === "room" ? "Anyone with the code can join. " : ""}
-            DJs share deck audio and enabled previews. Headphone cues stay
-            private.
+            {tab === "room"
+              ? "Guests can listen and ask to play."
+              : "Use the six-character room code or a direct DJ invite."}
           </p>
           <div className="roomButtons">
             <button

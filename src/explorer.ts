@@ -75,7 +75,11 @@ export function dropSummary(result: Imported, message?: string) {
 // window listener runs. A drop anywhere else only imports the selected files.
 export function useExplorer(
   latest: RefObject<Snapshot | undefined>,
-  put: (i: Side, song: Song) => boolean | undefined,
+  put: (
+    i: Side,
+    song: Song,
+    gesture?: "drop" | "paused",
+  ) => boolean | undefined,
   canLoad: (d: Deck, s: Snapshot) => boolean | undefined,
 ) {
   useEffect(() => {
@@ -118,7 +122,7 @@ export function useExplorer(
     };
   }, []);
   return useCallback(
-    (i: Side, data: DataTransfer, available: boolean) => {
+    (i: Side, data: DataTransfer, available: boolean, align: boolean) => {
       const start = latest.current;
       const deck = start && (start.plan ?? start.view.board).decks[i];
       void importDrop(data)
@@ -142,7 +146,7 @@ export function useExplorer(
             return;
           }
           if (
-            put(i, result.first) &&
+            put(i, result.first, align ? "drop" : "paused") &&
             (result.ids.length > 1 || result.skipped || result.errors.length)
           ) {
             complain(dropSummary(result) + " · First track to deck " + (i + 1));

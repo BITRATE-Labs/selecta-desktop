@@ -131,6 +131,15 @@ section {
   display: grid;
   min-width: 0;
 }
+@media (max-width: 36rem) {
+  .rooms li {
+    flex-wrap: wrap;
+    gap: 0.75rem;
+  }
+  .rooms li > span {
+    flex-basis: 100%;
+  }
+}
 .rooms strong {
   color: var(--ink);
   font-weight: 600;

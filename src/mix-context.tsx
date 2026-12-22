@@ -23,6 +23,13 @@ function read(): Group[] {
     throw Error("Could not read saved mixes");
   return groups;
 }
+export function savedMixes() {
+  try {
+    return read();
+  } catch {
+    return [];
+  }
+}
 export const MixContext = createContext({
   groups: [] as Group[],
   tags: activeTags([], []),

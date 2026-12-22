@@ -2,7 +2,7 @@
 // human code nor the key used to authenticate the mix leaves the desktops.
 // The leader opens one return socket for each guest lane. Do not multiplex
 // music and timing data onto a shared TCP connection.
-// A public room publishes its listener key in the directory. The relay can
+// A listed or code-shared room publishes a listener key. The relay can
 // then read the listener lanes of that room, never the lanes of DJs.
 const reject = (status) => new Response(null, { status });
 // A page cannot read the HTTP status of a refused WebSocket, only the close
@@ -30,6 +30,13 @@ const IDLE = 30 * 60000;
 // every 10 seconds.
 const EXPIRY = 30000;
 const LISTED = 100;
+// Same six-character listener identifier as src/room-link.ts. It is not
+// a DJ invitation and never authorizes control of the room.
+const publicCode = (room) =>
+  (parseInt(room.slice(0, 10), 16) % 36 ** 6)
+    .toString(36)
+    .toUpperCase()
+    .padStart(6, "0");
 function close(ws, code = 1000) {
   try {
     if (ws && ws.readyState < 2) ws.close(code);
@@ -101,11 +108,21 @@ export default {
     )
       return no(browser ? 400 : 404);
     if (url.pathname === "/health" && !url.search)
-      return json({ service: "selecta-rooms", relay: 2 }, cors);
+      return json(
+        { service: "selecta-rooms", relay: 2, listenerCodes: true },
+        cors,
+      );
     const key = "selecta-rooms-open/" + h.get("cf-connecting-ip");
-    if (url.pathname === "/v1/rooms" && !url.search) {
-      if (!(await env.OPENS.limit({ key })).success) return reject(429);
-      const list = await directory(env).fetch("https://directory/list");
+    const code = /^\/v1\/rooms\/([A-Z0-9]{6})$/.exec(url.pathname)?.[1];
+    if ((url.pathname === "/v1/rooms" || code) && !url.search) {
+      if (!(await env.OPENS.limit({ key })).success)
+        return new Response(null, {
+          status: 429,
+          headers: { "cache-control": "no-store", ...cors },
+        });
+      const list = await directory(env).fetch(
+        "https://directory/" + (code ? "lookup/" + code : "list"),
+      );
       const body = await list.text();
       if (h.get("upgrade")?.toLowerCase() !== "websocket")
         return new Response(body, {
@@ -235,10 +252,11 @@ export class Room {
     if (role === "lead") {
       if (leader && leader.deserializeAttachment().owner !== owner)
         return reject(409);
-      close(leader);
+      if (leader) this.closeLead(leader);
       this.ctx.acceptWebSocket(server, ["lead"]);
       server.serializeAttachment({
         owner,
+        session: crypto.randomUUID(),
         room: h.get("x-selecta-room"),
         ip: h.get("cf-connecting-ip"),
         quiet: Date.now(),
@@ -315,33 +333,64 @@ export class Room {
   }
 
   closeLead(ws, code) {
-    const { room } = ws.deserializeAttachment();
+    const { room, session } = ws.deserializeAttachment();
     close(ws, code);
     if (this.env?.DIRECTORY)
-      this.ctx.waitUntil(call(this.env, "drop", { room }));
+      this.ctx.waitUntil(call(this.env, "drop", { room, session }));
   }
 
   async lead(ws, data) {
     const state = ws.deserializeAttachment();
+    const current = () => {
+      const lead = this.find("lead")?.deserializeAttachment();
+      return (
+        live(ws) &&
+        lead?.owner === state.owner &&
+        lead.session === state.session
+      );
+    };
+    if (!current()) return;
+    // The rate limiter can yield while a subsequent unlist or a replacement
+    // leader arrives. An older heartbeat may never republish the old key.
+    state.revision = (state.revision ?? 0) + 1;
+    ws.serializeAttachment(state);
+    const latest = () =>
+      current() && ws.deserializeAttachment().revision === state.revision;
+    const registration = { room: state.room, session: state.session };
     if (data === "unlist") {
-      await call(this.env, "drop", { room: state.room });
-      return ws.send("unlisted");
+      await call(this.env, "drop", registration);
+      if (latest()) ws.send("unlisted");
+      return;
     }
+    // A distinct verb ensures older relays reject a private announcement
+    // rather than treating an unknown JSON field as a public listing.
+    const hidden = data.startsWith("unlisted ");
     let entry = null;
     try {
-      entry = listing(JSON.parse(data.slice("announce ".length)));
+      entry = listing(JSON.parse(data.slice(data.indexOf(" ") + 1)));
     } catch {
       // Treated as invalid below.
     }
-    if (!data.startsWith("announce ") || !entry)
-      return ws.send("refused Invalid listing");
+    if ((!data.startsWith("announce ") && !hidden) || !entry) {
+      if (hidden) await call(this.env, "drop", registration);
+      if (latest()) ws.send("refused Invalid listing");
+      return;
+    }
     if (
       !(await this.env.LISTS.limit({ key: "selecta-rooms-list/" + state.ip }))
         .success
-    )
-      return ws.send("refused Too many listings. Try again shortly");
-    const r = await call(this.env, "put", { room: state.room, entry });
-    ws.send(r.ok ? "listed" : "refused " + r.reason);
+    ) {
+      if (latest() && hidden) await call(this.env, "drop", registration);
+      if (latest()) ws.send("refused Too many listings. Try again shortly");
+      return;
+    }
+    if (!latest()) return;
+    const r = await call(this.env, hidden ? "share" : "put", {
+      ...registration,
+      entry,
+    });
+    if (latest())
+      ws.send(r.ok ? (hidden ? "shared" : "listed") : "refused " + r.reason);
   }
 
   webSocketMessage(ws, data) {
@@ -380,7 +429,7 @@ export class Room {
   }
 }
 
-// One object holds the public listings. They live in memory: after an
+// One object holds both public and unlisted registrations. After an
 // eviction the next heartbeats restore them within 10 seconds. Operator
 // blocks persist.
 export class Directory {
@@ -391,22 +440,27 @@ export class Directory {
 
   async fetch(request) {
     const path = new URL(request.url).pathname.slice(1);
-    const body = path === "list" ? null : await request.json();
+    const code = /^lookup\/([A-Z0-9]{6})$/.exec(path)?.[1];
+    const body = path === "list" || code ? null : await request.json();
     const store = this.ctx.storage;
     const now = Date.now();
     for (const [room, e] of this.rooms)
       if (e.expires <= now) this.rooms.delete(room);
-    if (path === "list") {
+    if (path === "list" || code) {
       const off = await store.get("off");
       const rooms = off
         ? []
         : [...this.rooms.values()]
-            .sort((a, b) => b.listeners - a.listeners || a.started - b.started)
-            .map(({ expires: _, ...e }) => e);
+            .filter((r) =>
+              code ? publicCode(r.entry.room) === code : !r.hidden,
+            )
+            .map((r) => r.entry)
+            .sort((a, b) => b.listeners - a.listeners || a.started - b.started);
+      if (code && rooms.length !== 1) return json({ rooms: [] });
       return json({ rooms });
     }
-    if (path === "put") {
-      const { room, entry } = body;
+    if (path === "put" || path === "share") {
+      const { room, entry, session } = body;
       const known = this.rooms.get(room);
       let reason = "";
       if (await store.get("off")) reason = "The public room list is paused";
@@ -419,15 +473,16 @@ export class Directory {
         return json({ ok: false, reason });
       }
       this.rooms.set(room, {
-        room,
-        ...entry,
-        started: known?.started ?? now,
+        session,
+        hidden: path === "share",
+        entry: { room, ...entry, started: known?.entry.started ?? now },
         expires: now + EXPIRY,
       });
       return json({ ok: true });
     }
     if (path === "drop") {
-      this.rooms.delete(body.room);
+      if (this.rooms.get(body.room)?.session === body.session)
+        this.rooms.delete(body.room);
       return json({ ok: true });
     }
     if (path === "admin") {

@@ -13,7 +13,7 @@ mod pointers;
 mod rejoin;
 pub use pointers::{Pointer, Visible};
 mod roles;
-pub use edge::{HOST, PublicRoom, public_rooms};
+pub use edge::{HOST, PublicRoom, lookup_listener, public_rooms};
 pub use roles::{Access, Ballot, Exit, Manage, Reacted, Reaction, Settings};
 mod socket;
 mod studio;
@@ -551,6 +551,19 @@ impl Session {
         self.stage_action(Local::Lead(action))
     }
     pub fn manage(&self, action: Manage) -> Result<()> {
+        if matches!(
+            action,
+            Manage::AutoApprove { .. } | Manage::ListenerCode { .. }
+        ) {
+            ensure!(
+                self.status
+                    .lock()
+                    .group
+                    .as_ref()
+                    .is_some_and(|g| g.settings.auto_approve.is_some()),
+                "This room clock does not support that setting"
+            );
+        }
         self.stage_action(Local::Manage(action))
     }
     pub fn offer_to(&self, side: usize, id: Id, rev: u64, target: Option<Actor>) -> Result<()> {

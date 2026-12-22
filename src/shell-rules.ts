@@ -72,6 +72,7 @@ export type RoomSettings = {
   requests: boolean;
   reactions: boolean;
   open_control?: boolean;
+  auto_approve?: boolean;
 };
 export type RoomRead =
   | {

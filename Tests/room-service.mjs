@@ -343,6 +343,8 @@ test("caps bound lanes per room, leaders per address and listed rooms", async ()
   const extra = await s.open("lead", undefined, "2".repeat(64), "e".repeat(64));
   await announce(s, extra, {}, "e".repeat(64));
   assert.equal(extra.sent.at(-1), "refused The public room list is full");
+  await share(s, extra, {}, "e".repeat(64));
+  assert.equal(extra.sent.at(-1), "refused The public room list is full");
 });
 
 test("an abandoned leader closes after half an hour without lanes", async () => {
@@ -452,4 +454,132 @@ test("the operator can delist a room and pause the directory", async () => {
   assert.equal(lead.sent.at(-1), "listed");
   delete s.env.ADMIN_TOKEN;
   assert.equal((await s.admin({ directory: false }, "undefined")).status, 404);
+});
+
+const lookup = async (s, code) =>
+  (await (await s.request("/v1/rooms/" + code)).json()).rooms;
+const share = (s, lead, over, room) =>
+  s
+    .room(room)
+    .webSocketMessage(lead, "unlisted " + JSON.stringify(entry(over)));
+
+test("only active share codes reveal an unlisted room and never its owner or extra fields", async () => {
+  const s = service(),
+    room = "0".repeat(63) + "1";
+  const lead = await s.open("lead", undefined, undefined, room);
+  assert.deepEqual(await lookup(s, "000000"), []);
+  await share(
+    s,
+    lead,
+    { owner: "do not expose", invite: "private", room: "1".repeat(64) },
+    room,
+  );
+  assert.equal(lead.sent.at(-1), "shared");
+  assert.deepEqual(await s.list(), []);
+  assert.deepEqual(await lookup(s, "000000"), [
+    { ...entry(), room, started: now },
+  ]);
+  assert.deepEqual(await lookup(s, "000001"), []);
+  const ws = await s.request("/v1/rooms/000000", { upgrade: "websocket" });
+  assert.equal(ws.status, 101);
+  now += EXPIRY;
+  assert.deepEqual(await lookup(s, "000000"), []);
+  await share(s, lead, {}, room);
+  await s.room(room).webSocketMessage(lead, "unlist");
+  assert.deepEqual(await lookup(s, "000000"), []);
+});
+test("public and unlisted collisions are ambiguous, refreshing and changing visibility replace the same entry", async () => {
+  const s = service();
+  const first = "0000000001" + "a".repeat(54),
+    second = (36 ** 6 + 1).toString(16).padStart(10, "0") + "b".repeat(54);
+  const a = await s.open("lead", undefined, undefined, first),
+    b = await s.open("lead", undefined, undefined, second);
+  await announce(s, a, {}, first);
+  assert.equal((await lookup(s, "000001"))[0].room, first);
+  await share(s, b, {}, second);
+  assert.deepEqual(await lookup(s, "000001"), []);
+  assert.deepEqual(
+    (await s.list()).map((r) => r.room),
+    [first],
+  );
+  await share(s, a, {}, first);
+  assert.deepEqual(await s.list(), []);
+  assert.deepEqual(await lookup(s, "000001"), []);
+  s.room(first).webSocketClose(a);
+  await settle();
+  assert.equal((await lookup(s, "000001"))[0].room, second);
+  const key = "c".repeat(64);
+  await announce(s, b, { key }, second);
+  assert.equal((await s.list())[0].key, key);
+  assert.equal((await lookup(s, "000001"))[0].key, key);
+  s.allowed.LISTS = false;
+  await share(s, b, {}, second);
+  assert.deepEqual(await s.list(), []);
+  assert.deepEqual(await lookup(s, "000001"), []);
+});
+test("late announcements cannot undo key rotation or unlisting", async () => {
+  const s = service(),
+    room = "0".repeat(64);
+  const lead = await s.open("lead", undefined, undefined, room);
+  const limit = s.env.LISTS.limit;
+  for (const operation of ["rotate", "unlist"]) {
+    const wait = Promise.withResolvers();
+    s.env.LISTS.limit = () => wait.promise;
+    const stale = announce(s, lead, {}, room);
+    s.env.LISTS.limit = limit;
+    const key = "a".repeat(64);
+    if (operation === "rotate") await share(s, lead, { key }, room);
+    else await s.room(room).webSocketMessage(lead, "unlist");
+    wait.resolve({ success: true });
+    await stale;
+    assert.deepEqual(await s.list(), []);
+    const matches = await lookup(s, "000000");
+    assert.deepEqual(
+      matches.map((r) => r.key),
+      operation === "rotate" ? [key] : [],
+    );
+  }
+});
+test("a retired leader cannot overwrite or delete a replacement's listing", async () => {
+  const s = service();
+  const old = await s.open("lead");
+  await announce(s, old);
+  const current = await s.open("lead");
+  await share(s, current);
+  await announce(s, old);
+  assert.deepEqual(await s.list(), []);
+  await announce(s, current, { name: "Replacement" });
+  s.room().webSocketClose(old);
+  await settle();
+  assert.equal((await s.list())[0].name, "Replacement");
+});
+test("share lookup guards origin, code format, listing validation, blocking, and rate limits", async () => {
+  const s = service(),
+    room = "0".repeat(64),
+    path = "/v1/rooms/000000";
+  const lead = await s.open("lead", undefined, undefined, room);
+  const guest = await s.open("guest", undefined, undefined, room);
+  await share(s, guest, {}, room);
+  assert.deepEqual(await lookup(s, "000000"), []);
+  await share(s, lead, { key: "bad" }, room);
+  assert.equal(lead.sent.at(-1), "refused Invalid listing");
+  await share(s, lead, {}, room);
+  assert.equal(
+    (await s.request(path, { origin: "https://example.com" })).status,
+    403,
+  );
+  assert.equal((await s.request(path + "X")).status, 404);
+  assert.equal((await s.request(path + "?room=" + room)).status, 404);
+  const page = { origin: "https://selecta.basicbit.net" };
+  const r = await s.request(path, page);
+  assert.equal(r.headers.get("access-control-allow-origin"), page.origin);
+  assert.equal(r.headers.get("cache-control"), "no-store");
+  await s.admin({ delist: room });
+  assert.deepEqual(await lookup(s, "000000"), []);
+  await share(s, lead, {}, room);
+  assert.match(lead.sent.at(-1), /^refused/);
+  s.allowed.OPENS = false;
+  const denied = await s.request(path, page);
+  assert.equal(denied.status, 429);
+  assert.equal(denied.headers.get("access-control-allow-origin"), page.origin);
 });

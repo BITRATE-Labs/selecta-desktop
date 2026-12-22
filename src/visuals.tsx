@@ -137,12 +137,27 @@ function Thumb({ file, base }: { file: string; base: string }) {
   );
 }
 
-export function Visuals() {
+export function Visuals({
+  monitorHost,
+}: {
+  monitorHost?: HTMLDivElement | null;
+}) {
+  const [dock, setDock] = useState(
+    () => localStorage.getItem("selecta-program-dock") || "off",
+  );
+  function moveDock(side: string) {
+    setDock(side);
+    localStorage.setItem("selecta-program-dock", side);
+  }
   const [open, display] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [stage, setStage] = useState<Stage>({});
   const [data, setData] = useState<Inventory>(blank);
-  const [venue, changeVenue] = useState<Venue>("simple");
+  const [venue, changeVenue] = useState<Venue>(() =>
+    localStorage.getItem("selecta-monitor-venue") === "orbit"
+      ? "orbit"
+      : "simple",
+  );
   const [shows, setShows] = useState(() => ({
     simple: loadVenue("simple", blank, builtIn.simple),
     orbit: loadVenue("orbit", blank, builtIn.orbit),
@@ -211,7 +226,7 @@ export function Visuals() {
     return () => window.removeEventListener("open-visuals", show);
   }, [start]);
   useEffect(() => {
-    if (!loaded) return;
+    if (!loaded && dock === "off") return;
     let live = true;
     const read = () =>
       void send<Stage>("stage")
@@ -229,6 +244,7 @@ export function Visuals() {
         .catch((e) => {
           if (live) warn(String(e));
         });
+    read();
     const timer = setInterval(read, 2500);
     window.addEventListener("stage-change", read);
     return () => {
@@ -236,7 +252,7 @@ export function Visuals() {
       clearInterval(timer);
       window.removeEventListener("stage-change", read);
     };
-  }, [loaded]);
+  }, [loaded, dock]);
   function patch(update: Partial<Draft>, undo = true) {
     if (update.draft && undo) remember((h) => [...h.slice(-29), draft]);
     setShows((s) => ({ ...s, [venue]: { ...s[venue], ...update } }));
@@ -482,8 +498,43 @@ export function Visuals() {
       </button>
     </>
   );
+  const output = base && (program || !loaded) && (
+    <iframe
+      className="stageMonitor"
+      aria-label="Program output"
+      src={base + "?live=" + venue + "&monitor=1"}
+      tabIndex={-1}
+      style={{
+        width: "100%",
+        height: "100%",
+        border: 0,
+        pointerEvents: "none",
+      }}
+    />
+  );
   return (
     <>
+      {!open &&
+        monitorHost &&
+        dock !== "off" &&
+        output &&
+        createPortal(
+          <div className={"deckProgram " + dock}>
+            {output}
+            <div>
+              <button
+                aria-label="Swap monitor side"
+                onClick={() => moveDock(dock === "left" ? "right" : "left")}
+              >
+                &#8644;
+              </button>
+              <button aria-label="Hide monitor" onClick={() => moveDock("off")}>
+                &times;
+              </button>
+            </div>
+          </div>,
+          monitorHost,
+        )}
       <button
         className="bare"
         data-id="visuals"
@@ -543,6 +594,7 @@ export function Visuals() {
                   remember([]);
                   setReady(undefined);
                   setRelink("");
+                  localStorage.setItem("selecta-monitor-venue", e.target.value);
                   changeVenue(e.target.value as Venue);
                 }}
               >
@@ -561,6 +613,16 @@ export function Visuals() {
                   {["Switcher", "Layout", "OBS"][i]}
                 </button>
               ))}
+              <select
+                aria-label="Program beside stacked waveforms"
+                value={dock}
+                onChange={(e) => moveDock(e.target.value)}
+                data-hint="Show Program beside stacked waveforms. Uses extra video decoding while visible."
+              >
+                <option value="off">Deck monitor off</option>
+                <option value="left">Monitor left</option>
+                <option value="right">Monitor right</option>
+              </select>
               <span className="vjStatus">
                 {base
                   ? "Stage · " + (stage.clients ?? 0) + " viewers"
@@ -637,20 +699,7 @@ export function Visuals() {
                         </span>
                       </div>
                       <div className="vjFrame">
-                        {program && (
-                          <iframe
-                            className="stageMonitor"
-                            aria-label="Program output"
-                            src={base + "?live=" + venue + "&monitor=1"}
-                            tabIndex={-1}
-                            style={{
-                              width: "100%",
-                              height: "100%",
-                              border: 0,
-                              pointerEvents: "none",
-                            }}
-                          />
-                        )}
+                        {open && page === "switch" && output}
                       </div>
                     </div>
                   </div>
@@ -754,7 +803,7 @@ export function Visuals() {
                     {venue === "orbit" && laptop && (
                       <select
                         aria-label="Laptop display"
-                        data-hint="Selecta window shows everything inside the app, including the library and settings. Take to share."
+                        data-hint="Shows the entire Selecta window, including the library and settings. Capture can slow the interface. Take to share."
                         value={
                           laptop.content === "window"
                             ? "window"

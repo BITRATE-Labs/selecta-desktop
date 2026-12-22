@@ -1,3 +1,4 @@
+import { usePhysical } from "./physical";
 import {
   memo,
   useCallback,
@@ -344,7 +345,7 @@ function useGesture({
 // A single accessible control works with vertical drag, horizontal drag,
 // keyboard steps and a fine adjustment modifier.
 export function Dial(props: Props) {
-  const { name, muted } = props;
+  const { name } = props;
   const {
     min,
     max,
@@ -357,6 +358,8 @@ export function Dial(props: Props) {
     change,
     attr,
   } = useGesture(props);
+  const { ghost, locked, hint } = usePhysical(attr["data-midi"], fraction);
+  const muted = props.muted || locked;
   const from = useRef({ x: 0, y: 0, v: 0 });
   const end = 134 * (fraction * 2 - 1);
   const angle = (x: number) => ((x - 90) * Math.PI) / 180;
@@ -366,7 +369,12 @@ export function Dial(props: Props) {
     "M" + pt(a) + " A19 19 0 " + (b - a > 180 ? 1 : 0) + " 1 " + pt(b);
   const origin = (((zero - min) / (max - min)) * 2 - 1) * 134;
   return (
-    <div className="dial" {...attr}>
+    <div
+      className="dial"
+      {...attr}
+      data-hint={hint || attr["data-hint"]}
+      data-offset={ghost != null || undefined}
+    >
       <div
         className="rotor"
         tabIndex={muted ? -1 : 0}
@@ -432,6 +440,13 @@ export function Dial(props: Props) {
         </svg>
         <i />
         <b style={{ transform: "rotate(" + end + "deg)" }} />
+        {ghost != null && (
+          <b
+            aria-hidden="true"
+            className="ghostPointer"
+            style={{ transform: "rotate(" + 134 * (ghost * 2 - 1) + "deg)" }}
+          />
+        )}
       </div>
       <div className="dialTitle">
         <span>{name}</span>
@@ -444,6 +459,7 @@ export function Dial(props: Props) {
 type FaderProps = Props & {
   onReset?: () => void;
   pickup?: number;
+  parked?: boolean;
   vertical?: boolean;
   pitch?: boolean;
   small?: boolean;
@@ -460,7 +476,7 @@ export function Fader({ on, ...props }: FaderProps) {
   return <Rail {...props} on={move} />;
 }
 const Rail = memo(function Rail(props: FaderProps) {
-  const { vertical, pitch, name, small, muted } = props;
+  const { vertical, pitch, name, small } = props;
   const {
     min,
     max,
@@ -474,6 +490,12 @@ const Rail = memo(function Rail(props: FaderProps) {
     attr,
   } = useGesture(props);
   const fine = useRef<{ id: number; y: number; start: number } | null>(null);
+  const { ghost, locked, hint } = usePhysical(
+    attr["data-midi"],
+    fraction,
+    !!pitch && (props.pickup != null || !!props.parked),
+  );
+  const muted = props.muted || locked;
   const fill = 100 * (pitch ? 1 - fraction : fraction);
   const style = { "--fill": fill + "%" } as CSSProperties;
   return (
@@ -485,6 +507,8 @@ const Rail = memo(function Rail(props: FaderProps) {
         (small ? "small " : "")
       }
       {...attr}
+      data-hint={hint || attr["data-hint"]}
+      data-offset={ghost != null || undefined}
       aria-description={
         pitch
           ? (props.pickup != null
@@ -511,6 +535,17 @@ const Rail = memo(function Rail(props: FaderProps) {
           />
         )}
         <b className="cap" style={style} />
+        {ghost != null && (
+          <b
+            aria-hidden="true"
+            className="cap ghostCap"
+            style={
+              {
+                "--fill": 100 * (pitch ? 1 - ghost : ghost) + "%",
+              } as CSSProperties
+            }
+          />
+        )}
         <input
           type="range"
           disabled={muted}

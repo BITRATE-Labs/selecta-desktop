@@ -140,9 +140,14 @@ export function Strip({
   cue: (i: Side) => void;
   layout: Layout;
   stacked: boolean;
-  load: (i: Side, id?: string) => void;
+  load: (i: Side, id?: string, align?: boolean) => void;
   trackActions: (song: Song, at: { x: number; y: number }) => void;
-  dropFiles: (i: Side, data: DataTransfer, available: boolean) => void;
+  dropFiles: (
+    i: Side,
+    data: DataTransfer,
+    available: boolean,
+    align: boolean,
+  ) => void;
   quant: boolean;
   setQuant: () => void;
   canLoad: boolean;
@@ -215,9 +220,10 @@ export function Strip({
       onDrop={(e) => {
         e.preventDefault();
         highlight(false);
-        if (hasFiles(e.dataTransfer)) dropFiles(i, e.dataTransfer, canLoad);
+        if (hasFiles(e.dataTransfer))
+          dropFiles(i, e.dataTransfer, canLoad, !e.altKey);
         else if (acceptsTrack(e.dataTransfer, i))
-          load(i, e.dataTransfer.getData(musicType));
+          load(i, e.dataTransfer.getData(musicType), !e.altKey);
       }}
     >
       <div className="deckBody">
@@ -776,6 +782,7 @@ export function Strip({
           </button>
           <Fader
             name={following ? "Parked" : "Tempo"}
+            parked={!!following}
             pickup={
               !following && d.held_bpm != null
                 ? (d.held_bpm / d.marks.bpm - 1) * 100

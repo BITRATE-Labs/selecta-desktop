@@ -29,6 +29,7 @@ type Exports = {
     al: number,
   ): number;
   desk_request(p: number, n: number): number;
+  midi(p: number, n: number): number;
   desk_waveform(p: number, n: number): number;
   desk_part_window(p: number, n: number): number;
   desk_motion(): number;
@@ -147,6 +148,10 @@ export class PracticeDesk {
   /** One desktop `request` as JSON bytes. */
   request(json: Uint8Array): Answer {
     return this.answer(this.call(json, (p, n) => this.x.desk_request(p, n)));
+  }
+  /** Only called on a separate, page-owned instance. */
+  midi(json: Uint8Array): Answer {
+    return this.answer(this.call(json, (p, n) => this.x.midi(p, n)));
   }
   /** Waveform bins of an edit, by its hex ID bytes. */
   waveform(id: Uint8Array): Answer {

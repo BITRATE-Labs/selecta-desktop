@@ -1,12 +1,9 @@
 //! DDJ-FLX6 and DDJ-FLX6-GT. Manufacturer MIDI list E1, pp. 1-10.
 //! The numbers below follow each direction's hexadecimal column. Hardware
 //! pad mode is part of the message, not the last page painted by the UI.
-use super::{Gesture, Key, Preferences, feedback::Panel, flx10::Wire};
+use super::{Gesture, Instant, Key, Preferences, feedback::Panel, flx10::Wire};
 use selecta_engine::{DECKS, HZ, KEYS, beat};
-use std::{
-    collections::HashMap,
-    time::{Duration, Instant},
-};
+use std::{collections::HashMap, time::Duration};
 
 pub fn matches_port(label: &str) -> bool {
     let id: String = label

@@ -1,3 +1,4 @@
+import type { PickupPreferences } from "../../src/api";
 // The command table (rows of ../PARITY.md) and the commands the page answers
 // itself. Kept apart from tauri.ts so web/test can check them in Node.
 export type Kind = "desk" | "page" | "later" | "never";
@@ -23,7 +24,11 @@ export function readMenu(markdown: string) {
   return items;
 }
 
-// Your own music needs Workers and the DOM; tauri.ts fills these in.
+// The browser installs these handlers when the desk starts.
+export const midi: {
+  read?: () => PickupPreferences;
+  write?: (value: PickupPreferences) => Promise<void>;
+} = {};
 export const music: {
   import?: (o: { nested?: boolean; analyze?: boolean }) => Promise<unknown>;
   cancel?: () => void;
@@ -32,6 +37,8 @@ export const music: {
 // Each has a `page` row in PARITY.md.
 export const page: Record<string, (args: Record<string, unknown>) => unknown> =
   {
+    midi: () => ({ pickup: midi.read!() }),
+    midi_pickup: (args) => midi.write!(args.req as PickupPreferences),
     // A folder picked (or its files, where the browser can't remember a
     // folder), read here, never uploaded.
     import: (args) => music.import!(args.req as { nested?: boolean }),

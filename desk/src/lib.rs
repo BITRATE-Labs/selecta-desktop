@@ -200,6 +200,8 @@ pub struct Pads {
     #[serde(skip)]
     pub beat_blocked: bool,
     #[serde(skip)]
+    pub last_color_fx: ColorFx,
+    #[serde(skip)]
     pub owners: [u8; DECKS],
 }
 
@@ -318,6 +320,35 @@ pub fn edited(e: &mut Entry, marks: Marks, v: &Value) {
     }
 }
 
+// Older room clients preserve the fader on Select. Check the entire load
+// against the current plan before sending a conventional, revision-bound
+// fader move. The room clock assigns the actual selection revision later.
+fn room_load_mute(
+    mut plan: Board,
+    role: Actor,
+    shared: bool,
+    mut select: Change,
+) -> Result<Option<Change>> {
+    let d = plan.decks[select.side];
+    ensure!(
+        !d.holding && !d.offered,
+        "Release Cue or finish the handoff first"
+    );
+    if select.rev == 0 {
+        select.rev = d
+            .rev
+            .checked_add(1)
+            .context("Selection counter exhausted")?;
+    }
+    select.mute_on_load = false;
+    if shared {
+        plan.apply_shared(role, select)?;
+    } else {
+        plan.apply(role, select)?;
+    }
+    Ok((d.fader != 0.).then(|| Change::new(select.side, Op::Fader, 0.).on(&d)))
+}
+
 impl Core {
     pub fn new(
         lib: Library,
@@ -352,6 +383,7 @@ impl Core {
             p.shift = [false; DECKS];
             p.quant = [false; DECKS];
             p.beat_blocked = false;
+            p.last_color_fx = ColorFx::Off;
         }
         *mode = Mode::Active(session);
     }
@@ -425,7 +457,12 @@ impl Core {
                 let mut result = json!({"token":token,"view":view,"record":record,"wait":wait,"drop":drop,"room":room,"plan":planned,"late":late,"audition":audition,"cue_preview":cue_preview});
                 if room.online
                     && room.group.as_ref().is_some_and(|g| {
-                        g.settings.listing.is_some() && g.settings.listed == "Listed"
+                        (g.settings.listing.is_some() && g.settings.listed == "Listed")
+                            || (g.settings.listing.is_none()
+                                && matches!(
+                                    g.settings.listed.as_str(),
+                                    "Listener code active" | "Starting listener code"
+                                ))
                     })
                     && let Some(id) = selecta_room::stage::public_id(&room.invite)
                 {
@@ -602,7 +639,11 @@ impl Core {
                     "Deck changed. Choose the track again."
                 );
             }
-            if m.empty_only || m.smart_before.is_some() || m.replace_before.is_some() {
+            if m.empty_only
+                || m.smart_before.is_some()
+                || m.replace_before.is_some()
+                || m.mute_on_load
+            {
                 ensure!(
                     !host.checking(m.side) && !host.line(m.side),
                     "This deck is occupied"
@@ -772,6 +813,17 @@ impl Core {
                 }
                 m.smart_before = m.replace_before.take();
                 m.mute_on_load = false;
+            } else if m.op == Op::Select && m.mute_on_load {
+                let (role, shared) = {
+                    let status = s.status.lock();
+                    (status.role, status.shared_control())
+                };
+                if role.shared() {
+                    if let Some(mute) = room_load_mute(s.planned(), role, shared, m)? {
+                        s.request(mute)?;
+                    }
+                    m.mute_on_load = false;
+                }
             }
             s.request(m)?;
             if claim_grid {
@@ -960,6 +1012,53 @@ impl Core {
         }
         Ok(())
     }
+}
+
+#[test]
+fn room_load_mute_checks_ownership_revision_and_transport_before_moving_a_fader() {
+    let mut board = Board::default();
+    board.decks[1].fader = 1.;
+    let owner = Actor::Dj(1);
+    let other = Actor::Dj(2);
+    let mut select = Change::select(0, Id([42; 32]), Marks::default(), 0);
+    select.mute_on_load = true;
+    let mute = room_load_mute(board, owner, false, select)
+        .unwrap()
+        .unwrap();
+    assert_eq!(mute.op, Op::Fader);
+    board.apply(owner, mute).unwrap();
+    select.rev = 1;
+    select.mute_on_load = false;
+    board.apply(owner, select).unwrap();
+    assert_eq!(board.decks[0].fader, 0.);
+    assert_eq!(board.decks[1].fader, 1.);
+    board
+        .apply(
+            Actor::System,
+            Change::new(0, Op::Ready, 480_000.).on(&board.decks[0]),
+        )
+        .unwrap();
+    board
+        .apply(owner, Change::new(0, Op::Fader, 0.75).on(&board.decks[0]))
+        .unwrap();
+    assert!(board.apply(owner, mute).is_err());
+    select.rev = 0;
+    select.mute_on_load = true;
+    select.smart_before = Some(1);
+    assert!(room_load_mute(board, other, false, select).is_err());
+    let fader = room_load_mute(board, other, true, select).unwrap().unwrap();
+    assert_eq!(fader.rev, 1);
+    assert_eq!(fader.id, board.decks[0].id);
+    select.smart_before = Some(0);
+    assert!(room_load_mute(board, owner, false, select).is_err());
+    board
+        .apply(owner, Change::new(0, Op::Play, 0.).on(&board.decks[0]))
+        .unwrap();
+    for smart in [None, Some(1)] {
+        select.smart_before = smart;
+        assert!(room_load_mute(board, owner, false, select).is_err());
+    }
+    assert_eq!(board.decks[0].fader, 0.75);
 }
 
 #[test]

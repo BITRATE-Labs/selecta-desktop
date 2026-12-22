@@ -1,0 +1,114 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { planDrop } from "../src/drop-align.ts";
+const beat = 24000;
+function deck(pos = 0, drop = 128, bpm = 120) {
+  const unit = (48000 * 60) / bpm;
+  return {
+    id: String(drop),
+    rev: 1,
+    length: unit * 512,
+    pos: unit * pos,
+    marks: { bpm, grid: 0, drop: unit * drop, cue: 0 },
+    range: 6,
+    playing: pos > 0,
+    loop_in: 0,
+    loop_out: 0,
+  };
+}
+const plan = (ref, target, source = {}, incoming = {}) =>
+  planDrop(ref, target, source, incoming, 120, 48000);
+test("a rolling master and a different native BPM get equal lead times", () => {
+  const a = deck(100.25),
+    b = deck(0, 64, 125);
+  const p = plan(a, b);
+  assert.equal(p.at, 128 * beat);
+  assert.equal(p.targetAt, 64 * 23040);
+  assert.ok(Math.abs(p.destination - 36.25 * 23040) < 0.001);
+});
+test("prefer the first incoming drop even when a later one is closer to the playhead offset", () => {
+  const p = plan(
+    deck(104),
+    deck(0, 128),
+    {},
+    { suggestions: [{ at: 64 * beat, kind: "drop" }] },
+  );
+  assert.equal(p.targetAt, 64 * beat);
+});
+test("after a drop, use the second phrase, with a real change cue ahead of the 16 bar fallback", () => {
+  assert.equal(plan(deck(141), deck(0, 64)).at, 192 * beat);
+  assert.equal(
+    plan(deck(141), deck(0, 64), {
+      suggestions: [{ at: 188 * beat, kind: "change" }],
+    }).at,
+    188 * beat,
+  );
+});
+test("a breakdown cancels invented phrase boundaries", () => {
+  assert.equal(
+    plan(deck(141), deck(0, 64), {
+      suggestions: [{ at: 156 * beat, kind: "break" }],
+    }),
+    undefined,
+  );
+});
+test("use a named memory cue and preserve beat phase for an off-grid marker", () => {
+  const p = plan(
+    deck(100),
+    deck(0, 0),
+    {},
+    { mine: { cues: [{ at: 64.21 * beat, name: "Drop", key: "d" }] } },
+  );
+  assert.ok(Math.abs(p.targetAt - 64 * beat) < 0.001);
+});
+test("abstain on bad timing, out-of-range, looping, held, playing and missing grids", () => {
+  for (const a of [
+    { playing: false },
+    { loop_out: beat },
+    { holding: true },
+    { has_grid: false },
+    { jog: { touch: true } },
+  ])
+    assert.equal(plan({ ...deck(100), ...a }, deck(0, 64)), undefined);
+  for (const b of [
+    deck(0, 0),
+    deck(0, 8),
+    deck(0, 64, 160),
+    { ...deck(0, 64), playing: true },
+    { ...deck(0, 64), has_grid: false },
+  ])
+    assert.equal(plan(deck(100), b), undefined);
+});
+test("a saved double beats the generic drop, even without automatic drop analysis", () => {
+  const a = deck(100),
+    b = deck(0, 64);
+  const groups = [
+    [
+      { id: a.id, at: 144 * beat },
+      { id: b.id, at: 96 * beat },
+    ],
+  ];
+  for (const marks of [b.marks, { ...b.marks, drop: 0 }]) {
+    const p = planDrop(a, { ...b, marks }, {}, {}, 120, 48000, groups);
+    assert.equal(p.at, 144 * beat);
+    assert.equal(p.targetAt, 96 * beat);
+    assert.equal(p.destination, 52 * beat);
+  }
+});
+test("skip past, unreachable or unrelated doubles and never combine separate groups", () => {
+  const a = deck(100),
+    b = deck(0, 64);
+  const groups = [
+    [
+      { id: a.id, at: 92 * beat },
+      { id: b.id, at: 60 * beat },
+    ],
+    [
+      { id: a.id, at: 165 * beat },
+      { id: b.id, at: 16 * beat },
+    ],
+    [{ id: a.id, at: 120 * beat }],
+    [{ id: b.id, at: 32 * beat }],
+  ];
+  assert.equal(planDrop(a, b, {}, {}, 120, 48000, groups).at, 128 * beat);
+});

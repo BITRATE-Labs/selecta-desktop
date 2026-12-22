@@ -7,11 +7,33 @@ export function djCode(raw: string) {
     : undefined;
 }
 export function djInvite(hash: string) {
-  return hash.startsWith("#join=") ? djCode(hash.slice(6)) : undefined;
+  if (hash.startsWith("#join=")) return djCode(hash.slice(6));
+  return /^#[a-z0-9]{20}$/i.test(hash) ? djCode(hash.slice(1)) : undefined;
+}
+export function deskInvite(hash: string) {
+  const short = /^#(?:join=)?([A-Za-z0-9]{6})$/.exec(hash);
+  return short ? short[1].toUpperCase() : djInvite(hash);
+}
+export function roomLink(id: string, origin = "https://selecta.basicbit.net") {
+  const short = publicCode(id);
+  if (!short) throw Error("Invalid room");
+  return origin + "/#" + short;
+}
+export function pastedCode(text: string) {
+  const value = text.trim();
+  if (!value.startsWith("https://selecta.basicbit.net/")) return text;
+  try {
+    const hash = new URL(value).hash;
+    return deskInvite(hash) ?? linkedRoom(hash) ?? text;
+  } catch {
+    return text;
+  }
 }
 export function djLink(code: string) {
   const value = djCode(code);
-  return value ? "https://selecta.basicbit.net/app#join=" + value : undefined;
+  return value
+    ? "https://selecta.basicbit.net/#" + value.replaceAll("-", "")
+    : undefined;
 }
 export function publicCode(id: string) {
   if (!/^[a-f0-9]{64}$/.test(id)) return undefined;
@@ -34,11 +56,21 @@ export function listenerLink(
   origin = "https://selecta.basicbit.net",
 ) {
   if (!/^[a-f0-9]{64}$/.test(id)) throw Error("Invalid public room");
-  return origin + "/#listen=" + id;
+  return origin + "/#listen=" + publicCode(id);
 }
 
 export function linkedRoom(hash: string) {
+  if (/^#listen=[a-z0-9]{6}$/i.test(hash)) return hash.slice(8).toUpperCase();
   return /^#listen=([a-f0-9]{64})$/.exec(hash)?.[1];
+}
+export function resolvePublic<T extends { room: string }>(
+  rooms: T[],
+  target?: string,
+) {
+  if (!target) return;
+  return target.length === 6
+    ? findPublic(rooms, target)
+    : rooms.find((r) => r.room === target);
 }
 
 export function controlId(token: string) {

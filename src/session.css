@@ -738,3 +738,20 @@ dialog:has(.invitePreview)::backdrop {
 .invitePreview button {
   justify-content: center;
 }
+.roomInvite .directInvite {
+  font-size: 1.2rem;
+  color: #bac8d7;
+}
+.roomInvite .directInvite[open] {
+  flex-basis: 100%;
+}
+.directInvite summary {
+  cursor: pointer;
+}
+.directInvite > div {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}

@@ -312,6 +312,6 @@ impl Desk {
         change.mute_on_load = v["muteOnLoad"] == true;
         change.marks = Some(row.marks);
         self.submit_control(s, change, approval)?;
-        Ok(Value::Null)
+        Ok(json!(row.id))
     }
 }

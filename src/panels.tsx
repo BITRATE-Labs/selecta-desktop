@@ -23,6 +23,7 @@ import {
   mayUse,
 } from "./api";
 import { Pop } from "./widgets";
+import { browserMusic } from "./browser-music";
 import { ControllerProfile } from "./controller";
 import { on } from "./flags";
 import { AsioSetup, LivePanel } from "./audio-routing";
@@ -564,7 +565,15 @@ function ControlCheck({
     </section>
   );
 }
-export function Learn({
+export function Learn(props: { s: Snapshot; choose: () => void } & Close) {
+  const BrowserMidi = browserMusic.selectaMidi;
+  return BrowserMidi ? (
+    <BrowserMidi close={props.close} />
+  ) : (
+    <DesktopLearn {...props} />
+  );
+}
+function DesktopLearn({
   close,
   s,
   choose,
@@ -987,6 +996,7 @@ export function load(
   emptyOnly = false,
   smart = false,
   replace?: { before: number; mute: boolean },
+  startMuted = false,
 ) {
   if (song.unavailable) return Promise.reject(new Error(song.unavailable));
   const d = (s.plan || s.view.board).decks[i];
@@ -1019,13 +1029,13 @@ export function load(
     return Promise.resolve();
   }
   if (rowSource(song.id))
-    return send("pick_native", {
+    return send<string | null>("pick_native", {
       side: i,
       key: song.id,
       epoch: sourceEpoch(song.id),
       before: d.rev,
       replace: !!replace,
-      muteOnLoad: replace?.mute,
+      muteOnLoad: replace?.mute || startMuted,
       emptyOnly,
       smart,
     });
@@ -1037,7 +1047,7 @@ export function load(
       empty_only: emptyOnly,
       smart_before: smart ? d.rev : undefined,
       replace_before: replace?.before,
-      mute_on_load: replace?.mute,
+      mute_on_load: replace?.mute || startMuted,
     },
   });
 }

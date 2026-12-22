@@ -90,3 +90,25 @@ body {
   padding: 6px 12px;
   cursor: pointer;
 }
+
+dialog:has(.webController) {
+  width: min(430px, 92vw);
+}
+.webController {
+  display: grid;
+  gap: 14px;
+}
+.webController label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.webController p {
+  margin: 0;
+}
+.webController small {
+  color: #b6c6d7;
+}
+.webController [role="alert"] {
+  color: #ffb780;
+}

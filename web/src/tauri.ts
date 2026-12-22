@@ -9,9 +9,12 @@ import { music, page, readMenu, readTable } from "./commands";
 import type { Done } from "./decode-worker";
 import { cancelImport, importFolder, startMusic, timings } from "./music";
 import workletUrl from "./practice-worklet.ts?worker&url";
-import { publicRooms } from "./relay";
+import { lookupRoom, publicRooms } from "./relay";
 import socketsUrl from "./room-sockets.ts?worker&url";
 import { keep, load } from "./saved";
+import type { Snapshot, Library, PickupPreferences } from "../../src/api";
+let controllers:
+  ReturnType<typeof import("./browser-midi").installMidi> | undefined;
 
 const table = readTable(parity);
 const menu = readMenu(parity);
@@ -70,6 +73,15 @@ export async function invoke<T>(
   if (row.kind === "later" || row.kind === "never") throw row.reason;
   if (row.kind === "page") return page[name](args) as T;
   if (name === "public_rooms") {
+    const input = (args.req as { code?: string })?.code;
+    if (input !== undefined) {
+      const code = input.trim().toUpperCase();
+      if (!/^[A-Z0-9]{6}$/.test(code))
+        throw "Enter a six-character listener code.";
+      const room = await lookupRoom(code);
+      if (room === null) throw "Room lookup is unavailable right now.";
+      return ask<T>({ cmd: "public_rooms", code, rooms: room ? [room] : [] });
+    }
     const rooms = await publicRooms();
     if (!rooms) throw "Public rooms are unavailable right now.";
     return ask<T>({ cmd: "public_rooms", rooms });
@@ -78,7 +90,14 @@ export async function invoke<T>(
     await ask(args.req as Record<string, unknown>);
     return admitted() as T;
   }
-  if (cmd === "request") return ask<T>(args.req as Record<string, unknown>);
+  if (cmd === "request") {
+    const req = args.req as Record<string, unknown>;
+    const result = await ask<T>(req);
+    if (name === "library") controllers?.catalog((result as Library).catalog);
+    if (name === "snapshot")
+      controllers?.observe(result as Snapshot, !!req.navigation);
+    return result;
+  }
   if (cmd === "transport_view") return json<T>("motion");
   if (cmd === "waveform")
     return binary("waveform", bytes(String(args.id))) as Promise<T>;
@@ -152,10 +171,11 @@ export async function start(onLoad?: (l: Load) => void) {
     await fetch(import.meta.env.BASE_URL + "listener.wasm")
   ).arrayBuffer();
   const module = await WebAssembly.compile(wasm);
-  const [settings, edits, catalog] = await Promise.all([
+  const [settings, edits, catalog, pickup] = await Promise.all([
     load<Uint8Array>("settings"),
     load<Uint8Array>("edits"),
     load<Uint8Array>("catalog"),
+    load<PickupPreferences>("midi_pickup"),
     ctx.audioWorklet.addModule(workletUrl),
   ]);
   if (location.hash.startsWith("#join=")) {
@@ -214,6 +234,7 @@ export async function start(onLoad?: (l: Load) => void) {
         // Every pending and later command gets the same plain answer.
         const why = m.why ? utf8.decode(m.why) : "";
         stopped = "Audio stopped. Reload Selecta to continue.";
+        controllers?.stop();
         console.error("Selecta audio engine stopped", m.error, why);
         arriving.forEach((answer) => answer(stopped));
         arriving.clear();
@@ -234,6 +255,8 @@ export async function start(onLoad?: (l: Load) => void) {
     };
   });
   await startMusic(ask, deliver, module);
+  const { installMidi } = await import("./browser-midi");
+  controllers = installMidi(module, ask, pickup);
   return ctx;
 }
 

@@ -1,3 +1,4 @@
+import { PhysicalRange } from "./physical";
 import { useRef, useEffect, useState } from "react";
 import {
   act,
@@ -199,7 +200,8 @@ export function BeatFx({ s }: { s: Snapshot }) {
           </div>
           <label className="depth">
             Depth
-            <input
+            <PhysicalRange
+              target="mix.beatdepth"
               type="range"
               aria-label="Beat effect depth"
               min={0}

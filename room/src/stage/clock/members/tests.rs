@@ -3,6 +3,52 @@ const OWNER: Actor = Actor::Dj(1);
 const DJ: Actor = Actor::Dj(2);
 const MOD: Actor = Actor::Dj(3);
 const EXTRA: Actor = Actor::Dj(4);
+#[test]
+fn unlisted_listener_sharing_is_owner_only_and_expires_on_owner_change() -> Result<()> {
+    let mut c = setup(3);
+    let share = || Manage::ListenerCode {
+        name: Some("Private set".into()),
+    };
+    assert!(c.manage(OWNER, share()).is_err());
+    let (door, rx) = edge::Registration::fixture();
+    assert_eq!(door.report(true, false), "Listener code off");
+    c.registration = Some(door);
+    c.roster();
+    assert!(matches!(rx.try_recv()?, edge::Door::List(None)));
+    c.manage(OWNER, Manage::Grant { target: MOD })?;
+    for who in [DJ, MOD] {
+        assert!(c.manage(who, share()).is_err());
+    }
+    c.manage(OWNER, share())?;
+    assert!(c.settings.listing.is_none());
+    c.roster();
+    assert!(
+        matches!(rx.try_recv()?,edge::Door::List(Some(l)) if l.unlisted&&l.name=="Private set")
+    );
+    let registration = c.registration.as_ref().unwrap();
+    assert_eq!(registration.report(true, true), "Starting listener code");
+    *registration.status.lock() = "Listener code active".into();
+    assert_eq!(registration.report(true, true), "Listener code active");
+    c.manage(OWNER, Manage::ListenerCode { name: None })?;
+    c.roster();
+    assert!(matches!(rx.try_recv()?, edge::Door::List(None)));
+    c.manage(OWNER, share())?;
+    c.manage(
+        OWNER,
+        Manage::Listing {
+            name: Some("Public".into()),
+        },
+    )?;
+    assert!(c.listener_name.is_none());
+    assert!(c.manage(OWNER, share()).is_err());
+    c.roster();
+    assert!(matches!(rx.try_recv()?,edge::Door::List(Some(l)) if !l.unlisted));
+    c.manage(OWNER, Manage::Listing { name: None })?;
+    c.manage(OWNER, share())?;
+    c.manage(OWNER, Manage::Transfer { target: DJ })?;
+    assert!(c.listener_name.is_none());
+    Ok(())
+}
 fn setup(count: u32) -> Clock {
     let mut c = Clock::new();
     c.members.admission = random();
@@ -268,6 +314,61 @@ fn listeners_cannot_steer_the_room_until_a_deck_is_passed_to_them() -> Result<()
     Ok(())
 }
 
+#[test]
+fn automatic_answers_need_owner_consent_and_an_eligible_new_request() -> Result<()> {
+    let mut c = setup(3);
+    let enable = || Manage::AutoApprove { enabled: true };
+    assert_eq!(c.settings.auto_approve, Some(false));
+    let old: Settings = serde_json::from_value(serde_json::json!({
+        "listing":null,"listed":"","requests":true,"reactions":true
+    }))?;
+    assert!(serde_json::to_value(old)?.get("auto_approve").is_none());
+    c.manage(OWNER, Manage::Grant { target: MOD })?;
+    listen(&mut c, 9, "Sam");
+    listen(&mut c, 10, "");
+    for actor in [DJ, MOD, LISTENER] {
+        assert!(c.command(actor, Msg::Manage(enable())).is_err());
+    }
+    c.command(LISTENER, Msg::Manage(Manage::Request))?;
+    c.manage(OWNER, enable())?;
+    assert_eq!(c.access(LISTENER), Access::Listener);
+    assert_eq!(c.asks, vec![LISTENER]);
+    assert!(c.command(QUIET, Msg::Manage(Manage::Request)).is_err());
+    c.manage(
+        OWNER,
+        Manage::Answer {
+            target: LISTENER,
+            accept: false,
+        },
+    )?;
+    assert!(c.command(LISTENER, Msg::Manage(Manage::Request)).is_err());
+    c.now += COOLDOWN;
+    c.command(LISTENER, Msg::Manage(Manage::Request))?;
+    assert_eq!(c.access(LISTENER), Access::Member);
+    assert!(c.asks.is_empty());
+    assert!(c.command(LISTENER, Msg::Manage(Manage::Request)).is_err());
+    c.manage(
+        MOD,
+        Manage::Settings {
+            requests: false,
+            reactions: true,
+        },
+    )?;
+    assert_eq!(c.settings.auto_approve, Some(false));
+    assert!(c.manage(OWNER, enable()).is_err());
+    c.manage(
+        OWNER,
+        Manage::Settings {
+            requests: true,
+            reactions: true,
+        },
+    )?;
+    assert_eq!(c.settings.auto_approve, Some(false));
+    c.manage(OWNER, enable())?;
+    c.manage(OWNER, Manage::Transfer { target: DJ })?;
+    assert_eq!(c.settings.auto_approve, Some(false));
+    Ok(())
+}
 #[test]
 fn named_listeners_ask_to_play_and_a_decline_changes_nothing_on_the_decks() -> Result<()> {
     let mut c = setup(3);

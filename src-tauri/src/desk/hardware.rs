@@ -13,6 +13,34 @@ const MOTION: u8 = TOUCH | REVERSE;
 const PAD_FX: u8 = 4;
 const PIANO: u8 = 8;
 
+// The FLX4 has one Smart CFX button. Shift steps through real effects,
+// while a normal press always allows an immediate return to dry sound.
+fn smart_cfx(current: ColorFx, last: ColorFx, cycle: bool) -> ColorFx {
+    if cycle {
+        let effects = &ColorFx::ALL[1..];
+        return effects[usize::from(current.index()) % effects.len()];
+    }
+    match (current, last) {
+        (ColorFx::Off, ColorFx::Off) => ColorFx::Filter,
+        (ColorFx::Off, last) => last,
+        _ => ColorFx::Off,
+    }
+}
+
+#[test]
+fn flx4_smart_cfx_can_bypass_and_restore_every_effect() {
+    use ColorFx::{Filter, Noise, Off};
+    assert_eq!(smart_cfx(Off, Off, false), Filter);
+    assert_eq!(smart_cfx(Off, Off, true), Filter);
+    for &fx in &ColorFx::ALL[1..] {
+        assert_eq!(smart_cfx(fx, Filter, false), Off);
+        assert_eq!(smart_cfx(Off, fx, false), fx);
+        let next = smart_cfx(fx, Off, true);
+        assert_ne!(next, Off);
+        assert_eq!(next.index(), if fx == Noise { 1 } else { fx.index() + 1 });
+    }
+}
+
 fn next_tempo_range(current: f64) -> f64 {
     [6., 10., 16., 100.]
         .into_iter()
@@ -226,6 +254,7 @@ impl Desk {
         }
     }
     pub fn release_hardware(&self) {
+        self.midi.clear_positions();
         // A missing controller cannot send the OFF edge of the mic switch.
         self.audio.local.lock().mic = 0;
         let owners = {
@@ -279,9 +308,9 @@ impl Desk {
         let delta = ((to - 1) / 2) as i8 + board.decks[other].semitones() - ((from - 1) / 2) as i8;
         Ok(((delta + 6).rem_euclid(12) - 6) as f64)
     }
-    pub fn midi_gesture(&self, g: Gesture) -> Result<()> {
+    pub fn midi_gesture(&self, port: &str, g: Gesture) -> Result<()> {
         let hit = self.activity.enabled().then(|| (g.target.clone(), g.down));
-        let result = input::from(InputSource::Midi, || self.perform_midi(g));
+        let result = input::from(InputSource::Midi, || self.perform_midi(port, g));
         if result.is_ok()
             && let Some((target, down)) = hit
         {
@@ -289,7 +318,7 @@ impl Desk {
         }
         result
     }
-    fn perform_midi(&self, g: Gesture) -> Result<()> {
+    fn perform_midi(&self, port: &str, g: Gesture) -> Result<()> {
         let (side, name) = g.target.split_once('.').context("Unknown control")?;
         let i = match side {
             "a" | "mix" => 0,
@@ -311,11 +340,36 @@ impl Desk {
                 _ => None,
             };
             if let Some(action) = local {
-                return action.apply(&mut s.live.lock().mix.phones);
+                let mut live = s.live.lock();
+                let phones = &mut live.mix.phones;
+                let level = match name {
+                    "phones" => Some(phones.level),
+                    "blend" => Some(phones.blend),
+                    _ => None,
+                };
+                if let Some(target) = level
+                    && !self.midi.take_axis(port, &g, f64::from(target), false)
+                {
+                    return Ok(());
+                }
+                return action.apply(phones);
             }
             s.planned()
         };
         let d = board.decks[i];
+        let target = match name {
+            "booth" | "miclow" | "michigh" | "miclevel" => {
+                midi::local_axis(name, &self.audio.local.lock())
+            }
+            _ => midi::board_axis(name, i, &board),
+        };
+        if let Some(target) = target
+            && !self
+                .midi
+                .take_axis(port, &g, target, name == "pitch" && d.held_bpm.is_some())
+        {
+            return Ok(());
+        }
         if let Some(which) = name.strip_prefix("fx") {
             let fx = match which {
                 "filter" => ColorFx::Filter,
@@ -703,10 +757,12 @@ impl Desk {
                 let next = (f64::from(board.beat_fx.effect) + x).rem_euclid(count);
                 (Op::BeatSelect, next)
             }
-            "colorcycle" => {
-                let count = ColorFx::ALL.len() as f64;
-                let next = (f64::from(board.fx.index()) + x).rem_euclid(count);
-                (Op::SelectFx, next)
+            "colortoggle" | "colorcycle" => {
+                let last = self.pads.lock().last_color_fx;
+                let next = smart_cfx(board.fx, last, name == "colorcycle");
+                self.control(Change::new(0, Op::SelectFx, f64::from(next.index())))?;
+                self.pads.lock().last_color_fx = if next == ColorFx::Off { board.fx } else { next };
+                return Ok(());
             }
             "beatselect" => (Op::BeatSelect, x),
             "beattarget" => {

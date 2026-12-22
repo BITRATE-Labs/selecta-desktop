@@ -1,11 +1,11 @@
 //! One decoder per input and a matching output driver. Route MIDI Learn first.
 //! Several models use identical bytes for different controls.
+use super::Instant;
 use super::{
     Gesture, Key, Preferences, feedback, flx4, flx6,
     flx10::{self, Wire},
 };
 use serde::{Deserialize, Serialize};
-use std::time::Instant;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "UPPERCASE")]
@@ -107,6 +107,7 @@ impl Decoder {
     }
     // A physical selector can move during a control check, raw input trace or
     // jog calibration. Track only the routing switch, never queued gestures.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn layer(&mut self, msg: &[u8]) {
         if let Self::Six(d) = self {
             match msg {

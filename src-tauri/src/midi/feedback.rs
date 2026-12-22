@@ -3,7 +3,8 @@
 use super::Preferences;
 use selecta_engine::{Board, DECKS, HZ, Phones, beat};
 
-#[derive(Default, Clone, Copy)]
+#[derive(Default, Clone, Copy, serde::Deserialize)]
+#[serde(default)]
 pub struct Panel {
     pub board: Board,
     pub phones: Phones,

@@ -1,6 +1,7 @@
 import { DuplicateSetting } from "./playlist-duplicates";
 import { useState } from "react";
 import { clock, db, hasInputs, issue, send, slide, type Snapshot } from "./api";
+import { LoadOptions, PickupSettings } from "./pickup-settings";
 import { DeckDefaults, StemSettings } from "./deck-settings";
 import {
   ViewButtons,
@@ -10,6 +11,7 @@ import {
   type useLayout,
 } from "./layout";
 import { Pop } from "./widgets";
+import { browserMusic } from "./browser-music";
 import { Icon } from "./icons";
 import { AutoGainMeter, riderStatus } from "./output";
 import { on } from "./flags";
@@ -259,6 +261,7 @@ export function Settings({
           {section === "decks" && (
             <>
               <h3>When loading a track</h3>
+              <LoadOptions />
               <DeckDefaults settings={s.deck_settings} />
               <button onClick={() => show("jumps")}>Beat jump pads…</button>
             </>
@@ -361,6 +364,7 @@ export function Settings({
           {section === "controllers" && (
             <>
               <h3>MIDI devices</h3>
+              {!s.review && <PickupSettings />}
               <p>
                 {s.review
                   ? "Return to the decks to edit controller settings."
@@ -369,12 +373,14 @@ export function Settings({
               <button disabled={!!s.review} onClick={() => show("midi")}>
                 Controller settings…
               </button>
-              <details>
-                <summary>Advanced · mapping</summary>
-                <button disabled={!!s.review} onClick={() => show("mapping")}>
-                  MIDI Learn…
-                </button>
-              </details>
+              {!browserMusic.selectaMidi && (
+                <details>
+                  <summary>Advanced · mapping</summary>
+                  <button disabled={!!s.review} onClick={() => show("mapping")}>
+                    MIDI Learn…
+                  </button>
+                </details>
+              )}
             </>
           )}
           {section === "library" && (
