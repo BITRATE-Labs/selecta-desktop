@@ -183,11 +183,21 @@ impl Peer {
             .is_some_and(|pages| pages.get(i) == Some(&true))
     }
 }
+#[derive(Clone, Copy)]
+struct PendingSeek {
+    who: Actor,
+    input: selecta_engine::mix::InputSource,
+    at: f64,
+    until: u64,
+}
 #[derive(Clone, Copy, Default)]
 struct Aim {
+    // Audio keeps playing at the original position while this fills.
+    pending: Option<PendingSeek>,
     // A drag on a paused deck is held until the selected samples are present.
     seek: Option<(Actor, f64)>,
     extra: Option<(usize, u64)>,
+    hints: [Option<usize>; 8],
 }
 #[derive(Default)]
 struct Clock {
@@ -634,6 +644,7 @@ impl Clock {
         p.issued.clear();
         p.hints = [None; 2];
         self.future.retain(|_, (a, _)| *a != who);
+        self.cancel_peer_seeks(who);
         self.dirty = true;
         self.roster_changed = true;
         self.load_changed = true;
@@ -663,7 +674,18 @@ impl Clock {
             self.depart(who)
         }
     }
+    fn cancel_peer_seeks(&mut self, who: Actor) {
+        for (i, aim) in self.aims.iter_mut().enumerate() {
+            if aim
+                .pending
+                .is_some_and(|p| p.who == who || self.board.decks[i].owner == Some(who))
+            {
+                aim.pending = None;
+            }
+        }
+    }
     fn depart(&mut self, who: Actor) {
+        self.cancel_peer_seeks(who);
         self.pointers.forget(who);
         self.asks.retain(|a| *a != who);
         let Some(peer) = self.participants.remove(&who) else {

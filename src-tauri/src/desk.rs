@@ -747,6 +747,26 @@ impl Desk {
             ensure!(!self.midi.checking(), "Finish checking controls first");
         }
         match cmd {
+            "buffer_hints" => {
+                let side = field(&v, "side")?;
+                let id = field(&v, "id")?;
+                let rev = field(&v, "rev")?;
+                let mut positions: Vec<usize> = field(&v, "positions")?;
+                ensure!(
+                    side < DECKS && positions.len() <= 8,
+                    "Invalid audio positions"
+                );
+                if v["share"] == true {
+                    self.mode
+                        .lock()
+                        .session()?
+                        .buffer_hints(side, id, rev, &positions);
+                }
+                if let Some(frame) = v["pending"].as_u64() {
+                    positions.insert(0, frame as usize);
+                }
+                self.stems.set_hints(side, id, rev, &positions);
+            }
             "prepare_local" => self.queue_local(&v)?,
             "cover" => {
                 let row = self.lib.lookup(field::<Id>(&v, "id")?)?;
@@ -836,9 +856,7 @@ impl Desk {
             "selecta_apply" => return self.apply_selecta(&v),
             "selecta_download" => return self.get_group_file(&v),
             "deck_setting" => {
-                let option = field(&v, "setting")?;
-                let on = field(&v, "on")?;
-                self.preferences.change(option, on);
+                self.preferences.deck_setting(&v)?;
             }
             "stem_cache" => return self.stem_cache(&v),
             "build" => return Ok(json!(selecta_room::version::Build::default())),

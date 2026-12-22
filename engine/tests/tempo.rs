@@ -759,3 +759,29 @@ fn dropped_track_starts_once_in_sync_at_the_existing_fader_even_after_dispatch_d
         assert!((b.decks[2].pos - at).abs() < 1.);
     }
 }
+
+#[test]
+fn play_after_the_end_restarts_at_frame_zero_even_when_synced() {
+    for sync in [false, true] {
+        let mut b = Board::default();
+        load(&mut b, 0, 174., true);
+        load(&mut b, 1, 174., sync);
+        act(&mut b, 1, Op::Play, 1.);
+        b.advance(300_000);
+        assert_eq!(b.decks[1].pos, 250_000.);
+        act(&mut b, 0, Op::Play, 1.);
+        b.advance(3000);
+        let other = b.decks[0].pos;
+        act(&mut b, 1, Op::Play, 1.);
+        assert_eq!(b.decks[1].pos, 0.);
+        assert_eq!(b.decks[0].pos, other);
+        assert_eq!(b.decks[1].starts, 2);
+        assert!(b.decks[1].playing);
+        assert_eq!(b.decks[1].marks.cue, 50521.);
+        b.advance(300);
+        act(&mut b, 1, Op::Pause, 0.);
+        let paused = b.decks[1].pos;
+        act(&mut b, 1, Op::Play, 1.);
+        assert!(b.decks[1].pos >= paused);
+    }
+}

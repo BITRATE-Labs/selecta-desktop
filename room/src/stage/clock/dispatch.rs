@@ -1,6 +1,26 @@
 use super::*;
 
 impl Clock {
+    fn advance_to(&mut self, at: u64) {
+        // Integrate between edits so a tempo change affects only future beats.
+        // Freeze the marker at expiry. A late transfer must never move audio.
+        for (i, aim) in self.aims.iter_mut().enumerate() {
+            let Some(p) = &mut aim.pending else { continue };
+            let d = self.board.decks[i];
+            if d.sync && p.until > self.now {
+                p.at += (at.min(p.until) - self.now) as f64 * self.board.base_speed(i);
+            }
+            if p.until > self.now && at >= p.until {
+                self.load_changed = true;
+            }
+            if p.at >= d.length as f64 {
+                aim.pending = None;
+                self.load_changed = true;
+            }
+        }
+        self.board.advance(at - self.now);
+        self.now = at;
+    }
     pub(super) fn advance(&mut self, at: u64) -> Result<()> {
         if at <= self.now {
             return Ok(());
@@ -11,14 +31,12 @@ impl Clock {
             .is_some_and(|((t, _), _)| *t <= at)
         {
             let ((t, _), (who, m)) = self.future.pop_first().unwrap();
-            self.board.advance(t - self.now);
-            self.now = t;
+            self.advance_to(t);
             if let Err(e) = self.action(who, m, None, 0) {
                 self.notice(who, e)
             }
         }
-        self.board.advance(at - self.now);
-        self.now = at;
+        self.advance_to(at);
         self.guard();
         Ok(())
     }
@@ -30,6 +48,25 @@ impl Clock {
             .context("DJ left the room")?;
         let listener = p.person.access == Access::Listener;
         match msg {
+            Msg::BufferHints {
+                side,
+                id,
+                rev,
+                positions,
+            } => {
+                if !listener
+                    && p.active()
+                    && let Some(deck) = self.board.decks.get(side)
+                    && deck.id == id
+                    && deck.rev == rev
+                    && let Some(key) = self.tracks[side]
+                    && self.cache.get(&key).is_some_and(|slot| slot.source == who)
+                {
+                    self.aims[side].hints = positions.map(|at| at.filter(|&n| n < deck.length));
+                    self.dirty = true;
+                }
+                return Ok(());
+            }
             Msg::Studio(report) => {
                 let side = report.side;
                 let d = self.board.decks.get(side).context("Invalid Studio deck")?;
@@ -247,6 +284,37 @@ impl Clock {
                 "Take a deck or ask the leader to adjust the shared mixer"
             )
         }
+        // Only clients that can show a pending jump opt in. Older clients
+        // still get a retry notice and must never jump unexpectedly.
+        if m.op == Op::Seek
+            && d.playing
+            && m.partner.is_none()
+            && !d.jog.moving()
+            && !d.holding
+            && let Some(timeout) = m.seek_timeout_ms
+        {
+            // Validate authority, exact edit and beat correction before
+            // superseding a previous request. An invalid peer cannot cancel it.
+            let after = self.trial(who, m)?.decks[i];
+            let key = self.tracks[i].context("Choose a track first")?;
+            self.aims[i].pending = None;
+            self.load_changed = true;
+            if !self.ready_at(key, after.pos as usize) {
+                ensure!(
+                    !self.unavailable(key, after.pos as usize),
+                    "This part of the track is unavailable"
+                );
+                let ms = timeout.min(5000);
+                self.aims[i].pending = Some(PendingSeek {
+                    who,
+                    input: m.input,
+                    at: after.pos,
+                    until: self.now + u64::from(ms) * u64::from(RATE) / 1000,
+                });
+                self.dirty = true;
+                return Ok(());
+            }
+        }
         if m.op == Op::Seek && !d.playing && m.partner.is_none() && !d.jog.moving() {
             let key = self.tracks[i].context("Choose a track first")?;
             ensure!(
@@ -267,6 +335,7 @@ impl Clock {
             );
             // A Play pressed at a previous position cannot arm a new seek.
             self.cancel_start(i);
+            self.aims[i].pending = None;
             self.aims[i].seek = Some((who, m.value));
             self.dirty = true;
             self.load_changed = true;
@@ -284,7 +353,7 @@ impl Clock {
                 || (c.side != side && (c.partner.is_none() || c.partner_side() != side))
         });
     }
-    fn check_media(&mut self, who: Actor, m: Change) -> Result<()> {
+    pub(super) fn check_media(&mut self, who: Actor, m: Change) -> Result<()> {
         let i = m.side;
         let d = self.board.decks[i];
         if matches!(
@@ -304,6 +373,38 @@ impl Clock {
             );
         }
         let b = self.trial(who, m)?;
+        // A transport gesture supersedes the old target even if its own
+        // audio still needs work. Mixer adjustments must leave it alone.
+        if self.aims[i].pending.is_some()
+            && matches!(
+                m.op,
+                Op::Seek
+                    | Op::Play
+                    | Op::Pause
+                    | Op::Touch
+                    | Op::Scrub
+                    | Op::ScrubTo
+                    | Op::Wheel
+                    | Op::Reverse
+                    | Op::CueOn
+                    | Op::ReturnCue
+                    | Op::AlignPoint
+                    | Op::Loop
+                    | Op::LoopIn
+                    | Op::LoopOut
+                    | Op::ResizeLoop
+                    | Op::CueLoop
+                    | Op::Grid
+                    | Op::Sync
+                    | Op::TempoMaster
+                    | Op::BeatJump
+                    | Op::Jump
+                    | Op::Nudge
+            )
+        {
+            self.aims[i].pending = None;
+            self.load_changed = true;
+        }
         // A master scrub can also move its playing followers on release.
         for side in 0..DECKS {
             let after = b.decks[side];
@@ -339,7 +440,7 @@ impl Clock {
         }
         Ok(())
     }
-    fn shared_control(&self, who: Actor) -> bool {
+    pub(super) fn shared_control(&self, who: Actor) -> bool {
         self.settings.open_control && self.live(who) && self.access(who) != Access::Listener
     }
     fn trial(&self, who: Actor, m: Change) -> Result<Board> {
@@ -366,6 +467,21 @@ impl Clock {
         for side in 0..DECKS {
             let prior = self.board.decks[side];
             let next = b.decks[side];
+            if next.rev != prior.rev
+                || next.id != prior.id
+                || next.owner != prior.owner
+                || next.pos != prior.pos
+                || next.playing != prior.playing
+                || next.sync != prior.sync
+                || next.leader != prior.leader
+                || next.pass_id != prior.pass_id
+                || next.holding != prior.holding
+                || next.jog.moving()
+                || next.loop_in != prior.loop_in
+                || next.loop_out != prior.loop_out
+            {
+                self.aims[side].pending = None;
+            }
             if next.rev != prior.rev || next.id != prior.id {
                 for p in self.participants.values_mut() {
                     p.studio[side] = None;

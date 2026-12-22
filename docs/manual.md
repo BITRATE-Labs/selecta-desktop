@@ -2,6 +2,10 @@
 
 On your first desktop launch, choose how tracks start and whether **Smart Load** picks a deck, then check speakers, controllers and music libraries. **Skip setup** opens the decks from either screen. Return through **Help → First-time setup**. Joining rooms and mixing locally do not require a Selecta account.
 
+In each library pane, use the buttons next to Key and BPM to copy the current master key or tempo separately. Both are also in **Filters**. Changing master later leaves your search alone.
+
+In rooms, a dashed marker on a playing deck shows a jump waiting for audio. It needs another click after two seconds. See [room buffering](Rooms.md) for controls and exceptions.
+
 In **Settings → Decks**, choose **Rekordbox-style** to load paused at the usual cue, **Assisted** to prepare a starting position and wait for Play, or **Automatic** to start matched tracks in sync. Live load switches between Automatic and your last paused mode.
 
 The default start is one full phrase before the first drop. A 64-beat build followed by a 32-beat hype section starts 96 beats before the drop. Live load treats this as a preference. With only 24 beats left before another track drops, it may aim for that track's second phrase 88 beats away instead. If the two possible starts fall on opposite sides of the preferred position and their distances differ by at most one beat, Selecta picks the earlier position on the incoming track. Without a playing reference, the incoming track stays paused.

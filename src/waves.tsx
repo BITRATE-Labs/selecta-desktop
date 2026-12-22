@@ -1,6 +1,7 @@
 import { MixContext } from "./mix-context";
 import { useTextScale } from "./display";
 import { useScrub } from "./wave-gesture";
+import { overviewBuffer } from "./overview-buffer";
 import { StemCoverage } from "./track-parts";
 import { usePartLayer } from "./stem-wave";
 import { AlignWave } from "./align-wave";
@@ -25,6 +26,9 @@ import {
 import { type Layout, hues } from "./layout";
 import { Icon } from "./icons";
 import {
+  act,
+  type Loading,
+  type Role,
   type Board,
   bpm as deckBpm,
   type Deck,
@@ -69,7 +73,8 @@ export function Wave({
   view,
   overview = false,
   stems,
-  available,
+  transfer,
+  role,
   preparing = false,
   readonly,
   error,
@@ -84,7 +89,8 @@ export function Wave({
   view: Layout;
   overview?: boolean;
   stems?: StemProgress | null;
-  available?: [number, number];
+  transfer?: Loading | null;
+  role?: Role;
   preparing?: boolean;
   readonly: boolean;
   error?: string;
@@ -370,6 +376,8 @@ export function Wave({
       overview ? target(e) : undefined,
     );
   };
+  const buffer = overview ? overviewBuffer(d, transfer, role) : undefined;
+  const retry = buffer?.retry;
   const left = (t: number) => ((t - from) / span) * 100 + "%";
   return (
     <div
@@ -491,20 +499,66 @@ export function Wave({
                 }}
               />
             )}
-          {available && available[1] > available[0] && (
+          {buffer && (
             <span
-              className="roomRange"
+              className="roomCoverage"
+              role="img"
               aria-label={
-                "Ready for everyone · " +
-                clock(available[0]) +
-                " to " +
-                clock(available[1])
+                buffer.ranges
+                  .map(
+                    ([a, b]) =>
+                      "Room audio ready from " + clock(a) + " to " + clock(b),
+                  )
+                  .join(", ") || "Room audio loading"
+              }
+            >
+              {buffer.ranges.map(([a, b]) => (
+                <span
+                  className="roomRange"
+                  key={a}
+                  style={{
+                    left: left(a),
+                    width: ((b - a) / d.length) * 100 + "%",
+                  }}
+                />
+              ))}
+            </span>
+          )}
+          {buffer?.ghost && (
+            <span
+              className="seekGhost"
+              style={{ left: left(buffer.ghost.at) }}
+              role="img"
+              aria-label={
+                (buffer.ghost.automatic
+                  ? "Preparing jump to "
+                  : "Jump waiting for confirmation at ") +
+                clock(buffer.ghost.at)
+              }
+            />
+          )}
+          {retry != null && !readonly && !preparing && (
+            <button
+              type="button"
+              className="seekRetry"
+              data-ready={buffer?.ghost?.ready}
+              aria-label={
+                (buffer?.ghost?.ready ? "Jump to " : "Retry jump to ") +
+                clock(retry)
               }
               style={{
-                left: left(available[0]),
-                width: ((available[1] - available[0]) / d.length) * 100 + "%",
+                left:
+                  "clamp(0px, calc(" + left(retry) + " - 11px), 100% - 22px)",
               }}
-            />
+              onPointerDown={(e) => e.stopPropagation()}
+              onContextMenu={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                void act(i, d, "seek", retry);
+              }}
+            >
+              <Icon name="jump" size={14} />
+            </button>
           )}
           <span
             ref={past}

@@ -261,6 +261,9 @@ pub struct Change {
     pub mute_on_load: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_rev: Option<u64>,
+    /// Auto-apply window for a playing seek waiting on room audio.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seek_timeout_ms: Option<u32>,
     /// Chosen point on the clock deck, in its own source frames.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub align: Option<Alignment>,
@@ -349,6 +352,7 @@ impl Change {
             replace_before: None,
             mute_on_load: false,
             source_rev: None,
+            seek_timeout_ms: None,
             align: None,
         }
     }
@@ -678,6 +682,12 @@ impl Board {
         )
         .then(|| std::array::from_fn(|i| self.bpm(i)));
         let stopped = self.mask(|_, d| !d.playing);
+        // A deliberate replay includes the first sample, even on a follower.
+        let replay = if m.op == Op::Play {
+            self.mask(|_, d| d.ready() && d.pos >= d.length as f64)
+        } else {
+            0
+        };
         let looped = self.mask(|_, d| d.looping());
         if let Some(other) = m.partner {
             let mut both = *self;
@@ -710,7 +720,7 @@ impl Board {
             // source. Leaving a loop on either deck brings followers back.
             let started = stopped & self.mask(|i, d| d.playing && d.follows(i));
             let left = looped & !self.mask(|_, d| d.looping());
-            self.align_after(started | left, None);
+            self.align_after((started | left) & !replay, None);
         }
         Ok(())
     }
@@ -1071,7 +1081,9 @@ impl Board {
                     }
                     Play => {
                         ensure!(!d.playing || d.holding, "Already playing");
-                        ensure!(d.pos < d.length as f64, "End of track. Return to a cue");
+                        if d.pos >= d.length as f64 {
+                            d.seek(0.)?;
+                        }
                         d.reset_motion();
                         if !d.holding {
                             d.starts += 1;

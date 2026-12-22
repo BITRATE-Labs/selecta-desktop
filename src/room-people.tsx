@@ -127,7 +127,11 @@ function choices(r: Room, g: RoomGroup, person: Person): Choice[] {
   return entries;
 }
 
-function Avatar({ person: p }: { person: Person }) {
+export function Avatar({
+  person: p,
+}: {
+  person: Pick<Person, "name" | "role" | "profile">;
+}) {
   const [pictures] = useState(showVrdexPictures);
   const [portrait, load] = useState<{
     src: string;

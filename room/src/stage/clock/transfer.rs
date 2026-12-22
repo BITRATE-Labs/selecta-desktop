@@ -46,6 +46,45 @@ pub(super) struct Need {
     urgent: bool,
 }
 
+// Keep reporting accurate totals even when adversarially fragmented input
+// exceeds the overview budget. Never join unbuffered holes to save space.
+fn coverage(frames: usize, joint: impl Fn(usize) -> bool) -> (usize, Vec<[usize; 2]>) {
+    let mut ranges = Vec::<[usize; 2]>::new();
+    let mut count = 0;
+    for i in 0..frames.div_ceil(PAGE) {
+        if !joint(i) {
+            continue;
+        }
+        count += 1;
+        let end = ((i + 1) * PAGE).min(frames);
+        if let Some(last) = ranges.last_mut()
+            && last[1] == i * PAGE
+        {
+            last[1] = end;
+        } else if ranges.len() < 64 {
+            ranges.push([i * PAGE, end]);
+        }
+    }
+    (count, ranges)
+}
+
+// Spend spare credits on complete model inputs after protecting playback.
+// Partial windows cannot produce stems. The final sweep covers every page.
+fn spare_pages(
+    frames: usize,
+    focus: usize,
+    marks: Marks,
+    hints: predict::Hints,
+) -> impl Iterator<Item = usize> {
+    let windows = std::iter::once(focus)
+        .chain(predict::landmarks(marks, frames, hints))
+        .filter_map(move |at| detail::source_window(frames, at / detail::CHUNK))
+        .flat_map(|r| r.start / PAGE..r.end.div_ceil(PAGE));
+    media::near(frames, focus, 16, false)
+        .chain(windows)
+        .chain(media::near(frames, focus, frames.div_ceil(PAGE), false))
+}
+
 // A distant page is useful only when it does not compete with the active
 // decks. Spread spare transfers in a large room. At the maximum spacing
 // each receiver still has room for 25 pages/s before urgent transfers.
@@ -306,6 +345,11 @@ impl Clock {
                     }
                 }
                 if pass == 1 {
+                    if let Some(pending) = self.aims[i].pending {
+                        for j in media::near(n, pending.at as usize, 5, false) {
+                            add(key, j, true)
+                        }
+                    }
                     for j in media::near(n, at, media::LEAD, false) {
                         add(key, j, true)
                     }
@@ -331,8 +375,8 @@ impl Clock {
                             add(key, j, false)
                         }
                     }
-                    for mark in [deck.marks.cue, deck.marks.drop] {
-                        for j in media::near(n, mark as usize, 4, false) {
+                    for mark in predict::landmarks(deck.marks, n, self.aims[i].hints) {
+                        for j in media::near(n, mark, media::LEAD, false) {
                             add(key, j, false)
                         }
                     }
@@ -441,7 +485,14 @@ impl Clock {
                 continue;
             }
             let focus = self.focus(side);
-            let near = || media::near(s.card.frames, focus, s.pages.len(), false);
+            let near = || {
+                spare_pages(
+                    s.card.frames,
+                    focus,
+                    self.board.decks[side].marks,
+                    self.aims[side].hints,
+                )
+            };
             for (&who, peer) in &mut self.participants {
                 if !peer.person.connected {
                     continue;
@@ -536,7 +587,7 @@ impl Clock {
         let peers: Vec<_> = self
             .participants
             .iter()
-            .filter(|(_, p)| p.active())
+            .filter(|(_, p)| p.active() && p.person.access != Access::Listener)
             .filter_map(|(&who, p)| {
                 let bits = p.has.get(&key).map(Vec::as_slice);
                 if who == slot.source && bits.is_some_and(|b| b.is_empty()) {
@@ -548,6 +599,8 @@ impl Clock {
             .collect();
         let joint =
             |j: usize| slot.loaded(j) && peers.iter().all(|bits| bits.get(j) == Some(&true));
+        let (prepared, available_ranges) =
+            coverage(slot.spec.as_ref().map_or(0, |s| s.frames), joint);
         let mut from = (focus / PAGE).min(slot.pages.len().saturating_sub(1));
         let mut end = from;
         if joint(from) {
@@ -564,6 +617,12 @@ impl Clock {
             .is_some_and(|p| p.person.connected)
             && (slot.spec.is_none() || slot.pages.iter().any(Option::is_none));
         Some(Loading {
+            pending_seek: self.aims[i].pending.map(|p| PendingPosition {
+                who: p.who,
+                at: p.at,
+                automatic: self.now < p.until,
+                ready: self.ready_at(key, p.at as usize),
+            }),
             card: slot.card.clone(),
             loaded_by: self.loaded_by[i].clone(),
             focus,
@@ -571,7 +630,8 @@ impl Clock {
             waiting_on,
             incomplete,
             failed: slot.failed,
-            prepared: (0..slot.pages.len()).filter(|&i| joint(i)).count(),
+            prepared,
+            available_ranges,
             pages: slot.pages.len(),
             source: slot.source,
             available: [from * PAGE, (end * PAGE).min(slot.card.frames)],
@@ -606,11 +666,44 @@ impl Clock {
             false,
         )
     }
+    fn apply_playing_seek(&mut self, i: usize, key: Key, p: PendingSeek) {
+        let d = self.board.decks[i];
+        if !d.playing
+            || !self.live(p.who)
+            || !d.ready()
+            || d.holding
+            || d.jog.moving()
+            || (d.owner != Some(p.who) && !self.shared_control(p.who))
+            || self.unavailable(key, p.at as usize)
+        {
+            self.aims[i].pending = None;
+            self.load_changed = true;
+            return;
+        }
+        if self.now >= p.until || !self.ready_at(key, p.at as usize) {
+            return;
+        }
+        self.aims[i].pending = None;
+        self.load_changed = true;
+        let mut m = Change::new(i, Op::Seek, p.at).on(&d);
+        m.input = p.input;
+        // A seek can also shift a synced follower. Recheck the complete
+        // resulting board, including every affected deck and active DJ.
+        if let Err(e) = self
+            .check_media(p.who, m)
+            .and_then(|_| self.commit(p.who, m))
+        {
+            self.notice(p.who, e);
+        }
+    }
     fn apply_ready(&mut self) {
         for side in 0..DECKS {
             let Some(key) = self.tracks[side] else {
                 continue;
             };
+            if let Some(p) = self.aims[side].pending {
+                self.apply_playing_seek(side, key, p);
+            }
             let slot = &self.cache[&key];
             if slot.failed || slot.spec.is_none() {
                 continue;

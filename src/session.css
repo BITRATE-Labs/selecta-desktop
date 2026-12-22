@@ -669,12 +669,54 @@ button.bare.roomBack {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.roomRange {
-  height: 2px;
-  background: #78eade;
-  bottom: 0;
+.overview .roomCoverage {
   position: absolute;
+  inset: auto 0 0;
+  height: 2px;
   z-index: 2;
+  background: #08121dd9;
+  pointer-events: none;
+}
+.overview:has(.stemRanges) .roomCoverage {
+  bottom: 5px;
+}
+.roomRange {
+  position: absolute;
+  inset-block: 0;
+  background: #89cfff;
+}
+.overview .seekGhost {
+  position: absolute;
+  pointer-events: none;
+  z-index: 4;
+  inset-block: 0;
+  width: 2px;
+  transform: translateX(-1px);
+  background: repeating-linear-gradient(#ffd176 0 4px, #16110d 4px 7px);
+  box-shadow: 0 0 2px #000;
+}
+.overview button.seekRetry {
+  position: absolute;
+  z-index: 5;
+  top: 50%;
+  transform: translateY(-50%);
+  min-height: 0;
+  height: min(100%, 22px);
+  width: 22px;
+  padding: 0;
+  border-radius: 3px;
+  border: 1px solid currentColor;
+  background: #1c1a15;
+  color: #ffd176;
+  cursor: pointer;
+}
+.overview button.seekRetry[data-ready="true"] {
+  color: #78eade;
+  background: #0e2626;
+}
+.overview button.seekRetry:is(:hover, :focus-visible) {
+  background: #ffe2a0;
+  color: #191407;
 }
 .state .roomStatus {
   font-size: inherit;

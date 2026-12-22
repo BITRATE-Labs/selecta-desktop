@@ -301,6 +301,15 @@ impl Session {
             room: None,
         }
     }
+    /// Optional prefetch hints never block a transport command.
+    pub fn buffer_hints(&self, side: usize, id: Id, rev: u64, positions: &[usize]) {
+        if side < DECKS
+            && let Some(group) = &self.group
+        {
+            let hints = std::array::from_fn(|i| positions.get(i).copied());
+            let _ = group.try_send(stage::Local::BufferHints(side, id, rev, hints));
+        }
+    }
     pub fn request(&self, m: Change) -> Result<()> {
         self.submit(m, None, false)
     }

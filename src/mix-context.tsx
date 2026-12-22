@@ -6,6 +6,7 @@ import {
   type ReactNode,
 } from "react";
 import { bpm, complain, type Board, type Song, type Side } from "./api";
+import { masterFilters } from "./master-filters";
 import { dropPairs } from "./drop-timing";
 import { displayKey, keyboardNotes } from "./music";
 import { capture, activeTags, type Group } from "./mix-marks";
@@ -30,6 +31,7 @@ export function savedMixes() {
     return [];
   }
 }
+export const MasterFilterContext = createContext({ key: "", tempo: "" });
 export const MixContext = createContext({
   groups: [] as Group[],
   tags: activeTags([], []),
@@ -95,7 +97,14 @@ export function MixProvider({
         d.key_pad ? keyboardNotes[d.key_pad - 1] : d.key_shift,
       )
     : "";
-  const tempo = d ? Math.round(bpm(board, index) * 2) / 2 : 0,
+  const exactTempo = d ? bpm(board, index) : 0;
+  const filters = masterFilters(board, songs, exactTempo);
+  const { key: masterKey, tempo: masterTempo } = filters;
+  const masterValue = useMemo(
+    () => ({ key: masterKey, tempo: masterTempo }),
+    [masterKey, masterTempo],
+  );
+  const tempo = Math.round(exactTempo * 2) / 2,
     artist = song?.artist ?? "";
   const localSong = song?.remote ? undefined : song;
   const genre = localSong?.meta?.Genre ?? "";
@@ -151,7 +160,9 @@ export function MixProvider({
   return (
     <MixContext.Provider value={value}>
       <PlayedContext.Provider value={played}>
-        <MarkContext.Provider value={mark}>{children}</MarkContext.Provider>
+        <MasterFilterContext.Provider value={masterValue}>
+          <MarkContext.Provider value={mark}>{children}</MarkContext.Provider>
+        </MasterFilterContext.Provider>
       </PlayedContext.Provider>
     </MixContext.Provider>
   );

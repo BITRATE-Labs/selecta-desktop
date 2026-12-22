@@ -14,6 +14,7 @@ export function savedName() {
 export function saveName(name: string) {
   try {
     localStorage.setItem("selecta-room-name", name);
+    window.dispatchEvent(new Event("selecta-profile"));
   } catch {
     /* optional */
   }

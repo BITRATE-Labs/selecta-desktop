@@ -138,7 +138,7 @@ import { DeckHints } from "./deck-hints";
 import "./deck-tools.css";
 import { LearnDecks } from "./midi-learn";
 import "./midi-learn.css";
-import { Caption } from "./caption";
+import { Caption, ProfileControl } from "./caption";
 import { ReactionMenu, Reactions } from "./audience";
 import { roomSnapshot } from "./public-rooms";
 import { changeScale, waveLimit } from "./visible-audio";
@@ -177,6 +177,7 @@ const Beatport = lazy(() =>
   import("./beatport-panel").then((m) => ({ default: m.Beatport })),
 );
 const pairOptions = deckPairs(sides);
+import { BufferHints } from "./buffer-hint-feed";
 import { MixProvider, MarkMix } from "./mix-context";
 import { SessionPlays, withAliases } from "./session-plays";
 import { TrackOptions, ListEdit } from "./library-parts";
@@ -1340,6 +1341,19 @@ function App() {
       <DisplayPreset.Provider value={preset}>
         <TextScale.Provider value={textSize.scale}>
           <MixProvider board={b} songs={songs} played={playedRows}>
+            {!review &&
+              b.decks.map(
+                (deck, i) =>
+                  deck.length > 0 && (
+                    <BufferHints
+                      key={i}
+                      deck={deck}
+                      side={i as Side}
+                      song={songs[i]}
+                      room={room ?? undefined}
+                    />
+                  ),
+              )}
             <OpenBeatport.Provider value={openBeatport}>
               {trackMenu && (
                 <TrackOptions
@@ -1745,9 +1759,12 @@ function App() {
                     ...developmentMenu(),
                   }}
                 />
-                <span className="grow captionSpace" data-drag>
-                  <Reactions />
-                </span>
+                <ProfileControl
+                  room={live ? room : undefined}
+                  openProfile={() => show("vrdex")}
+                  openSettings={openSettings}
+                />
+                <Reactions />
                 {review ? (
                   <>
                     <span className="badge amber">Read-only</span>

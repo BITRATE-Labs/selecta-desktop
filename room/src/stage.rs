@@ -112,6 +112,13 @@ impl Card {
         self.drop = self.drop.min(MAX_FRAMES);
     }
 }
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct PendingPosition {
+    pub who: Actor,
+    pub at: f64,
+    pub automatic: bool,
+    pub ready: bool,
+}
 #[derive(Default, Clone, Debug, Serialize, Deserialize)]
 pub struct Loading {
     #[serde(flatten)]
@@ -120,6 +127,8 @@ pub struct Loading {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub loaded_by: String,
     pub focus: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_seek: Option<PendingPosition>,
     pub waiting: bool,
     pub incomplete: bool,
     pub failed: bool,
@@ -128,6 +137,9 @@ pub struct Loading {
     pub pages: usize,
     pub source: Actor,
     pub available: [usize; 2],
+    /// Half-open source frame ranges held by the clock and all active DJs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub available_ranges: Vec<[usize; 2]>,
 }
 #[derive(Default, Clone, Debug, Serialize, Deserialize)]
 pub struct Transfer {
@@ -237,6 +249,7 @@ pub(super) enum Local {
     // Local rehearsal only. Never serialized onto either socket.
     DelayReceiver(std::time::Duration),
     Change(Box<Change>, bool),
+    BufferHints(usize, Id, u64, [Option<usize>; 8]),
     Prime(Option<Id>, Reason),
     Assign(usize, Option<Key>, Option<(SampleCut, Arc<Clip>, String)>),
     Manage(Manage),
@@ -257,6 +270,12 @@ struct Move {
 #[derive(Debug, Serialize, Deserialize)]
 enum Msg {
     Studio(StudioReport),
+    BufferHints {
+        side: usize,
+        id: Id,
+        rev: u64,
+        positions: [Option<usize>; 8],
+    },
     Pointer(Pointer),
     Pointers(Vec<(Actor, Pointer)>),
     Welcome(Actor, Vec<Key>, Playout),

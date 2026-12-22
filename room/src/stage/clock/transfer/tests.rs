@@ -1,4 +1,6 @@
 use super::*;
+#[path = "playing_seek_tests.rs"]
+mod playing_seek_tests;
 const OWNER: Actor = Actor::Dj(1);
 const FRIEND: Actor = Actor::Dj(2);
 fn room() -> Clock {
@@ -85,7 +87,10 @@ fn act(c: &mut Clock, who: Actor, side: usize, op: Op, x: f64) -> Result<()> {
         who,
         Msg::Action {
             ticket,
-            m: Box::new(Change::new(side, op, x).on(&c.board.decks[side])),
+            m: Box::new(Change {
+                seek_timeout_ms: (op == Op::Seek).then_some(2000),
+                ..Change::new(side, op, x).on(&c.board.decks[side])
+            }),
             card: None,
         },
     )
@@ -376,6 +381,44 @@ fn a_blocked_sample_needs_a_new_press_and_the_exact_cut() -> Result<()> {
     Ok(())
 }
 #[test]
+fn spare_transfer_fills_the_predicted_stem_context_before_the_background_sweep() {
+    let n = 200 * PAGE;
+    let mut hints = [None; 8];
+    hints[0] = Some(132 * PAGE);
+    let pages: Vec<_> = spare_pages(n, 0, Marks::default(), hints).collect();
+    let background = pages.iter().position(|&p| p == 60).unwrap();
+    assert_eq!(pages[0], 0);
+    // Pages 120 through 143 form chunk 5, with 0.9s of context either side.
+    assert!((116..148).all(|p| pages[..background].contains(&p)));
+    assert!((0..200).all(|p| pages.contains(&p)));
+    assert!(pages.iter().all(|&p| p < 200));
+}
+#[test]
+fn reports_disjoint_audio_without_marking_gaps_ready() {
+    let (count, ranges) = coverage(9 * PAGE + 7, |i| matches!(i, 0..=2 | 7..=9));
+    assert_eq!(count, 6);
+    assert_eq!(ranges, [[0, 3 * PAGE], [7 * PAGE, 9 * PAGE + 7]]);
+    let (count, ranges) = coverage(300 * PAGE, |i| i % 2 == 1);
+    assert_eq!(count, 150);
+    assert_eq!(ranges.len(), 64);
+    assert!(ranges.iter().all(|[a, b]| b - a == PAGE));
+}
+#[test]
+fn predictors_never_claim_urgent_credits_or_jump_the_playing_guard() -> Result<()> {
+    let mut c = room();
+    let key = select(&mut c, OWNER, 0, 63)?;
+    publish(&mut c, key, 0..8)?;
+    act(&mut c, OWNER, 0, Op::Play, 0.)?;
+    c.aims[0].hints[0] = Some(35 * PAGE);
+    let needs = c.priority();
+    assert_eq!(needs[0].page, 0);
+    assert!(needs[0].urgent);
+    assert!(needs.iter().any(|n| n.page == 35 && !n.urgent));
+    assert!(needs.iter().any(|n| n.page == 34 && !n.urgent));
+    assert!(needs.iter().any(|n| n.page == 39 && !n.urgent));
+    Ok(())
+}
+#[test]
 fn a_listener_without_the_audio_never_holds_up_a_deck() -> Result<()> {
     let mut c = room();
     let key = select(&mut c, OWNER, 0, 60)?;
@@ -397,6 +440,7 @@ fn a_listener_without_the_audio_never_holds_up_a_deck() -> Result<()> {
     );
     assert!(c.ready_at(key, 0));
     assert!(c.loading(0).unwrap().waiting_on.is_empty());
+    assert_eq!(c.loading(0).unwrap().available_ranges, [[0, 48 * PAGE]]);
     act(&mut c, OWNER, 0, Op::Play, 0.)?;
     for n in 1..=8 {
         c.advance((n * PAGE) as u64)?
@@ -405,6 +449,7 @@ fn a_listener_without_the_audio_never_holds_up_a_deck() -> Result<()> {
     // A DJ without the audio still holds it up.
     c.participants.get_mut(&listener).unwrap().person.access = Access::Member;
     assert!(!c.ready_at(key, 0));
+    assert!(c.loading(0).unwrap().available_ranges.is_empty());
     Ok(())
 }
 
@@ -476,5 +521,26 @@ fn studio_requires_all_live_clients_and_matching_regions() -> Result<()> {
     c.participants.get_mut(&FRIEND).unwrap().studio[0] = None;
     c.refresh_studio()?;
     assert!(c.board.decks[0].detail.is_none());
+    Ok(())
+}
+#[test]
+fn buffer_hints_belong_to_one_current_deck_and_supplier() -> Result<()> {
+    let mut c = room();
+    let key = select(&mut c, OWNER, 0, 5)?;
+    publish(&mut c, key, 0..7)?;
+    let d = c.board.decks[0];
+    let hints = |rev| Msg::BufferHints {
+        side: 0,
+        id: d.id,
+        rev,
+        positions: [Some(PAGE * 36); 8],
+    };
+    c.command(FRIEND, hints(d.rev))?;
+    c.command(OWNER, hints(d.rev + 1))?;
+    assert_eq!(c.aims[0].hints, [None; 8]);
+    c.command(OWNER, hints(d.rev))?;
+    assert_eq!(c.aims[0].hints[0], Some(PAGE * 36));
+    select(&mut c, OWNER, 0, 6)?;
+    assert_eq!(c.aims[0].hints, [None; 8]);
     Ok(())
 }

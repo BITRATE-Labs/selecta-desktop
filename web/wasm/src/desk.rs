@@ -329,9 +329,20 @@ impl Desk {
                 core.shown(field(v, "token")?, field(v, "board")?, field(v, "phones")?);
                 Value::Null
             }
+            "buffer_hints" => {
+                if v["share"] == true {
+                    let positions: Vec<usize> = field(v, "positions")?;
+                    core.mode.lock().session()?.buffer_hints(
+                        field(v, "side")?,
+                        field(v, "id")?,
+                        field(v, "rev")?,
+                        &positions,
+                    );
+                }
+                Value::Null
+            }
             "deck_setting" => {
-                core.preferences
-                    .change(field(v, "setting")?, field(v, "on")?);
+                core.preferences.deck_setting(v)?;
                 Value::Null
             }
             "edit" => {

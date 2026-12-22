@@ -5,6 +5,7 @@ pub mod color;
 pub use color::ColorFx;
 pub mod demo;
 pub mod mix;
+pub mod predict;
 pub mod rate;
 pub mod rhythm;
 pub mod spectrum;

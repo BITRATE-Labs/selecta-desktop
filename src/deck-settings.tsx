@@ -61,6 +61,29 @@ export function DeckDefaults({ settings }: { settings: DeckSettings }) {
       <details>
         <summary>Advanced</summary>
         <label>
+          Wait for room audio
+          <select
+            value={settings.seek_timeout_ms ?? 2000}
+            onChange={(e) =>
+              void issue("deck_setting", {
+                setting: "seek_timeout_ms",
+                value: Number(e.currentTarget.value),
+              })
+            }
+          >
+            <option value={0}>Always confirm</option>
+            {[500, 1000, 2000, 3000, 5000].map((ms) => (
+              <option key={ms} value={ms}>
+                {ms / 1000} s
+              </option>
+            ))}
+          </select>
+        </label>
+        <p>
+          While playing, keep the current audio going. After this time, click
+          the marker to jump.
+        </p>
+        <label>
           Allow eject during playback
           <input
             data-id="live-eject"

@@ -210,7 +210,45 @@
   }
 }
 .quick {
-  gap: 6px;
+  gap: 0;
+}
+.quick button.masterFilter,
+.masterShortcuts button.masterFilter {
+  flex: none;
+  color: var(--accent);
+  background: #18242d;
+  border: 1px solid #383f4c;
+  padding: 2px 4px;
+  min-width: 24px;
+}
+button.bare.masterFilter:disabled {
+  color: var(--muted);
+}
+.quick button.masterFilter {
+  border-radius: 3px 0 0 3px;
+  border-right: 0;
+}
+.quick button.masterFilter ~ button.masterFilter {
+  margin-left: 6px;
+}
+.quick > select,
+.quick .bpmFilter {
+  border-radius: 0 3px 3px 0;
+}
+.masterShortcuts {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin-top: 1rem;
+  color: #b4c2d5;
+}
+.masterShortcuts button.masterFilter {
+  flex: 1;
+  gap: 0.5rem;
+}
+button.masterFilter:enabled:hover {
+  background: #21403e;
+  border-color: #467069;
 }
 .quick select {
   width: 82px;
@@ -859,8 +897,13 @@ dialog.libraryMenu {
   }
 }
 @container shelf (max-width:545px) {
-  .quick {
+  .quick > select,
+  .quick .bpmFilter {
     display: none;
+  }
+  .quick button.masterFilter {
+    border-radius: 3px;
+    border-right: 1px solid #383f4c;
   }
   .filters {
     gap: 5px;
@@ -871,6 +914,9 @@ dialog.libraryMenu {
   }
 }
 @container shelf (max-width:400px) {
+  .quick {
+    display: none;
+  }
   .filters {
     padding-inline: 5px;
     gap: 4px;

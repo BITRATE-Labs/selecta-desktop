@@ -470,7 +470,7 @@ impl Client {
         Ok(())
     }
     fn action(&mut self, link: &SessionLink, a: Local) -> Result<()> {
-        if !matches!(&a, Local::Pointer(_)) {
+        if !matches!(&a, Local::Pointer(_) | Local::BufferHints(..)) {
             self.ticket += 1;
         }
         let ticket = self.ticket;
@@ -484,6 +484,25 @@ impl Client {
             Ok(c)
         };
         match a {
+            Local::BufferHints(side, id, rev, positions) => {
+                // Old clocks do not advertise per-deck page ranges.
+                let supported = self
+                    .status
+                    .lock()
+                    .group
+                    .as_ref()
+                    .and_then(|g| g.decks.get(side)?.as_ref())
+                    .is_some_and(|d| d.card.id == id && !d.available_ranges.is_empty());
+                if supported {
+                    link.control.send(&Msg::BufferHints {
+                        side,
+                        id,
+                        rev,
+                        positions,
+                    })?;
+                }
+                Ok(())
+            }
             Local::Pointer(point) => {
                 if let Ok(data) = socket::pack(&Msg::Pointer(point)) {
                     link.control.pointer(&data);

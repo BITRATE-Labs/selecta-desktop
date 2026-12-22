@@ -568,6 +568,9 @@ impl Core {
         approval: Option<(&str, Id)>,
     ) -> Result<()> {
         m = input::tag(m);
+        if m.op == Op::Seek {
+            m.seek_timeout_ms = Some(self.preferences.get().seek_timeout_ms);
+        }
         ensure!(m.side < DECKS, "Unknown deck");
         ensure!(
             m.op != Op::DetailedParts,

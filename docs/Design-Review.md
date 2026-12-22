@@ -1,5 +1,13 @@
 # Four decks and a split library
 
+## Revisit after the next two-DJ rehearsal
+
+**Can the DJ trust a delayed jump?** Two seconds is a provisional ceiling from the moment the room clock receives a playing seek. At 174 BPM that is almost six beats. A longer wait can land in a different musical passage. If the DJ would rather miss the jump, use **Settings → Decks → Advanced → Wait for room audio → Always confirm**.
+
+On a cold transfer, try the first drop, the preceding full phrase, a saved mix, and a random point. Repeat while synced and with stems preparing. Include a slow peer, an immediate second click elsewhere, and a handoff. Compare the time to ready, number of retries and missed entries, and whether the jump surprised either DJ. Any automatic jump after expiry, cancellation or a deck change is a bug. Verify that the current passage stays audible when the destination is missing.
+
+At the next defaults review, record the result here. Shorten the window or require confirmation if late entries disrupt a mix. If most retries concern the same musical positions, fix their preparation order before adding another setting. Keep the two strips only if DJs can distinguish available audio from prepared stems in a crowded layout.
+
 **Keep the drops, cue and master visible while choosing another track.** Stacked opens first. The two central channels belong to decks 1 and 2. The outer channels control 3 and 4. Two side-by-side library panes let a DJ keep a shortlist on one side and search on the other.
 
     STACKED                               SPLIT

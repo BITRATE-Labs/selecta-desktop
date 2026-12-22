@@ -11,6 +11,17 @@ pub const MODEL_RATE: u32 = 44100;
 pub const MODEL_FRAMES: usize = 343980;
 pub const SCALE: f32 = 16384.;
 
+/// Source needed to prepare one independent Studio region. Room scheduling
+/// must include the same context as the local inference worker.
+pub fn source_window(frames: usize, i: usize) -> Option<std::ops::Range<usize>> {
+    if i >= frames.div_ceil(CHUNK) {
+        return None;
+    }
+    let from = (i * CHUNK).saturating_sub(CONTEXT);
+    let until = ((i + 1) * CHUNK + CONTEXT).min(frames);
+    Some(from..until)
+}
+
 // Slots are written once by background threads. A callback never opens a
 // cache file, waits for a job, or starts inference. A recorded move gates
 // which contiguous set of slots is audible, even on a later replay.
@@ -96,12 +107,7 @@ impl Clip {
         Ok(())
     }
     fn detail_window(&self, i: usize) -> Option<std::ops::Range<usize>> {
-        if i >= self.detail_len() {
-            return None;
-        }
-        let from = (i * CHUNK).saturating_sub(CONTEXT);
-        let until = ((i + 1) * CHUNK + CONTEXT).min(self.frames());
-        Some(from..until)
+        source_window(self.frames(), i)
     }
     pub fn detail_input_ready(&self, i: usize) -> bool {
         self.detail_window(i).is_some_and(|range| {

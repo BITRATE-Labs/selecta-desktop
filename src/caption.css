@@ -281,3 +281,107 @@ main header > .menuSlot {
     line-height: 1.05;
   }
 }
+
+/* Keep the brand stable. Collapse profile details inside the free drag area. */
+main header .brand > strong {
+  display: flex;
+}
+main header .captionSpace {
+  display: flex;
+  align-items: center;
+  min-width: 56px;
+  flex-basis: 0;
+  container: identity / inline-size;
+}
+.profileDrag {
+  flex: 1;
+  height: 100%;
+  min-width: 6px;
+}
+header button.profileButton {
+  gap: 6px;
+  padding: 3px 6px;
+  min-width: 36px;
+  max-width: 58%;
+  border-radius: 16px;
+}
+.profileButton .djAvatar,
+.profileButton .djAvatar img {
+  width: 24px;
+  height: 24px;
+  flex-basis: 24px;
+  font-size: 11px;
+}
+.profileName,
+.profileRoom {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.profileName {
+  max-width: 13rem;
+}
+header .roomCaption {
+  margin-left: 6px;
+  padding-left: 10px;
+  border-left: 1px solid #485364;
+  font-size: 0.95em;
+  font-weight: 500;
+  color: var(--muted);
+}
+@container identity (max-width: 225px) {
+  header .roomCaption {
+    display: none;
+  }
+  header button.profileButton {
+    max-width: 90%;
+  }
+}
+@container identity (max-width: 105px) {
+  .profileName {
+    display: none;
+  }
+}
+@container title (max-width:1210px) {
+  main header .brand > strong {
+    font-size: 1.12rem;
+    padding-right: 2px;
+  }
+}
+.profileMenu {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  width: 264px;
+  background: #191f27;
+  color: var(--ink);
+  padding: 10px;
+  border: 1px solid #445363;
+  border-radius: 8px;
+  box-shadow: 0 8px 28px #0008;
+}
+.profileMenu form {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.profileMenu label {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  flex: 1;
+}
+.profileMenu input {
+  width: 100%;
+  min-width: 0;
+}
+.profileMenu > button.bare {
+  display: flex;
+  width: 100%;
+  justify-content: flex-start;
+}
+.profileRoom {
+  color: var(--muted);
+  padding: 6px;
+}

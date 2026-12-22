@@ -23,6 +23,7 @@ pub struct Settings {
     pub remember: bool,
     pub live_eject: bool,
     pub smart_load: bool,
+    pub seek_timeout_ms: u32,
     pub confirm_close: bool,
     /// Prepare Studio stems for each local track as it loads.
     pub studio: bool,
@@ -42,6 +43,7 @@ impl Default for Settings {
             remember: true,
             live_eject: false,
             smart_load: true,
+            seek_timeout_ms: 2000,
             confirm_close: true,
             studio: true,
             stem_cache: 4,
@@ -57,6 +59,7 @@ impl Settings {
     /// Saved settings, repaired where a value is out of range.
     pub fn parse(bytes: &[u8]) -> Result<Self> {
         let mut s: Self = serde_json::from_slice(bytes)?;
+        s.seek_timeout_ms = s.seek_timeout_ms.min(5000);
         s.speakers = s.speakers.clamp(0., 1.);
         if !STEM_CACHE.contains(&s.stem_cache) {
             s.stem_cache = Self::default().stem_cache;
@@ -196,6 +199,16 @@ impl Profile {
             self.store.changed(*s);
         }
     }
+    pub fn deck_setting(&self, v: &Value) -> Result<()> {
+        if v["setting"] == "seek_timeout_ms" {
+            let ms: u32 = field(v, "value")?;
+            ensure!(ms <= 5000, "Choose a seek timeout up to 5 seconds");
+            self.update(|s| s.seek_timeout_ms = ms);
+        } else {
+            self.change(field(v, "setting")?, field(v, "on")?);
+        }
+        Ok(())
+    }
     pub fn change(&self, c: Choice, on: bool) {
         self.update(|s| s.set(c, on))
     }
@@ -229,5 +242,30 @@ impl Profile {
     }
     pub fn flush(&self) {
         self.store.flush()
+    }
+}
+
+#[cfg(test)]
+mod seek_tests {
+    use super::*;
+    struct Memory;
+    impl Store for Memory {
+        fn changed(&self, _: Settings) {}
+    }
+    #[test]
+    fn room_seek_timeout_is_bounded_and_survives_reload() -> Result<()> {
+        let profile = Profile::new(Settings::parse(b"{}")?, Box::new(Memory));
+        assert_eq!(profile.get().seek_timeout_ms, 2000);
+        for ms in [0, 500, 5000] {
+            profile.deck_setting(&json!({"setting":"seek_timeout_ms","value":ms}))?;
+            let restored = Settings::parse(&serde_json::to_vec(&profile.get())?)?;
+            assert_eq!(restored.seek_timeout_ms, ms);
+        }
+        assert!(
+            profile
+                .deck_setting(&json!({"setting":"seek_timeout_ms","value":6000}))
+                .is_err()
+        );
+        Ok(())
     }
 }

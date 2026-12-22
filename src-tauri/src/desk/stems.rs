@@ -227,6 +227,7 @@ impl Track {
 #[derive(Default)]
 struct State {
     tracks: [Track; DECKS],
+    hints: [Option<(Id, u64, predict::Hints)>; DECKS],
     serial: u64,
     busy: bool,
     running: Option<Running>,
@@ -237,6 +238,14 @@ pub(super) struct Jobs {
     available: bool,
 }
 impl Jobs {
+    // The UI may identify a useful position before this worker sees the
+    // new clip. Keep the selection identity alongside its suggestions.
+    pub(super) fn set_hints(&self, side: usize, id: Id, rev: u64, positions: &[usize]) {
+        if let Some(slot) = self.state.lock().hints.get_mut(side) {
+            *slot = Some((id, rev, std::array::from_fn(|i| positions.get(i).copied())));
+        }
+    }
+
     pub fn new(app: &Path) -> Self {
         let root = app.join("StemEngine");
         let exe = root.join("SelectaParts.exe");
@@ -304,12 +313,45 @@ fn choose_page(
             .map(|&page| (page, false))
     }
 }
-fn next(c: &Clip, at: usize) -> Option<usize> {
-    // Current, upcoming, just passed, then the rest in playback order.
+fn stem_order(d: Deck, hints: predict::Hints) -> Vec<usize> {
+    let at = focus(d);
+    let count = d.length.div_ceil(CHUNK);
+    let mut pages = Vec::with_capacity(40);
+    let mut add = |i| {
+        if i < count && !pages.contains(&i) {
+            pages.push(i);
+        }
+    };
+    add(at);
+    add(if d.jog.reverse {
+        at.saturating_sub(1)
+    } else {
+        at + 1
+    });
+    if d.looping() {
+        add(d.loop_in as usize / CHUNK);
+    }
+    // A section's center matters more than the shoulders of another one.
+    // Include the prior chunk so a backward nudge can keep Studio quality.
+    let marks = predict::landmarks(d.marks, d.length, hints)
+        .map(|frame| frame / CHUNK)
+        .collect::<Vec<_>>();
+    for &p in &marks {
+        add(p);
+    }
+    add(at.saturating_sub(1));
+    for p in marks {
+        add(p + 1);
+        add(p.saturating_sub(1));
+    }
+    pages
+}
+fn next(c: &Clip, at: usize, order: &[usize]) -> Option<usize> {
     let count = c.detail_len();
-    [at, at + 1, at.saturating_sub(1)]
-        .into_iter()
-        .chain(at + 2..count)
+    order
+        .iter()
+        .copied()
+        .chain(at..count)
         .chain(0..at)
         .find(|&i| i < count && !c.detail_ready(i) && c.detail_input_ready(i))
 }
@@ -456,7 +498,7 @@ impl Desk {
             (Arc::downgrade(&session.live), b, c, solo)
         };
         let mut candidate = None;
-        let mut rank = (false, false, 0);
+        let mut rank = (0, false, 0);
         for (i, c) in clips.iter().enumerate() {
             let d = board.decks[i];
             let Some(c) = c.as_ref().filter(|c| d.ready() && d.id == c.id) else {
@@ -464,16 +506,21 @@ impl Desk {
                 st.tracks[i] = Track::default();
                 continue;
             };
-            let read = {
+            let (read, hints) = {
                 let st = self.stems.state.lock();
-                !st.tracks[i].matches(d, c) || !st.tracks[i].checked
+                let hints = st.hints[i]
+                    .filter(|(id, rev, _)| d.id == *id && d.rev == *rev)
+                    .map(|(_, _, positions)| positions)
+                    .unwrap_or_default();
+                (!st.tracks[i].matches(d, c) || !st.tracks[i].checked, hints)
             };
             // No file operation or large copy holds a UI, session or audio lock.
             let disk = read.then(|| files(&self.root, c));
             let ready = c.detail_ranges();
             let at = focus(d);
             let (auto, enabled) = self.stem_defaults(c, solo);
-            let target = next(c, at);
+            let order = stem_order(d, hints);
+            let target = next(c, at, &order);
             let mut st = self.stems.state.lock();
             let busy = st.busy;
             let job = &mut st.tracks[i];
@@ -531,11 +578,24 @@ impl Desk {
             let can_compute = !busy && p.preparing && !p.waiting;
             // Cached playhead audio wins even when its model context has
             // not arrived. Otherwise use the nearest complete input window.
-            if let Some((page, compute)) = choose_page(&job.disk, target, at, can_compute) {
+            let cached = order.iter().copied().find(|p| job.disk.contains(p));
+            let wanted = if can_compute {
+                target.or(cached)
+            } else {
+                cached
+            };
+            if let Some((page, compute)) = choose_page(&job.disk, wanted, at, can_compute) {
                 if !compute && (!p.enabled || !preload::headroom(512)) {
                     continue;
                 }
-                let score = (page == at, !compute, job.priority);
+                let priority = match order.iter().position(|&p| p == page) {
+                    Some(0) if d.playing => 5,
+                    Some(0) => 4,
+                    Some(1) if d.playing => 3,
+                    Some(_) => 2,
+                    None => 1,
+                };
+                let score = (priority, !compute, job.priority);
                 if candidate.is_none() || score > rank {
                     rank = score;
                     candidate = Some(Task {
@@ -742,17 +802,32 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn prediction_protects_live_stems_then_visits_requested_sections_before_filling() {
+        let d = Deck {
+            pos: 2. * CHUNK as f64,
+            length: CHUNK * 12,
+            playing: true,
+            ..Deck::default()
+        };
+        let mut hints = [None; 8];
+        hints[0] = Some(CHUNK * 9);
+        let order = stem_order(d, hints);
+        assert_eq!(&order[..3], &[2, 3, 9]);
+        assert!(order.contains(&8) && order.contains(&10));
+        assert!(!order.iter().any(|&p| p >= 12));
+    }
+    #[test]
     fn room_preparation_waits_for_context_and_skips_gaps_without_playback_misses() -> Result<()> {
         let clip = Clip::paged(Id([8; 32]), CHUNK * 3, vec![])?;
-        assert_eq!(next(&clip, 0), None);
+        assert_eq!(next(&clip, 0, &[0, 1]), None);
         let start = (CHUNK - detail::CONTEXT) / PAGE;
         let end = (2 * CHUNK + detail::CONTEXT).div_ceil(PAGE);
         for i in start..end - 1 {
             clip.publish(i, vec![[0.; 2]; PAGE].into())?;
         }
-        assert_eq!(next(&clip, 0), None);
+        assert_eq!(next(&clip, 0, &[0, 1]), None);
         clip.publish(end - 1, vec![[0.; 2]; PAGE].into())?;
-        assert_eq!(next(&clip, 0), Some(1));
+        assert_eq!(next(&clip, 0, &[0, 1]), Some(1));
         assert_eq!(clip.misses(), 0);
         Ok(())
     }
@@ -793,10 +868,10 @@ mod tests {
         let c = job();
         let a = slot(dir.path(), c.id, 3);
         let b = slot(dir.path(), c.id, 2);
-        assert_eq!(next(&c, 3), Some(3));
+        assert_eq!(next(&c, 3, &[3, 4]), Some(3));
         persist(dir.path(), &c, 3, &[0, 2, 0, 2, 0, 0, 0, 0].repeat(SAMPLES))?;
-        assert_eq!(next(&c, 3), Some(4));
-        assert_eq!(next(&c, 1), Some(1));
+        assert_eq!(next(&c, 3, &[3, 4]), Some(4));
+        assert_eq!(next(&c, 1, &[1, 2]), Some(1));
         fs::copy(&a, &b)?;
         let second = job();
         assert!(restore(dir.path(), &second, 2).is_err());

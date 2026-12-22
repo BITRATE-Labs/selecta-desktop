@@ -567,7 +567,8 @@ export function Strip({
             view={layout}
             overview
             stems={s.stems?.decks[i]}
-            available={transfer?.id === d.id ? transfer.available : undefined}
+            transfer={transfer}
+            role={room?.role}
             readonly={!mine}
           />
         )}

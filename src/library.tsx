@@ -57,7 +57,7 @@ import {
   type EditList,
   libraryIndex,
 } from "./library-parts";
-import { MixContext, PlayedContext } from "./mix-context";
+import { MasterFilterContext, MixContext, PlayedContext } from "./mix-context";
 import { recommend, genres, matchesGenre, queuePicks } from "./mix-marks";
 import { addTracks } from "./track-selection";
 import { displayKey, keyHint } from "./music";
@@ -189,6 +189,38 @@ const percent = (value: string) =>
   value !== "" && Number(value) >= 0 && Number(value) <= 100
     ? String(Number(value))
     : "6";
+function MasterFilter({
+  field,
+  camelot,
+  update,
+  expanded = false,
+}: {
+  field: "key" | "tempo";
+  camelot: boolean;
+  update: (patch: Partial<Shelf>) => void;
+  expanded?: boolean;
+}) {
+  const value = useContext(MasterFilterContext)[field];
+  const key = field === "key";
+  const name = key ? "key" : "BPM";
+  const display = key ? displayKey(value, camelot) : value;
+  const label = "Use master " + name;
+  return (
+    <button
+      type="button"
+      className="bare masterFilter"
+      aria-label={label}
+      disabled={!value}
+      data-hint={
+        value ? label + " · " + display : "Master " + name + " unavailable"
+      }
+      onClick={() => update(key ? { key: value } : { tempo: value })}
+    >
+      <Icon name={key ? "song" : "clock"} size={15} />
+      {expanded && (display ? (key ? display : display + " BPM") : name)}
+    </button>
+  );
+}
 function Tolerance({
   tempo,
   pct,
@@ -595,6 +627,17 @@ const WindowPane = memo(function WindowPane({
   const width = (w: number) =>
     update({ sideWidth: Math.min(350, Math.max(85, Math.round(w))) });
   const currentKey = displayKey(p.key, camelot);
+  // A transposed or remote master may have a key absent from the local library.
+  const options =
+    currentKey && !keys.includes(currentKey) ? [currentKey, ...keys] : keys;
+  const master = (field: "key" | "tempo", expanded = false) => (
+    <MasterFilter
+      field={field}
+      camelot={camelot}
+      update={update}
+      expanded={expanded}
+    />
+  );
   return (
     <article
       className={
@@ -686,6 +729,7 @@ const WindowPane = memo(function WindowPane({
         </button>
         {showFilters && (
           <div className="quick">
+            {master("key")}
             <select
               {...keyHint(currentKey, camelot)}
               value={currentKey}
@@ -693,10 +737,11 @@ const WindowPane = memo(function WindowPane({
               onChange={(e) => update({ key: displayKey(e.target.value) })}
             >
               <option value="">All keys</option>
-              {keys.map((k) => (
+              {options.map((k) => (
                 <option key={k}>{k}</option>
               ))}
             </select>
+            {master("tempo")}
             <div className="bpmFilter">
               <input
                 type="number"
@@ -801,6 +846,11 @@ const WindowPane = memo(function WindowPane({
                 {rows.length} {rows.length === 1 ? "track" : "tracks"}
               </span>
             </div>
+            <div className="masterShortcuts">
+              <span>Use master</span>
+              {master("key", true)}
+              {master("tempo", true)}
+            </div>
             <div className="filterFields">
               <label>
                 Key
@@ -811,7 +861,7 @@ const WindowPane = memo(function WindowPane({
                   onChange={(e) => update({ key: displayKey(e.target.value) })}
                 >
                   <option value="">All keys</option>
-                  {keys.map((k) => (
+                  {options.map((k) => (
                     <option key={k}>{k}</option>
                   ))}
                 </select>

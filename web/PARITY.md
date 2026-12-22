@@ -121,6 +121,7 @@ Every command the desktop UI can send, and what the practice page does with it. 
 | `control` | desk | `Core::control` from the shared crate: load, play, cue, nudge, jump, loop, tempo, sync, key lock, trim, EQ, faders, crossfader, master, FX. |
 | `phones` | desk | `Core::phones`. One stereo output, so the cue mix is not heard separately. |
 | `shown` | desk | `Core::shown`. |
+| `buffer_hints` | desk | Prioritize likely room audio positions for the current edit. |
 | `deck_setting` | desk | Deck preferences, saved in IndexedDB. |
 | `stem_cache` | never | Studio stems need Selecta for Windows. |
 | `edit` | desk | `Core::regrid`, `edited` and the shared cue notes: grid and track edits, saved in IndexedDB. |

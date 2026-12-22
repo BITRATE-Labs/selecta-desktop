@@ -73,6 +73,8 @@ export type Loading = RoomCard & {
   pages: number;
   source: Role;
   available: [number, number];
+  available_ranges?: [number, number][];
+  pending_seek?: { at: number; automatic: boolean; ready: boolean; who: Role };
 };
 export type SampleCut = { source: string; start: number; end: number };
 export type SamplePad = {
@@ -574,6 +576,7 @@ export type DeckSettings = {
   remember: boolean;
   live_eject: boolean;
   smart_load: boolean;
+  seek_timeout_ms?: number;
   confirm_close: boolean;
   studio: boolean;
   stem_cache: number;
