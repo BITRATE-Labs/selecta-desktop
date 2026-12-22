@@ -2,6 +2,13 @@
 
 Open **Help → Version and updates**. The app number tells you which fixes you have. The room number tells you whether you can play together. The 0.6.0 installer and 0.6.1 previews require a one-time manual upgrade. Every Windows build checks the public [GitHub releases](https://github.com/BITRATE-Labs/selecta-desktop/releases) and accepts only a release signed with the key built into it.
 
+## What's new in 0.7.6
+
+- Hold Shift and use the FLX10 jump arrows to move 16 beats. The arrows alone still move four beats.
+- Right-click tracks to add them to the play queue. In solo mode, Auto Mix can load the next track and fade it in over the last eight seconds.
+- Smart Snap and Recommended can match delayed bass entries. Name cues **Drop** and **Bass** to mark the delay yourself.
+- Stage layers can follow the bass, mids, highs or full mix. Spiral zoom follows the bass.
+
 ## What's new in 0.7.5
 
 - Select playlist rows with Shift-click, Ctrl-click or Ctrl+A. Copy and paste tracks between playlists. Delete removes selected rows from your own playlist.
