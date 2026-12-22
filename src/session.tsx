@@ -52,6 +52,7 @@ type Ask = {
   before: number;
   emptyOnly?: boolean;
   smart?: boolean;
+  replace?: { before: number; mute: boolean };
   epoch?: number;
 };
 export function ConfirmShare({ s }: { s: Snapshot }) {
@@ -131,6 +132,8 @@ export function ConfirmShare({ s }: { s: Snapshot }) {
                 before: ask.before,
                 emptyOnly: ask.emptyOnly,
                 smart: ask.smart,
+                replace: !!ask.replace,
+                muteOnLoad: ask.replace?.mute,
                 allowEdit: exact,
                 allowRoom: ask.invite,
               });
@@ -145,6 +148,8 @@ export function ConfirmShare({ s }: { s: Snapshot }) {
                 id: song.id,
                 empty_only: ask.emptyOnly,
                 smart_before: ask.smart ? ask.before : undefined,
+                replace_before: ask.replace?.before,
+                mute_on_load: ask.replace?.mute,
               },
             });
           }}

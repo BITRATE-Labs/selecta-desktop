@@ -610,6 +610,29 @@ fn eject_is_explicit_solo_only_preserves_levels_and_cannot_target_a_newer_edit()
 }
 
 #[test]
+fn confirmed_live_load_is_bound_to_one_playing_revision_and_preserves_or_mutes_the_fader() {
+    for mute in [false, true] {
+        let mut b = Board::default();
+        load(&mut b, 0, 174., false);
+        act(&mut b, 0, Op::Fader, 0.75);
+        act(&mut b, 0, Op::Play, 1.);
+        let mut c = Change::select(0, Id([42; 32]), Marks::default(), 2);
+        c.replace_before = Some(0);
+        c.mute_on_load = mute;
+        assert!(b.apply(Actor::Solo, c).is_err());
+        assert!(b.decks[0].playing);
+        assert_eq!(b.decks[0].fader, 0.75);
+        c.replace_before = Some(1);
+        b.apply(Actor::Solo, c).unwrap();
+        assert!(!b.decks[0].playing);
+        assert_eq!(b.decks[0].fader, if mute { 0. } else { 0.75 });
+        assert_eq!(b.decks[0].id, c.id);
+        c.rev = 3;
+        assert!(b.apply(Actor::Solo, c).is_err());
+    }
+}
+
+#[test]
 fn smart_load_checks_the_actual_fader_and_revision_at_commit() {
     let mut b = Board::default();
     load(&mut b, 0, 174., false);

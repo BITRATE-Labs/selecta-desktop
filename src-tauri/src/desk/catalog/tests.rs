@@ -227,6 +227,52 @@ fn ordinary_load_reads_the_latest_grid_and_saved_pairs_keep_theirs() -> Result<(
 }
 
 #[test]
+fn live_load_rechecks_the_target_and_resolves_the_file_before_muting() -> Result<()> {
+    use std::time::{Duration, Instant};
+    let root = tempfile::tempdir()?;
+    original(&root.path().join("Sea.wav"));
+    let desk = Desk::new(
+        root.path().join("Data"),
+        root.path().to_owned(),
+        "live-load".into(),
+    )?;
+    desk.lib.import(root.path())?;
+    let song = desk.lib.list().remove(0);
+    let mut row = Change::new(0, Op::Select, 0.);
+    row.id = song.id;
+    desk.control(row)?;
+    let live = desk.mode.lock().session()?.live.clone();
+    let current = || live.lock().mix.board.decks[0];
+    let wait = |test: &dyn Fn() -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(4);
+        while !test() {
+            assert!(
+                Instant::now() < deadline,
+                "Deck did not reach the expected state"
+            );
+            thread::sleep(Duration::from_millis(5));
+        }
+    };
+    wait(&|| current().ready());
+    let d = current();
+    desk.control(Change::new(0, Op::Play, 0.).on(&d))?;
+    wait(&|| current().playing);
+    row.mute_on_load = true;
+    row.replace_before = Some(d.rev + 1);
+    assert!(desk.control(row).is_err());
+    row.replace_before = Some(d.rev);
+    let mut missing = row;
+    missing.id = Id([77; 32]);
+    assert!(desk.control(missing).is_err());
+    assert!(current().playing && current().fader > 0.);
+    desk.control(row)?;
+    wait(&|| current().rev > d.rev && current().ready());
+    assert!(!current().playing);
+    assert_eq!(current().fader, 0.);
+    Ok(())
+}
+
+#[test]
 fn a_tagged_tempo_and_an_explicit_zero_downbeat_are_distinct() {
     let row = Entry {
         id: Id([11; 32]),

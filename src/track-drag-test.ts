@@ -508,7 +508,28 @@ export async function checkDrag(
   notes.sleeve = file.id;
   notes.wide = true;
   notes.moves = 6;
-  await live(0, "pause", 0);
+  const playing = (await snap()).view.board.decks[0];
+  start(row(b)).drop(head(1));
+  await wait(
+    () => document.querySelector('[data-id="replace-live-0"]'),
+    "confirm on live deck",
+  );
+  const unchanged = (await snap()).view.board.decks[0];
+  check(
+    unchanged.playing && unchanged.rev === playing.rev,
+    "drop stopped the live deck",
+  );
+  get(deck(1) + '[aria-label="Cancel load"]').click();
+  await wait(
+    () => !document.querySelector(".liveReplace"),
+    "cancel replacement",
+  );
+  start(row(b)).drop(head(1));
+  await click("mute-load-0");
+  await until("confirmed muted load", (s) => {
+    const d = s.view.board.decks[0];
+    return d.id === b && d.length && !d.playing && d.fader === 0;
+  });
   await live(2, "pause", 0);
   await send("qa_screen", { width: 1366, height: 768, scale: 1 });
   await sleep(270);

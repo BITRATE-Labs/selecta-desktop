@@ -583,7 +583,26 @@ impl Core {
                     "The deck changed. Choose the track again"
                 );
             }
-            if m.empty_only || m.smart_before.is_some() {
+            if let Some(before) = m.replace_before {
+                let d = s.planned().decks[m.side];
+                let status = s.status.lock();
+                ensure!(
+                    status.online
+                        && d.rev == before
+                        && d.playing
+                        && d.ready()
+                        && !d.holding
+                        && !d.offered
+                        && !d.jog.moving()
+                        && !m.empty_only
+                        && m.smart_before.is_none()
+                        && (d.owner.is_none()
+                            || d.owner == Some(status.role)
+                            || status.shared_control()),
+                    "Deck changed. Choose the track again."
+                );
+            }
+            if m.empty_only || m.smart_before.is_some() || m.replace_before.is_some() {
                 ensure!(
                     !host.checking(m.side) && !host.line(m.side),
                     "This deck is occupied"
@@ -736,6 +755,24 @@ impl Core {
             s.request(m)?;
             self.preferences.record(m);
         } else {
+            // Older room clients understand ordered Pause, Fader and a revision-checked
+            // Select. Never change a live channel until file and privacy checks pass.
+            if m.op == Op::Select
+                && let Some(before) = m.replace_before
+                && s.status.lock().role != Actor::Solo
+            {
+                let d = s.planned().decks[m.side];
+                ensure!(
+                    d.rev == before && d.playing,
+                    "Deck changed. Choose the track again."
+                );
+                s.request(Change::new(m.side, Op::Pause, 0.).on(&d))?;
+                if m.mute_on_load {
+                    s.request(Change::new(m.side, Op::Fader, 0.).on(&d))?;
+                }
+                m.smart_before = m.replace_before.take();
+                m.mute_on_load = false;
+            }
             s.request(m)?;
             if claim_grid {
                 host.claim_grid(m.id);

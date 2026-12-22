@@ -1022,3 +1022,47 @@ main:not(.values) .tempoRail .rail output {
   color: var(--color);
   font-weight: 700;
 }
+
+.liveReplace {
+  position: absolute;
+  inset: 50% auto auto 50%;
+  translate: -50% -50%;
+  z-index: 12;
+  width: min(19rem, 98%);
+  padding: 6px;
+  box-sizing: border-box;
+  border: 1px solid var(--accent, #77e8dd);
+  border-radius: 7px;
+  background: #131b25;
+  box-shadow: 0 4px 16px #000b;
+}
+.liveReplace strong {
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  padding: 0 4px 5px;
+}
+.liveReplace > div {
+  display: grid;
+  grid-template-columns: 1fr 1.35fr 32px;
+  gap: 5px;
+}
+.liveReplace button {
+  min-height: 34px;
+  padding: 0 3px;
+  white-space: nowrap;
+  justify-content: center;
+  font-weight: 700;
+}
+@container deck (height < 78px) {
+  .liveReplace strong {
+    display: none;
+  }
+  .liveReplace {
+    padding: 2px;
+  }
+  .liveReplace button {
+    min-height: 26px;
+  }
+}

@@ -127,6 +127,7 @@ export function Strip({
   quant,
   setQuant,
   canLoad,
+  replacement,
   jumps,
   settings,
   cues,
@@ -145,6 +146,11 @@ export function Strip({
   quant: boolean;
   setQuant: () => void;
   canLoad: boolean;
+  replacement?: {
+    title: string;
+    cancel: () => void;
+    confirm: (mute: boolean) => void;
+  };
   jumps: number[];
   settings: (page: number) => void;
   cues: () => void;
@@ -215,6 +221,35 @@ export function Strip({
       }}
     >
       <div className="deckBody">
+        {replacement && (
+          <div
+            className="liveReplace"
+            role="group"
+            aria-label={"Replace track on deck " + name}
+          >
+            <strong data-hint={replacement.title}>{replacement.title}</strong>
+            <div>
+              <button
+                className="primary"
+                data-id={"replace-live-" + i}
+                data-hint="Stop this track and load the next one paused. Keep the fader level."
+                onClick={() => replacement.confirm(false)}
+              >
+                Load
+              </button>
+              <button
+                data-id={"mute-load-" + i}
+                data-hint="Lower the fader to zero and load paused"
+                onClick={() => replacement.confirm(true)}
+              >
+                Mute &amp; load
+              </button>
+              <button aria-label="Cancel load" onClick={replacement.cancel}>
+                <Icon name="close" size={16} />
+              </button>
+            </div>
+          </div>
+        )}
         <div
           className="deckHead"
           draggable={!!draggableSong}

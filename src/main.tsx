@@ -112,6 +112,7 @@ import {
   Help,
   load,
   canLoad,
+  canRequestLoad,
   loadBlock,
   firstFreeDeck,
 } from "./panels";
@@ -246,6 +247,30 @@ function App() {
   const browser = useRef<BrowserApi>(null);
   const latest = useRef(s);
   const [mixHistory] = useState(() => new MixHistory());
+  const [replace, askReplace] = useState<{
+    side: Side;
+    song: Song;
+    before: number;
+    id: string;
+    invite?: string;
+  }>();
+  useEffect(() => {
+    if (!replace) return;
+    const cancel = () => askReplace(undefined);
+    const escape = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        cancel();
+      }
+    };
+    window.addEventListener("keydown", escape, true);
+    const timer = window.setTimeout(cancel, 10000);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("keydown", escape, true);
+    };
+  }, [replace]);
   const smartPicks = useRef(
     new Map<
       Side,
@@ -254,6 +279,21 @@ function App() {
   );
   useLayoutEffect(() => {
     latest.current = s;
+    if (replace) {
+      const d = s && (s.plan ?? s.view.board).decks[replace.side];
+      if (
+        !s ||
+        s.review ||
+        !d?.playing ||
+        d.id !== replace.id ||
+        d.rev !== replace.before ||
+        s.room?.invite !== replace.invite ||
+        !canRequestLoad(d, s) ||
+        s.checking?.[replace.side] ||
+        external(s.audio, replace.side)
+      )
+        askReplace(undefined);
+    }
     if (s && !s.review) {
       mixHistory.observe(s.view.board, s.view.at);
       for (const [side, request] of smartPicks.current) {
@@ -288,7 +328,7 @@ function App() {
       }
     } else smartPicks.current.clear();
     painted();
-  }, [s, mixHistory]);
+  }, [s, mixHistory, replace]);
   const put = useCallback(
     (
       requested: Side | undefined,
@@ -306,6 +346,28 @@ function App() {
         return;
       }
       if (!now || !t || now.review) return;
+      if (requested !== undefined) {
+        const d = (now.plan ?? now.view.board).decks[requested];
+        if (
+          !canRequestLoad(d, now) ||
+          now.checking?.[requested] ||
+          external(now.audio, requested)
+        ) {
+          complain(loadBlock(d, now, requested) || "Deck unavailable");
+          return;
+        }
+        if (d.playing) {
+          askReplace({
+            side: requested,
+            song: t,
+            before: d.rev,
+            id: d.id,
+            invite: now.room?.invite,
+          });
+          return true;
+        }
+      }
+      askReplace(undefined);
       const queue = gesture === "queue";
       if (
         queue &&
@@ -366,7 +428,7 @@ function App() {
     },
     [openBeatport, mixHistory],
   );
-  const dropFiles = useExplorer(latest, put, canLoad);
+  const dropFiles = useExplorer(latest, put, canRequestLoad);
   const close = useCallback(() => show(""), []);
   const loadFromBeatport = useCallback(
     (song: Song) => {
@@ -694,9 +756,7 @@ function App() {
           case "load": {
             const track = api?.press();
             if (track) {
-              if (canLoad((state.plan || state.view.board).decks[side], state))
-                load(side, track, state).catch(complain);
-              else complain("Deck " + letter(side) + " is live or reserved");
+              put(side, track);
             } else if (!api) patch({ library: true });
             break;
           }
@@ -1039,7 +1099,11 @@ function App() {
           : letter(follow) +
             (wait > 0 ? " in " : " late by ") +
             beatsText(wait);
-  const can = (i: Side) => !!canLoad((s.plan || b).decks[i], s) && !review;
+  const can = (i: Side) =>
+    !!canRequestLoad((s.plan || b).decks[i], s) &&
+    !review &&
+    !s.checking?.[i] &&
+    !external(s.audio, i);
   const loadTrack = (i: Side, id?: string) => {
     if (id !== undefined && !can(i)) {
       complain(
@@ -1089,6 +1153,32 @@ function App() {
       load={loadTrack}
       dropFiles={dropFiles}
       canLoad={can(i)}
+      replacement={
+        replace?.side === i
+          ? {
+              title: replace.song.title,
+              cancel: () => askReplace(undefined),
+              confirm: (mute: boolean) => {
+                askReplace(undefined);
+                const now = latest.current;
+                if (
+                  !now ||
+                  now.review ||
+                  now.room?.invite !== replace.invite ||
+                  now.checking?.[i] ||
+                  external(now.audio, i)
+                )
+                  return;
+                if (autoMix.on) autoMix.toggle();
+                smartPicks.current.delete(i);
+                void load(i, replace.song, now, false, false, {
+                  before: replace.before,
+                  mute,
+                }).catch(complain);
+              },
+            }
+          : undefined
+      }
       quant={!!q(i)}
       setQuant={() => issue("midi_view", { side: i, quant: !q(i) })}
     />

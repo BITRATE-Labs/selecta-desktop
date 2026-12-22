@@ -254,6 +254,11 @@ pub struct Change {
     /// Automatic replacement is bound to the exact deck the DJ saw.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub smart_before: Option<u64>,
+    /// Explicit confirmation on the local deck. Rooms expand it into existing controls.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replace_before: Option<u64>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mute_on_load: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_rev: Option<u64>,
     /// Chosen point on the clock deck, in its own source frames.
@@ -341,6 +346,8 @@ impl Change {
             has_grid: None,
             empty_only: false,
             smart_before: None,
+            replace_before: None,
+            mute_on_load: false,
             source_rev: None,
             align: None,
         }
@@ -868,8 +875,24 @@ impl Board {
                 return Ok(());
             }
             Select => {
+                if let Some(before) = m.replace_before {
+                    ensure!(
+                        who == Actor::Solo
+                            && before == d.rev
+                            && d.ready()
+                            && d.playing
+                            && !d.holding
+                            && !d.offered
+                            && !m.empty_only
+                            && m.smart_before.is_none(),
+                        "Deck changed. Choose the track again."
+                    );
+                }
                 ensure!(
-                    !d.jog.moving() && (!d.playing || (m.smart_before.is_some() && d.fader == 0.)),
+                    !d.jog.moving()
+                        && (!d.playing
+                            || m.replace_before.is_some()
+                            || (m.smart_before.is_some() && d.fader == 0.)),
                     "Pause the live deck before loading"
                 );
                 ensure!(
@@ -906,7 +929,11 @@ impl Board {
                     has_grid: m.has_grid,
                     sync: m.load.sync,
                     leader: if m.load.sync { i } else { i ^ 1 },
-                    fader: d.fader,
+                    fader: if m.replace_before.is_some() && m.mute_on_load {
+                        0.
+                    } else {
+                        d.fader
+                    },
                     trim: d.trim,
                     low: d.low,
                     mid: d.mid,

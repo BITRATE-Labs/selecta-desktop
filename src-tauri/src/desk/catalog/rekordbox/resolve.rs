@@ -253,7 +253,7 @@ impl Desk {
         };
         let before = s.planned().decks[side];
         ensure!(
-            (!before.playing || (v["smart"] == true && before.fader == 0.))
+            (!before.playing || v["replace"] == true || (v["smart"] == true && before.fader == 0.))
                 && !before.holding
                 && !before.jog.moving()
                 && before.rev == rev,
@@ -262,7 +262,7 @@ impl Desk {
         let ticket = self.serial.fetch_add(1, Ordering::Relaxed);
         let mut pending = self.native.pending.lock();
         ensure!(
-            (v["emptyOnly"] != true && v["smart"] != true)
+            (v["emptyOnly"] != true && v["smart"] != true && v["replace"] != true)
                 || ((v["emptyOnly"] != true || before.id == Id::default())
                     && pending[side].is_none()
                     && (!self.audio.input_enabled(side)
@@ -295,7 +295,7 @@ impl Desk {
         self.native.by_epoch(field(v, "epoch")?)?;
         let d = s.planned().decks[side];
         ensure!(
-            (!d.playing || (v["smart"] == true && d.fader == 0.))
+            (!d.playing || v["replace"] == true || (v["smart"] == true && d.fader == 0.))
                 && !d.holding
                 && !d.jog.moving()
                 && d.rev == before,
@@ -308,6 +308,8 @@ impl Desk {
         change.id = row.id;
         change.empty_only = v["emptyOnly"] == true;
         change.smart_before = (v["smart"] == true).then_some(before);
+        change.replace_before = (v["replace"] == true).then_some(before);
+        change.mute_on_load = v["muteOnLoad"] == true;
         change.marks = Some(row.marks);
         self.submit_control(s, change, approval)?;
         Ok(Value::Null)

@@ -939,8 +939,11 @@ export function Help({ close }: { close: () => void }) {
   );
 }
 export function canLoad(d: Deck, s: Snapshot) {
+  return !d.playing && canRequestLoad(d, s);
+}
+export function canRequestLoad(d: Deck, s: Snapshot) {
   return (
-    !d.playing &&
+    (!d.playing || (d.length > 0 && !d.offered)) &&
     !d.holding &&
     !d.jog?.touch &&
     !d.jog?.frames &&
@@ -954,15 +957,13 @@ export function loadBlock(d: Deck, s: Snapshot, i: Side) {
   const deck = "Deck " + letter(i);
   return canLoad(d, s)
     ? ""
-    : d.playing
-      ? deck + " is playing. Stop it before loading another track"
-      : d.holding
-        ? deck + " is held on Cue. Release it before loading"
-        : d.jog?.touch || d.jog?.frames || d.jog?.reverse
-          ? deck + " is still moving from the jog wheel. Try again"
-          : d.owner && d.owner !== s.room?.role
-            ? deck + " belongs to another DJ"
-            : deck + " cannot load a track right now";
+    : d.holding
+      ? deck + " is held on Cue. Release it before loading"
+      : d.jog?.touch || d.jog?.frames || d.jog?.reverse
+        ? deck + " is still moving from the jog wheel. Try again"
+        : d.owner && d.owner !== s.room?.role
+          ? deck + " belongs to another DJ"
+          : deck + " cannot load a track right now";
 }
 // All entry points use the same rule. The desk checks again when accepting
 // a request, including reservations for files still being read.
@@ -985,10 +986,20 @@ export function load(
   s: Snapshot,
   emptyOnly = false,
   smart = false,
+  replace?: { before: number; mute: boolean },
 ) {
   if (song.unavailable) return Promise.reject(new Error(song.unavailable));
   const d = (s.plan || s.view.board).decks[i];
-  if (!canLoad(d, s) && !(smart && d.playing && d.fader === 0 && mayUse(d, s)))
+  if (
+    replace &&
+    (!d.playing || d.rev !== replace.before || !canRequestLoad(d, s))
+  )
+    return Promise.reject(new Error("Deck changed. Choose the track again."));
+  if (
+    !replace &&
+    !canLoad(d, s) &&
+    !(smart && d.playing && d.fader === 0 && mayUse(d, s))
+  )
     return Promise.reject(new Error("Pause or take this deck first"));
   if (s.room?.group && (song.privateTrack || song.privateList)) {
     window.dispatchEvent(
@@ -998,6 +1009,7 @@ export function load(
           song,
           invite: s.room.invite,
           before: d.rev,
+          replace,
           emptyOnly,
           smart,
           epoch: rowSource(song.id) ? sourceEpoch(song.id) : undefined,
@@ -1012,6 +1024,8 @@ export function load(
       key: song.id,
       epoch: sourceEpoch(song.id),
       before: d.rev,
+      replace: !!replace,
+      muteOnLoad: replace?.mute,
       emptyOnly,
       smart,
     });
@@ -1022,6 +1036,8 @@ export function load(
       id: song.id || blank,
       empty_only: emptyOnly,
       smart_before: smart ? d.rev : undefined,
+      replace_before: replace?.before,
+      mute_on_load: replace?.mute,
     },
   });
 }
