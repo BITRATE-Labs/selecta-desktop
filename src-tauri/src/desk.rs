@@ -181,6 +181,7 @@ pub struct Desk {
     agent: agent::Agent,
     rack: Mutex<cuts::Rack>,
     clip: Mutex<Option<Arc<clips::SelectionSource>>>,
+    set_clip: Mutex<Option<Arc<clips::SelectionSource>>>,
     plays: Plays,
     #[cfg(windows)]
     pub drops: Arc<crate::explorer::Drops>,
@@ -289,6 +290,7 @@ impl Desk {
             headset: Default::default(),
             rack: Mutex::new(cuts::Rack::new(&data.samples)),
             clip: Mutex::new(None),
+            set_clip: Mutex::new(None),
             updates: crate::updates::Updates::new(&root, &qa, &app_dir),
             diagnostic_preview: Mutex::new(None),
             activity: input::Activity::default(),

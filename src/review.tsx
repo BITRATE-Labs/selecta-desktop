@@ -24,6 +24,8 @@ import {
 } from "./api";
 import { Icon } from "./icons";
 import { Pop } from "./widgets";
+import { SetEditor } from "./set-editor";
+import { initialSet, readSets } from "./set-history";
 import { Tracklist } from "./tracklist";
 import { ClipEditor } from "./clip-editor";
 import { beatNames, lengths } from "./controller";
@@ -195,6 +197,14 @@ export function Timeline({
     { sound, displayed, row, last } = r.inspect;
   const [filter, choose] = useState("all");
   const [busy, set] = useState(false);
+  const [editingSet, editSet] = useState(false);
+  const [range, saveRange] = useState(() => {
+    try {
+      return initialSet(meta, readSets());
+    } catch {
+      return initialSet(meta, []);
+    }
+  });
   const [sharing, share] = useState(false);
   const [clipAt, cut] = useState<number>();
   const label = (e: Event, partEq = e.partEq) =>
@@ -335,6 +345,13 @@ export function Timeline({
           <Icon name="note" size={15} /> Notes
         </button>
         <button
+          data-id="edit-set"
+          disabled={!total}
+          onClick={() => editSet(true)}
+        >
+          Edit set
+        </button>
+        <button
           data-id="tracklist"
           disabled={!meta.passages.length}
           onClick={() => share(true)}
@@ -362,8 +379,22 @@ export function Timeline({
           close={() => cut(undefined)}
         />
       )}
+      {editingSet && (
+        <SetEditor
+          meta={meta}
+          songs={songs}
+          initial={range}
+          close={() => editSet(false)}
+          saved={(next, tracklist) => {
+            saveRange(next);
+            editSet(false);
+            share(tracklist);
+          }}
+        />
+      )}
       {sharing && (
         <Tracklist
+          range={range.start || range.end !== total ? range : undefined}
           key={meta.name}
           meta={meta}
           songs={songs}

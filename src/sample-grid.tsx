@@ -23,6 +23,7 @@ export type Sound = {
   overview: Peak[];
   flags?: number[];
   beatgrid?: boolean;
+  set?: boolean;
 };
 type Edge = "start" | "end";
 const steps = [64, 16, 4, 1] as const;
@@ -204,6 +205,7 @@ export function SampleGrid({
     const timer = setTimeout(() => {
       void send<Peak[]>(recording ? "clip_wave" : "sample_wave", {
         id: t.id,
+        set: t.set,
         start,
         end,
       })
@@ -218,7 +220,7 @@ export function SampleGrid({
       clearTimeout(timer);
       keep = false;
     };
-  }, [start, end, t.id, whole, recording]);
+  }, [start, end, t.id, t.set, whole, recording]);
   const pad = useRef<HTMLDivElement>(null);
   const [ruler, measure] = useState({ width: 900, em: 10 });
   useLayoutEffect(() => {

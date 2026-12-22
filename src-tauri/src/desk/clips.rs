@@ -16,9 +16,17 @@ fn ticket(v: &Value) -> Result<u64> {
     Ok(id)
 }
 impl Desk {
+    // The set view stays mounted while the user edits an unrelated clip.
+    fn clip_slot(&self, v: &Value) -> &Mutex<Option<Arc<SelectionSource>>> {
+        if v["set"] == true {
+            &self.set_clip
+        } else {
+            &self.clip
+        }
+    }
     fn source_for(&self, v: &Value) -> Result<Arc<SelectionSource>> {
         let id = ticket(v)?;
-        self.clip
+        self.clip_slot(v)
             .lock()
             .as_ref()
             .filter(|s| s.id == id)
@@ -42,6 +50,12 @@ impl Desk {
             let info = takes::listed(&dir)?;
             ensure!(info.wav || info.replay, "No playable audio was saved");
             ensure!(info.frames > 0, "This recording is empty");
+            // Replay-only clips render the full recording to a temporary
+            // stereo float WAV. RIFF's 32-bit length includes 60 header bytes.
+            ensure!(
+                info.wav || info.frames <= (u64::from(u32::MAX) - 60) / 8,
+                "This replay exceeds the 4 GiB WAV limit (about 3 hours 6 minutes)"
+            );
             let focus = v["at"].as_u64().unwrap_or(info.frames).min(info.frames);
             let review = {
                 let mode = self.mode.lock();
@@ -112,7 +126,7 @@ impl Desk {
         let flags = self.data.lock().flags(&name, u64::from(frames));
         let response = json!({"id":id.to_string(),"title":name,"artist":"","frames":frames,"marks":marks.unwrap_or_default(),
             "beatgrid":marks.is_some(),"focus":focus,"limit":frames,"private":true,"flags":flags,"overview":overview});
-        let mut slot = self.clip.lock();
+        let mut slot = self.clip_slot(v).lock();
         ensure!(
             slot.as_ref().is_none_or(|s| s.id < id),
             "A newer clip is open"
@@ -153,7 +167,7 @@ impl Desk {
         if cmd == "clip_close" || cmd == "clip_stop" {
             let id = ticket(v)?;
             if cmd == "clip_close" {
-                let mut slot = self.clip.lock();
+                let mut slot = self.clip_slot(v).lock();
                 if slot.as_ref().is_some_and(|s| s.id == id) {
                     slot.take();
                 }
@@ -177,7 +191,7 @@ impl Desk {
                 .audio
                 .lock()
                 .preview(sel, v["tail"] == true, separate, source.id)?;
-            let slot = self.clip.lock();
+            let slot = self.clip_slot(v).lock();
             ensure!(
                 slot.as_ref().is_some_and(|s| s.id == source.id),
                 "The clip is closed"
@@ -207,4 +221,50 @@ impl Desk {
         *source.saved.lock() = Some(path.clone());
         Ok(json!({"path":path,"attenuation":db,"frames":sel.end-sel.start}))
     }
+}
+
+#[cfg(test)]
+#[test]
+fn set_export_keeps_the_master_and_clip_editor_independent() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let desk = Desk::new(root.path().join("Data"), root.path().into(), "trim".into())?;
+    let take = desk.take_folder().join("trim");
+    fs::create_dir(&take)?;
+    fs::write(
+        take.join("incomplete.json"),
+        r#"{"written_frames":4,"reason":"test"}"#,
+    )?;
+    let mut wav = b"RIFF\x44\0\0\0WAVEfmt \x10\0\0\0\x03\0\x02\0".to_vec();
+    wav.extend(RATE.to_le_bytes());
+    wav.extend((RATE * 8).to_le_bytes());
+    wav.extend(b"\x08\0\x20\0data\x20\0\0\0");
+    for sample in [2f32, -2., 0.5, -0.5, 1., -1., 0., 0.] {
+        wav.extend(sample.to_le_bytes());
+    }
+    fs::write(take.join("master.wav"), &wav)?;
+    let set = desk.clip_request("clip_open", &json!({"key":"trim","set":true}))?;
+    let clip = desk.clip_request("clip_open", &json!({"key":"trim"}))?;
+    let mut request = json!({"id":set["id"],"set":true,"cut":{
+        "start":1,"end":3,"curve":"linear","fade_in":0,"fade_out":0
+    }});
+    let result = desk.clip_request("clip_save", &request)?;
+    let out = fs::read(result["path"].as_str().unwrap())?;
+    assert_eq!(result["frames"], 2);
+    assert_eq!(result["attenuation"], 0.);
+    assert_eq!(&out[44..], &[0, 64, 0, 192, 255, 127, 1, 128]);
+    request["cut"]["end"] = json!(5);
+    assert!(desk.clip_request("clip_save", &request).is_err());
+    desk.clip_request("clip_close", &request)?;
+    assert!(desk.source_for(&request).is_err());
+    assert!(desk.source_for(&clip).is_ok());
+    assert_eq!(fs::read(take.join("master.wav"))?, wav);
+    fs::write(
+        take.join("take.json"),
+        r#"{"version":1,"frames":536870912,"wav":false,"replay":true,"actor":"solo"}"#,
+    )?;
+    let error = desk
+        .clip_request("clip_open", &json!({"key":"trim","set":true}))
+        .unwrap_err();
+    assert!(error.to_string().contains("4 GiB"));
+    Ok(())
 }

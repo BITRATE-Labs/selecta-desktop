@@ -2,6 +2,11 @@ import { memo, useEffect, useState } from "react";
 import { clock, HZ, letter, send, type Review, type Song } from "./api";
 import { Icon } from "./icons";
 import { Pop } from "./widgets";
+import {
+  descriptionText,
+  performedOrder,
+  suggestedCredit,
+} from "./tracklist-draft";
 import "./tracklist.css";
 
 type PublicTracklist = {
@@ -10,6 +15,16 @@ type PublicTracklist = {
   frames: number;
   entries: { label: string; start: number; end: number }[];
 };
+
+// Six decimal places round-trip the exact sample through point().
+function timestamp(frame: number) {
+  const minutes = Math.floor(frame / (60 * HZ));
+  const seconds = ((frame % (60 * HZ)) / HZ)
+    .toFixed(6)
+    .replace(/0+$/, "")
+    .replace(/\.$/, "");
+  return minutes + ":" + (frame % (60 * HZ) < 10 * HZ ? "0" : "") + seconds;
+}
 
 function point(text: string, fallback: number) {
   const value = text.trim();
@@ -85,7 +100,12 @@ function Preview({ data, zero }: { data: PublicTracklist; zero: number }) {
   );
 }
 
-type Props = { meta: Review; songs: Map<string, Song>; close: () => void };
+type Props = {
+  meta: Review;
+  songs: Map<string, Song>;
+  close: () => void;
+  range?: { start: number; end: number };
+};
 
 function titleFor(meta: Review, songs: Map<string, Song>, id: string) {
   return (
@@ -99,19 +119,23 @@ export const Tracklist = memo(function Tracklist({
   meta,
   songs,
   close,
+  range,
 }: Props) {
   const key = meta.name;
   const [indices, allow] = useState<number[]>();
   const [labels, edit] = useState<Record<string, string>>({});
   const [excluded, exclude] = useState<Set<number>>(new Set());
-  const [first, setFirst] = useState("");
-  const [last, setLast] = useState("");
-  const [trim, setTrim] = useState(false);
+  const [first, setFirst] = useState(range ? timestamp(range.start) : "");
+  const [last, setLast] = useState(range ? timestamp(range.end) : "");
+  const [trim, setTrim] = useState(!!range);
+  const [description, setDescription] = useState(false);
+  const [credits, setCredits] = useState<Record<number, string>>({});
+  const [reviewedText, setReviewedText] = useState("");
   const [error, fail] = useState("");
   const [busy, working] = useState(false);
   const [preview, show] = useState<PublicTracklist>();
   const [path, saved] = useState("");
-  const [copied, copy] = useState<"path" | "json">();
+  const [copied, copy] = useState<"path" | "json" | "description">();
   useEffect(() => {
     let keep = true;
     send<number[]>("tracklist_sources", { key }).then(
@@ -137,7 +161,27 @@ export const Tracklist = memo(function Tracklist({
     end <= frames;
   const groups = new Map<string, number[]>();
   const choices: { index: number; label: string }[] = [];
-  for (const index of indices ?? []) {
+  const allowed = (indices ?? []).filter((index) => {
+    const song = songs.get(meta.passages[index].id);
+    return !song?.privateTrack && !song?.privateList;
+  });
+  const rows =
+    description && valid
+      ? performedOrder(meta.passages, allowed, start, end)
+      : [];
+  const draftRows = rows.map((index) => {
+    const id = meta.passages[index].id;
+    const track = songs.get(id) ?? meta.notes?.tracks.find((t) => t.id === id);
+    return { index, label: credits[index] ?? suggestedCredit(track) };
+  });
+  for (const { index, label } of draftRows) {
+    const clean = label
+      .trim()
+      .replace(/[\u2013\u2014]/g, "-")
+      .replace(/[\u2028\u2029]/g, " ");
+    if (clean) choices.push({ index, label: clean });
+  }
+  for (const index of description ? [] : allowed) {
     const p = meta.passages[index];
     if (!valid || p.start >= end || p.end <= start) continue;
     if (!groups.has(p.id)) groups.set(p.id, []);
@@ -145,7 +189,7 @@ export const Tracklist = memo(function Tracklist({
     const label = labels[p.id]?.trim();
     if (label && !excluded.has(index)) choices.push({ index, label });
   }
-  async function copyJson() {
+  async function copyReviewed() {
     if (!preview || busy) return;
     working(true);
     copy(undefined);
@@ -157,10 +201,14 @@ export const Tracklist = memo(function Tracklist({
         preview,
       });
       try {
-        await navigator.clipboard.writeText(text);
-        copy("json");
+        await navigator.clipboard.writeText(description ? reviewedText : text);
+        copy(description ? "description" : "json");
       } catch {
-        fail("Couldn’t copy the tracklist. Use the JSON file instead.");
+        fail(
+          description
+            ? "Couldn’t copy the description. Select the text and use Ctrl+C."
+            : "Couldn’t copy the tracklist. Use the JSON file instead.",
+        );
       }
     } catch (e) {
       fail(String(e));
@@ -169,9 +217,15 @@ export const Tracklist = memo(function Tracklist({
     }
   }
   const copyButton = (
-    <button disabled={busy} data-id="tracklist-copy" onClick={copyJson}>
+    <button disabled={busy} data-id="tracklist-copy" onClick={copyReviewed}>
       <Icon name="copy" size={14} />
-      {copied === "json" ? "JSON copied" : "Copy JSON"}
+      {description
+        ? copied === "description"
+          ? "Description copied"
+          : "Copy description"
+        : copied === "json"
+          ? "JSON copied"
+          : "Copy JSON"}
     </button>
   );
   async function review() {
@@ -181,8 +235,10 @@ export const Tracklist = memo(function Tracklist({
       const draft = { start, end, choices };
       if (preview)
         saved(await send<string>("tracklist_save", { key, draft, preview }));
-      else
+      else {
         show(await send<PublicTracklist>("tracklist_preview", { key, draft }));
+        if (description) setReviewedText(descriptionText(choices));
+      }
     } catch (e) {
       fail(String(e));
     } finally {
@@ -191,7 +247,7 @@ export const Tracklist = memo(function Tracklist({
   }
   const message = !valid
     ? "Enter times within this recording."
-    : indices && !groups.size
+    : indices && !(description ? draftRows.length : groups.size)
       ? "No shareable passages in this range."
       : choices.length > 512
         ? "Choose up to 512 passages."
@@ -202,7 +258,9 @@ export const Tracklist = memo(function Tracklist({
         path
           ? "Tracklist saved"
           : preview
-            ? "Review tracklist"
+            ? description
+              ? "Review description"
+              : "Review tracklist"
             : "Export tracklist"
       }
       close={close}
@@ -251,13 +309,58 @@ export const Tracklist = memo(function Tracklist({
         ) : (
           <>
             {preview ? (
-              <Preview data={preview} zero={start} />
+              description ? (
+                <>
+                  <p>
+                    Check the credits and order before copying. Nothing is
+                    uploaded.
+                  </p>
+                  <pre
+                    className="tlList tlDescription"
+                    data-id="tracklist-description-text"
+                  >
+                    {reviewedText}
+                  </pre>
+                </>
+              ) : (
+                <Preview data={preview} zero={start} />
+              )
             ) : (
               <>
-                <p>
-                  Type a public label for each track you want to share. Leave a
-                  label blank to skip that track.
-                </p>
+                <div
+                  className="tlFormats"
+                  role="group"
+                  aria-label="Tracklist format"
+                >
+                  {[false, true].map((draft) => (
+                    <button
+                      key={String(draft)}
+                      disabled={busy}
+                      aria-pressed={description === draft}
+                      data-id={
+                        draft ? "tracklist-description" : "tracklist-vrdex"
+                      }
+                      onClick={() => {
+                        setDescription(draft);
+                        fail("");
+                      }}
+                    >
+                      {draft ? "Description draft" : "VRDex JSON"}
+                    </button>
+                  ))}
+                </div>
+                {description ? (
+                  <p>
+                    Check these local credits in play order. Use ID to hide a
+                    credit or clear it to skip the track. Consecutive plays of
+                    the same track appear once.
+                  </p>
+                ) : (
+                  <p>
+                    Type a public label for each track you want to share. Leave
+                    a label blank to skip that track.
+                  </p>
+                )}
                 <div className="tlRange">
                   <label className="check">
                     <input
@@ -297,6 +400,40 @@ export const Tracklist = memo(function Tracklist({
                       Enter minutes and seconds or a frame number like 48000f.
                       The start becomes 00:00.
                     </small>
+                  </div>
+                )}
+                {!!draftRows.length && (
+                  <div className="tlList">
+                    {draftRows.map(({ index, label }, i) => (
+                      <div className="tlItem tlCredit" key={index}>
+                        <strong dir="auto">
+                          {titleFor(meta, songs, meta.passages[index].id)}
+                        </strong>
+                        <input
+                          aria-label={"Credit " + (i + 1)}
+                          disabled={busy}
+                          maxLength={160}
+                          autoComplete="off"
+                          data-id={"tracklist-credit" + index}
+                          value={label}
+                          placeholder="Skip track"
+                          onChange={(e) => {
+                            fail("");
+                            setCredits({ ...credits, [index]: e.target.value });
+                          }}
+                        />
+                        <button
+                          disabled={busy}
+                          aria-label={"Hide credit " + (i + 1)}
+                          onClick={() => {
+                            fail("");
+                            setCredits({ ...credits, [index]: "ID" });
+                          }}
+                        >
+                          ID
+                        </button>
+                      </div>
+                    ))}
                   </div>
                 )}
                 {groups.size > 0 && (
@@ -382,25 +519,36 @@ export const Tracklist = memo(function Tracklist({
               ) : (
                 <small>
                   {choices.length}{" "}
-                  {choices.length === 1 ? "passage" : "passages"} selected
+                  {description
+                    ? choices.length === 1
+                      ? "track"
+                      : "tracks"
+                    : choices.length === 1
+                      ? "passage"
+                      : "passages"}{" "}
+                  selected
                 </small>
               )}
               {preview && copyButton}
-              <button
-                className="primary"
-                data-id={preview ? "tracklist-save" : "tracklist-preview"}
-                disabled={busy || !choices.length || !!message}
-                onClick={review}
-              >
-                {preview ? (
-                  <>
-                    <Icon name="export" size={14} />
-                    Save JSON
-                  </>
-                ) : (
-                  "Review tracklist"
-                )}
-              </button>
+              {!(description && preview) && (
+                <button
+                  className="primary"
+                  data-id={preview ? "tracklist-save" : "tracklist-preview"}
+                  disabled={busy || !choices.length || !!message}
+                  onClick={review}
+                >
+                  {preview ? (
+                    <>
+                      <Icon name="export" size={14} />
+                      Save JSON
+                    </>
+                  ) : description ? (
+                    "Review description"
+                  ) : (
+                    "Review tracklist"
+                  )}
+                </button>
+              )}
             </div>
           </>
         )}

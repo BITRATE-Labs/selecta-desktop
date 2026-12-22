@@ -2,6 +2,7 @@ import {
   memo,
   useCallback,
   useContext,
+  useSyncExternalStore,
   useEffect,
   useImperativeHandle,
   useLayoutEffect,
@@ -58,6 +59,7 @@ import {
   libraryIndex,
 } from "./library-parts";
 import { MasterFilterContext, MixContext, PlayedContext } from "./mix-context";
+import { recordingPairs, subscribeSets } from "./set-history";
 import { recommend, genres, matchesGenre, queuePicks } from "./mix-marks";
 import { addTracks } from "./track-selection";
 import { displayKey, keyHint } from "./music";
@@ -422,6 +424,7 @@ const WindowPane = memo(function WindowPane({
     ) : null;
   const mix = useContext(MixContext);
   const played = useContext(PlayedContext);
+  const recorded = useSyncExternalStore(subscribeSets, recordingPairs);
   const { rows: sourceRows, reasons } = useMemo(
     () =>
       source === "recommended"
@@ -437,9 +440,10 @@ const WindowPane = memo(function WindowPane({
             undefined,
             played,
             mix.genre,
+            recorded,
           )
         : { rows: catalog.pick(source), reasons: undefined },
-    [catalog, source, mix, played],
+    [catalog, source, mix, played, recorded],
   );
   const { ordered, sorting } = useSongOrder(
     sourceRows,

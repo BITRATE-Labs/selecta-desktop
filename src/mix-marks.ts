@@ -147,6 +147,7 @@ export function recommend(
   previous = knownDrops(),
   played?: ReadonlySet<string>,
   genre = "",
+  recorded: readonly [string, string][] = [],
 ) {
   const styles = new Set(genres(genre).map((t) => t.toLowerCase()));
   const reasons = new Map<string, string>();
@@ -158,6 +159,11 @@ export function recommend(
     if (count)
       for (const p of g)
         matches.set(p.id, Math.max(matches.get(p.id) ?? 0, count));
+  }
+  const partners = new Set<string>();
+  for (const [a, b] of recorded) {
+    if (loaded.has(a)) partners.add(b);
+    if (loaded.has(b)) partners.add(a);
   }
   const shared = sharedPartners(groups, loaded, matches);
   const artists = new Set(
@@ -192,6 +198,7 @@ export function recommend(
       const common = shared.get(s.id) ?? 0;
       const why = [
         matches.has(s.id) && "Marked mix",
+        partners.has(s.id) && "Recorded double",
         common > 0 && common + " shared mix partners",
         delayed && "Matching drop delay",
         weight === 40 && "Same key",
@@ -209,6 +216,7 @@ export function recommend(
         s,
         score:
           (matches.get(s.id) ?? 0) * 80 +
+          (partners.has(s.id) && !matches.has(s.id) ? 36 : 0) +
           Math.min(18, common * 5) +
           weight +
           (style ? 6 : 0) +

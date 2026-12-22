@@ -1,3 +1,4 @@
+import { readSets } from "./set-history";
 import { ClipEditor } from "./clip-editor";
 import { sourceEpoch, rowSource } from "./rekordbox";
 import { bindingName } from "./midi-targets";
@@ -720,6 +721,13 @@ export function Takes({
   s: Snapshot;
 } & Close) {
   const [rows, set] = useState<Take[]>();
+  const [reviews] = useState(() => {
+    try {
+      return new Map(readSets().map((set) => [set.name, set]));
+    } catch {
+      return new Map<string, never>();
+    }
+  });
   const [clip, cut] = useState<{ name: string; at?: number }>();
   const [pending, confirm] = useState<{ key: string; from: Snapshot }>();
   const [error, warn] = useState("");
@@ -834,6 +842,8 @@ export function Takes({
                 {clock(r.info.frames, true)} ·{" "}
                 {r.info.actor === null ? "Incomplete" : roleName(r.info.actor)}
                 {r.info.wav ? " · Master WAV" : ""}
+                {reviews.get(r.name)?.frames === r.info.frames &&
+                  " · " + reviews.get(r.name)?.mode}
               </p>
               {r.info.incomplete && <p>{r.info.incomplete}</p>}
               <small>{r.folder}</small>
