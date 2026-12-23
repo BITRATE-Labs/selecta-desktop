@@ -34,7 +34,7 @@ flowchart TD
 
 ### Point to a control
 
-On the desktop or in the browser app, move across a deck, waveform or mixer control. Guests can point before a DJ passes them a deck. This gives them no control over the mix. The radio page only shows DJ cursors. A friend sees your name beside the pointer and a short ring when you press. The pointer follows the control on their layout, even when your windows differ in size. It fades when you stop. The library, dialogs and headphones stay private.
+On the desktop or in the browser app, move across a deck, waveform or mixer control. Guests can point before a DJ passes them a deck. This gives them no control over the mix. The radio page only shows DJ cursors. A friend sees your name beside the pointer and a short ring when you press. The pointer follows the control on their layout, even when your windows differ in size. It fades when you stop. In the library, the pointer shows a relative position in the same pane’s filters, playlists or track list. Different sorting or scrolling can put a different song under it. Cursor messages never include titles, file paths or search text. Text fields, dialogs and headphones stay private.
 
 Open **B2B → Cursors** to hide the pointers and stop sharing yours. Selecta remembers this on your computer. Cursor movements never enter the mix or the recording. The clock can skip an update if the connection is busy.
 
@@ -79,6 +79,8 @@ Choose **Join** to enter as a **listener**. No code is needed:
 - The title bar shows **Listening**. You hear the mix and see the decks, but deck and mixer controls stay off and **Take deck** is hidden. Your computer sends no track previews.
 - To react or ask to play you need a name. The first time you try, Selecta asks for one and joins the room again with it. That takes a moment and doesn't change the music.
 - **Reactions** are fire, hands, heart, wow, laugh and wave. They float briefly in the title bar of everyone in the room. They never cover the decks. Anyone in the room can turn off **Show reactions on this computer**. Reactions are limited to one per second per person and eight per second per room, and a busy connection drops them rather than delay the music.
+- The owner can click **Make DJ** beside a named listener to give them access to all decks. With room-wide control off, **All decks** on a DJ’s row toggles their individual access. Turning it off keeps them in the room as a DJ. Individual grants end when the DJ leaves, ownership changes or the owner switches the room-wide setting. Library sharing is separate.
+- Updated rooms show the supplying DJ’s memory cues, hot cue slots and Smart Cue positions on each deck. They stay with that selection, even if someone else takes control. Cue names and private notes stay local.
 - **Request to play** sends your name to the owner and moderators. The panel shows **Waiting for the host**. If they decline, you see **The host said not now** and can ask again after a minute.
 - The owner or a moderator sees **Name asks to play · Accept · Decline** in the title bar. It never opens a dialog. **Accept** makes the listener a DJ who can take a free deck like anyone else. At most eight requests wait at once.
 - Even without a request, a DJ can give a deck to a named listener with **Pass deck**. The listener plays only that deck.
@@ -116,6 +118,8 @@ The first clock runs in **SelectaClock.exe** on the creator’s PC. After a hand
 ### If someone leaves
 
 **Leave room** releases your decks to the others. If you’re recording, **Save and leave** finishes your local recording. Someone else can take a playing deck without stopping it.
+
+To end the set for everyone, the owner or current DJ leader can choose **B2B → Close room… → Close for everyone**. Playback stops for DJs and listeners, the room disappears from the directory and its invites expire. This action requires a compatible room clock and is unavailable during a leadership change.
 
 For a brief network interruption, leave the window open. The client retries the same code and catches up before accepting more commands. An interrupted recording ends at its last verified frame. Start another after reconnecting. During a longer absence a deck can change hands. If the supplier left before all the music arrived, **Partial** shows the remaining buffered passage. The deck pauses before missing audio. Choose another buffered position or reload from a local copy.
 

@@ -1,4 +1,16 @@
-import type { Song } from "./api";
+import type { Side, Song } from "./api";
+
+export function canDragSong(song: Song) {
+  return !song.unavailable || !!song.beatport;
+}
+
+export function recoveryDeck(
+  entry: { track?: string; deck?: Side },
+  track: string | undefined,
+  free?: Side,
+) {
+  return entry.track && entry.track === track ? (entry.deck ?? free) : free;
+}
 
 export function deckTrack(
   id: string | undefined,

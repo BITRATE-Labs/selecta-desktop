@@ -10,7 +10,7 @@ export const labFeatures = {
     tier: "Experimental",
     desktop: true,
     description:
-      "Hear two tracks together in a separate headphone output without loading a deck.",
+      "Hear two tracks together through your cue output without loading a deck.",
   },
   enrichment: {
     name: "Library enrichment",

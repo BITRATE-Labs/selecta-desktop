@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { deckTrack } from "../src/deck-drop.ts";
+import { deckTrack, canDragSong, recoveryDeck } from "../src/deck-drop.ts";
 
 const selected = { id: "another-track" };
 const edit = { id: "local-edit", privateTrack: true };
@@ -28,4 +28,27 @@ test("a linked row resolved mid-drag loads its current library entry", () => {
     );
     assert.equal(resolve(id, { [id]: { id: edit.id } }), edit);
   }
+});
+test("missing Beatport audio keeps the target only for the dropped recording", () => {
+  const track = {
+    id: "bp:123",
+    beatport: { id: "123" },
+    unavailable: "No file",
+  };
+  assert.equal(
+    deckTrack(
+      track.id,
+      new Map([[track.id, track]]),
+      undefined,
+      () => selected,
+    ),
+    track,
+  );
+  assert.equal(canDragSong(track), true);
+  assert.equal(canDragSong({ ...track, beatport: undefined }), false);
+  assert.equal(canDragSong(edit), true);
+  const target = { track: "123", deck: 0 };
+  assert.equal(recoveryDeck(target, "123", 2), 0);
+  assert.equal(recoveryDeck(target, "456", 2), 2);
+  assert.equal(recoveryDeck({}, "123", undefined), undefined);
 });

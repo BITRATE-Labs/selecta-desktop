@@ -36,6 +36,8 @@ export function reporter(
     active = 0;
   let layout = "",
     since = 0;
+  const regions = new Map<string, number>();
+  const faults = new Set<string>();
   const totals = new Map<
     string,
     { presses: number; repeats: number; misses: number }
@@ -61,6 +63,8 @@ export function reporter(
   function stop() {
     user = visit = layout = "";
     totals.clear();
+    regions.clear();
+    faults.clear();
     active = 0;
     first = true;
     played = joined = sounded = false;
@@ -72,7 +76,12 @@ export function reporter(
       Math.max(0, Math.round((now - since) / 1000)),
     );
     since = now;
-    if (seconds || totals.size) emit("layout_exposure", { layout, seconds });
+    const activity = regions.size;
+    for (const [region, presses] of regions)
+      emit("region_summary", { layout, region, presses });
+    regions.clear();
+    if (seconds || activity || totals.size)
+      emit("layout_exposure", { layout, seconds });
     for (const [key, stats] of totals) {
       const [control, input, area] = key.split(".");
       emit("control_summary", { layout, control, input, area, ...stats });
@@ -154,6 +163,33 @@ export function reporter(
         )
           ? next
           : "";
+    },
+    region(target: string) {
+      if (!user || !layout) return;
+      const region =
+        /^(wave|overview|detail|deck|channel)[0-7]$/.exec(target)?.[1] ??
+        /^(tracks|filters|sources|library)-[0-3]$/.exec(target)?.[1] ??
+        (target === "mixer" ? target : undefined);
+      if (region) regions.set(region, (regions.get(region) ?? 0) + 1);
+    },
+    fault(issue: string, active: boolean) {
+      if (
+        !user ||
+        ![
+          "output_lost",
+          "room_load",
+          "link",
+          "clock_paused",
+          "output_behind",
+          "control_order",
+        ].includes(issue)
+      )
+        return;
+      if (!active) faults.delete(issue);
+      else if (!faults.has(issue)) {
+        faults.add(issue);
+        emit("desk_issue", { issue });
+      }
     },
     press(
       name: string,

@@ -42,6 +42,7 @@ import { usePreviewTransport } from "./drop-preview-transport";
 import "./drop-preview.css";
 
 type Live = {
+  openAudio: () => void;
   snapshot?: Snapshot;
   songs: (Song | undefined)[];
   liveLoad: boolean;
@@ -140,12 +141,13 @@ export function DropPreview({
     master != null && available.includes(master) && board.decks[master].playing
       ? master
       : (available.find((i) => board.decks[i].playing) ?? available[0]);
-  const reason =
-    !s.audio.running || !s.audio.separate
-      ? "Set up a separate headphone output to preview privately."
-      : preferred == null
-        ? "Load a reference track first."
-        : "";
+  const local = !!s.audio.choice.speaker_cue;
+  const setup = !s.audio.running || (!s.audio.separate && !local);
+  const reason = setup
+    ? "Choose headphones or Cue through speakers in Audio."
+    : preferred == null
+      ? "Load a reference track first."
+      : "";
   if (!open)
     return createPortal(
       <div className="dpClosed">
@@ -159,8 +161,10 @@ export function DropPreview({
           }
           onClick={() => setOpen(true)}
         >
-          <LabMark feature="dropPreview" />
-          <Icon name="phones" size={14} />
+          <span className="previewIcon">
+            <Icon name="phones" size={16} />
+            <LabMark feature="dropPreview" />
+          </span>
           <span>Drop Preview</span>
         </button>
       </div>,
@@ -182,11 +186,16 @@ export function DropPreview({
       </button>
       {reason || preferred == null ? (
         <div role="status">
-          <LabMark feature="dropPreview" /> {reason}
+          <LabMark feature="dropPreview" /> {reason}{" "}
+          {setup && (
+            <button className="primary" onClick={live.openAudio}>
+              Set up audio
+            </button>
+          )}
         </div>
       ) : (
         <Preview
-          key={s.room.invite}
+          key={s.room.invite + "/" + local}
           s={s}
           live={live}
           available={available}
@@ -239,6 +248,15 @@ function Preview({
     <>
       <div className="dpTools">
         <LabMark feature="dropPreview" />
+        {s.audio.choice.speaker_cue && (
+          <button
+            className="bare"
+            data-hint="Only your local output switches to preview. The room and recording keep the master."
+            onClick={live.openAudio}
+          >
+            Local cue
+          </button>
+        )}
         <select
           aria-label="Pinned reference deck"
           value={ref ? pin : ""}
@@ -381,6 +399,7 @@ function Pair({
   );
   const { position, span, starting, error, reset } = usePreviewTransport(
     {
+      speakerCue: !!s.audio.choice.speaker_cue,
       reference: { id: a.id, at, bpm: a.marks.bpm },
       candidate: { id: b.id, at: targetAt, bpm: b.marks.bpm },
       side,

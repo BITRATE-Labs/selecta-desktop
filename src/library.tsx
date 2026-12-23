@@ -1,3 +1,4 @@
+import { reviews } from "./grid-review";
 import {
   memo,
   useCallback,
@@ -67,7 +68,7 @@ import {
   type HistoryFilter,
 } from "./discovery";
 import { recordingHistory, subscribeSets } from "./set-history";
-import { recommend, genres, matchesGenre, queuePicks } from "./mix-marks";
+import { recommend, genres, matchesGenre } from "./mix-marks";
 import { addTracks } from "./track-selection";
 import { displayKey } from "./music";
 import { followMasterKey, type KeyMode } from "./master-filters";
@@ -108,6 +109,7 @@ type Shelf = {
   sideWidth: number;
   sizes: ColumnSizes;
   localOnly: boolean;
+  gridReview?: boolean;
   discover?: boolean;
   setFilter?: HistoryFilter;
   recommendationScope?: string;
@@ -186,6 +188,7 @@ function read(): State {
       d.followTempo = p.followTempo === true;
       d.keyMode = p.keyMode === 1 || p.keyMode === 2 ? p.keyMode : 0;
       d.localOnly = p.localOnly === true;
+      d.gridReview = p.gridReview === true;
       d.discover = p.discover === true;
       d.recommendationScope =
         typeof p.recommendationScope === "string" ? p.recommendationScope : "";
@@ -293,7 +296,9 @@ function Tolerance({
           </option>
         ))}
         {!tolerances.includes(current) && (
-          <option value={current}>{label(current)}</option>
+          <option value={current} hidden>
+            {label(current)}
+          </option>
         )}
         <option value="custom">Custom…</option>
       </select>
@@ -556,12 +561,25 @@ const WindowPane = memo(function WindowPane({
     remote?.items ?? catalog.items,
     remote ? undefined : lib.catalog?.native_ids,
   );
+  const reviewVersion = useSyncExternalStore(
+    reviews.subscribe,
+    reviews.snapshot,
+  );
+  const gridFilter = p.gridReview ? reviewVersion : undefined;
   const available = useMemo(() => {
     const range = dateRange(p.period);
-    if (!range && !p.localOnly && !p.genre && !p.energy && p.quality === "any")
+    if (
+      gridFilter == null &&
+      !range &&
+      !p.localOnly &&
+      !p.genre &&
+      !p.energy &&
+      p.quality === "any"
+    )
       return ordered;
     return ordered.filter(
       (song) =>
+        (gridFilter == null || reviews.pending(song.id)) &&
         matchesAudio(song, p.localOnly, p.quality) &&
         matchesGenre(song, p.genre) &&
         (!p.energy || song.energy === p.energy) &&
@@ -569,6 +587,7 @@ const WindowPane = memo(function WindowPane({
     );
   }, [
     ordered,
+    gridFilter,
     p.localOnly,
     p.quality,
     p.dateField,
@@ -673,15 +692,6 @@ const WindowPane = memo(function WindowPane({
     if (p.genre) labels.set(p.genre.toLowerCase(), p.genre);
     return [...labels.values()].sort((a, b) => a.localeCompare(b));
   }, [showOptions, sourceRows, p.genre]);
-  const queue = catalog.byList.get(queueKey);
-  const [adding, setAdding] = useState(false);
-  const picks = useMemo(
-    () =>
-      source === "recommended" && !sorting
-        ? queuePicks(rows, queue?.ids ?? [], lib.catalog?.native_ids)
-        : [],
-    [source, sorting, rows, queue, lib.catalog?.native_ids],
-  );
   const settings = () => panel.current?.showPopover();
   useLayoutEffect(() => {
     if (!showOptions) return;
@@ -703,6 +713,7 @@ const WindowPane = memo(function WindowPane({
     p.followTempo ||
     p.key ||
     p.tempo ||
+    p.gridReview ||
     p.localOnly ||
     p.genre ||
     p.energy ||
@@ -718,6 +729,7 @@ const WindowPane = memo(function WindowPane({
       followTempo: false,
       pct: "6",
       localOnly: false,
+      gridReview: false,
       genre: "",
       energy: 0,
       quality: "any",
@@ -762,6 +774,7 @@ const WindowPane = memo(function WindowPane({
       }
       aria-busy={sorting}
       data-pane={number}
+      data-point={"library-" + number}
       data-room-source={remote?.source}
       aria-label={"Library pane " + (number + 1)}
       onPointerDownCapture={() => activate(number)}
@@ -770,7 +783,7 @@ const WindowPane = memo(function WindowPane({
       onKeyDownCapture={() => activate(number)}
       onChangeCapture={() => activate(number)}
     >
-      <div className="filters">
+      <div className="filters" data-point={"filters-" + number}>
         <button
           className="shelfNo"
           aria-label={"Search pane " + (number + 1)}
@@ -902,31 +915,6 @@ const WindowPane = memo(function WindowPane({
           </div>
         )}
         {!!playlist?.ids.length && syncButton}
-        {source === "recommended" && picks.length > 0 && (
-          <button
-            disabled={adding}
-            data-id={"queue-picks-" + number}
-            data-hint={
-              "Append in list order · " + picks.map((t) => t.title).join(" · ")
-            }
-            onClick={() => {
-              setAdding(true);
-              void addTracks(
-                queue ?? {
-                  key: queueKey,
-                  name: "Play queue",
-                  folder: [],
-                  ids: [],
-                },
-                picks,
-              )
-                .catch(complain)
-                .finally(() => setAdding(false));
-            }}
-          >
-            Queue {picks.length}
-          </button>
-        )}
         {playlist?.key === queueKey && (
           <button
             data-id={"load-queue-" + number}
@@ -1038,6 +1026,16 @@ const WindowPane = memo(function WindowPane({
                   />
                 </label>
               )}
+            </div>
+            <div className="audioFilters">
+              <label>
+                <input
+                  type="checkbox"
+                  checked={!!p.gridReview}
+                  onChange={(e) => update({ gridReview: e.target.checked })}
+                />{" "}
+                Needs grid review
+              </label>
             </div>
             <div className="audioFilters">
               <label>
@@ -1227,6 +1225,7 @@ const WindowPane = memo(function WindowPane({
           />
         )}
         <CrateRows
+          pane={number}
           reasons={showModes ? undefined : reasons}
           badges={badges}
           source={source}
@@ -1677,6 +1676,7 @@ export const Browser = memo(function Browser({
       pane.followKey ? "Master key" : pane.key,
       pane.followTempo ? "Master BPM" : pane.tempo && pane.tempo + " BPM",
       pane.localOnly && "Local",
+      pane.gridReview && "Needs grid review",
       pane.period !== "any" &&
         dateFields[pane.dateField] + " · " + periods[pane.period],
       pane.quality !== "any" && qualities[pane.quality],

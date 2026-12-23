@@ -1245,6 +1245,8 @@ export function load(
           invite: s.room.invite,
           before: d.rev,
           replace,
+          startMuted,
+          startAtZero,
           emptyOnly,
           smart,
           epoch: rowSource(song.id) ? sourceEpoch(song.id) : undefined,

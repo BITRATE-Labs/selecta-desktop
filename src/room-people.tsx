@@ -36,7 +36,7 @@ function choices(r: Room, g: RoomGroup, person: Person): Choice[] {
   const entries: Choice[] = [];
   const live = person.live && person.connected;
   const { leader, proposal } = g.timing;
-  // A listener can only be removed. The room code stays the same.
+  // Admission is a separate action on the roster.
   if (person.access === "listener")
     return !self && live && (own || mod)
       ? [
@@ -455,6 +455,11 @@ export function RoomPeople({ s, g, r }: LiveRoom & { s: Snapshot }) {
       </section>
     );
   // Anonymous listeners are only counted, under Audience.
+  const owner =
+    r.online &&
+    g.people.some(
+      (p) => p.role === r.role && p.live && p.connected && p.access === "owner",
+    );
   const shown = g.people.filter((p) => p.access !== "listener" || p.name);
   const filtered = shown.filter(
     (p) =>
@@ -503,6 +508,16 @@ export function RoomPeople({ s, g, r }: LiveRoom & { s: Snapshot }) {
         {filtered.map((p) => {
           const me = p.role === r.role,
             allowed = choices(r, g, p).length > 0;
+          const granted = g.settings?.deck_grants?.includes(p.role);
+          const listener = p.access === "listener";
+          const canGrant =
+            owner &&
+            !me &&
+            p.live &&
+            p.connected &&
+            p.name &&
+            granted !== undefined &&
+            (listener || !g.settings?.open_control);
           const decks = s.view.board.decks.flatMap((d, i) =>
             d.owner === p.role ? [i] : [],
           );
@@ -535,6 +550,29 @@ export function RoomPeople({ s, g, r }: LiveRoom & { s: Snapshot }) {
                   </span>
                 ))}
               </div>
+              {canGrant && (
+                <button
+                  className="deckAccess"
+                  data-id={"deck-access-" + p.role}
+                  aria-pressed={listener ? undefined : granted}
+                  data-hint={
+                    granted
+                      ? "Limit this DJ to assigned decks"
+                      : "Let this person mix on every deck in this room"
+                  }
+                  onClick={() =>
+                    void issue("manage", {
+                      change: {
+                        action: "deck_access",
+                        target: p.role,
+                        enabled: !granted,
+                      },
+                    })
+                  }
+                >
+                  {listener ? "Make DJ" : "All decks"}
+                </button>
+              )}
               {allowed ? (
                 <button
                   className="bare moreDJ"

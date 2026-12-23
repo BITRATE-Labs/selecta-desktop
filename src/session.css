@@ -56,6 +56,9 @@ dialog:has(.roomSetup) {
 .roomButtons {
   flex-wrap: wrap;
 }
+.roomButtons [data-id="close-room"] {
+  margin-right: auto;
+}
 .roomHint {
   font-size: 1.2rem;
   color: var(--muted);
@@ -431,6 +434,19 @@ dialog:has(.inRoom) {
   border-radius: 5px;
   background: color-mix(in srgb, var(--color) 9%, #111821);
   font-size: 1.2rem;
+}
+.person .deckAccess {
+  flex: none;
+  font-size: 1.2rem;
+  padding: 0 7px;
+  min-height: 28px;
+  white-space: nowrap;
+}
+.person .deckAccess[aria-pressed="true"],
+.person[data-access="listener"] .deckAccess {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: #153738;
 }
 .person .moreDJ {
   min-width: 28px;

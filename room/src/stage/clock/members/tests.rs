@@ -5,6 +5,43 @@ const MOD: Actor = Actor::Dj(3);
 const EXTRA: Actor = Actor::Dj(4);
 
 #[test]
+fn only_live_owner_or_current_dj_leader_can_end_the_room() -> Result<()> {
+    let mut c = setup(4);
+    c.turn.timing.leader = Some(DJ);
+    c.turn.timing.generation = 2;
+    c.manage(OWNER, Manage::Grant { target: MOD })?;
+    let close = |generation| Msg::Manage(Manage::CloseRoom { generation });
+    for who in [EXTRA, MOD] {
+        assert!(c.command(who, close(2)).is_err());
+    }
+    assert!(c.command(DJ, close(1)).is_err());
+    c.participants.get_mut(&DJ).unwrap().person.access = Access::Listener;
+    assert!(c.command(DJ, close(2)).is_err());
+    c.participants.get_mut(&DJ).unwrap().person.access = Access::Member;
+    c.participants.get_mut(&DJ).unwrap().person.connected = false;
+    assert!(c.manage(DJ, Manage::CloseRoom { generation: 2 }).is_err());
+    c.participants.get_mut(&DJ).unwrap().person.connected = true;
+    assert!(!c.turn.finished);
+    let (door, rx) = edge::Registration::fixture();
+    c.registration = Some(door);
+    c.command(DJ, close(2))?;
+    assert!(c.turn.finished);
+    assert!(matches!(rx.try_recv()?, edge::Door::List(None)));
+    assert!(matches!(
+        rx.try_recv(),
+        Err(crossbeam_channel::TryRecvError::Disconnected)
+    ));
+
+    let mut hosted = setup(2);
+    hosted.turn.timing.hosted = true;
+    hosted.turn.timing.leader = Some(DJ);
+    assert!(hosted.command(DJ, close(0)).is_err());
+    hosted.command(OWNER, close(0))?;
+    assert!(hosted.turn.finished);
+    Ok(())
+}
+
+#[test]
 fn hosted_room_reserves_its_owner_and_keeps_time_after_they_go() -> Result<()> {
     let mut c = setup(0);
     c.turn.timing.hosted = true;
@@ -335,6 +372,29 @@ fn listeners_cannot_steer_the_room_until_a_deck_is_passed_to_them() -> Result<()
     )?;
     assert_eq!(c.members.admission, code);
     assert!(!c.participants.contains_key(&LISTENER));
+    Ok(())
+}
+
+#[test]
+fn owner_can_admit_one_named_listener_and_grant_decks_without_opening_the_room() -> Result<()> {
+    let mut c = setup(3);
+    c.manage(OWNER, Manage::OpenControl { enabled: false })?;
+    listen(&mut c, 9, "Sam");
+    listen(&mut c, 10, "");
+    let grant = |target, enabled| Manage::DeckAccess { target, enabled };
+    assert!(c.manage(DJ, grant(LISTENER, true)).is_err());
+    assert!(c.manage(OWNER, grant(QUIET, true)).is_err());
+    assert!(c.manage(OWNER, grant(LISTENER, false)).is_err());
+    c.manage(OWNER, grant(LISTENER, true))?;
+    assert_eq!(c.access(LISTENER), Access::Member);
+    assert!(c.shared_control(LISTENER) && c.may_edit_mixer(LISTENER));
+    assert!(!c.shared_control(DJ));
+    c.manage(OWNER, grant(LISTENER, false))?;
+    assert!(!c.shared_control(LISTENER));
+    assert_eq!(c.access(LISTENER), Access::Member);
+    c.manage(OWNER, grant(LISTENER, true))?;
+    c.depart(LISTENER);
+    assert!(c.settings.deck_grants.unwrap().is_empty());
     Ok(())
 }
 

@@ -17,15 +17,36 @@ function admitted(room?: Room) {
   );
 }
 
+export function mayCloseRoom(room: Room) {
+  const group = room.group;
+  return !!(
+    room.online &&
+    group?.settings?.close_room &&
+    !group.ended &&
+    !group.timing.proposal &&
+    room.role.startsWith("dj-") &&
+    admitted(room) &&
+    ((!group.timing.hosted && group.timing.leader === room.role) ||
+      group.people.some((p) => p.role === room.role && p.access === "owner"))
+  );
+}
+
 export function sharedControl(room?: Room) {
-  return !!room?.group?.settings?.open_control && admitted(room);
+  const settings = room?.group?.settings;
+  return (
+    admitted(room) &&
+    !!(
+      settings?.open_control ||
+      (room && settings?.deck_grants?.includes(room.role))
+    )
+  );
 }
 
 export function mayEditMixer({ room, view }: Pick<Snapshot, "room" | "view">) {
   if (!room?.group) return true;
   return (
     admitted(room) &&
-    (!!room.group.settings?.open_control ||
+    (sharedControl(room) ||
       room.group.timing.leader === room.role ||
       view.board.decks.some((d) => d.owner === room.role))
   );

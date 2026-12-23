@@ -32,4 +32,6 @@ The tests intercept browser fetch and native IPC. They do not prove a live proje
 - For day 1, 7 and 30 retention, require first_playback or room_audio_started again on the relevant day. Exclude users who have not had time to return. Only account IDs can measure cross-device use.
 - Exclude partial sessions from startup funnels. A new opt-in starts a partial session immediately. A play_press indicates a recent Play pointer press. Other starts can include MIDI, a keyboard or automation.
 - Compare room_join_started, room_joined and room_audio_started using visit and attempt. Output activity cannot prove anyone heard sound. A download click cannot prove installation.
+- For a heatmap, sum region_summary presses by region and layout. Compare like layouts over the same period using layout_exposure seconds. Areas combine equivalent decks and panes. Click totals do not identify the song, playlist or control value.
+- Count desk_issue by issue and app version. Each continuous fault counts once, including output loss, a failed room load or a room playback interruption. These events describe symptoms, not their causes.
 - Divide control_summary presses by visible layout_exposure minutes. Misses are estimates from the preceding pointer press near a button. No coordinates leave the client. Compare matching layouts and pointer types.

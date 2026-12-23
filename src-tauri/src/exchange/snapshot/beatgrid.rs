@@ -94,7 +94,7 @@ pub fn apply(db: &Path, index: &Index, key: &str, item: &Exported, entry: &mut E
     let read = |k: &str| index.analysis.get(k).and_then(|path| read_data(db, path));
     // An exact local beatgrid always wins. Only look for a provider grid
     // while preparing the chosen file, never for every row on startup.
-    let first = read(key).map(|a| (a, 0)).or_else(|| {
+    let first = read(key).map(|a| (a, 0, "rekordbox")).or_else(|| {
         if !item.tempos.is_empty() {
             return None;
         }
@@ -102,9 +102,11 @@ pub fn apply(db: &Path, index: &Index, key: &str, item: &Exported, entry: &mut E
             .provider_grids
             .get(key)?
             .iter()
-            .find_map(|(source, shift)| read(source).map(|a| (a, *shift)))
+            .find_map(|(source, shift)| {
+                read(source).map(|a| (a, *shift, if *shift == 0 { "provider" } else { "rebased" }))
+            })
     });
-    let Some((a, shift)) = first else {
+    let Some((a, shift, origin)) = first else {
         item.apply(entry);
         return;
     };
@@ -121,6 +123,9 @@ pub fn apply(db: &Path, index: &Index, key: &str, item: &Exported, entry: &mut E
     };
     beatport::timing::grid(&mut row, &source, shift);
     row.apply(entry);
+    if entry.has_grid && !row.tempos.is_empty() {
+        entry.meta.insert("SelectaGridSource".into(), origin.into());
+    }
 }
 
 #[cfg(test)]

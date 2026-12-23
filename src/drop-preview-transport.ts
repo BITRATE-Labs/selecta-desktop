@@ -3,6 +3,7 @@ import { send, type Side } from "./api";
 
 type Point = { id: string; at: number; bpm: number };
 export type PreviewRequest = {
+  speakerCue: boolean;
   reference: Point;
   candidate: Point;
   side: Side;

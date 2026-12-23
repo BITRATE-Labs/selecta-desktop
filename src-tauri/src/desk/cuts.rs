@@ -319,6 +319,15 @@ impl Desk {
         )
     }
 
+    fn drop_output(&self, requested: Option<bool>) -> Result<()> {
+        let device = self.audio.status.lock();
+        let local = device.choice.speaker_cue;
+        ensure!(
+            device.running && (device.separate || local) && requested.is_none_or(|v| v == local),
+            "Check the cue output in Audio before previewing"
+        );
+        Ok(())
+    }
     pub(super) fn drop_command(&self, cmd: &str, v: &Value) -> Result<Value> {
         if cmd == "drop_open" {
             return self.drop_open(v);
@@ -326,7 +335,8 @@ impl Desk {
         let target = self.mode.lock().session()?.live.clone();
         if cmd == "drop_listen" {
             let request: DropRequest = field(v, "preview")?;
-            self.preview_output(true)?;
+            let local = v["preview"]["speakerCue"] == true;
+            self.drop_output(Some(local))?;
             let (reference, old) = {
                 let mut live = target.lock();
                 let reference = request.reference_clip(&live.mix)?;
@@ -338,14 +348,15 @@ impl Desk {
             drop(old);
             // Never hold the session or mixer lock over decoding or pre-roll.
             let candidate = self.lib.load(request.candidate.id)?;
-            let preview = DropPreview::prepare(request, reference, candidate)?;
+            let mut preview = DropPreview::prepare(request, reference, candidate)?;
+            preview.speaker_cue = local;
             let plan = preview.plan;
             let mode = self.mode.lock();
             ensure!(
                 Arc::ptr_eq(&target, &mode.session()?.live),
                 "Session changed"
             );
-            self.preview_output(true)?;
+            self.drop_output(Some(local))?;
             let mut live = target.lock();
             ensure!(
                 live.pending_drop == Some(request.token),
@@ -360,7 +371,7 @@ impl Desk {
         let output = if cmd == "drop_stop" {
             Ok(())
         } else {
-            self.preview_output(true)
+            self.drop_output(None)
         };
         let mut live = target.lock();
         if cmd == "drop_stop" || output.is_err() {

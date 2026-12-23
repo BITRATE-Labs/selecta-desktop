@@ -63,6 +63,8 @@ pub(super) struct Seed {
 pub(super) struct State {
     #[serde(default)]
     pub loaded_by: [String; DECKS],
+    #[serde(default)]
+    pub cue_maps: [(Option<Actor>, Option<DeckCues>); DECKS],
     pub at: u64,
     pub seq: u64,
     pub board: Board,

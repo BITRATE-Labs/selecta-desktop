@@ -1,3 +1,4 @@
+import { recoveryDeck } from "./deck-drop";
 import { on } from "./flags";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { clock, HZ, songMap, type Library, type Song, type Side } from "./api";
@@ -900,7 +901,8 @@ export const Beatport = memo(function Beatport({
                                 if (
                                   !busy &&
                                   !checking &&
-                                  nextDeck !== undefined &&
+                                  recoveryDeck(initial, t.id, nextDeck) !==
+                                    undefined &&
                                   match &&
                                   isReady(match)
                                 )
@@ -1010,7 +1012,7 @@ export const Beatport = memo(function Beatport({
                     key={selected.id}
                     track={selected}
                     onLoad={onLoad}
-                    nextDeck={nextDeck}
+                    nextDeck={recoveryDeck(initial, selected.id, nextDeck)}
                     inRoom={inRoom}
                     optionsFor={optionsFor}
                     forPlaylist={initial.item?.id === selected.id}
@@ -1021,7 +1023,7 @@ export const Beatport = memo(function Beatport({
                     camelot={camelot}
                     download={download}
                     ready={ready}
-                    settings={viewSettings}
+                    warn={warn}
                   />
                 )}
               </div>

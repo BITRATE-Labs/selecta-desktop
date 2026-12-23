@@ -1,9 +1,17 @@
+import { gridHint } from "./room-cues";
 import { useDeckPresentation } from "./deck-presentation";
 import { useVisibleSides } from "./deck-count";
 import { startRowDrag } from "./row-drag";
 import { jogLayer } from "./deck-order";
 import { roomInterruption } from "./room-control";
-import { useRef, useState } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import { gridReview, reviews } from "./grid-review";
 import {
   issue,
   listening,
@@ -186,6 +194,37 @@ export function Strip({
     interruption = roomInterruption(room),
     running = d.playing && !interruption,
     readOnly = !ready || !mine || !!s.checking?.[i] || !!interruption;
+  const localGrid =
+    !readOnly &&
+    !s.review &&
+    song?.id === d.id &&
+    !song.remote &&
+    !song.unavailable &&
+    !("roomGrid" in song) &&
+    (!transfer || transfer.cue_source === room?.role) &&
+    song.analysis &&
+    (d.has_grid || song.onGrid)
+      ? song
+      : undefined;
+  const { grid, bpm: gridTempo, bar_offset, phrase_offset } = d.marks;
+  const comparison = useMemo(
+    () =>
+      localGrid &&
+      gridReview(
+        localGrid,
+        { grid, bpm: gridTempo, bar_offset, phrase_offset },
+        HZ,
+      ),
+    [localGrid, grid, gridTempo, bar_offset, phrase_offset],
+  );
+  useSyncExternalStore(reviews.subscribe, reviews.snapshot);
+  const pendingGrid =
+    comparison && !reviews.kept(d.id, comparison) ? comparison : undefined;
+  useEffect(() => {
+    if (!localGrid) return;
+    if (!comparison) reviews.clear(d.id);
+    else reviews.record(d.id, comparison);
+  }, [comparison, localGrid, d.id]);
   const forecast = s.plan?.decks[i],
     pending =
       forecast && forecast.id === d.id && forecast.playing !== d.playing;
@@ -441,7 +480,35 @@ export function Strip({
                 </h2>
                 {(ready || song) && (
                   <div>
-                    <span>{song?.artist || "Unknown artist"}</span>
+                    {pendingGrid && !reviews.deferred(d.id, pendingGrid) ? (
+                      <div className="gridNotice">
+                        <button
+                          className="bare"
+                          data-hint={
+                            "Compare grids · Selecta: " + pendingGrid.detail
+                          }
+                          onClick={edit}
+                        >
+                          {pendingGrid.label}
+                        </button>
+                        <button
+                          className="bare"
+                          data-hint="Keep the imported grid for this track"
+                          onClick={() => reviews.keep(d.id, pendingGrid)}
+                        >
+                          Keep grid
+                        </button>
+                        <button
+                          className="bare"
+                          data-hint="Review later in Library filters"
+                          onClick={() => reviews.defer(d.id, pendingGrid)}
+                        >
+                          Later
+                        </button>
+                      </div>
+                    ) : (
+                      <span>{song?.artist || "Unknown artist"}</span>
+                    )}
                     <b {...keyHint(song?.key || "", layout.camelot, shift)}>
                       {displayKey(song?.key || "", layout.camelot, shift) ||
                         "–"}
@@ -478,7 +545,10 @@ export function Strip({
               <Icon name="eject" size={17} />
             </button>
           )}
-          <div className={"tempo" + (ready ? "" : " unset")}>
+          <div
+            className={"tempo" + (ready ? "" : " unset")}
+            data-hint={ready ? gridHint(song, d.has_grid) : undefined}
+          >
             {ready ? (
               <strong>{tempo(bpm(b, i))}</strong>
             ) : (
@@ -503,7 +573,12 @@ export function Strip({
           <button
             className="gridEdit bare gridLabel"
             aria-label={"Grid and cues " + name}
-            data-hint="Grid & cues"
+            data-review={pendingGrid ? true : undefined}
+            data-hint={
+              pendingGrid
+                ? "Compare grids · Selecta: " + pendingGrid.detail
+                : "Grid & cues"
+            }
             disabled={readOnly || !!song?.remote}
             data-id={"edit" + i}
             onClick={edit}

@@ -29,7 +29,7 @@ export function PointerToggle() {
       data-hint={
         on
           ? "Hide room cursors and stop sharing yours"
-          : "Show and share cursors on the decks and mixer"
+          : "Show and share cursors on the decks, mixer and library"
       }
       onClick={() => {
         localStorage.setItem(key, on ? "off" : "on");
@@ -65,7 +65,9 @@ function anchor(target: EventTarget | null) {
   if (
     !(target instanceof Element) ||
     !target.closest(root) ||
-    target.closest("dialog,[popover],.headphones")
+    target.closest(
+      "dialog,[popover],.headphones,input:not([type=range]),textarea,[contenteditable=true]",
+    )
   )
     return;
   return target.closest<HTMLElement>(interactive);

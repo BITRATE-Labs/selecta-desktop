@@ -118,6 +118,7 @@ impl Clock {
     pub(super) fn clear_owner_permissions(&mut self) {
         self.listener_name = None;
         self.settings.auto_approve = Some(false);
+        self.settings.deck_grants = Some(Vec::new());
     }
     fn owner(&mut self, who: Actor) {
         self.clear_owner_permissions();
@@ -163,6 +164,27 @@ impl Clock {
         let access = self.access(who);
         ensure!(self.live(who), "Reconnect to the room first");
         match action {
+            Manage::CloseRoom { generation } => {
+                let timing = &self.turn.timing;
+                ensure!(
+                    matches!(who, Actor::Dj(_))
+                        && access != Access::Listener
+                        && (access == Access::Owner
+                            || (!timing.hosted && timing.leader == Some(who))),
+                    "Only the room owner or current leader can close the room"
+                );
+                ensure!(
+                    timing.generation == generation && timing.proposal.is_none(),
+                    "Leadership changed. Check the room and try again."
+                );
+                if let Some(door) = self.registration.take() {
+                    door.list(None);
+                }
+                // All supported clients treat Expired as terminal. Reuse the
+                // handoff drain so ordered exit messages reach listeners too.
+                self.broadcast(&Msg::Ended(Exit::Expired), false);
+                self.turn.finished = true;
+            }
             Manage::Grant { target } | Manage::Revoke { target } | Manage::Transfer { target } => {
                 ensure!(
                     access == Access::Owner,
@@ -336,11 +358,65 @@ impl Clock {
                 self.settings.auto_approve = Some(enabled);
                 self.roster_changed = true;
             }
+            Manage::DeckCues {
+                side,
+                id,
+                rev,
+                points,
+            } => {
+                let d = self.board.decks.get(side).context("Unknown deck")?;
+                ensure!(
+                    access != Access::Listener
+                        && self.cue_maps[side].0 == Some(who)
+                        && d.id == id
+                        && d.rev == rev
+                        && self.tracks[side].is_some(),
+                    "This deck selection changed"
+                );
+                ensure!(
+                    points.saved.len() <= 128
+                        && points.auto.len() <= 128
+                        && points.saved.iter().all(|&(at, slot, end)| at <= MAX_FRAMES
+                            && slot.is_none_or(|s| s < 8)
+                            && end.is_none_or(|e| e <= MAX_FRAMES && e > at))
+                        && points.auto.iter().all(|&(at, _, bass)| at <= MAX_FRAMES
+                            && bass.is_none_or(|b| b <= MAX_FRAMES)),
+                    "Invalid cue positions"
+                );
+                self.cue_maps[side].1 = Some(points);
+                self.roster_changed = true;
+            }
+            Manage::DeckAccess { target, enabled } => {
+                ensure!(
+                    access == Access::Owner,
+                    "Only the owner can change deck access"
+                );
+                ensure!(
+                    target != who
+                        && self.live(target)
+                        && !self.participants[&target].person.name.is_empty(),
+                    "Choose a connected person with a name"
+                );
+                if self.access(target) == Access::Listener {
+                    ensure!(enabled, "This listener is not a DJ");
+                    self.asks.retain(|a| *a != target);
+                    self.accept_listener(target);
+                }
+                let ids = self.settings.deck_grants.get_or_insert_default();
+                ids.retain(|a| *a != target);
+                if enabled && !self.settings.open_control {
+                    ids.push(target);
+                }
+                self.roster_changed = true;
+            }
             Manage::OpenControl { enabled } => {
                 ensure!(
                     access == Access::Owner,
                     "Only the owner can change deck access"
                 );
+                if self.settings.open_control != enabled {
+                    self.settings.deck_grants = Some(Vec::new());
+                }
                 self.settings.open_control = enabled;
                 self.roster_changed = true;
             }

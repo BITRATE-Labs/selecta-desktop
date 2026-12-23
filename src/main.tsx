@@ -73,6 +73,7 @@ import {
 import { SampleEditor, OpenSampler, type SampleStart } from "./sample-editor";
 import { DeskRefresh } from "./desk-view";
 import { followMotion, painted, wakeMotion } from "./motion";
+import { QuickFind } from "./quick-find";
 import { Logo, Pop } from "./widgets";
 import { MusicFolders } from "./music-folders";
 import {
@@ -101,7 +102,7 @@ import { Strip, Zoom, loadError, owned } from "./deck";
 import { hasFiles, useExplorer } from "./explorer";
 import { sharedOrigin } from "./shared-browser";
 import { acceptsTrack, musicType } from "./track-drag";
-import { deckTrack } from "./deck-drop";
+import { deckTrack, recoveryDeck } from "./deck-drop";
 import { Settings, type SettingsSection } from "./settings";
 import { browserMusic } from "./browser-music";
 import { Mixer } from "./mixer";
@@ -161,6 +162,7 @@ import { useWaveZoom } from "./wave-gesture";
 import { ClipEditor } from "./clip-editor";
 
 type Panel =
+  | "quick-find"
   | "setup"
   | "xml"
   | "linked-libraries"
@@ -453,7 +455,7 @@ function App() {
       const now = latest.current;
       if (gesture === "shift" && !now?.deck_settings.smart_load) return;
       if (t?.unavailable && t.beatport && !now?.review) {
-        openBeatport({ track: t.beatport.id });
+        openBeatport({ track: t.beatport.id, deck: requested });
         return;
       }
       if (t?.unavailable) {
@@ -573,9 +575,14 @@ function App() {
   }
   const loadFromBeatport = useCallback(
     (song: Song) => {
-      if (put(undefined, song)) close();
+      const deck = recoveryDeck(entryPoint, song.beatport?.id);
+      if (deck !== undefined && !shown.includes(deck)) {
+        complain("That deck is hidden. Choose a visible deck.");
+        return;
+      }
+      if (put(deck, song)) close();
     },
-    [put, close],
+    [entryPoint, shown, put, close],
   );
   const timer = useRef(0),
     last = useRef(0),
@@ -991,6 +998,21 @@ function App() {
   });
   shortcuts.current = {
     down(e) {
+      if (
+        s &&
+        !s.review &&
+        !modal &&
+        !menu &&
+        (e.ctrlKey || e.metaKey) &&
+        !e.altKey &&
+        !e.shiftKey &&
+        e.code === "KeyK" &&
+        !document.querySelector("dialog[open]")
+      ) {
+        e.preventDefault();
+        if (!e.repeat) show("quick-find");
+        return;
+      }
       if (
         s?.record?.[2] &&
         !recording.performance &&
@@ -1761,6 +1783,13 @@ function App() {
                         unavailable: !!busy || !!review,
                       },
                       {
+                        name: "Find and load…",
+                        icon: "search",
+                        key: "Ctrl+K",
+                        unavailable: !!review,
+                        run: () => show("quick-find"),
+                      },
+                      {
                         name: "Find track",
                         icon: "search",
                         key: "F",
@@ -2282,6 +2311,7 @@ function App() {
                 layout.library && (
                   <OpenBeatport.Provider value={openBeatport}>
                     <DropPreviewProvider
+                      openAudio={() => show("audio")}
                       shown={shown}
                       snapshot={s}
                       songs={analyzed}
@@ -2806,9 +2836,23 @@ function App() {
               {modal === "xml" && (
                 <SourceSetup lib={lib} progress={s.importing} close={close} />
               )}
+              {modal === "quick-find" && (
+                <QuickFind
+                  songs={lib.songs}
+                  shown={shown}
+                  close={close}
+                  camelot={layout.camelot}
+                  available={(i) =>
+                    canRequestLoad((s.plan ?? s.view.board).decks[i], s) &&
+                    !s.checking?.[i] &&
+                    !external(s.audio, i)
+                  }
+                  load={(song, i) => put(i, song, "double")}
+                />
+              )}
               {modal === "takes" && <Takes close={close} open={open} s={s} />}
               {modal === "clip" && <ClipEditor close={close} s={s} />}
-              {room?.group && <ConfirmShare s={s} />}
+              {room?.group && <ConfirmShare s={s} reload={reload} />}
               {modal === "room" && room && (
                 <RoomSetup close={close} s={s} lib={lib} />
               )}

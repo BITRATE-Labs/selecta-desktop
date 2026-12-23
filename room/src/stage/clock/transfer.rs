@@ -626,6 +626,8 @@ impl Clock {
             }),
             card: slot.card.clone(),
             loaded_by: self.loaded_by[i].clone(),
+            cue_source: self.cue_maps[i].0,
+            deck_cues: self.cue_maps[i].1.clone(),
             focus,
             waiting: !self.board.decks[i].ready() || self.aims[i].seek.is_some(),
             waiting_on,

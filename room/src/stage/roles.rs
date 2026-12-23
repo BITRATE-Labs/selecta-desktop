@@ -16,6 +16,19 @@ pub enum Access {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum Manage {
+    CloseRoom {
+        generation: u64,
+    },
+    DeckCues {
+        side: usize,
+        id: Id,
+        rev: u64,
+        points: DeckCues,
+    },
+    DeckAccess {
+        target: Actor,
+        enabled: bool,
+    },
     OpenControl {
         enabled: bool,
     },
@@ -68,24 +81,40 @@ pub enum Manage {
 /// Room settings everyone sees in the roster.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Settings {
+    /// Older clocks cannot process an explicit room closure.
+    #[serde(default)]
+    pub close_room: bool,
     /// The public name while listed.
     pub listing: Option<String>,
     /// The relay's answer to the latest listing: "Listed" or a reason.
     pub listed: String,
     #[serde(default)]
     pub open_control: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deck_grants: Option<Vec<Actor>>,
     /// An absent field means an older clock does not support the command.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_approve: Option<bool>,
     pub requests: bool,
     pub reactions: bool,
 }
+impl Settings {
+    pub fn controls_all(&self, who: Actor) -> bool {
+        self.open_control
+            || self
+                .deck_grants
+                .as_ref()
+                .is_some_and(|ids| ids.contains(&who))
+    }
+}
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            close_room: false,
             listing: None,
             listed: String::new(),
             open_control: true,
+            deck_grants: None,
             auto_approve: None,
             requests: true,
             reactions: true,

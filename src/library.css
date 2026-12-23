@@ -309,11 +309,13 @@ button.masterFilter:enabled:hover {
 }
 .bpmReveal {
   overflow: hidden;
-  width: 5.6em;
+  width: auto;
   align-self: stretch;
   display: flex;
 }
 .bpmFilter .bpmReveal select {
+  field-sizing: content;
+  min-width: 0;
   border: none;
   border-left: 1px solid #343c49;
   border-radius: 0 3px 3px 0;
@@ -322,7 +324,7 @@ button.masterFilter:enabled:hover {
   padding-inline: 5px 1px;
   height: 100%;
   flex: none;
-  width: 5.6em;
+  width: auto;
   font-size: inherit;
   outline-offset: -2px;
   font-weight: 550;
@@ -334,11 +336,9 @@ button.masterFilter:enabled:hover {
 }
 @keyframes revealRange {
   from {
-    width: 0;
     opacity: 0;
   }
   to {
-    width: 5.6em;
     opacity: 1;
   }
 }
@@ -1435,4 +1435,32 @@ div.keyPicker button:focus-visible {
   overflow-y: auto;
   scrollbar-gutter: stable;
   padding-right: 0.5rem;
+}
+.filters > button,
+.filters > .rowCount,
+.filters > .quick {
+  flex: none;
+  white-space: nowrap;
+}
+@container shelf (max-width: 76rem) {
+  .filters:has(.previewSlot, [data-id^="load-queue-"]) .filtersButton span {
+    display: none;
+  }
+}
+@container shelf (max-width: 70rem) {
+  .filters:has(.previewSlot, [data-id^="load-queue-"])
+    .quick
+    :is(.keyTrigger, .bpmFilter) {
+    display: none;
+  }
+  .filters .quick button.masterFilter {
+    border-radius: 3px;
+    border-right: 1px solid #383f4c;
+  }
+}
+@container shelf (max-width: 51rem) {
+  .filters:has(.previewSlot, [data-id^="load-queue-"])
+    :is(.quick, .rowCount, kbd) {
+    display: none;
+  }
 }

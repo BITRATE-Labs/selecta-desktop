@@ -431,7 +431,21 @@ impl Desk {
             } else {
                 shared::CueBasis::Grid
             };
-            return Ok(shared::suggestions(&clip, marks, basis, None));
+            let supplied_here = {
+                let mode = self.mode.lock();
+                let status = mode.session()?.status.lock();
+                status
+                    .group
+                    .as_ref()
+                    .and_then(|group| group.decks[side].as_ref())
+                    .is_some_and(|deck| deck.card.id == id && deck.cue_source == Some(status.role))
+            };
+            let draft = if supplied_here {
+                self.lib.measure(&clip)
+            } else {
+                None
+            };
+            return Ok(shared::suggestions(&clip, marks, basis, draft));
         }
         let draft = self.lib.measure(&clip);
         let key = self

@@ -3,7 +3,7 @@ import { useVisibleSides } from "./deck-count";
 import { laneCount } from "./deck-coverage";
 import { VoicePanel } from "./voice";
 import { guestPreview } from "./guest-preview";
-import { roomInterruption } from "./room-control";
+import { mayCloseRoom, roomInterruption } from "./room-control";
 import {
   desktopInvite,
   djLink,
@@ -27,6 +27,7 @@ import {
   type Room,
   type RoomGroup,
   send,
+  complain,
   issue,
   roleName,
   clock,
@@ -63,8 +64,17 @@ type Ask = {
   smart?: boolean;
   replace?: { before: number; mute: boolean };
   epoch?: number;
+  startMuted?: boolean;
+  startAtZero?: boolean;
 };
-export function ConfirmShare({ s }: { s: Snapshot }) {
+export function ConfirmShare({
+  s,
+  reload,
+}: {
+  s: Snapshot;
+  reload: () => Promise<void>;
+}) {
+  const [unlock, setUnlock] = useState<Ask>();
   const [ask, set] = useState<Ask>();
   const [checked, mark] = useState<{
     step: Ask;
@@ -108,15 +118,31 @@ export function ConfirmShare({ s }: { s: Snapshot }) {
         : undefined;
   const close = () => set(undefined);
   return (
-    <Pop title="Share this private track?" close={close}>
+    <Pop title="Load in this room?" close={close}>
       <p>
         <strong>{song.title}</strong> · Deck {letter(i)}
       </p>
       <p>
-        This sends audio to the room, including DJs who join while it’s loaded.
-        Anyone in the room can record it. Your private lock stays on for future
-        loads.
+        Anyone in the room can hear and record this track, including people who
+        join while it’s loaded.
       </p>
+      {song.privateTrack && (
+        <label className="check">
+          <input
+            type="checkbox"
+            data-id="remove-track-lock"
+            checked={unlock === ask}
+            onChange={(e) => setUnlock(e.target.checked ? ask : undefined)}
+          />
+          Remove this track’s private lock in my library
+        </label>
+      )}
+      {song.privateList && (
+        <p>
+          This track is in a private playlist. Future room loads will still ask
+          first.
+        </p>
+      )}
       {!exact && (
         <p role="status">
           {(checked?.step === ask && checked.problem) ||
@@ -125,45 +151,58 @@ export function ConfirmShare({ s }: { s: Snapshot }) {
       )}
       <div className="roomButtons">
         <button data-id="keep-private" onClick={close}>
-          Keep private
+          Cancel
         </button>
         <button
           data-id="share-once"
           disabled={!s.room.online || !exact}
           className="primary"
           onClick={() => {
+            if (!exact) return;
             close();
-            if (rowSource(song.id)) {
-              void issue("pick_native", {
-                side: i,
-                key: song.id,
-                epoch: ask.epoch,
-                before: ask.before,
-                emptyOnly: ask.emptyOnly,
-                smart: ask.smart,
-                replace: !!ask.replace,
-                muteOnLoad: ask.replace?.mute,
-                allowEdit: exact,
+            const load = async () => {
+              if (rowSource(song.id)) {
+                await send("pick_native", {
+                  side: i,
+                  key: song.id,
+                  epoch: ask.epoch,
+                  before: ask.before,
+                  emptyOnly: ask.emptyOnly,
+                  smart: ask.smart,
+                  replace: !!ask.replace,
+                  muteOnLoad: ask.replace?.mute || ask.startMuted,
+                  startAtZero: ask.startAtZero,
+                  allowEdit: exact,
+                  allowRoom: ask.invite,
+                });
+                return;
+              }
+              await send("control", {
                 allowRoom: ask.invite,
+                allowEdit: song.id,
+                change: {
+                  side: i,
+                  op: "select",
+                  id: song.id,
+                  empty_only: ask.emptyOnly,
+                  smart_before: ask.smart ? ask.before : undefined,
+                  replace_before: ask.replace?.before,
+                  mute_on_load: ask.replace?.mute || ask.startMuted,
+                  start_at_zero: ask.startAtZero,
+                },
               });
-              return;
-            }
-            void issue("control", {
-              allowRoom: ask.invite,
-              allowEdit: song.id,
-              change: {
-                side: i,
-                op: "select",
-                id: song.id,
-                empty_only: ask.emptyOnly,
-                smart_before: ask.smart ? ask.before : undefined,
-                replace_before: ask.replace?.before,
-                mute_on_load: ask.replace?.mute,
-              },
-            });
+              window.dispatchEvent(new Event("desk-changed"));
+            };
+            void load()
+              .then(async () => {
+                if (unlock !== ask) return;
+                await send("privacy", { id: exact, private: false });
+                await reload();
+              })
+              .catch(complain);
           }}
         >
-          Share and load
+          {unlock === ask ? "Unlock and load" : "Share once and load"}
         </button>
       </div>
     </Pop>
@@ -717,6 +756,39 @@ export function RoomSetup({
   const [err, warn] = useState(""),
     [busy, working] = useState(false),
     [confirmLeave, confirm] = useState(false);
+  const [closing, setClosing] = useState<number>();
+  const [sentClose, setSentClose] = useState(false);
+  const canClose = mayCloseRoom(r);
+  const confirmClose =
+    canClose && closing !== undefined && closing === r.group?.timing.generation;
+  useEffect(() => {
+    if (!confirmClose) {
+      setClosing(undefined);
+      setSentClose(false);
+      return;
+    }
+    if (!sentClose) return;
+    const timer = window.setTimeout(() => {
+      setSentClose(false);
+      warn(
+        "Room closure hasn’t been confirmed. Check the connection before trying again.",
+      );
+    }, 8000);
+    return () => window.clearTimeout(timer);
+  }, [confirmClose, sentClose]);
+  async function closeRoom() {
+    if (!confirmClose || sentClose) return;
+    setSentClose(true);
+    warn("");
+    try {
+      await send("manage", {
+        change: { action: "close_room", generation: closing },
+      });
+    } catch (e) {
+      setSentClose(false);
+      warn(String(e));
+    }
+  }
   // The website can't start a room (web/PARITY.md); it says why. Selecta
   // for Windows defines no such function.
   const browserOnly = (
@@ -846,6 +918,7 @@ export function RoomSetup({
         !joining &&
         !pending &&
         !confirmLeave &&
+        !confirmClose &&
         step !== "name" &&
         (!invite || r.role !== "solo") &&
         (r.role !== "solo" || name === savedName())
@@ -1061,7 +1134,7 @@ export function RoomSetup({
               {s.record && <p>This computer will save your recording.</p>}
               <p>
                 {r.group.ended === "expired"
-                  ? "Ask a DJ in the room for the current code."
+                  ? "To join another session, ask for a new invite."
                   : r.group.ended === "update_app"
                     ? "Check for updates before joining again."
                     : r.group.ended === "update_room"
@@ -1113,6 +1186,18 @@ export function RoomSetup({
               </p>
             </div>
           )}
+          {confirmClose && (
+            <div className="leaveCheck" role="alert">
+              <h3>Close the room for everyone?</h3>
+              <p>
+                Playback stops for all DJs and listeners. Room codes and invite
+                links will stop working.
+              </p>
+              {s.record && (
+                <p>You can save your recording when you return to practice.</p>
+              )}
+            </div>
+          )}
           {r.group?.ended ? (
             <div className="roomButtons">
               <button
@@ -1126,8 +1211,42 @@ export function RoomSetup({
                   : "Return to practice"}
               </button>
             </div>
+          ) : confirmClose ? (
+            <div className="roomButtons actionBar">
+              <button
+                className="bare"
+                disabled={sentClose}
+                onClick={() => {
+                  setClosing(undefined);
+                  warn("");
+                }}
+              >
+                Keep room open
+              </button>
+              <button
+                className="dangerAction"
+                data-id="confirm-close-room"
+                disabled={sentClose}
+                onClick={closeRoom}
+              >
+                {sentClose ? "Closing…" : "Close for everyone"}
+              </button>
+            </div>
           ) : (
             <div className="roomButtons actionBar">
+              {!confirmLeave && canClose && (
+                <button
+                  className="bare roomDanger"
+                  data-id="close-room"
+                  disabled={busy}
+                  onClick={() => {
+                    warn("");
+                    setClosing(r.group!.timing.generation);
+                  }}
+                >
+                  Close room…
+                </button>
+              )}
               {confirmLeave && (
                 <button
                   className="bare"

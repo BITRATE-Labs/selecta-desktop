@@ -58,20 +58,27 @@ impl Source {
         eq: &mut MonitorEq,
         desktop: &desktop_cue::Bus,
         separate: bool,
+        speaker_cue: bool,
     ) -> bool {
         match self {
             Self::Live(l) => {
                 let mut live = l.lock();
-                if !separate && let Some(preview) = &mut live.drop_preview {
-                    preview.stop();
-                }
+                let previewing = live.drop_preview.as_mut().is_some_and(|preview| {
+                    if preview.speaker_cue != speaker_cue || !(separate || speaker_cue) {
+                        preview.stop();
+                    }
+                    preview.position().is_some()
+                });
                 live.render_local(frames, line);
                 // The recorder, Stage and OBS have already taken the clean master.
                 eq.speakers(frames, &live.mix.phones.eq);
                 desktop.mix(frames, live.mix.phones.level);
                 live.monitor_spectrum.write(frames);
                 let h = &live.mix.phones;
-                h.cue.contains(&true) || h.sampler || (line.mic && line.controls.mic_cue)
+                previewing
+                    || h.cue.contains(&true)
+                    || h.sampler
+                    || (line.mic && line.controls.mic_cue)
             }
             Self::Review(p) => {
                 *eq = MonitorEq::default();
@@ -952,7 +959,8 @@ impl Renderer {
                         },
                         &mut self.eq,
                         &self.desktop,
-                        self.separate.load(Ordering::Acquire) && !self.speaker_cue,
+                        self.separate.load(Ordering::Acquire),
+                        self.speaker_cue,
                     )
                 } else {
                     src.render_device(
@@ -960,7 +968,8 @@ impl Renderer {
                         LineFeed::default(),
                         &mut self.eq,
                         &self.desktop,
-                        self.separate.load(Ordering::Acquire) && !self.speaker_cue,
+                        self.separate.load(Ordering::Acquire),
+                        self.speaker_cue,
                     )
                 };
                 // Crossfade the device copy over 5 ms after all master taps.
@@ -1243,6 +1252,31 @@ mod tests {
             assert_eq!(renderer.next().master[1], 0.);
         }
         assert_eq!(live.lock().drop_preview.as_ref().unwrap().position(), None);
+        // A new audition explicitly started on the local pair works without a channel CUE.
+        {
+            let mut l = live.lock();
+            l.mix.phones.cue[0] = false;
+            let mut preview = DropPreview::prepare(
+                request,
+                request.reference_clip(&l.mix)?,
+                l.mix.clips[1].clone().unwrap(),
+            )?;
+            preview.speaker_cue = true;
+            l.drop_preview = Some(preview);
+        }
+        let mut peak = 0f32;
+        for _ in 0..1600 {
+            peak = peak.max(renderer.next().master[1].abs());
+        }
+        assert!(peak > 0.01, "local preview missing: {peak}");
+        let mut clean = selecta_engine::spectrum::buffer();
+        live.lock().spectrum.read(false, &mut clean);
+        assert!(clean.iter().rev().take(960).all(|v| v[1].abs() < 0.001));
+        live.lock().drop_preview.as_mut().unwrap().stop();
+        for _ in 0..960 {
+            renderer.next();
+        }
+        assert_eq!(renderer.cue_mix, 0.);
         Ok(())
     }
 

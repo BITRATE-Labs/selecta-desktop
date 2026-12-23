@@ -63,9 +63,9 @@ export function AnalyticsPreferences({
         Share usage with Selecta
       </label>
       <p>
-        PostHog measures return visits, playback, joins and control use.
-        Signed-in activity links across devices. PostHog sees your network
-        address. Audio and track titles stay private.
+        PostHog measures return visits, playback, room joins, clicks by area and
+        audio or room problems. Signed-in activity links across devices. PostHog
+        sees your network address. Audio and track titles stay private.
       </p>
       {value.enabled && (
         <label className="check">

@@ -25,7 +25,10 @@ const phaseBars = (g: CueGrid) =>
   (g.bar_offset ?? 0) + 4 * (g.phrase_offset ?? 0);
 
 // Compare recurring boundaries, not the timestamps chosen to anchor them.
-export function gridDifference(
+export function gridDifference(...args: Parameters<typeof compareGrids>) {
+  return compareGrids(...args)?.detail;
+}
+export function compareGrids(
   current: CueGrid & { bpm: number },
   detected: CueGrid & { bpm: number },
   hz: number,
@@ -39,26 +42,58 @@ export function gridDifference(
     hz <= 0
   )
     return;
+  const difference = (
+    detail: string,
+    value: number,
+    unit: string,
+    signed = true,
+  ) => ({
+    detail,
+    label:
+      "Grid " +
+      (signed ? (value < 0 ? "−" : "+") : "") +
+      Math.abs(value) +
+      " " +
+      unit,
+  });
   const bpm = Number((detected.bpm - current.bpm).toFixed(2));
-  if (bpm) return `Tempo ${Math.abs(bpm)} BPM ${bpm > 0 ? "faster" : "slower"}`;
+  if (bpm)
+    return difference(
+      `Tempo ${Math.abs(bpm)} BPM ${bpm > 0 ? "faster" : "slower"}`,
+      bpm,
+      "BPM",
+    );
   const beat = (60 * hz) / current.bpm;
   const offset = (detected.grid - current.grid) / beat;
   const whole = Math.round(offset);
   const ms = Math.round(((offset - whole) * beat * 1000) / hz);
   const when = (n: number) => (n < 0 ? "earlier" : "later");
-  if (Math.abs(ms) > 20) return `Beat timing ${Math.abs(ms)} ms ${when(ms)}`;
+  if (Math.abs(ms) > 20)
+    return difference(`Beat timing ${Math.abs(ms)} ms ${when(ms)}`, ms, "ms");
   const nearest = (n: number, period: number) =>
     n - period * Math.round(n / period);
   const downbeat = nearest(whole, 4);
-  if (Math.abs(downbeat) === 2) return "Downbeats differ by 2 beats";
-  if (downbeat) return `Downbeat 1 beat ${when(downbeat)}`;
+  if (Math.abs(downbeat) === 2)
+    return difference("Downbeats differ by 2 beats", 2, "beats", false);
+  if (downbeat)
+    return difference(`Downbeat 1 beat ${when(downbeat)}`, downbeat, "beat");
   const bars = whole / 4 + phaseBars(detected) - phaseBars(current);
   for (const period of [4, 16]) {
     const shift = nearest(bars, period);
     if (!shift) continue;
     if (Math.abs(shift) === period / 2)
-      return `${period * 4}-beat groups differ by ${period / 2} bars`;
-    return `${period * 4}-beat groups start ${Math.abs(shift)} bar${Math.abs(shift) === 1 ? "" : "s"} ${when(shift)}`;
+      return difference(
+        `${period * 4}-beat groups differ by ${period / 2} bars`,
+        shift,
+        "bars",
+        false,
+      );
+    const unit = Math.abs(shift) === 1 ? "bar" : "bars";
+    return difference(
+      `${period * 4}-beat groups start ${Math.abs(shift)} ${unit} ${when(shift)}`,
+      shift,
+      unit,
+    );
   }
 }
 

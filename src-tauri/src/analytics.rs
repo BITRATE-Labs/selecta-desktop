@@ -70,6 +70,8 @@ fn valid(row: &Value) -> bool {
         "room_join_started" | "room_joined" | "room_audio_started" => &["attempt"],
         "room_join_failed" => &["attempt", "reason"],
         "layout_exposure" => &["layout", "seconds"],
+        "region_summary" => &["layout", "region", "presses"],
+        "desk_issue" => &["issue"],
         "control_summary" => &[
             "layout", "control", "input", "area", "presses", "repeats", "misses",
         ],
@@ -95,6 +97,28 @@ fn valid(row: &Value) -> bool {
                     "full" | "version" | "missing" | "timeout" | "autoplay" | "other"
                 ),
                 "layout" => layout(s),
+                "region" => matches!(
+                    s,
+                    "wave"
+                        | "overview"
+                        | "detail"
+                        | "deck"
+                        | "channel"
+                        | "mixer"
+                        | "tracks"
+                        | "filters"
+                        | "sources"
+                        | "library"
+                ),
+                "issue" => matches!(
+                    s,
+                    "output_lost"
+                        | "room_load"
+                        | "link"
+                        | "clock_paused"
+                        | "output_behind"
+                        | "control_order"
+                ),
                 "control" => matches!(s, "play" | "cue" | "snap" | "align"),
                 "area" => matches!(s, "small" | "medium" | "large"),
                 "input" => matches!(s, "mouse" | "touch" | "pen"),

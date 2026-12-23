@@ -95,3 +95,29 @@ test("layout reports aggregate deltas only, excluding raw positions and arbitrar
   a.flush(6000);
   assert.equal(rows.length, 3);
 });
+test("heatmap totals and fault transitions exclude private data and reset on opt out", () => {
+  const { a, rows } = fixture();
+  a.start(crypto.randomUUID(), false, false);
+  a.layout("keyboard.stack.snap", 0);
+  a.region("tracks-0");
+  a.region("tracks-1");
+  a.region("private_song.mp3");
+  a.fault("output_lost", true);
+  a.fault("output_lost", true);
+  a.fault("private_song.mp3", true);
+  a.fault("output_lost", false);
+  a.fault("output_lost", true);
+  a.flush(1000);
+  assert.equal(rows.filter((r) => r.event === "desk_issue").length, 2);
+  assert.equal(
+    rows.find((r) => r.event === "region_summary").properties.presses,
+    2,
+  );
+  assert.ok(!JSON.stringify(rows).includes("private_song"));
+  const count = rows.length;
+  a.region("mixer");
+  a.stop();
+  a.flush(2000);
+  a.fault("room_load", true);
+  assert.equal(rows.length, count);
+});

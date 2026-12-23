@@ -1165,3 +1165,43 @@ main:not(.values) .tempoRail .rail output {
   background: #7de8dd;
   color: #0e2226;
 }
+.deck .gridEdit.bare.gridLabel[data-review] {
+  color: #ffd187;
+  background: #422f18;
+  box-shadow: inset 0 -2px #eeb65a;
+}
+.trackInfo {
+  container: trackTitle / inline-size;
+}
+.gridNotice {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 3px;
+}
+.deck .gridNotice button.bare {
+  display: block;
+  min-height: 0;
+  font: inherit;
+  line-height: 1.25;
+  color: #f7e2bd;
+  background: #3f3425;
+  padding: 0 4px;
+  white-space: nowrap;
+  flex: none;
+}
+.deck .gridNotice button.bare:first-child {
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: #ffcf7d;
+  font-weight: 650;
+}
+.deck .gridNotice button:hover {
+  background: #624c2d;
+}
+@container trackTitle (width < 175px) {
+  .deck .gridNotice button.bare:nth-child(2) {
+    display: none;
+  }
+}

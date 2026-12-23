@@ -46,6 +46,8 @@ flowchart LR
 
 Drag the handles or choose **In** or **Out** and step with the arrows. Use **Snap** for the beatgrid near the selection and **Free** to move one frame at a time. The grid uses a single tempo and can drift over tempo changes. With no grid, divisions are in seconds. Pull either edge of the overview to zoom. Preview during a mix requires separate headphones. **Ctrl+Enter** saves the selected audio and copies the file. Find it in **Data/Clips**. Fades affect only the 48 kHz stereo share copy.
 
+When a loaded track’s imported grid differs from Selecta’s analysis, the deck shows the difference in amber until you choose what to do. For example, **Grid +50 ms** means Selecta places beats 50 ms later. Click the difference or **Grid** to compare. **Keep grid** leaves the imported timing in place and remembers your choice on this device. **Later** hides the message and leaves **Grid** highlighted. Find those tracks under **Filters → Needs grid review**. Only tracks checked on load appear there. In a room, the DJ who supplied the track reviews it.
+
 On a deck, use **Save memory cue** to mark the nearest beat. Open **Grid & cues** to move the grid by 5 ms, or hold **Shift** for 1 ms. Crossing zero wraps to the next downbeat and preserves phrase alignment. Save the grid when it sounds right.
 
 **Using the portable app?** Open **Selecta.exe** in the extracted folder. Keep the folder together in a writable location. The portable app stores your library, preferences and recordings in its own **Data** folder.
@@ -74,7 +76,7 @@ This unsigned x64 build uses Windows audio and the Microsoft Edge WebView2 Runti
 In **Settings → Labs**, click anywhere on the Discover or Drop Preview row to toggle it. Experiments start on in desktop testing builds. Candidates start off. These choices stay on this device. Discover also works in the browser.
 
 1. With empty decks, **Recommended** suggests opening tracks from marked mixes, recorded doubles and recent music. Equally ranked tracks shuffle daily. Load a track to switch to musical matches. Choose **Discover** to favor new pairings. Narrow the results to a playlist or folder if you have a prep crate. Discover favors recent additions, recent releases and unfamiliar pairings while keeping some familiar picks. Hover over a symbol beside a track to see why it appeared.
-2. On desktop, set up a separate headphone output. Load your reference track, select a candidate in the library and open **Drop Preview**. The reference stays put as you move through the list. You can audition a pair even when every deck is occupied.
+2. On desktop, choose headphones or **Cue through speakers** in Audio. With the latter, anyone hearing that output hears the preview. The room, recording and Selecta OBS feed keep the master. OBS Desktop Audio may capture the local preview separately. Load your reference track, select a candidate in the library and open **Drop Preview**. The reference stays put as you move through the list. You can audition a pair even when every deck is occupied.
 3. Choose the points on the two waveforms. Playback starts four beats before they meet by default. Change the lead-in or move either point to another phrase to try a different combination. Adjust the preview blend and level in headphones. Press **Esc** to return to your normal cue mix.
 4. To bring the candidate into the set, play the reference, enable **Live load** and turn off **Auto Mix**. Choose a stopped destination and press **Load & align**. This starts a real deck. Check its fader first. If the reference point has passed, Selecta looks for a later phrase.
 
@@ -166,6 +168,8 @@ Hold **Shift** as you begin to drag for finer tempo steps. Double-click the rail
 | Close or open the channel | Z | M | Shift+Z | Shift+M |
 | Nudge back / ahead | C / V | B / N | Shift+C / Shift+V | Shift+B / Shift+N |
 
+**Ctrl+K** searches the whole library without changing either pane. Type a title or artist, then use the arrows and **Enter** to load the selected track. **Alt+1** through **Alt+8** target a visible deck while this search is open.
+
 **F** searches the highlighted pane. **Alt+1** through **Alt+4** select a visible pane. Use the arrows to choose a row, then **Enter** or **Esc** to leave search. **?** opens the shortcuts. **[** and **]** move the crossfader. **L** and **R** above it assign channels to either side. **THR** bypasses it. **X** trades the lows of the chosen pair, or toggles your own low when a friend controls the other deck.
 
 - Click the small overview within 8 pixels of a visible cue or drop to land on it. Otherwise the usual beat snapping applies. Hold **Shift** for a free click. On the moving waveform, click the marker flag at the top or bottom to seek. A drag releases where the audio has reached, with Sync still in effect.
@@ -202,7 +206,7 @@ Choose **Analyze waveform** to estimate energy from 1 to 5 for the current track
 
 **Recommended** favors combinations you marked and considers the master key, tempo, artist and genre. Hover over a title to see why it came up. If two tracks have each worked with at least two of the same partners, Selecta gives that pairing a smaller boost. Marking the same pair repeatedly counts once.
 
-Use **Filters** to narrow the list by genre, date, key or tempo. **Queue 5** appends up to five tracks in the order you see them, skipping tracks already queued. Hover over the button to check the titles. This leaves the decks alone. If Auto Mix is running, it can use the new entries.
+Use **Filters** to narrow the list by genre, date, key or tempo.
 
 To save a track, right-click its deck title, choose **Add to playlists**, then search or pin a playlist. **Other copies** lists alternate files hidden from **All tracks**. Original files and playlist entries stay where they are.
 

@@ -310,6 +310,7 @@ impl Clock {
         self.interrupt("The track changed. Pass the clock once it’s ready.");
         let key = self.reserve(source, card, Reason::Load, ticket)?;
         self.tracks[i] = Some(key);
+        self.cue_maps[i] = (Some(source), None);
         self.loaded_by[i] = self.participants[&who].person.name.clone();
         self.aims[i] = Aim::default();
         self.commit(who, m)?;
@@ -520,11 +521,11 @@ impl Clock {
         self.live(who)
             && self.access(who) != Access::Listener
             && (self.turn.timing.leader == Some(who)
-                || self.settings.open_control
+                || self.settings.controls_all(who)
                 || self.board.decks.iter().any(|d| d.owner == Some(who)))
     }
     pub(super) fn shared_control(&self, who: Actor) -> bool {
-        self.settings.open_control && self.live(who) && self.access(who) != Access::Listener
+        self.settings.controls_all(who) && self.live(who) && self.access(who) != Access::Listener
     }
     fn trial(&self, who: Actor, m: Change) -> Result<Board> {
         let mut b = self.board;
@@ -545,6 +546,7 @@ impl Clock {
             let j = m.partner_side();
             self.tracks[j] = self.tracks[i];
             self.loaded_by[j] = self.loaded_by[i].clone();
+            self.cue_maps[j] = self.cue_maps[i].clone();
             self.aims[j] = Aim::default();
         }
         for side in 0..DECKS {

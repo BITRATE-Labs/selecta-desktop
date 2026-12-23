@@ -67,6 +67,8 @@ export type RoomCard = Pick<Song, "title" | "artist" | "key" | "id"> & {
   drop: number;
 };
 export type Loading = RoomCard & {
+  cue_source?: Role;
+  deck_cues?: import("./room-cues").DeckCues;
   focus: number;
   waiting: boolean;
   incomplete: boolean;
@@ -129,6 +131,8 @@ export type RoomGroup = {
     requests: boolean;
     reactions: boolean;
     open_control?: boolean;
+    deck_grants?: Role[];
+    close_room?: boolean;
     auto_approve?: boolean;
   };
   requests?: Role[];
@@ -248,6 +252,7 @@ export type Analysis = Pick<Marks, "bpm" | "grid"> & {
   cues: AutoCue[];
 };
 export type Song = {
+  roomGrid?: import("./room-cues").GridOrigin;
   energy?: number;
   beatport?: import("./beatport").Recording;
   analysis?: Analysis | null;

@@ -147,6 +147,7 @@ impl Pump {
                 &mut self.eq,
                 &self.desktop,
                 self.patch.phones.is_some(),
+                false,
             );
             let mut consumed = 0;
             for index in first..end {

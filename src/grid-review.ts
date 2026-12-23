@@ -1,0 +1,79 @@
+import type { Marks, Song } from "./api";
+import { compareGrids } from "./editor-time.ts";
+import { gridOrigin } from "./room-cues.ts";
+
+type Timing = Pick<Marks, "grid" | "bpm" | "bar_offset" | "phrase_offset">;
+export function gridReview(song: Song, marks: Timing, hz: number) {
+  const draft = song.analysis;
+  if (!draft || song.remote || "roomGrid" in song) return;
+  // Legacy manual edits protected every field before individual pins existed.
+  const pins = song.mine?.pinned;
+  if ((song.mine?.manual && !pins?.length) || pins?.includes("phrases")) return;
+  const origin = gridOrigin(song);
+  if (
+    !origin ||
+    !["rekordbox", "provider", "rebased", "linked"].includes(origin)
+  )
+    return;
+  const comparison = compareGrids(marks, draft, hz);
+  if (!comparison) return;
+  const stamp = (m: Timing) =>
+    [m.grid, m.bpm, m.bar_offset ?? 0, m.phrase_offset ?? 0].join("/");
+  return { ...comparison, key: [origin, stamp(marks), stamp(draft)].join(":") };
+}
+type Review = NonNullable<ReturnType<typeof gridReview>>;
+export function reviewStore(storage?: Pick<Storage, "getItem" | "setItem">) {
+  const key = "selecta.gridReviews.v1";
+  const listeners = new Set<() => void>();
+  let rows = new Map<string, string>();
+  try {
+    storage ??= window.localStorage;
+    const saved = JSON.parse(storage.getItem(key) ?? "[]");
+    if (Array.isArray(saved))
+      rows = new Map(
+        saved.filter(
+          (r) =>
+            Array.isArray(r) &&
+            typeof r[0] === "string" &&
+            typeof r[1] === "string",
+        ),
+      );
+  } catch {
+    /* In-memory decisions still work without storage. */
+  }
+  let revision = 0;
+  function change(id: string, value?: string) {
+    if (rows.get(id) === value) return;
+    if (value) rows.set(id, value);
+    else rows.delete(id);
+    try {
+      storage?.setItem(key, JSON.stringify([...rows]));
+    } catch {
+      /* Session only. */
+    }
+    revision++;
+    listeners.forEach((fn) => fn());
+  }
+  return {
+    subscribe(fn: () => void) {
+      listeners.add(fn);
+      return () => {
+        listeners.delete(fn);
+      };
+    },
+    snapshot: () => revision,
+    pending: (id: string) => rows.get(id)?.startsWith("?") ?? false,
+    deferred: (id: string, r: Review) => rows.get(id) === "??" + r.key,
+    defer: (id: string, r: Review) => change(id, "??" + r.key),
+    kept: (id: string, r: Review) => rows.get(id) === r.key,
+    record(id: string, r: Review) {
+      if ([r.key, "?" + r.key, "??" + r.key].includes(rows.get(id) ?? ""))
+        return false;
+      change(id, "?" + r.key);
+      return true;
+    },
+    keep: (id: string, r: Review) => change(id, r.key),
+    clear: (id: string) => change(id),
+  };
+}
+export const reviews = reviewStore();

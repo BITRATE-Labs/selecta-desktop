@@ -99,6 +99,8 @@ const FADE: u32 = RATE / 200;
 // The two voices share one bounded queue. An underrun holds both playheads.
 // The real-time side never waits for decoding or either time stretcher.
 pub struct DropPreview {
+    /// Explicit local monitor choice at start. Never fall back on device loss.
+    pub speaker_cue: bool,
     pub plan: DropPlan,
     request: DropRequest,
     rx: Receiver<Packet>,
@@ -189,6 +191,7 @@ impl DropPreview {
         wait.recv_timeout(Duration::from_secs(5))
             .context("Preview could not start")?;
         Ok(Box::new(Self {
+            speaker_cue: false,
             plan,
             request: req,
             rx,

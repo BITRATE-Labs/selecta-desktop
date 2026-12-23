@@ -1,3 +1,4 @@
+import { gridReview, reviews } from "./grid-review";
 import { useState } from "react";
 import { keyHint } from "./music";
 import { clock, HZ, send, type Marks } from "./api";
@@ -67,6 +68,7 @@ export function Edit({
   }>();
   const [beforePreview, backup] = useState<typeof fields>();
   const draft = song.analysis;
+  const imported = gridReview(song, d.marks, HZ);
   const [exact, expand] = useState(false);
   const [snap, toggle] = useState(true);
   const [busy, saving] = useState(false);
@@ -199,6 +201,15 @@ export function Edit({
         marks,
         gridSet: fields.gridSet || !!beforePreview,
       });
+      if (
+        beforePreview ||
+        fields.gridSet ||
+        marks.bpm !== d.marks.bpm ||
+        marks.grid !== d.marks.grid ||
+        marks.bar_offset !== (d.marks.bar_offset ?? 0) ||
+        marks.phrase_offset !== (d.marks.phrase_offset ?? 0)
+      )
+        reviews.clear(song.id);
       updated();
       close();
     } catch (e) {
@@ -243,6 +254,20 @@ export function Edit({
                 <span>Downbeat reference {clock(draft.grid, true)}</span>
               </>
             )}
+            {imported &&
+              fields === initial &&
+              !reviews.kept(song.id, imported) && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
+                    reviews.keep(song.id, imported);
+                    close();
+                  }}
+                >
+                  Keep imported grid
+                </button>
+              )}
             {!draft.recommended && <small>Check the grid by ear</small>}
             <button
               type="button"

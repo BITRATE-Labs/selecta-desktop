@@ -66,7 +66,7 @@ struct Request {
 impl Status {
     pub fn shared_control(&self) -> bool {
         self.group.as_ref().is_some_and(|g| {
-            g.settings.open_control
+            g.settings.controls_all(self.role)
                 && g.people.iter().any(|p| {
                     p.role == self.role
                         && p.live

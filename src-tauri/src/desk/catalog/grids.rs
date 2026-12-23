@@ -170,6 +170,7 @@ impl Desk {
             e.marks = grid.grid_for(e.marks);
             e.tagged = true;
             e.has_grid = true;
+            e.meta.insert("SelectaGridSource".into(), "selecta".into());
             return Some(true);
         }
         Some(changed)

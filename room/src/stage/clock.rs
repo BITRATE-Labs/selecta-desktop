@@ -245,6 +245,7 @@ struct Clock {
     tracks: [Option<Key>; DECKS],
     // Several decks can share one cached edit but have different loaders.
     loaded_by: [String; DECKS],
+    cue_maps: [(Option<Actor>, Option<DeckCues>); DECKS],
     cache: BTreeMap<Key, Slot>,
     next_key: Key,
     aims: [Aim; DECKS],
@@ -274,7 +275,9 @@ impl Clock {
     fn new() -> Self {
         Self {
             settings: Settings {
+                close_room: true,
                 auto_approve: Some(false),
+                deck_grants: Some(Vec::new()),
                 ..Settings::default()
             },
             board: Board {
@@ -730,6 +733,9 @@ impl Clock {
         self.cancel_peer_seeks(who);
         self.pointers.forget(who);
         self.asks.retain(|a| *a != who);
+        if let Some(ids) = &mut self.settings.deck_grants {
+            ids.retain(|a| *a != who);
+        }
         let Some(peer) = self.participants.remove(&who) else {
             return;
         };

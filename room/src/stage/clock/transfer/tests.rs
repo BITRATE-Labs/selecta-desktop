@@ -113,6 +113,35 @@ fn eight_distinct_decks_play_on_one_room_clock() -> Result<()> {
 }
 
 #[test]
+fn cue_maps_belong_to_the_selection_even_when_audio_is_cached() -> Result<()> {
+    let mut c = room();
+    select(&mut c, OWNER, 0, 41)?;
+    select(&mut c, FRIEND, 1, 41)?;
+    let publish = |rev| Manage::DeckCues {
+        side: 1,
+        id: Id([41; 32]),
+        rev,
+        points: DeckCues {
+            grid_origin: Some(GridOrigin::Provider),
+            saved: vec![(100, Some(1), None)],
+            auto: vec![(200, CueKind::Drop, Some(220))],
+        },
+    };
+    let rev = c.board.decks[1].rev;
+    assert!(c.manage(OWNER, publish(rev)).is_err());
+    assert!(c.manage(FRIEND, publish(rev + 1)).is_err());
+    c.manage(FRIEND, publish(rev))?;
+    assert!(c.loading(0).unwrap().deck_cues.is_none());
+    let report = c.loading(1).unwrap();
+    assert_eq!(report.cue_source, Some(FRIEND));
+    assert_eq!(report.deck_cues.unwrap().saved[0].1, Some(1));
+    select(&mut c, FRIEND, 1, 42)?;
+    assert!(c.loading(1).unwrap().deck_cues.is_none());
+    assert!(c.manage(FRIEND, publish(rev)).is_err());
+    Ok(())
+}
+
+#[test]
 fn loader_stays_with_each_selection_when_audio_is_shared() -> Result<()> {
     let mut c = room();
     c.participants.get_mut(&OWNER).unwrap().person.name = "Ada".into();

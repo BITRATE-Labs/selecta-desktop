@@ -28,7 +28,7 @@ const TABLE: [(&str, &str, bool, bool); 7] = [
     ),
     ("asio", "ASIO output", true, true),
     ("steamvr", "SteamVR headset display", true, true),
-    ("beatport_signin", "Beatport sign-in", false, true),
+    ("beatport_signin", "Beatport sign-in", true, true),
     ("stems", "Studio stems", true, true),
     ("stage", "Stage page for OBS", true, true),
     ("agent", "Agent control (local API)", false, true),
@@ -148,7 +148,10 @@ mod tests {
                 let release = resolve(true, overrides)[flag as usize];
                 assert_eq!(
                     release,
-                    matches!(name, "flx" | "stems" | "stage" | "steamvr" | "asio"),
+                    matches!(
+                        name,
+                        "flx" | "stems" | "stage" | "steamvr" | "asio" | "beatport_signin"
+                    ),
                     "{name} in a release build"
                 );
             }

@@ -1,3 +1,4 @@
+import { canDragSong } from "./deck-drop";
 import { badgeDetails, type Badge } from "./discovery";
 import { useTrackSelection } from "./track-selection";
 import { PlayedContext } from "./mix-context";
@@ -193,6 +194,7 @@ export function here(e: MouseEvent<HTMLElement>): Point {
 }
 
 export const CrateRows = memo(function CrateRows({
+  pane,
   reasons,
   badges,
   source,
@@ -215,6 +217,7 @@ export const CrateRows = memo(function CrateRows({
   actions,
   camelot,
 }: {
+  pane: number;
   source: string;
   reasons?: ReadonlyMap<string, string>;
   badges?: ReadonlyMap<string, Badge>;
@@ -343,6 +346,7 @@ export const CrateRows = memo(function CrateRows({
   return (
     <div
       className="songs"
+      data-point={"tracks-" + pane}
       data-playlist={playlist?.key}
       ref={root}
       style={style}
@@ -548,10 +552,10 @@ export const CrateRows = memo(function CrateRows({
                 open(t);
               }}
               onContextMenu={(e) => menu(t, e, start + j)}
-              draggable={!t.unavailable}
+              draggable={canDragSong(t)}
               onPointerDown={(e) => {
                 if (
-                  !t.unavailable &&
+                  canDragSong(t) &&
                   root.current &&
                   !(e.target as Element).closest("button")
                 )

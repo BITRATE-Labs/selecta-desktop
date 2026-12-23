@@ -8,6 +8,7 @@ import type { Playlist } from "./music";
 import { changeAdditions, type Placement } from "./playlist-additions";
 
 export const musicType = "application/x-selecta-desktop-track";
+const recoveryType = "application/x-selecta-missing-audio";
 const sharedType = "application/x-selecta-room-track";
 const positionType = "application/x-selecta-desktop-occurrence";
 const deckType = (i: number) => "application/x-selecta-desktop-deck-" + i;
@@ -33,6 +34,7 @@ export function acceptsPlaylist(data: DataTransfer, list: Playlist) {
   return (
     (list.overlay != null || list.key.startsWith("mine-")) &&
     (hasFiles(data) || data.types.includes(musicType)) &&
+    !data.types.includes(recoveryType) &&
     !data.types.includes(sharedType) &&
     !data.types.includes(fixedType(list.key))
   );
@@ -88,7 +90,9 @@ export function grabTrack(data: DataTransfer, song: Song, origin?: Origin) {
   data.setData(musicType, room?.token ?? song.id);
   if (room) data.setData(sharedType, "1");
   data.effectAllowed = "copy";
-  if (origin && "deck" in origin) {
+  if (song.unavailable) {
+    data.setData(recoveryType, "1");
+  } else if (origin && "deck" in origin) {
     data.setData(deckType(origin.deck), "1");
   } else if (origin?.fixed) {
     data.setData(fixedType(origin.list.key), "1");

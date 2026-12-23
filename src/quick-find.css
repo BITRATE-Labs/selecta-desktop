@@ -1,0 +1,68 @@
+dialog:has(.quickFind) {
+  width: min(640px, 95vw);
+}
+.quickFind {
+  display: grid;
+  gap: 10px;
+}
+.quickFind label,
+.quickFind footer {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.quickFind input {
+  flex: 1;
+  min-width: 0;
+}
+.quickFind [role="listbox"] {
+  height: min(42vh, 380px);
+  overflow: auto;
+  background: #0e141b;
+  border-radius: 5px;
+}
+.quickFind [role="option"].bare {
+  width: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 45px 55px;
+  align-items: center;
+  text-align: right;
+  height: 48px;
+  gap: 8px;
+  padding: 5px 12px;
+  border-bottom: 1px solid #293442;
+}
+.quickFind [role="option"] span {
+  display: grid;
+  text-align: left;
+  min-width: 0;
+}
+.quickFind [role="option"] span > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.quickFind [role="option"] small:nth-last-child(2) {
+  grid-column: 3;
+}
+.quickFind [role="option"][aria-selected="true"].bare {
+  background: #1c393b;
+  box-shadow: inset 3px 0 #78eade;
+  color: #a3fff5;
+}
+.quickFind small,
+.quickFind footer span {
+  color: #adbccc;
+}
+.quickFind footer {
+  flex-wrap: wrap;
+}
+.quickFind footer span {
+  margin-left: auto;
+}
+.quickFind footer button {
+  min-width: 30px;
+}
+.quickFind p {
+  padding: 8px;
+}

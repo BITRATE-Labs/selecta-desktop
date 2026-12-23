@@ -29,7 +29,7 @@ Selecta checks for updates on GitHub, at the project's [releases page](https://g
 
 Usage reporting is off by default. Choose **Help → Usage analytics** in the DJ app or **Usage privacy** on the radio and download pages. The two destinations have independent switches.
 
-**Share usage with Selecta** appears only in builds configured for it. PostHog receives the app version, platform, page type, a random session ID and events for opening the app, playback, room joins and download clicks. For Play, Cue, Smart Snap and Align it receives totals by layout, pointer type and button size, including estimated misses and repeats. Pointer coordinates stay on your device. Reports exclude music, titles, file paths, room codes, URLs and raw errors. PostHog sees your network address. Selecta requests no location lookup.
+**Share usage with Selecta** appears only in builds configured for it. PostHog receives the app version, platform, page type, a random session ID and events for opening the app, playback, room joins and download clicks. It also reports click totals by area of the desk and categories of playback and room failures. For Play, Cue, Smart Snap and Align it receives totals by layout, pointer type and button size, including estimated misses and repeats. Pointer coordinates stay on your device. Reports exclude music, titles, file paths, room codes, URLs and raw errors. PostHog sees your network address. Selecta requests no location lookup.
 
 A random ID identifies returning guests in this browser or desktop profile. If you opt in while signed in, Selecta uses a separate account ID to link activity across devices where you opted in. Guest activity stays separate. **Include my DJ name** is optional. Matching names never merge profiles.
 

@@ -121,8 +121,31 @@ pub struct PendingPosition {
     pub automatic: bool,
     pub ready: bool,
 }
+// Only performance positions cross the wire. Library notes, IDs and paths stay local.
+use selecta_engine::rhythm::Kind as CueKind;
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GridOrigin {
+    Rekordbox,
+    Provider,
+    Rebased,
+    Selecta,
+    Manual,
+    Linked,
+}
+#[derive(Default, Clone, Debug, Serialize, Deserialize)]
+pub struct DeckCues {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grid_origin: Option<GridOrigin>,
+    pub saved: Vec<(usize, Option<u8>, Option<usize>)>,
+    pub auto: Vec<(usize, CueKind, Option<usize>)>,
+}
 #[derive(Default, Clone, Debug, Serialize, Deserialize)]
 pub struct Loading {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cue_source: Option<Actor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deck_cues: Option<DeckCues>,
     #[serde(flatten)]
     pub card: Card,
     /// Display name at selection time. Older clocks leave it unknown.
@@ -586,6 +609,16 @@ impl Session {
         self.stage_action(Local::Lead(action))
     }
     pub fn manage(&self, action: Manage) -> Result<()> {
+        if matches!(action, Manage::CloseRoom { .. }) {
+            ensure!(
+                self.status
+                    .lock()
+                    .group
+                    .as_ref()
+                    .is_some_and(|g| g.settings.close_room),
+                "This room clock does not support closing the room"
+            );
+        }
         if matches!(
             action,
             Manage::AutoApprove { .. } | Manage::ListenerCode { .. }

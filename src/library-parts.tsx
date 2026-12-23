@@ -1099,6 +1099,7 @@ export const SourceTree = memo(function SourceTree({
       ref={view.viewport}
       onScroll={view.onScroll}
       id={id}
+      data-point={hidden ? undefined : id}
       inert={hidden}
       className="sourceList"
       aria-label="Playlists and folders"

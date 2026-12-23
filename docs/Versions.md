@@ -2,6 +2,13 @@
 
 Open **Help → Version and updates**. The app number tells you which fixes you have. The room number tells you whether you can play together. The 0.6.0 installer and 0.6.1 previews require a one-time manual upgrade. Every Windows build checks the public [GitHub releases](https://github.com/BITRATE-Labs/selecta-desktop/releases) and accepts only a release signed with the key built into it.
 
+## What's new in 0.7.10
+
+- Compare imported beatgrids with Selecta on load. Choose **Later** to leave a reminder under **Filters → Needs grid review**.
+- Share cue positions and see cursors in the library. Room owners can grant individual deck access. Owners and DJ leaders can close the room for everyone.
+- Find tracks with **Ctrl+K**. Sign in to Beatport or locate missing audio when loading a track.
+- Choose whether to share usage and playback issues under **Help → Usage analytics**. Sharing starts off.
+
 ## What's new in 0.7.9
 
 - Play on up to eight decks. Room 2.13 requires everyone to update, including browser listeners.

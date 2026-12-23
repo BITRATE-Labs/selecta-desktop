@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   clock,
+  roomTrack,
+  type Room,
   send,
   hasInputs,
   type Analysis,
@@ -13,6 +15,7 @@ import {
 import { dropBeats, rememberDrops } from "./drop-timing";
 import { Icon } from "./icons";
 import "./auto-cues.css";
+import { cueSnapshot, withRoomCues } from "./room-cues";
 
 type Estimate = {
   analysis: Analysis | null;
@@ -26,8 +29,10 @@ function useDeckCard(
   side: Side,
   deck: Deck | undefined,
   catalog: Map<string, Song>,
-  shared: boolean,
+  room?: Room,
 ) {
+  const shared = !!room && room.role !== "solo";
+  const card = room?.group?.decks[side];
   const id = deck?.id;
   const song = id && deck?.length ? catalog.get(id) : undefined;
   const rev = deck?.rev;
@@ -37,6 +42,7 @@ function useDeckCard(
         id,
         rev,
         shared,
+        card?.id === id && card?.cue_source === room?.role,
         m?.bpm,
         m?.grid,
         m?.bar_offset ?? 0,
@@ -62,11 +68,49 @@ function useDeckCard(
     if (song && result?.key === key && !shared)
       rememberDrops(song, result.estimate.suggestions);
   }, [key, result, song, shared]);
-  return useMemo(
+  const local = useMemo(() => {
+    const base =
+      song && !song.unavailable
+        ? song
+        : deck && card && card.id === id
+          ? roomTrack(card, deck)
+          : song;
+    return base && result?.key === key ? { ...base, ...result.estimate } : base;
+  }, [song, result, key, deck, card, id]);
+  const supplier =
+    card && card.id === id && card.cue_source && card.cue_source === room?.role;
+  const outgoing = useMemo(
     () =>
-      song && result?.key === key ? { ...song, ...result.estimate } : song,
-    [song, result, key],
+      supplier && song && !song.unavailable && deck?.length
+        ? JSON.stringify(
+            cueSnapshot(
+              result?.key === key ? { ...song, ...result.estimate } : song,
+            ),
+          )
+        : undefined,
+    [supplier, song, deck?.length, key, result],
   );
+  const received = card?.deck_cues;
+  const synced = outgoing === JSON.stringify(received);
+  useEffect(() => {
+    if (!outgoing || synced || !room?.online) return;
+    const publish = () =>
+      void send("manage", {
+        change: {
+          action: "deck_cues",
+          side,
+          id,
+          rev,
+          points: JSON.parse(outgoing),
+        },
+      }).catch(() => {});
+    publish();
+    const retry = window.setInterval(publish, 5000);
+    return () => window.clearInterval(retry);
+  }, [outgoing, synced, side, id, rev, room?.online]);
+  return local && !supplier && received && card.id === id
+    ? withRoomCues(local, received)
+    : local;
 }
 
 export function useAnalysis(
@@ -74,16 +118,16 @@ export function useAnalysis(
   catalog: Map<string, Song>,
 ) {
   const decks = snapshot?.review ? undefined : snapshot?.view.board.decks;
-  const shared = !!snapshot?.room && snapshot.room.role !== "solo";
+  const room = snapshot?.review ? undefined : snapshot?.room;
   return [
-    useDeckCard(0, decks?.[0], catalog, shared),
-    useDeckCard(1, decks?.[1], catalog, shared),
-    useDeckCard(2, decks?.[2], catalog, shared),
-    useDeckCard(3, decks?.[3], catalog, shared),
-    useDeckCard(4, decks?.[4], catalog, shared),
-    useDeckCard(5, decks?.[5], catalog, shared),
-    useDeckCard(6, decks?.[6], catalog, shared),
-    useDeckCard(7, decks?.[7], catalog, shared),
+    useDeckCard(0, decks?.[0], catalog, room),
+    useDeckCard(1, decks?.[1], catalog, room),
+    useDeckCard(2, decks?.[2], catalog, room),
+    useDeckCard(3, decks?.[3], catalog, room),
+    useDeckCard(4, decks?.[4], catalog, room),
+    useDeckCard(5, decks?.[5], catalog, room),
+    useDeckCard(6, decks?.[6], catalog, room),
+    useDeckCard(7, decks?.[7], catalog, room),
   ];
 }
 

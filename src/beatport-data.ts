@@ -1,4 +1,4 @@
-import type { Song, Library } from "./api";
+import type { Song, Library, Side } from "./api";
 import type { Playlist } from "./music";
 import { compatible, fileNumberAgrees } from "./beatport-matches.ts";
 
@@ -96,6 +96,7 @@ export function syncedPlaylist(cached: SavedSet, sets: Shelf["sets"]) {
   return matches.length === 1 ? matches[0].key : undefined;
 }
 export type EntryPoint = {
+  deck?: Side;
   syncPlaylists?: boolean;
   track?: string;
   playlist?: string;

@@ -234,6 +234,13 @@ function controls(a: ReturnType<typeof reporter>) {
     const now = performance.now(),
       prior = miss;
     miss = undefined;
+    if (
+      !e.target.closest("dialog,[popover],input,textarea,[contenteditable]")
+    ) {
+      const target =
+        e.target.closest<HTMLElement>("[data-point]")?.dataset.point;
+      if (target) a.region(target);
+    }
     const b = e.target.closest("button");
     if (!b || b.disabled) {
       last = undefined;
@@ -291,6 +298,11 @@ export function desk(s: Snapshot, next: string) {
   }
   if (!metrics || s.review) return;
   const room = s.room;
+  metrics.fault("output_lost", !!s.audio.continuing);
+  metrics.fault("room_load", !!room?.group?.decks.some((d) => d?.failed));
+  const interruption = room?.group?.interruption?.kind;
+  for (const kind of ["link", "clock_paused", "output_behind", "control_order"])
+    metrics.fault(kind, interruption === kind);
   if (room?.group && !room.online) return;
   let ready = false,
     playing = false;

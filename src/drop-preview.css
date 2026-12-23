@@ -124,3 +124,19 @@
     display: none;
   }
 }
+.previewIcon {
+  position: relative;
+  display: inline-flex;
+  padding-right: 4px;
+}
+.previewIcon > [role="img"] {
+  position: absolute;
+  top: -3px;
+  right: -2px;
+  background: #1a1f27;
+  border-radius: 50%;
+}
+.previewIcon > [role="img"] svg {
+  width: 10px;
+  height: 10px;
+}
