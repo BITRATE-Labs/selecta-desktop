@@ -424,6 +424,23 @@ struct SourceSpec {
 fn setup(obs: &mut impl Obs, root: &Path, v: &Value) -> Result<Value> {
     let (scene, w, h) = venue(v)?;
     let audio_only = v["audioOnly"] == true;
+    let (w, h, fps) = if audio_only || v["video"].is_null() {
+        (w, h, 30)
+    } else {
+        let video = &v["video"];
+        let width: u32 = serde_json::from_value(video["width"].clone())?;
+        let height: u32 = serde_json::from_value(video["height"].clone())?;
+        let fps: u32 = serde_json::from_value(video["fps"].clone())?;
+        ensure!(
+            (640..=3840).contains(&width) && width.is_multiple_of(32) && height == width * 9 / 16,
+            "Choose a 16:9 source up to 3840 × 2160."
+        );
+        ensure!(
+            matches!(fps, 0 | 24 | 25 | 30 | 50 | 60),
+            "Choose a supported source frame rate."
+        );
+        (width, height, fps)
+    };
     let current = collection(obs)?;
     ensure!(
         v["collection"] == current,
@@ -474,7 +491,7 @@ fn setup(obs: &mut impl Obs, root: &Path, v: &Value) -> Result<Value> {
             uuid: None,
             update: false,
             settings: json!({
-                "url":stage_url(string(v,"stage")?),"width":w,"height":h,"fps_custom":true,"fps":30,
+                "url":stage_url(string(v,"stage")?),"width":w,"height":h,"fps_custom":fps!=0,"fps":if fps==0 {30} else {fps},
                 "is_local_file":false,"shutdown":false
             }),
         });
@@ -508,14 +525,16 @@ fn setup(obs: &mut impl Obs, root: &Path, v: &Value) -> Result<Value> {
                 let live = string(v, "stage")?;
                 let preset = live.replace("?live=", "?preset=");
                 spec.update = actual["url"] != spec.settings["url"]
-                    || actual["fps_custom"] != true
-                    || actual["fps"] != 30;
+                    || actual["fps_custom"].as_bool().unwrap_or(false) != (fps != 0)
+                    || (fps != 0 && actual["fps"] != fps)
+                    || actual["width"] != w
+                    || actual["height"] != h;
                 (actual["url"]
                     .as_str()
                     .is_some_and(|url| managed_url(url, live))
                     || actual["url"] == preset)
-                    && actual["width"] == w
-                    && actual["height"] == h
+                    && (managed.contains_key(&spec.name)
+                        || (actual["width"] == w && actual["height"] == h))
                     && actual["is_local_file"] != true
             };
             ensure!(
@@ -635,7 +654,14 @@ fn setup(obs: &mut impl Obs, root: &Path, v: &Value) -> Result<Value> {
         profile.restore_stage.insert(current.clone(), restore_stage);
         profile.save(root)?;
     }
-    Ok(json!({"scene":scene,"collection":current,"scaled":scaled,"desktop":desktop}))
+    let output_fps = video["fpsNumerator"]
+        .as_f64()
+        .zip(video["fpsDenominator"].as_f64())
+        .filter(|(_, d)| *d > 0.0)
+        .map(|(n, d)| n / d);
+    Ok(
+        json!({"scene":scene,"collection":current,"scaled":scaled,"desktop":desktop,"outputFps":output_fps}),
+    )
 }
 
 #[cfg(test)]
@@ -830,6 +856,31 @@ mod tests {
             Some(&true)
         );
         assert_eq!(obs.inputs.len(), 2);
+        Ok(())
+    }
+    #[test]
+    fn managed_video_changes_rate_and_size_without_replacing_inputs() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let mut obs = Mock::default();
+        let mut v = request();
+        setup(&mut obs, root.path(), &v)?;
+        obs.writes.clear();
+        v["video"] = json!({"width":1280,"height":720,"fps":60});
+        assert_eq!(setup(&mut obs, root.path(), &v)?["scaled"], false);
+        assert_eq!(obs.inputs.len(), 2);
+        assert!(
+            obs.settings
+                .values()
+                .any(|s| s["fps"] == 60 && s["width"] == 1280 && s["height"] == 720)
+        );
+        obs.writes.clear();
+        v["video"]["fps"] = json!(0);
+        setup(&mut obs, root.path(), &v)?;
+        assert!(obs.settings.values().any(|s| s["fps_custom"] == false));
+        obs.writes.clear();
+        v["video"]["fps"] = json!(240);
+        assert!(setup(&mut obs, root.path(), &v).is_err());
+        assert!(obs.writes.is_empty());
         Ok(())
     }
     #[test]

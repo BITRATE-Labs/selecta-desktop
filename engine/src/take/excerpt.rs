@@ -50,26 +50,43 @@ impl Selection {
 }
 
 pub struct RecordingAudio {
-    reader: hound::WavReader<BufReader<File>>,
+    parts: Vec<hound::WavReader<BufReader<File>>>,
     frames: u32,
 }
 impl RecordingAudio {
     pub fn open(file: File, frames: u64) -> Result<Self> {
-        let reader = hound::WavReader::new(BufReader::with_capacity(128 * 1024, file))?;
-        let spec = reader.spec();
-        ensure!(
-            spec.sample_rate == RATE
-                && spec.channels == 2
-                && spec.bits_per_sample == 32
-                && spec.sample_format == hound::SampleFormat::Float
-                && frames > 0
-                && u64::from(reader.duration()) >= frames,
-            "The stereo mix is missing or incomplete"
-        );
-        Ok(Self {
-            reader,
-            frames: frames as u32,
-        })
+        Self::read_parts(file, frames, None)
+    }
+    pub fn from_path(path: &Path, frames: u64) -> Result<Self> {
+        Self::read_parts(File::open(path)?, frames, Some(path))
+    }
+    fn read_parts(mut file: File, frames: u64, path: Option<&Path>) -> Result<Self> {
+        let frames = u32::try_from(frames)?;
+        let mut parts = Vec::new();
+        let mut remaining = frames;
+        loop {
+            let reader = hound::WavReader::new(BufReader::with_capacity(128 * 1024, file))?;
+            let spec = reader.spec();
+            ensure!(
+                spec.sample_rate == RATE
+                    && spec.channels == 2
+                    && spec.bits_per_sample == 32
+                    && spec.sample_format == hound::SampleFormat::Float
+                    && frames > 0
+                    && reader.duration() > 0,
+                "The stereo mix is missing or incomplete"
+            );
+            remaining = remaining.saturating_sub(reader.duration());
+            parts.push(reader);
+            if remaining == 0 {
+                break;
+            }
+            file = File::open(
+                path.context("Incomplete master")?
+                    .with_file_name(format!("master-{}.wav", parts.len() + 1)),
+            )?;
+        }
+        Ok(Self { parts, frames })
     }
     pub fn frames(&self) -> u32 {
         self.frames
@@ -118,7 +135,7 @@ impl RecordingAudio {
         file.seek(SeekFrom::Start(0))?;
         Self::open(file, frames)
     }
-    fn scan(
+    pub(super) fn scan(
         &mut self,
         start: u32,
         end: u32,
@@ -128,18 +145,28 @@ impl RecordingAudio {
             start < end && end <= self.frames,
             "The recording selection has changed"
         );
-        self.reader.seek(start)?;
-        let mut samples = self.reader.samples::<f32>();
-        for n in start..end {
-            let s = [
-                samples.next().context("Missing left sample")??,
-                samples.next().context("Missing right sample")??,
-            ];
-            ensure!(
-                s.iter().all(|x| x.is_finite()),
-                "Invalid sample in the master"
-            );
-            visit(n, s)?;
+        let mut offset = 0u32;
+        for reader in &mut self.parts {
+            if offset >= end {
+                break;
+            }
+            let next = offset.saturating_add(reader.duration());
+            if start < next {
+                reader.seek(start.saturating_sub(offset))?;
+                let mut samples = reader.samples::<f32>();
+                for n in start.max(offset)..end.min(next) {
+                    let s = [
+                        samples.next().context("Missing left sample")??,
+                        samples.next().context("Missing right sample")??,
+                    ];
+                    ensure!(
+                        s.iter().all(|x| x.is_finite()),
+                        "Invalid sample in the master"
+                    );
+                    visit(n, s)?;
+                }
+            }
+            offset = next;
         }
         Ok(())
     }
@@ -191,6 +218,41 @@ impl RecordingAudio {
             offset: start,
         };
         Ok(a)
+    }
+    /// Copy a captured set without changing gain, adding fades or quantizing.
+    /// The caller stages the result in a disposable directory until verified.
+    pub fn write_master(&mut self, start: u32, end: u32, path: &Path) -> Result<()> {
+        ensure!(
+            start < end && end <= self.frames,
+            "Choose a range inside the recording"
+        );
+        let frames = end - start;
+        ensure!(
+            frames <= (u32::MAX - 60) / 8,
+            "Trim the set below the 4 GiB WAV limit (about 3 hours 6 minutes)"
+        );
+        let file = File::create_new(path)?;
+        let mut writer = hound::WavWriter::new(
+            BufWriter::with_capacity(128 * 1024, &file),
+            self.parts[0].spec(),
+        )?;
+        self.scan(start, end, |_, pair| {
+            writer.write_sample(pair[0])?;
+            writer.write_sample(pair[1])?;
+            Ok(())
+        })?;
+        writer.finalize()?;
+        file.sync_all()?;
+        drop(file);
+        let mut check = hound::WavReader::open(path)?;
+        ensure!(
+            check.spec() == self.parts[0].spec() && check.duration() == frames,
+            "Exported WAV does not match the chosen range"
+        );
+        for sample in check.samples::<f32>() {
+            ensure!(sample?.is_finite(), "Invalid sample in the exported WAV");
+        }
+        Ok(())
     }
     /// Shareable stereo PCM. Attenuate only a selection that exceeds full
     /// scale after fades. Never change the original float master.

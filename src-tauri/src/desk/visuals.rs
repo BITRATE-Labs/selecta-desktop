@@ -117,6 +117,35 @@ impl Store {
                     .collect::<Result<Vec<_>>>()?;
                 Ok(json!(names))
             }
+            Some("export_layout") => {
+                let data = &v["data"];
+                ensure!(
+                    data["format"] == "selecta-layout"
+                        && data["version"] == 1
+                        && data["layout"]["zones"].is_array(),
+                    "Invalid layout"
+                );
+                let bytes = serde_json::to_vec_pretty(data)?;
+                ensure!(bytes.len() <= 262144, "Layout exceeds 256 KiB");
+                let Some(path) = rfd::FileDialog::new()
+                    .add_filter("Selecta layout", &["json"])
+                    .set_file_name("Selecta-layout.json")
+                    .save_file()
+                else {
+                    return Ok(Value::Null);
+                };
+                ensure!(
+                    path.extension()
+                        .is_some_and(|e| e.eq_ignore_ascii_case(std::ffi::OsStr::new("json"))),
+                    "Save layouts as JSON."
+                );
+                let file =
+                    NamedTempFile::new_in(path.parent().context("Missing layout directory")?)?;
+                std::io::Write::write_all(&mut file.as_file(), &bytes)?;
+                file.as_file().sync_all()?;
+                file.persist(path)?;
+                Ok(Value::Null)
+            }
             Some("save") => {
                 ensure!(v["library"].is_object(), "Missing visuals library");
                 let _writer = self.writer.lock();

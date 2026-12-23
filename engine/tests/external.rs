@@ -8,7 +8,7 @@ fn feed(frames: &[ExternalFrame]) -> LineFeed<'_> {
         controls: LocalControls {
             mic_level: 1.,
             booth: 0.5,
-            input: [1, 0, 1, 2],
+            input: [1, 0, 1, 2, 0, 0, 0, 0],
             ..Default::default()
         },
         channels: [true; DECKS],
@@ -20,7 +20,16 @@ fn input(n: usize) -> Vec<ExternalFrame> {
         .map(|i| {
             let x = 0.08 + (i % 101) as f32 * 0.001;
             ExternalFrame {
-                channels: [[x, -x], [0.17; 2], [-0.3; 2], [0.96; 2]],
+                channels: [
+                    [x, -x],
+                    [0.17; 2],
+                    [-0.3; 2],
+                    [0.96; 2],
+                    [0.; 2],
+                    [0.; 2],
+                    [0.; 2],
+                    [0.; 2],
+                ],
                 mic: [0.23; 2],
             }
         })

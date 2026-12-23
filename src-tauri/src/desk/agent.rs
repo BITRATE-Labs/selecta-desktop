@@ -1231,10 +1231,9 @@ fn named(cmd: &str, v: &Value) -> Result<Value> {
         | "record_flag" | "import" | "prepare_local" | "xml" | "analysis" => {
             refuse("it saves library data, which agents cannot change yet")
         }
-        "audio" | "local_audio" | "speakers" | "devices" | "headset" | "midi_patch" | "learn"
-        | "unbind" | "binding" | "midi_options" | "calibrate" | "midi_check" => {
-            refuse("it touches audio or MIDI devices or mappings")
-        }
+        "audio" | "local_audio" | "desktop_cue" | "desktop_cue_level" | "speakers" | "devices"
+        | "headset" | "midi_patch" | "learn" | "unbind" | "binding" | "midi_options"
+        | "calibrate" | "midi_check" => refuse("it touches audio or MIDI devices or mappings"),
         "updates" | "usage_set" | "feature_set" | "deck_setting" => {
             refuse("it changes app settings or updates")
         }

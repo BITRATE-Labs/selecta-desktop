@@ -20,6 +20,7 @@ export function roomLink(id: string, origin = "https://selecta.basicbit.net") {
   return origin + "/#" + short;
 }
 export function pastedCode(text: string) {
+  text = text.replaceAll("`", "");
   const value = text.trim();
   if (!value.startsWith("https://selecta.basicbit.net/")) return text;
   try {
@@ -28,6 +29,10 @@ export function pastedCode(text: string) {
   } catch {
     return text;
   }
+}
+export function desktopInvite(raw: string) {
+  const code = deskInvite("#join=" + raw);
+  return code ? "selecta://join/" + code : undefined;
 }
 export function djLink(code: string) {
   const value = djCode(code);

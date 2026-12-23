@@ -14,8 +14,10 @@ pub const ROOM: Network = Network {
     // 2.11 adds Studio readiness and clock activation messages. Even
     // browsers playing in Instant mode must understand the new protocol.
     // 2.12 optionally routes private library messages between capable DJs.
-    minor: 12,
-    min_minor: 11,
+    // 2.13 expands deck arrays and moves the master and sampler FX targets.
+    // Four-deck peers cannot decode these snapshots or replay their edits.
+    minor: 13,
+    min_minor: 13,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

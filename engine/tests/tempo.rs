@@ -1,6 +1,31 @@
 use selecta_engine::*;
 use std::sync::Arc;
 
+#[test]
+fn live_load_opener_is_ready_at_zero_without_moving_the_saved_cue() {
+    let mut b = Board::default();
+    let mut select = Change::select(
+        0,
+        Id([7; 32]),
+        Marks {
+            bpm: 174.,
+            cue: 1_064_208.,
+            ..Default::default()
+        },
+        1,
+    );
+    select.start_at_zero = true;
+    b.apply(Actor::Solo, select).unwrap();
+    let ready = Change::new(0, Op::Ready, 5_000_000.).on(&b.decks[0]);
+    b.apply(Actor::System, ready).unwrap();
+    assert_eq!(b.decks[0].pos, 0.);
+    assert_eq!(b.decks[0].marks.cue, 1_064_208.);
+    act(&mut b, 0, Op::Play, 1.);
+    assert_eq!(b.decks[0].pos, 0.);
+    load(&mut b, 1, 174., false);
+    assert_eq!(b.decks[1].pos, 50521.);
+}
+
 fn load(b: &mut Board, i: usize, bpm: f64, sync: bool) {
     let seq = b.decks[i].rev + 1;
     let mut c = Change::select(
@@ -456,6 +481,8 @@ fn synced_marker_jump_never_lands_after_the_attack() {
             assert_eq!(b.decks[2].pos, original);
             if target == 0. {
                 assert_eq!(landed, 0.);
+                assert!(!b.decks[1].sync);
+                assert_eq!(b.bpm(1), 174.);
             } else {
                 aligned(&b);
             }
@@ -508,10 +535,9 @@ fn align_moves_the_second_deck_even_when_it_is_the_tempo_master() {
     assert_eq!(b.decks[1], anchor);
     assert_ne!(old.pos, b.decks[2].pos);
     assert_eq!(old.starts, b.decks[2].starts);
-    assert!(
-        ((170_000. - b.decks[2].pos) / b.speed(2) - (110_000. - anchor.pos) / b.speed(1)).abs()
-            < 1e-6
-    );
+    aligned(&b);
+    let raw = 170_000. - (110_000. - anchor.pos) * b.speed(2) / b.speed(1);
+    assert!((b.decks[2].pos - raw).abs() <= beat(old.marks.bpm) / 2.);
     let aligned = b.decks;
     for invalid in [2, DECKS, usize::MAX] {
         m.align.as_mut().unwrap().leader = invalid;
@@ -523,6 +549,7 @@ fn align_moves_the_second_deck_even_when_it_is_the_tempo_master() {
 #[test]
 fn align_matches_reference_transport_and_preserves_the_chosen_markers() {
     let mut b = pair();
+    act(&mut b, 1, Op::Sync, 0.);
     let source = b.decks[2];
     let starts = b.decks[1].starts;
     let mut m = Change::new(1, Op::AlignPoint, 170000.).on(&b.decks[1]);
@@ -719,10 +746,58 @@ fn room_snap_moves_only_the_djs_own_target() {
     assert!(b.apply(Actor::Dj(2), m).is_err());
     b.apply(Actor::Dj(1), m).unwrap();
     assert_eq!(source, b.decks[2]);
-    assert!(
-        ((170000. - b.decks[1].pos) / b.speed(1) - (110000. - source.pos) / b.speed(2)).abs()
-            < 1e-6
-    );
+    aligned(&b);
+}
+
+#[test]
+fn raw_and_precorrected_align_share_the_same_final_beat() {
+    for error in [-480., 480.] {
+        let mut b = pair();
+        let source = b.decks[2];
+        let target = b.decks[1];
+        let at = source.marks.grid + 6.25 * beat(source.marks.bpm);
+        let exact = target.marks.grid + 9.25 * beat(target.marks.bpm);
+        act(&mut b, 1, Op::Pause, 0.);
+        let mut m = Change::new(1, Op::AlignPoint, exact + error).on(&target);
+        m.align = Some(Alignment {
+            leader: 2,
+            id: source.id,
+            rev: source.rev,
+            at,
+        });
+        let mut smart = b;
+        b.apply(Actor::Solo, m).unwrap();
+        m.value = exact;
+        smart.apply(Actor::Solo, m).unwrap();
+        assert!((b.decks[1].pos - smart.decks[1].pos).abs() < 1e-6);
+        assert_eq!(b.decks[2], source);
+        assert_eq!(b.decks[1].marks, target.marks);
+        assert!(b.decks[1].playing && b.decks[1].follows(1));
+        assert_eq!(b.decks[1].starts, target.starts + 1);
+    }
+}
+
+#[test]
+fn aligning_master_keeps_the_reference_and_other_followers_in_phase() {
+    let mut b = pair();
+    load(&mut b, 0, 174., true);
+    act(&mut b, 0, Op::Play, 1.);
+    let source = b.decks[1];
+    let step = beat(b.decks[2].marks.bpm);
+    let pos = b.decks[2].pos;
+    let mut m = Change::new(2, Op::AlignPoint, pos + 2.5 * step).on(&b.decks[2]);
+    m.align = Some(Alignment {
+        leader: 1,
+        id: source.id,
+        rev: source.rev,
+        at: source.pos,
+    });
+    b.apply(Actor::Solo, m).unwrap();
+    assert_eq!(b.decks[1], source);
+    assert!((b.decks[2].pos - pos - 2. * step).abs() < 1e-6);
+    let gap = phase(&b, 0) - phase(&b, 2);
+    assert!((gap - gap.round()).abs() < 1e-7);
+    aligned(&b);
 }
 
 #[test]
@@ -740,6 +815,10 @@ fn dropped_track_starts_once_in_sync_at_the_existing_fader_even_after_dispatch_d
         let lead = b.decks[2];
         let at = lead.marks.grid + 9. * beat(174.);
         let target = b.decks[1].marks.grid + 11. * beat(170.);
+        // The imported cue sits just after the phase-corrected drop.
+        let cue = target + 0.1 * beat(170.);
+        b.decks[1].marks.cue = cue;
+        b.decks[1].pos = cue;
         let mut m = Change::new(1, Op::AlignPoint, target).on(&b.decks[1]);
         m.align = Some(Alignment {
             leader: 2,
@@ -747,11 +826,15 @@ fn dropped_track_starts_once_in_sync_at_the_existing_fader_even_after_dispatch_d
             rev: lead.rev,
             at,
         });
+        let mut moved = b;
+        moved.decks[1].pos += 1.;
+        assert!(moved.apply(Actor::Solo, m).is_err());
         b.advance(4173);
         let reference = b.decks[2];
         b.apply(Actor::Solo, m).unwrap();
         assert_eq!(b.decks[2], reference);
         assert!(b.decks[1].playing && b.decks[1].follows(1));
+        assert_eq!(b.decks[1].marks.cue, cue);
         assert_eq!(b.decks[1].fader, level as f32);
         aligned(&b);
         b.advance((at - reference.pos).round() as u64);

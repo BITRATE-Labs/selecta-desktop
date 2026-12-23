@@ -68,7 +68,11 @@ export function controllerEvidence(root) {
   const get = (s, n) => lights.get(s * 128 + n);
   const wide = (n) => 128 * get(0xbf, n) + get(0xbf, n + 32);
   assert.equal(lights.size, a.screenCommands);
-  assert.equal(get(0x96, 99), undefined, "Master Cue has no assigned output");
+  assert.equal(
+    get(0x96, 99),
+    0,
+    "Master Cue is off in the initial monitor mix",
+  );
   assert.equal(get(0x96, 5), 127, "Filter light");
   assert.equal(get(0x94, 71), 127, "Beat FX light");
   assert.equal(get(0x9f, 91), 127, "Camelot format");

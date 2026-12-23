@@ -17,7 +17,7 @@ use std::{
 #[cfg(test)]
 mod tests;
 #[cfg(windows)]
-mod windows;
+pub(crate) mod windows;
 
 #[derive(Copy, Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -217,6 +217,9 @@ impl Usage {
             deliver,
             state: Mutex::new(state),
         }
+    }
+    pub fn network_available(&self) -> bool {
+        self.deliver.is_some() && !cfg!(test)
     }
     pub fn settings(&self) -> Value {
         let st = self.state.lock();

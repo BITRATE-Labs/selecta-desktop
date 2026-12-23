@@ -89,7 +89,7 @@ function shortcut(params: Params) {
           ? "nudgeahead"
           : "nudgeback"
         : shortcuts[String(op)];
-  if (name && typeof side === "number") return "abcd"[side] + "." + name;
+  if (name && typeof side === "number") return "abcdefgh"[side] + "." + name;
 }
 
 let lastGesture: WeakRef<Event> | undefined;

@@ -37,8 +37,25 @@ function quality(s: Song) {
 export function recordingCopies(songs: Song[]) {
   const rows: Song[] = [],
     others: Song[] = [],
+    paths = new Set<string>(),
     positions = new Map<string, number>();
   for (const song of songs) {
+    // Identical file references often carry different titles and no store ID.
+    // Match the drive and separators but preserve case in the rest of the path.
+    if (
+      !song.privateTrack &&
+      !song.privateList &&
+      matchesAudio(song, true, "any") &&
+      /^[a-z]:[\\/]/i.test(song.path)
+    ) {
+      const path =
+        song.path[0].toUpperCase() + song.path.slice(1).replaceAll("\\", "/");
+      if (paths.has(path)) {
+        others.push(song);
+        continue;
+      }
+      paths.add(path);
+    }
     const key = recording(song),
       at = key ? positions.get(key) : undefined;
     if (at === undefined) {

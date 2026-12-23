@@ -93,8 +93,8 @@ export function StageOutput() {
             value={preset}
             onChange={(e) => choose(e.target.value)}
           >
-            <option value="simple">ESRR · 1280 × 720</option>
-            <option value="orbit">Orbit · 1920 × 1080</option>
+            <option value="simple">Full frame · 1280 × 720</option>
+            <option value="orbit">Orbit UVs · 1920 × 1080</option>
             <option value="profile">Profile · simple.json</option>
           </select>
         </label>

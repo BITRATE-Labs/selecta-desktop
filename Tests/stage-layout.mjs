@@ -1,6 +1,8 @@
 // Stage layouts: the shipped defaults parse, and every mistake is reported
 // in words instead of drawing a blank frame.
 import assert from "node:assert/strict";
+import console from "node:console";
+import { URL } from "node:url";
 import { readFileSync } from "node:fs";
 import { parseLayout } from "../src/stage-layout.ts";
 
@@ -156,11 +158,15 @@ fails(zone({ content: "clip", src: "fill.webm", mask: "../bad.webm" }), "mask");
 assert.equal(overlay.opacity, 0.75);
 assert.equal(overlay.opacityBand, "off");
 assert.equal(overlay.opacityDepth, 0.75);
+assert.equal(overlay.maskFeather, 0);
+assert.equal(overlay.maskBias, 0);
 const linked = parseLayout(
   zone({
     content: "clip",
     src: "fill.webm",
     mask: "mask-rings.webm",
+    maskFeather: 0.4,
+    maskBias: -0.25,
     opacityBand: "mid",
     opacityDepth: 0.6,
     stack: ["spiral", "bloom"],
@@ -168,12 +174,18 @@ const linked = parseLayout(
 ).zones[0];
 assert.equal(linked.opacityBand, "mid");
 assert.equal(linked.opacityDepth, 0.6);
+assert.equal(linked.maskFeather, 0.4);
+assert.equal(linked.maskBias, -0.25);
 assert.deepEqual(linked.stack, ["spiral", "bloom"]);
 for (const [field, value] of [
   ["opacityBand", "loudest"],
   ["opacityDepth", -0.01],
   ["opacityDepth", 1.01],
   ["mask", "../out.png"],
+  ["maskFeather", -0.1],
+  ["maskFeather", 1.1],
+  ["maskBias", -1.1],
+  ["maskBias", "0.2"],
   ["opacity", 1.1],
   ["stack", ["fake"]],
   ["blend", "unknown"],

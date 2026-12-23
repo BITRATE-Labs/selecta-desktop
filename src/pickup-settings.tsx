@@ -34,7 +34,7 @@ const options = Object.entries(presets).map(([key, [name]]) => (
 ));
 const channels = ["fader", "trim", "high", "mid", "low", "color", "pitch"];
 const keys = [
-  ..."abcd".split("").flatMap((d) => channels.map((k) => d + "." + k)),
+  ..."abcdefgh".split("").flatMap((d) => channels.map((k) => d + "." + k)),
   ...[
     "cross",
     "master",
@@ -80,8 +80,8 @@ export function LoadOptions({ wizard = false }: { wizard?: boolean }) {
             : mode === "assisted"
               ? "Prepare the start point and wait for Play."
               : p.mute
-                ? "Matched tracks start in sync with the fader down. Otherwise they load paused."
-                : "Matched tracks play at the current fader level. Otherwise they load paused."}
+                ? "The first track waits at 0:00. Matched tracks start in sync with the fader down."
+                : "The first track waits at 0:00. Matched tracks start in sync at the current fader level."}
         </small>
         {mode !== "classic" && (
           <label>

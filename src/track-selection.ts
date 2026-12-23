@@ -13,12 +13,19 @@ import { uniqueAdds } from "./library-drop";
 import { saveAddition } from "./track-drag";
 
 let copied: Song[] = [];
-export async function addTracks(list: Playlist, tracks: Song[]) {
+export async function addTracks(
+  list: Playlist,
+  tracks: Song[],
+  duplicates: "ask" | "skip" = "ask",
+) {
   if (tracks.some((t) => t.unavailable || t.remote))
     throw Error("Select tracks available on this computer.");
   const resolved: string[] = [];
   for (const t of tracks) resolved.push(await exactId(t.id));
-  const ids = await confirmAdditions(list, resolved);
+  const ids =
+    duplicates === "skip"
+      ? uniqueAdds(list.ids, resolved)
+      : await confirmAdditions(list, resolved);
   if (!ids.length) return;
   if (list.overlay) return saveAddition(list, ids);
   await send("playlist", {
@@ -28,7 +35,12 @@ export async function addTracks(list: Playlist, tracks: Song[]) {
     allow_duplicates: uniqueAdds(list.ids, ids).length !== ids.length,
   });
 }
-type Selection = { order: string[]; anchor: number; items: Set<number> };
+type Selection = {
+  order: string[];
+  anchor: number;
+  cursor: number;
+  items: Set<number>;
+};
 export function useTrackSelection(
   root: RefObject<HTMLDivElement | null>,
   source: string,
@@ -43,14 +55,18 @@ export function useTrackSelection(
     [source, rows],
   );
   const [state, set] = useState<Selection>();
+  // A controller turn or arrow key moves the cursor without a mouse event.
+  // Retire the old picks so returning to that row cannot revive a bulk edit.
+  if (state && state.cursor !== index) set(undefined);
   const picks = useMemo(
     () =>
       state &&
+      state.cursor === index &&
       state.order.length === order.length &&
       state.order.every((id, i) => id === order[i])
         ? state
         : undefined,
-    [state, order],
+    [state, order, index],
   );
   const items = picks?.items;
   const choose = (pos: number, e: MouseEvent) => {
@@ -63,7 +79,7 @@ export function useTrackSelection(
         next.add(i);
     else if (toggle && next.has(pos)) next.delete(pos);
     else next.add(pos);
-    set({ order, anchor, items: next });
+    set({ order, anchor, cursor: pos, items: next });
     return range || toggle;
   };
   useLayoutEffect(() => {
@@ -91,7 +107,12 @@ export function useTrackSelection(
       const native = playlist?.key.startsWith("mine-");
       if (ctrl && k === "a") {
         e.preventDefault();
-        set({ order, anchor: index, items: new Set(rows.keys()) });
+        set({
+          order,
+          anchor: index,
+          cursor: index,
+          items: new Set(rows.keys()),
+        });
         return;
       }
       if (

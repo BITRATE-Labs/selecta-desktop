@@ -41,6 +41,7 @@ impl Drop for CloseGuard {
 }
 
 pub struct Relay {
+    owner_claim: Option<Cookie>,
     output: MasterBus,
     edge: Option<edge::Listener>,
     listener: TcpListener,
@@ -63,6 +64,7 @@ impl Relay {
             admission: random(),
         };
         Ok(Self {
+            owner_claim: None,
             output: MasterBus::performance(),
             edge: None,
             listener,
@@ -76,6 +78,19 @@ impl Relay {
         relay.route.admission = edge::ticket();
         relay.edge = Some(edge::Listener::register(relay.route.admission)?);
         Ok(relay)
+    }
+    /// Return a private bootstrap ticket for the authenticated creator.
+    /// This includes their reconnect cookie and must never be shared or logged.
+    pub fn hosted() -> Result<(Self, String)> {
+        let mut relay = Self::coded()?.with_playout(Playout::Internet);
+        let claim: Cookie = random();
+        relay.owner_claim = Some(claim);
+        let ticket = format!(
+            "promoted///{}/{}/",
+            hex::encode(relay.route.admission),
+            hex::encode(claim)
+        );
+        Ok((relay, ticket))
     }
     /// For the parent desktop process only. The clipboard and room peers
     /// always receive invite(), never the local listener credentials.
@@ -117,6 +132,8 @@ impl Relay {
             Change::new(0, Op::Headroom, self.output.headroom.into()),
         )?;
         clock.registration = registration;
+        clock.turn.timing.hosted = self.owner_claim.is_some();
+        clock.owner_claim = self.owner_claim;
         clock.playout = self.playout;
         clock.members.admission = self.route.admission;
         let result = clock.serve(rx, empty_timeout);
@@ -209,6 +226,7 @@ struct Aim {
 }
 #[derive(Default)]
 struct Clock {
+    owner_claim: Option<Cookie>,
     registration: Option<edge::Registration>,
     // The owner's opt-in belongs to this clock, never a handoff or recording.
     listener_name: Option<String>,
@@ -336,7 +354,13 @@ impl Clock {
                 self.last_ping = now;
                 self.broadcast(&Msg::Ping(now), false);
                 self.expire();
-                if self.links.is_empty() {
+                if self.links.is_empty()
+                    || (self.turn.timing.hosted
+                        && !self
+                            .participants
+                            .values()
+                            .any(|p| p.person.connected && p.person.access != Access::Listener))
+                {
                     if seen.elapsed()
                         >= empty_timeout.max(if self.next == 0 {
                             Duration::from_secs(30)
@@ -538,7 +562,10 @@ impl Clock {
             return;
         }
         if first {
-            self.turn.timing.leader = Some(who)
+            self.owner_claim = None;
+            if !self.turn.timing.hosted {
+                self.turn.timing.leader = Some(who);
+            }
         }
         peer.send(&Msg::Welcome(
             who,

@@ -5,7 +5,7 @@ import { Pop } from "./widgets";
 import {
   descriptionText,
   performedOrder,
-  suggestedCredit,
+  publicCredit,
 } from "./tracklist-draft";
 import "./tracklist.css";
 
@@ -172,7 +172,8 @@ export const Tracklist = memo(function Tracklist({
   const draftRows = rows.map((index) => {
     const id = meta.passages[index].id;
     const track = songs.get(id) ?? meta.notes?.tracks.find((t) => t.id === id);
-    return { index, label: credits[index] ?? suggestedCredit(track) };
+    const options = publicCredit(track);
+    return { index, label: credits[index] ?? options.initial, options };
   });
   for (const { index, label } of draftRows) {
     const clean = label
@@ -234,7 +235,17 @@ export const Tracklist = memo(function Tracklist({
     try {
       const draft = { start, end, choices };
       if (preview)
-        saved(await send<string>("tracklist_save", { key, draft, preview }));
+        saved(
+          await send<string>(
+            description ? "tracklist_package" : "tracklist_save",
+            {
+              key,
+              draft,
+              preview,
+              ...(description ? { description: reviewedText } : {}),
+            },
+          ),
+        );
       else {
         show(await send<PublicTracklist>("tracklist_preview", { key, draft }));
         if (description) setReviewedText(descriptionText(choices));
@@ -256,7 +267,9 @@ export const Tracklist = memo(function Tracklist({
     <Pop
       title={
         path
-          ? "Tracklist saved"
+          ? description
+            ? "SoundCloud files saved"
+            : "Tracklist saved"
           : preview
             ? description
               ? "Review description"
@@ -269,15 +282,18 @@ export const Tracklist = memo(function Tracklist({
         {path ? (
           <div className="tlSaved">
             <p>
-              This JSON file is ready to attach to a recording on VRDex. Nothing
-              was uploaded.
+              {description
+                ? "Master.wav and Description.txt are in this folder. Nothing was uploaded."
+                : "This JSON file is ready to attach to a recording on VRDex. Nothing was uploaded."}
             </p>
             <input
               readOnly
               data-id="tracklist-path"
               value={path}
               onFocus={(e) => e.currentTarget.select()}
-              aria-label="Tracklist file"
+              aria-label={
+                description ? "SoundCloud export folder" : "Tracklist file"
+              }
             />
             <div className="tlActions">
               {copyButton}
@@ -297,8 +313,23 @@ export const Tracklist = memo(function Tracklist({
                 <Icon name="copy" size={14} />
                 {copied === "path" ? "Path copied" : "Copy path"}
               </button>
+              {description && (
+                <button
+                  className="primary"
+                  data-id="tracklist-upload-page"
+                  disabled={busy}
+                  onClick={() => {
+                    fail("");
+                    void send("soundcloud_upload_page").catch((e) =>
+                      fail(String(e)),
+                    );
+                  }}
+                >
+                  Open SoundCloud upload page
+                </button>
+              )}
               <button
-                className="primary"
+                className={description ? "" : "primary"}
                 data-id="tracklist-done"
                 onClick={close}
               >
@@ -312,8 +343,9 @@ export const Tracklist = memo(function Tracklist({
               description ? (
                 <>
                   <p>
-                    Check the credits and order before copying. Nothing is
-                    uploaded.
+                    {choices.length} {choices.length === 1 ? "track" : "tracks"}{" "}
+                    · {clock(end - start, true)} ·{" "}
+                    {reviewedText.length.toLocaleString()} characters
                   </p>
                   <pre
                     className="tlList tlDescription"
@@ -321,6 +353,11 @@ export const Tracklist = memo(function Tracklist({
                   >
                     {reviewedText}
                   </pre>
+                  <p>
+                    {meta.info.wav
+                      ? "The WAV includes the entire mix, even tracks you hide from the description."
+                      : "Only the description is available. This replay has no recorded WAV."}
+                  </p>
                 </>
               ) : (
                 <Preview data={preview} zero={start} />
@@ -351,9 +388,8 @@ export const Tracklist = memo(function Tracklist({
                 </div>
                 {description ? (
                   <p>
-                    Check these local credits in play order. Use ID to hide a
-                    credit or clear it to skip the track. Consecutive plays of
-                    the same track appear once.
+                    Check the credits in play order. Choose ID for a private
+                    version or skip the track.
                   </p>
                 ) : (
                   <p>
@@ -404,7 +440,7 @@ export const Tracklist = memo(function Tracklist({
                 )}
                 {!!draftRows.length && (
                   <div className="tlList">
-                    {draftRows.map(({ index, label }, i) => (
+                    {draftRows.map(({ index, label, options }, i) => (
                       <div className="tlItem tlCredit" key={index}>
                         <strong dir="auto">
                           {titleFor(meta, songs, meta.passages[index].id)}
@@ -422,16 +458,33 @@ export const Tracklist = memo(function Tracklist({
                             setCredits({ ...credits, [index]: e.target.value });
                           }}
                         />
-                        <button
+                        <select
                           disabled={busy}
-                          aria-label={"Hide credit " + (i + 1)}
-                          onClick={() => {
+                          aria-label={"Credit options " + (i + 1)}
+                          value="choose"
+                          onChange={(e) => {
                             fail("");
-                            setCredits({ ...credits, [index]: "ID" });
+                            setCredits({ ...credits, [index]: e.target.value });
                           }}
                         >
-                          ID
-                        </button>
+                          <option value="choose" disabled>
+                            Credit
+                          </option>
+                          {options.full !== "ID" && (
+                            <option value={options.full}>Full credit</option>
+                          )}
+                          {options.edit && (
+                            <option value={options.edit}>ID Edit</option>
+                          )}
+                          {options.base && (
+                            <option value={options.base}>Base track</option>
+                          )}
+                          {options.artist && (
+                            <option value={options.artist}>Artist - ID</option>
+                          )}
+                          <option value="ID">ID</option>
+                          <option value="">Skip</option>
+                        </select>
                       </div>
                     ))}
                   </div>
@@ -530,6 +583,17 @@ export const Tracklist = memo(function Tracklist({
                 </small>
               )}
               {preview && copyButton}
+              {description && preview && meta.info.wav && (
+                <button
+                  className="primary"
+                  data-id="tracklist-package"
+                  disabled={busy || !!message}
+                  onClick={review}
+                >
+                  <Icon name="export" size={14} />
+                  {busy ? "Working…" : "Save SoundCloud files"}
+                </button>
+              )}
               {!(description && preview) && (
                 <button
                   className="primary"

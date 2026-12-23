@@ -37,7 +37,7 @@ struct Line {
     /// A confirmed handoff's pair, waiting for the cut.
     ready: Option<Epoch>,
     /// Audio pages wait their turn on a relayed link, as the desktop pump
-    /// spreads them (one every 36 ms).
+    /// spreads them at the same rate.
     paced: VecDeque<socket::Bytes>,
     send_after: f64,
 }
@@ -57,7 +57,7 @@ pub struct PolledRoom {
     actions: VecDeque<Action>,
 }
 
-const PACE: f64 = 36.;
+const PACE: f64 = media::RELAY_PAGE_MS as f64;
 /// Mixing per step while joining: a fraction of a quantum's budget, so a
 /// join never starves the audio callback that steps it.
 const WARM_STEP: u64 = 4800;

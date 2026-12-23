@@ -1,6 +1,55 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { waveClick } from "../src/wave-markers.ts";
+import { mixDiamonds, waveClick } from "../src/wave-markers.ts";
+
+test("mix diamonds center pairs and grow sideways in two rows", () => {
+  const layout = (count) =>
+    [
+      ...mixDiamonds(
+        Array.from({ length: count }, (_, i) => ({ at: 50, color: String(i) })),
+        (at) => at,
+        100,
+        30,
+        3.5,
+      ),
+    ].map(({ x, y }) => [x, y]);
+  assert.deepEqual(layout(1), [[50, 15]]);
+  assert.deepEqual(layout(2), [
+    [50, 10.5],
+    [50, 19.5],
+  ]);
+  assert.deepEqual(layout(3), [
+    [45.5, 10.5],
+    [45.5, 19.5],
+    [54.5, 15],
+  ]);
+  assert.deepEqual(layout(4), [
+    [45.5, 10.5],
+    [45.5, 19.5],
+    [54.5, 10.5],
+    [54.5, 19.5],
+  ]);
+});
+
+test("mix diamonds stay inside short waveforms at both ends without moving cue times", () => {
+  const tags = [0, 100, 0, 100, 0, -1, 101].map((at, i) => ({
+    at,
+    color: String(i),
+  }));
+  const dots = [...mixDiamonds(tags, (at) => at, 100, 16, 5)];
+  assert.deepEqual(
+    dots.map((d) => d.color),
+    ["0", "2", "4", "1", "3"],
+  );
+  for (const { x, y, radius } of dots) {
+    assert.ok(x >= radius + 0.75 && x <= 100 - radius - 0.75);
+    assert.ok(y >= radius + 0.75 && y <= 16 - radius - 0.75);
+  }
+  assert.deepEqual(
+    tags.map((t) => t.at),
+    [0, 100, 0, 100, 0, -1, 101],
+  );
+});
 
 const lane = {
   w: 500,

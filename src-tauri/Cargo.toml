@@ -35,11 +35,13 @@ selecta-room.workspace = true
 selecta-desk.workspace = true
 cpal = "0.16"
 midir = "0.10"
-maolan-asio = "=0.0.1"
+maolan-asio = { path = "../vendor/maolan-asio", version = "=0.0.1" }
 rfd = "0.15"
 ort = { version = "=2.0.0-rc.12", default-features = false, features = ["load-dynamic", "api-24", "std"] }
 
 [target.'cfg(windows)'.dependencies]
+dirs = "7"
+winreg = "0.56"
 hidapi = { version = "2.6", default-features = false, features = ["windows-native"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 webview2-com = "0.39.1"

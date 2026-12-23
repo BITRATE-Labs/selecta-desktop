@@ -280,8 +280,8 @@ fn effect_selectors_never_toggle_on_zero_and_release_ignores_velocity() {
 #[test]
 fn jump_feedback_follows_the_users_order_on_each_page_and_shift_reverses_it() {
     let mut p = feedback::Panel {
-        modes: [2; 4],
-        pages: [0, 1, 0, 1],
+        modes: [2; selecta_engine::DECKS],
+        pages: [0, 1, 0, 1, 0, 0, 0, 0],
         jumps: [
             [64, 16, 4, 1, -1, -4, -16, -64],
             [-8, -4, -2, -1, 1, 2, 4, 8],
@@ -304,8 +304,8 @@ fn jump_feedback_follows_the_users_order_on_each_page_and_shift_reverses_it() {
 fn e1_output_packets_include_paired_values_only_and_no_master_meter() {
     let mut p = feedback::Panel {
         camelot: true,
-        modes: [2, 0, 6, 2],
-        pages: [0, 1, 0, 1],
+        modes: [2, 0, 6, 2, 0, 0, 0, 0],
+        pages: [0, 1, 0, 1, 0, 0, 0, 0],
         ..Default::default()
     };
     for d in &mut p.board.decks {
@@ -315,10 +315,10 @@ fn e1_output_packets_include_paired_values_only_and_no_master_meter() {
         d.pos = 61. * 48000.;
         d.playing = true;
     }
-    p.key = [1, 2, 3, 4];
+    p.key = [1, 2, 3, 4, 0, 0, 0, 0];
     p.board.decks[2].key_shift = -2;
     p.board.decks[2].tempo_lock = true;
-    p.level = [0.5; 4];
+    p.level = [0.5; selecta_engine::DECKS];
     p.cue_bits[1] = 1 << 9;
     p.phones.cue[2] = true;
     p.board.decks[3].sync = true;
@@ -449,6 +449,24 @@ fn jog_key_code_uses_relative_minor_pairs() {
 }
 
 #[test]
+fn fast_browse_preserves_turns_reversals_and_load_order() {
+    let m = Midi::new(PathBuf::from("work/unopened/MIDI.json"));
+    for _ in 0..80 {
+        m.navigate("browse", 0, 1);
+    }
+    m.navigate("browse", 0, -1);
+    m.navigate("load", 2, 0);
+    m.navigate("browse", 0, -2);
+    let commands = m.drain(true);
+    assert_eq!(commands.len(), 4);
+    assert_eq!(commands[0].value, 80);
+    assert_eq!(commands[1].value, -1);
+    assert_eq!(commands[2].op, "load");
+    assert_eq!(commands[2].side, 2);
+    assert_eq!(commands[3].value, -2);
+}
+
+#[test]
 fn stale_browser_messages_are_discarded_as_a_unit_after_a_window_stall_or_review() {
     let m = Midi::new(PathBuf::from("work/unopened/MIDI.json"));
     m.navigate("browse", 0, 2);
@@ -501,8 +519,8 @@ fn e1_profile_addresses() {
     for mode in 0..8 {
         for page in 0..2 {
             let mut driver = feedback::Driver::default();
-            panel.modes = [mode; 4];
-            panel.pages = [page; 4];
+            panel.modes = [mode; selecta_engine::DECKS];
+            panel.pages = [page; selecta_engine::DECKS];
             driver.draw(panel, Preferences::default());
             for &[status, n, v] in &driver.packets {
                 assert!(v < 128 && n < 128);
@@ -648,7 +666,7 @@ fn separate_controller_edits_never_restore_a_stale_form() {
 #[test]
 fn an_external_strip_owns_its_meter_until_usb_returns() {
     let mut p = feedback::Panel {
-        level: [0.25; 4],
+        level: [0.25; selecta_engine::DECKS],
         ..Default::default()
     };
     let mut driver = feedback::Driver::default();

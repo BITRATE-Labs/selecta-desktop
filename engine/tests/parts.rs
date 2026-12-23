@@ -145,7 +145,7 @@ fn split_goes_to_the_chosen_deck_and_rejects_stale_or_unsafe_targets() {
     let original = live.mix.board;
     for target in 1..DECKS {
         let mut b = original;
-        let bit = 1 << (target - 1);
+        let bit = 1 << ((target - 1) % 3);
         let mut change = Change::new(0, Op::Split, f64::from(bit))
             .on(&b.decks[0])
             .paired(&b.decks[target]);
@@ -285,7 +285,7 @@ fn copying_across_the_mixer_is_read_only_on_the_source_and_requires_a_new_play()
         .on(&b.decks[0])
         .paired(&b.decks[1]);
     b.apply(Actor::Host, m).unwrap();
-    let [a, t, c, d] = b.decks;
+    let [a, t, c, d, ..] = b.decks;
     assert_eq!(a, before.decks[0]);
     assert_eq!((c, d), (before.decks[2], before.decks[3]));
     assert_eq!((a.id, a.pos, a.marks), (t.id, t.pos, t.marks));
@@ -319,7 +319,7 @@ fn split_and_dual_moves_are_atomic_and_revision_checked() {
         .on(&b.decks[0])
         .paired(&b.decks[2]);
     b.apply(Actor::Solo, m).unwrap();
-    let [a, _, c, _] = b.decks;
+    let [a, _, c, ..] = b.decks;
     assert_eq!(a.pos, c.pos);
     assert_eq!(a.id, c.id);
     assert_eq!((a.parts, c.parts, c.fader, c.rev), (6, 1, 0., 1));

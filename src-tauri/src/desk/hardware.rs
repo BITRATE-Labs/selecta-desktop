@@ -58,13 +58,16 @@ fn hardware_range_cycle_includes_wide_and_skips_the_onscreen_extra() {
 
 impl Desk {
     pub(super) fn dual(&self, i: usize) -> Result<()> {
-        ensure!(i < DECKS, "Unknown deck");
+        ensure!(i < 4, "Dual control requires a hardware deck");
         let l = i & 1;
         let owners = {
             let mode = self.mode.lock();
             let s = mode.session()?;
             let board = s.planned();
-            let me = s.status.lock().role;
+            let (me, shared) = {
+                let status = s.status.lock();
+                (status.role, status.shared_control())
+            };
             let mut p = self.pads.lock();
             if !p.dual[l] {
                 for n in [l, l + 2] {
@@ -81,7 +84,7 @@ impl Desk {
                         l + 3
                     );
                     ensure!(
-                        d.owner.is_none() || d.owner == Some(me),
+                        shared || d.owner.is_none() || d.owner == Some(me),
                         "Your friend owns deck {}",
                         n + 1
                     );
@@ -164,8 +167,9 @@ impl Desk {
         );
         Ok(())
     }
-    pub(crate) fn external_channels(&self) -> [bool; 4] {
-        self.audio.local.lock().input.map(|v| v == 1)
+    pub(crate) fn external_channels(&self) -> [bool; DECKS] {
+        let local = self.audio.local.lock();
+        std::array::from_fn(|i| i < 4 && local.input[i] == 1)
     }
     pub fn feedback_panel(&self) -> Option<Panel> {
         let mut external = self.external_channels();
@@ -242,7 +246,7 @@ impl Desk {
     }
     fn owned_hold(&self, i: usize, mask: u8, down: bool) {
         let mut p = self.pads.lock();
-        let paired = p.dual[i & 1] && mask & (PREVIEW | MOTION) != 0;
+        let paired = i < 4 && p.dual[i & 1] && mask & (PREVIEW | MOTION) != 0;
         for j in [i, i ^ 2] {
             if j == i || paired {
                 if down {
@@ -320,12 +324,10 @@ impl Desk {
     }
     fn perform_midi(&self, port: &str, g: Gesture) -> Result<()> {
         let (side, name) = g.target.split_once('.').context("Unknown control")?;
-        let i = match side {
-            "a" | "mix" => 0,
-            "b" => 1,
-            "c" => 2,
-            "d" => 3,
-            _ => bail!("Unknown MIDI channel"),
+        let i = if side == "mix" {
+            0
+        } else {
+            midi::deck_side(side).context("Unknown MIDI channel")?
         };
         let x = g.value;
         let board = {
@@ -522,7 +524,7 @@ impl Desk {
                     let old = if name == "leave" { i } else { i ^ 2 };
                     p.layer[old] = false;
                     p.repeats[old] = None;
-                    if p.dual[i & 1] {
+                    if i < 4 && p.dual[i & 1] {
                         p.repeats[old ^ 2] = None;
                         releases[old ^ 2] = std::mem::take(&mut p.owners[old ^ 2]);
                     }
@@ -778,7 +780,9 @@ impl Desk {
                 }
                 (
                     Op::BeatTarget,
-                    if x == 6. {
+                    if x == 4. {
+                        DECKS as f64
+                    } else if x == 6. {
                         SAMPLER as f64
                     } else if x == 5. {
                         MIC as f64

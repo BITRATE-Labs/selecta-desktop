@@ -7,8 +7,8 @@ import { type SetDraft, saveSet, overlapKey } from "./set-history";
 import "./set-editor.css";
 
 const modes = {
-  Practice: "Only mixes you marked yourself count.",
-  Review: "Select doubles to use in recommendations.",
+  Practice: "Discover can suggest these pairs. They stay out of live history.",
+  Review: "Choose doubles to recommend without counting this as a performance.",
   Performance:
     "All qualifying doubles in this range count toward recommendations.",
 };
@@ -83,7 +83,7 @@ export function SetEditor({
         ...draft,
         accepted: doubles.map(overlapKey).filter((k) => selected.has(k)),
       };
-      saveSet(meta.name, next, doubles);
+      saveSet(meta.name, next, doubles, localStorage, meta.passages);
       saved(next, tracklist);
     } catch {
       warn("Could not save this set. Your previous settings are unchanged.");
@@ -142,56 +142,52 @@ export function SetEditor({
           </div>
         </div>
         <p>{modes[mode]}</p>
-        {mode !== "Practice" && (
-          <>
-            <div className="setParams">
-              <Seconds
-                label="Minimum overlap"
-                value={minimum}
-                change={(minimum) => update({ minimum })}
-              />
-              <span>
-                {doubles.length} possible{" "}
-                {doubles.length === 1 ? "double" : "doubles"}
-              </span>
-            </div>
-            {!!doubles.length && (
-              <div className="setDoubles">
-                {doubles.map((d) => {
-                  const key = overlapKey(d);
-                  return (
-                    <div key={key}>
-                      <button
-                        aria-label={"Preview double at " + clock(d.start)}
-                        onClick={() => play({ start: d.start, end: d.end })}
-                      >
-                        ▶ {clock(d.start)}
-                      </button>
-                      <label>
-                        {mode === "Review" && (
-                          <input
-                            type="checkbox"
-                            checked={selected.has(key)}
-                            onChange={(e) =>
-                              update({
-                                accepted: e.target.checked
-                                  ? [...accepted, key]
-                                  : accepted.filter((k) => k !== key),
-                              })
-                            }
-                          />
-                        )}
-                        <span>
-                          {name(d.a)} + {name(d.b)}
-                        </span>
-                      </label>
-                      <small>{clock(d.end - d.start)}</small>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </>
+        <div className="setParams">
+          <Seconds
+            label="Minimum overlap"
+            value={minimum}
+            change={(minimum) => update({ minimum })}
+          />
+          <span>
+            {doubles.length} possible{" "}
+            {doubles.length === 1 ? "double" : "doubles"}
+          </span>
+        </div>
+        {!!doubles.length && (
+          <div className="setDoubles">
+            {doubles.map((d) => {
+              const key = overlapKey(d);
+              return (
+                <div key={key}>
+                  <button
+                    aria-label={"Preview double at " + clock(d.start)}
+                    onClick={() => play({ start: d.start, end: d.end })}
+                  >
+                    ▶ {clock(d.start)}
+                  </button>
+                  <label>
+                    {mode === "Review" && (
+                      <input
+                        type="checkbox"
+                        checked={selected.has(key)}
+                        onChange={(e) =>
+                          update({
+                            accepted: e.target.checked
+                              ? [...accepted, key]
+                              : accepted.filter((k) => k !== key),
+                          })
+                        }
+                      />
+                    )}
+                    <span>
+                      {name(d.a)} + {name(d.b)}
+                    </span>
+                  </label>
+                  <small>{clock(d.end - d.start)}</small>
+                </div>
+              );
+            })}
+          </div>
         )}
         {error && (
           <p role="alert" className="bad">

@@ -8,6 +8,8 @@ export type SourceTrack = {
   artist: string;
   label: string;
   isrc: string;
+  release_date?: string;
+  genre?: string;
   key: string;
   bpm: number;
   seconds: number;

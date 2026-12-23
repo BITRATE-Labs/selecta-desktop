@@ -93,6 +93,8 @@ fn label(row: &mut Entry, info: &TrackInfo, quality: &str) {
         ("BeatportTag", &info.id),
         ("Label", &info.label),
         ("ISRC", &info.isrc),
+        ("BeatportReleaseDate", &info.release_date),
+        ("BeatportGenre", &info.genre),
     ] {
         if !val.is_empty() {
             row.meta.insert(name.into(), val.clone());

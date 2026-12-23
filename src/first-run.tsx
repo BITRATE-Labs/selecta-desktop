@@ -1,3 +1,5 @@
+import { providers, providerNames } from "./music";
+import { AnalyticsPreferences } from "./analytics-ui";
 import { LoadOptions, PickupSettings } from "./pickup-settings";
 import { useState, useEffect } from "react";
 import { issue, send, type Library, type Snapshot, type Midi } from "./api";
@@ -95,9 +97,9 @@ export function FirstRun({
     </button>
   );
   const audio = s.audio;
-  const collections = Object.keys(lib.collections ?? {})
-    .filter((k) => k === "serato" || k === "virtualdj")
-    .map((k) => (k === "serato" ? "Serato" : "VirtualDJ"));
+  const collections = providers
+    .filter((k) => lib.collections?.[k])
+    .map((k) => providerNames[k]);
   return (
     <Pop
       title={step === 1 ? "Welcome to Selecta" : "Check your setup"}
@@ -169,9 +171,9 @@ export function FirstRun({
             )}
             {row(
               "linked-libraries",
-              "Serato & VirtualDJ",
+              "Music libraries",
               collections.length
-                ? collections.join(" and ") + " linked"
+                ? collections.join(", ") + " linked"
                 : "Import crates or playlists",
               "Open",
             )}
@@ -181,6 +183,7 @@ export function FirstRun({
               signed ? "Signed in" : "Connect your Beatport account",
               signed ? "Open" : "Connect",
             )}
+            <AnalyticsPreferences expanded />
           </>
         )}
         <div className="setupControls">

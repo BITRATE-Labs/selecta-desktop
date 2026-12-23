@@ -28,7 +28,10 @@ export function installMidi(
     window.dispatchEvent(new CustomEvent("notice", { detail: message }));
   };
   const control = new Controller((req) => {
-    void ask(req).catch((e) => notice(String(e)));
+    void ask(req).catch((e) => {
+      control.rejected(req);
+      notice(String(e));
+    });
   });
   let pickup = pickupPreferences(initial);
   control.setPickup(pickup);

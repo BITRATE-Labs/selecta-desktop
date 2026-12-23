@@ -1,3 +1,7 @@
+import { desktopSetup } from "./first-run";
+import { StartupSettings } from "./startup-room";
+import { analyticsConfigured } from "./analytics-ui";
+import { mayEditMixer } from "./room-control";
 import { DuplicateSetting } from "./playlist-duplicates";
 import { useState } from "react";
 import { clock, db, hasInputs, issue, send, slide, type Snapshot } from "./api";
@@ -19,6 +23,7 @@ import { ObsSetup } from "./panels";
 import { AgentControl } from "./agent-control";
 import { minutesLeft, type useRecordingFormat } from "./recordings";
 import "./settings.css";
+import { LabSettings } from "./lab-settings";
 
 const sections = [
   ["appearance", "Appearance", "settings"],
@@ -29,6 +34,7 @@ const sections = [
   ["recording", "Recording", "rec"],
   ["obs", "OBS & visuals", "signal"],
   ["privacy", "Connections & privacy", "shield"],
+  ["labs", "Labs", "flask"],
 ] as const;
 export type SettingsSection = (typeof sections)[number][0];
 type Props = Omit<
@@ -42,8 +48,10 @@ type Props = Omit<
   preview: (pane: Pane) => void;
   show: (
     panel:
+      | "linked-libraries"
       | "music"
       | "audio"
+      | "master"
       | "midi"
       | "mapping"
       | "jumps"
@@ -80,6 +88,46 @@ function RecordingOptions({ s, recording: r }: Pick<Props, "s" | "recording">) {
   }
   return (
     <>
+      {"__TAURI_INTERNALS__" in window && (
+        <>
+          <label>
+            Save sessions automatically
+            <input
+              type="checkbox"
+              checked={r.automatic}
+              onChange={(e) => r.setAutomatic(e.currentTarget.checked)}
+            />
+          </label>
+          <p>
+            Starts on first playback and keeps pauses in the same session.
+            Turning this off saves the current automatic take.
+          </p>
+        </>
+      )}
+      {"__TAURI_INTERNALS__" in window && (
+        <>
+          <label>
+            Performance mode
+            <input
+              type="checkbox"
+              checked={r.performance}
+              onChange={(e) => r.setPerformance(e.target.checked)}
+            />
+          </label>
+          <p>
+            {r.performance
+              ? "Performance counts the whole session as a live set. Make clips afterwards."
+              : "Practice stays out of live history. Mark Mix still counts."}{" "}
+            {(
+              s.record
+                ? !s.record[1]
+                : hasInputs(s.audio) || r.format === "audio"
+            )
+              ? "WAV alone can’t identify tracks or doubles."
+              : "Adjust the range later in Review → Edit set."}
+          </p>
+        </>
+      )}
       <fieldset disabled={!!s.record || busy}>
         <label>
           Save as
@@ -102,15 +150,6 @@ function RecordingOptions({ s, recording: r }: Pick<Props, "s" | "recording">) {
             : ""}
           Replay needs the original tracks. WAV excludes headphone cue.
         </p>
-        <label>
-          Performance mode
-          <input
-            type="checkbox"
-            checked={r.performance}
-            onChange={(e) => r.setPerformance(e.target.checked)}
-          />
-        </label>
-        <p>Flag moments during the set and make clips afterwards.</p>
         {info && (
           <>
             <h3>Save new recordings to</h3>
@@ -132,7 +171,9 @@ function RecordingOptions({ s, recording: r }: Pick<Props, "s" | "recording">) {
           </>
         )}
       </fieldset>
-      {s.record && <p>Stop recording to change these settings.</p>}
+      {s.record && !info?.automatic && (
+        <p>Stop recording to change these settings.</p>
+      )}
       {error && <p role="alert">{error}</p>}
     </>
   );
@@ -158,14 +199,7 @@ export function Settings({
     .flatMap((d, i) => (d.playing ? [i + 1] : []))
     .join(", ");
   const output = board.output;
-  const group = s.room?.group;
-  const readOnly =
-    !!s.review ||
-    !!(
-      group &&
-      group.timing.leader !== s.room?.role &&
-      !board.decks.some((d) => d.owner === s.room?.role)
-    );
+  const readOnly = !!s.review || !mayEditMixer(s);
   return (
     <Pop
       title="Settings"
@@ -208,6 +242,7 @@ export function Settings({
           <h2 id="sectionTitle">
             {sections.find(([key]) => section === key)?.[1]}
           </h2>
+          {section === "labs" && <LabSettings />}
           {section === "appearance" && (
             <>
               <ViewButtons view={view} selectView={selectView} />
@@ -338,23 +373,8 @@ export function Settings({
                         ? "Auto gain boosts first. Upward compression can add the rest."
                         : "Default +6 dB. Set to 0 for cuts only."}
                     </p>
-                    <p>
-                      Return to the mixer to adjust EQ, compression, soft clip
-                      and limiting while you listen.
-                    </p>
-                    <button
-                      onClick={() => {
-                        close();
-                        requestAnimationFrame(() =>
-                          document
-                            .querySelector<HTMLButtonElement>(
-                              '[data-id="output-master"]',
-                            )
-                            ?.click(),
-                        );
-                      }}
-                    >
-                      Open master controls
+                    <button onClick={() => show("master")}>
+                      Master EQ and dynamics
                     </button>
                   </details>
                 </>
@@ -385,6 +405,12 @@ export function Settings({
           )}
           {section === "library" && (
             <>
+              <button
+                disabled={!!s.review}
+                onClick={() => show("linked-libraries")}
+              >
+                Music libraries…
+              </button>
               <button disabled={!!s.review} onClick={() => show("music")}>
                 Music folders…
               </button>
@@ -426,6 +452,7 @@ export function Settings({
           )}
           {section === "privacy" && (
             <>
+              {desktopSetup && <StartupSettings />}
               <label>
                 Share previews in B2B
                 <input
@@ -441,7 +468,11 @@ export function Settings({
               </p>
               <div className="settingsActions">
                 <button onClick={() => show("vrdex")}>VRDex profile…</button>
-                <button onClick={() => show("usage")}>Usage analytics…</button>
+                {(desktopSetup || analyticsConfigured) && (
+                  <button onClick={() => show("usage")}>
+                    Usage analytics…
+                  </button>
+                )}
               </div>
               {on("agent") && (
                 <>

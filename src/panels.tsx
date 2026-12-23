@@ -1,6 +1,9 @@
+import { OutputPanel } from "./output";
 import { sharedOrigin } from "./shared-browser";
 import { sharedLoad } from "./sharing";
-import { readSets } from "./set-history";
+import { readSets, subscribeSets } from "./set-history";
+import { labelSet, type SessionMode } from "./session-label";
+import { readRecordedSet } from "./recordings";
 import { ClipEditor } from "./clip-editor";
 import { sourceEpoch, rowSource } from "./rekordbox";
 import { bindingName } from "./midi-targets";
@@ -43,15 +46,15 @@ export function ObsSetup({ s }: { s: Snapshot }) {
   return (
     <>
       <label>
-        Venue
+        Layout template
         <select
           value={venue}
           onChange={(e) =>
             setVenue(e.target.value === "orbit" ? "orbit" : "simple")
           }
         >
-          <option value="simple">ESRR · 1280 × 720</option>
-          <option value="orbit">Orbit · 1920 × 1080</option>
+          <option value="simple">Full frame</option>
+          <option value="orbit">Orbit UVs</option>
         </select>
       </label>
       <ObsConnect venue={venue} />
@@ -188,9 +191,110 @@ export function ObsOutput({ s }: { s: Snapshot }) {
     </section>
   );
 }
-export function AudioSetup({ s, close }: { s: Snapshot } & Close) {
-  const audio = s.audio;
-  const [tab, choose] = useState<"devices" | "obs">("devices");
+function ComputerCue({ audio }: { audio: Snapshot["audio"] }) {
+  const active = audio.desktop;
+  const [source, pick] = useState(active?.device ?? "");
+  const [level, setLevel] = useState(active?.level ?? 0.25);
+  const [error, warn] = useState("");
+  const [busy, wait] = useState(false);
+  const devices = audio.devices.filter(
+    (d) => d.name !== audio.choice.main && d.name !== audio.choice.phones,
+  );
+  const available = devices.some((d) => d.name === source);
+  async function toggle() {
+    wait(true);
+    warn("");
+    try {
+      await send("desktop_cue", { device: active ? "" : source, level });
+    } catch (e) {
+      warn(String(e));
+    } finally {
+      wait(false);
+    }
+  }
+  return (
+    <section className="computerCue" aria-label="Computer audio">
+      <div>
+        <strong>Computer audio in headphones</strong>
+        <button
+          type="button"
+          aria-pressed={!!active}
+          disabled={
+            busy ||
+            (!active && (!available || !audio.separate || !audio.running))
+          }
+          onClick={toggle}
+        >
+          {active ? "On" : "Off"}
+        </button>
+      </div>
+      {audio.separate && audio.running ? (
+        <>
+          <select
+            aria-label="Windows playback device to monitor"
+            value={source}
+            disabled={busy || !!active}
+            onChange={(e) => pick(e.target.value)}
+          >
+            <option value="">Choose a Windows playback device</option>
+            {devices.map((d, i) => (
+              <option key={i} value={d.name}>
+                {d.name}
+              </option>
+            ))}
+          </select>
+          <label>
+            Volume
+            <input
+              type="range"
+              min="0"
+              max="100"
+              value={Math.round(level * 100)}
+              disabled={busy}
+              onChange={(e) => {
+                const next = +e.target.value / 100;
+                setLevel(next);
+                if (active?.connected)
+                  send("desktop_cue_level", { level: next }).catch((e) =>
+                    warn(String(e)),
+                  );
+              }}
+            />
+            <output>{Math.round(level * 100)}%</output>
+          </label>
+          <small>
+            {active && !active.connected
+              ? "Device disconnected. Turn off to choose another."
+              : "Choose where Windows plays other apps. Keep Selecta on a different output."}
+          </small>
+        </>
+      ) : (
+        <small>Open a separate headphone output to monitor other apps.</small>
+      )}
+      {error && (
+        <p role="alert" className="bad">
+          {error}
+        </p>
+      )}
+    </section>
+  );
+}
+const audioTabs = ["devices", "master", "phones", "obs"] as const;
+type AudioTab = (typeof audioTabs)[number];
+const labels = {
+  devices: "Devices",
+  master: "Master EQ",
+  phones: "Speakers & headphones",
+  obs: "OBS",
+};
+export function AudioSetup({
+  s,
+  close,
+  initial,
+}: { s: Snapshot; initial: AudioTab } & Close) {
+  const audio = s.audio as Snapshot["audio"] & { browserChannels?: number };
+  const browser = audio.browserChannels != null;
+  const [tab, choose] = useState<AudioTab>(initial);
   const [driver, setDriver] = useState(audio.choice.asio ? "asio" : "wasapi");
   const [main, set] = useState(audio.choice.main);
   const [microphone, pickMic] = useState(audio.choice.microphone ?? "");
@@ -201,12 +305,15 @@ export function AudioSetup({ s, close }: { s: Snapshot } & Close) {
         ? "device/" + audio.choice.phones
         : "pair/" + String(audio.choice.pair),
   );
-  const channels = audio.devices.find((d) => d.name === main)?.channels || 2;
+  const channels =
+    !main && browser
+      ? audio.browserChannels!
+      : audio.devices.find((d) => d.name === main)?.channels || 2;
   const [error, warn] = useState("");
   // Outputs plugged in after launch. The snapshot carries the new list.
   useEffect(() => {
-    send("audio_devices").catch((e) => warn(String(e)));
-  }, []);
+    if (tab === "devices") send("audio_devices").catch((e) => warn(String(e)));
+  }, [tab]);
   async function apply() {
     const pair = cue.startsWith("pair/") ? +cue.slice(5) : 0;
     try {
@@ -225,19 +332,23 @@ export function AudioSetup({ s, close }: { s: Snapshot } & Close) {
     }
   }
   return (
-    <Pop title="Audio outputs" close={close}>
+    <Pop title="Audio" close={close} closeId="bus-close" dismissOutside>
       <div className="outputNav">
         <div
           className="audioTabs"
           role="tablist"
           aria-label="Audio destinations"
         >
-          {(["devices", "obs"] as const).map((key) => (
+          {audioTabs.map((key) => (
             <button
               role="tab"
               type="button"
               key={key}
-              data-id={key + "-tab"}
+              data-id={
+                key === "master" || key === "phones"
+                  ? "bus-" + key
+                  : key + "-tab"
+              }
               id={key + "-tab"}
               aria-controls={key + "-panel"}
               aria-selected={tab === key}
@@ -247,42 +358,44 @@ export function AudioSetup({ s, close }: { s: Snapshot } & Close) {
                 if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key))
                   return;
                 e.preventDefault();
+                const offset = e.key === "ArrowRight" ? 1 : -1;
                 const next =
                   e.key === "Home"
                     ? "devices"
                     : e.key === "End"
                       ? "obs"
-                      : tab === "devices"
-                        ? "obs"
-                        : "devices";
+                      : audioTabs[
+                          (audioTabs.indexOf(key) + offset + audioTabs.length) %
+                            audioTabs.length
+                        ];
                 choose(next);
                 document.getElementById(next + "-tab")?.focus();
               }}
             >
-              <Icon name={key === "devices" ? "speaker" : "signal"} size={16} />
-              {key === "devices" ? "Devices" : "OBS"}
+              <Icon
+                name={
+                  key === "phones"
+                    ? "phones"
+                    : key === "master"
+                      ? "waves"
+                      : key === "devices"
+                        ? "speaker"
+                        : "signal"
+                }
+                size={16}
+              />
+              {labels[key]}
               {key === "obs" && s.obs && <i aria-label="Sending audio" />}
             </button>
           ))}
         </div>
-        <button
-          type="button"
-          data-id="audio-master-eq"
-          onClick={() => {
-            close();
-            requestAnimationFrame(() =>
-              document
-                .querySelector<HTMLButtonElement>('[data-id="output-master"]')
-                ?.click(),
-            );
-          }}
-        >
-          Master EQ
-        </button>
         <span className="outputStatus" aria-label="Current output">
           {audio.detail}
         </span>
       </div>
+      {(tab === "master" || tab === "phones") && (
+        <OutputPanel key={tab} s={s} tab={tab} />
+      )}
       <div
         role="tabpanel"
         id="obs-panel"
@@ -327,7 +440,9 @@ export function AudioSetup({ s, close }: { s: Snapshot } & Close) {
                   phones("pair/0");
                 }}
               >
-                <option value="">Windows default device</option>
+                <option value="">
+                  {browser ? "Browser default" : "Windows default device"}
+                </option>
                 {audio.devices.map((d, i) => (
                   <option key={i} value={d.name}>
                     {d.name} · {d.channels} ch
@@ -339,7 +454,9 @@ export function AudioSetup({ s, close }: { s: Snapshot } & Close) {
               Headphones
               <select value={cue} onChange={(e) => phones(e.target.value)}>
                 <option value="pair/0">Off</option>
-                <option value="speakers">Cue through speakers</option>
+                {!browser && (
+                  <option value="speakers">Cue through speakers</option>
+                )}
                 {Array.from(
                   { length: Math.floor(channels / 2) - 1 },
                   (_, i) => (
@@ -349,7 +466,7 @@ export function AudioSetup({ s, close }: { s: Snapshot } & Close) {
                   ),
                 )}
                 {audio.devices
-                  .filter((d) => d.name !== main)
+                  .filter((d) => d.name !== main && (!browser || !!main))
                   .map((d, i) => (
                     <option key={i} value={"device/" + d.name}>
                       {d.name} · 1 + 2
@@ -357,6 +474,30 @@ export function AudioSetup({ s, close }: { s: Snapshot } & Close) {
                   ))}
               </select>
             </label>
+            {browser && (
+              <>
+                {navigator.mediaDevices &&
+                  "selectAudioOutput" in navigator.mediaDevices && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        send("audio_devices", { choose: true }).catch((e) =>
+                          warn(String(e)),
+                        )
+                      }
+                    >
+                      Allow an output
+                    </button>
+                  )}
+                <small>
+                  {channels >= 4
+                    ? "Use 3 + 4 only if they feed your headphones."
+                    : audio.devices.length >= 2
+                      ? "Choose a master device first, then a different output for headphones."
+                      : "This browser needs two authorized outputs or a four-channel default device for cue."}
+                </small>
+              </>
+            )}
             {cue === "speakers" && (
               <p>
                 While Cue is on, everyone near your speakers hears the cue mix.
@@ -387,10 +528,12 @@ export function AudioSetup({ s, close }: { s: Snapshot } & Close) {
               </label>
             )}
             {audio.choice.microphone && <LivePanel s={s} />}
-            <p>
-              If speakers disconnect, Selecta retries the same output while the
-              master mix continues.
-            </p>
+            {!browser && (
+              <p>
+                If speakers disconnect, Selecta retries the same output while
+                the master mix continues.
+              </p>
+            )}
             {(error || audio.error) && (
               <p className="bad">{error || audio.error}</p>
             )}
@@ -399,6 +542,7 @@ export function AudioSetup({ s, close }: { s: Snapshot } & Close) {
             </button>
           </>
         )}
+        {!browser && <ComputerCue audio={audio} />}
       </div>
     </Pop>
   );
@@ -723,13 +867,32 @@ export function Takes({
   s: Snapshot;
 } & Close) {
   const [rows, set] = useState<Take[]>();
-  const [reviews] = useState(() => {
+  function savedLabels() {
     try {
       return new Map(readSets().map((set) => [set.name, set]));
     } catch {
       return new Map<string, never>();
     }
-  });
+  }
+  const [reviews, setReviews] = useState(savedLabels);
+  useEffect(() => subscribeSets(() => setReviews(savedLabels())), []);
+  const [labeling, label] = useState<string>();
+  async function reclassify(row: Take, mode: SessionMode) {
+    if (labeling) return;
+    warn("");
+    label(row.name);
+    try {
+      const take = await readRecordedSet(row.name);
+      if (!take || take.info.frames !== row.info.frames) throw Error();
+      labelSet(localStorage, take, mode);
+    } catch {
+      warn(
+        "Couldn’t update this recording’s label. Check the recording folder and try again.",
+      );
+    } finally {
+      label(undefined);
+    }
+  }
   const [clip, cut] = useState<{ name: string; at?: number }>();
   const [pending, confirm] = useState<{ key: string; from: Snapshot }>();
   const [error, warn] = useState("");
@@ -831,7 +994,7 @@ export function Takes({
       ) : !rows ? (
         "Finding recordings…"
       ) : rows.length === 0 ? (
-        "Press Record to save your first mix here."
+        "Your saved sessions will appear here."
       ) : (
         rows.map((r) => (
           <div className="saved" key={r.name}>
@@ -844,8 +1007,45 @@ export function Takes({
                 {clock(r.info.frames, true)} ·{" "}
                 {r.info.actor === null ? "Incomplete" : roleName(r.info.actor)}
                 {r.info.wav ? " · Master WAV" : ""}
-                {reviews.get(r.name)?.frames === r.info.frames &&
-                  " · " + reviews.get(r.name)?.mode}
+                {r.info.actor !== null &&
+                  r.info.frames > 0 &&
+                  "__TAURI_INTERNALS__" in window && (
+                    <>
+                      {" "}
+                      ·{" "}
+                      <select
+                        aria-label={"Set label for " + timeLabel(r.name)}
+                        data-id={"label-" + r.name}
+                        data-hint={
+                          r.info.replay
+                            ? "Label this set for recommendations. Adjust its range in Review."
+                            : "WAV only · No track history"
+                        }
+                        disabled={!!labeling}
+                        value={
+                          reviews.get(r.name)?.frames === r.info.frames
+                            ? reviews.get(r.name)?.mode
+                            : ""
+                        }
+                        onChange={(e) => {
+                          const mode = e.target.value;
+                          if (mode === "Practice" || mode === "Performance")
+                            void reclassify(r, mode);
+                        }}
+                      >
+                        <option value="" disabled>
+                          Label set…
+                        </option>
+                        {reviews.get(r.name)?.mode === "Review" && (
+                          <option value="Review" disabled>
+                            Review
+                          </option>
+                        )}
+                        <option value="Practice">Practice</option>
+                        <option value="Performance">Performance</option>
+                      </select>
+                    </>
+                  )}
               </p>
               {r.info.incomplete && <p>{r.info.incomplete}</p>}
               <small>{r.folder}</small>
@@ -929,6 +1129,10 @@ export function Help({ close }: { close: () => void }) {
       </div>
       <div className="keyNotes">
         <p>
+          Load decks 5 to 8 with their number keys. Hold <kbd>Ctrl</kbd> +{" "}
+          <kbd>Alt</kbd> with the shortcuts above to control them.
+        </p>
+        <p>
           <kbd>⇧</kbd> Shift · <kbd>X</kbd> Swap bass · <kbd>[</kbd>{" "}
           <kbd>]</kbd> Crossfader
         </p>
@@ -988,9 +1192,9 @@ export function loadBlock(d: Deck, s: Snapshot, i: Side) {
 }
 // All entry points use the same rule. The desk checks again when accepting
 // a request, including reservations for files still being read.
-export function firstFreeDeck(s: Snapshot) {
+export function firstFreeDeck(s: Snapshot, available: Side[] = sides) {
   if (s.review) return undefined;
-  return sides.find((i) => {
+  return available.find((i) => {
     const d = (s.plan || s.view.board).decks[i];
     return (
       d.id === blank &&
@@ -1009,6 +1213,7 @@ export function load(
   smart = false,
   replace?: { before: number; mute: boolean },
   startMuted = false,
+  startAtZero = false,
 ) {
   if (song.unavailable) return Promise.reject(new Error(song.unavailable));
   const d = (s.plan || s.view.board).decks[i];
@@ -1056,6 +1261,7 @@ export function load(
       before: d.rev,
       replace: !!replace,
       muteOnLoad: replace?.mute || startMuted,
+      startAtZero,
       emptyOnly,
       smart,
     });
@@ -1068,6 +1274,7 @@ export function load(
       smart_before: smart ? d.rev : undefined,
       replace_before: replace?.before,
       mute_on_load: replace?.mute || startMuted,
+      start_at_zero: startAtZero,
     },
   });
 }

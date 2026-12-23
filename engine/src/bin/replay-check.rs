@@ -45,7 +45,37 @@ fn main() -> Result<()> {
             continue;
         }
         entry.path = root.join(entry.path);
-        clips.insert(entry.id, decode(&entry)?);
+        let clip = decode(&entry)?;
+        // A Studio take can switch to a newly prepared region mid-song.
+        // Replay only those saved pages that the original events used.
+        for page in history
+            .events
+            .iter()
+            .flat_map(|event| event.board.decks.iter())
+            .filter(|d| d.id == entry.id)
+            .filter_map(|d| d.detail)
+            .flat_map(|span| span.regions())
+        {
+            if clip.detail_ready(page) {
+                continue;
+            }
+            let path = take
+                .parent()
+                .and_then(|p| p.parent())
+                .context("Take profile")?
+                .join("Stems-v1")
+                .join(entry.id.to_string())
+                .join(format!("{page:04}.bin"));
+            let block = fs::read(&path)
+                .with_context(|| format!("Missing Studio page {}", path.display()))?;
+            ensure!(
+                block.len() == 32 + detail::BYTES
+                    && detail::cache_signature(entry.id, page, &block[32..]) == block[..32],
+                "Invalid Studio page"
+            );
+            clip.detail_publish(page, &block[32..])?;
+        }
+        clips.insert(entry.id, clip);
     }
     let mut player = Player::new(history.clone(), clips);
     ensure!(player.complete(), "Missing local clip");
@@ -81,7 +111,7 @@ fn main() -> Result<()> {
         let mut samples = reference.samples::<f32>();
         player.seek(start);
         let cur = player.cursor;
-        // A room recording can begin with all four decks empty.
+        // A room recording can begin with all decks empty.
         // Retrying before the first chosen edit must remain unavailable.
         let scene = history.inspect(start).sound;
         if scene.decks.iter().any(Deck::ready) {
@@ -136,7 +166,7 @@ fn main() -> Result<()> {
         "stereo_frames_compared":compared,
         "interior_effect_seeks":interior,
         "worst_absolute_sample_difference":worst,
-        "method":"Re-render from original audio files and local event log. Compare with the separate master WAV from frame zero and after seeking to every audible entry on all four decks. Check active effect, jog, key and sampler regions every half second. Verify paused startup and retry positions."
+        "method":"Re-render from original audio files and local event log. Compare with the separate master WAV from frame zero and after seeking to every audible entry on all decks. Check active effect, jog, key and sampler regions every half second. Verify paused startup and retry positions."
     });
     fs::write(dest, serde_json::to_vec_pretty(&report)?)?;
     println!("PASS {report}");

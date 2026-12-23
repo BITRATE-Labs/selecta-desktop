@@ -125,6 +125,8 @@ dialog.mapDesk {
   flex: 1;
 }
 .mapZones {
+  overflow-x: auto;
+  white-space: nowrap;
   padding: 2px;
   background: #0a0e14;
   gap: 1px;
@@ -132,7 +134,7 @@ dialog.mapDesk {
 }
 .mapZones button.bare {
   min-height: 25px;
-  padding: 3px 13px;
+  padding: 3px 9px;
   font-size: 0.94em;
   border-radius: 2px;
 }

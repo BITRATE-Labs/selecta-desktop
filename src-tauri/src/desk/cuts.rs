@@ -277,3 +277,121 @@ impl Desk {
         Ok(Value::Null)
     }
 }
+
+impl Desk {
+    fn drop_open(&self, v: &Value) -> Result<Value> {
+        use selecta_desk::catalog::{CueBasis, cue_basis, suggestions};
+        let id: Id = field(v, "id")?;
+        let entry = self.lib.lookup(id)?;
+        let clip = self.lib.load(id)?;
+        let mut marks: Marks = if v["marks"].is_null() {
+            entry.marks
+        } else {
+            field(v, "marks")?
+        };
+        marks.validate(clip.frames())?;
+        let basis = {
+            let data = self.data.lock();
+            let linked = data
+                .catalog
+                .sources()
+                .find_map(|l| l.items.get(&id.to_string()));
+            cue_basis(
+                marks,
+                &entry,
+                data.catalog.local.get(&id),
+                linked.is_some_and(|l| !l.tempos.is_empty()),
+            )
+        };
+        let draft = if basis == CueBasis::Detected {
+            self.lib.measure(&clip)
+        } else {
+            None
+        };
+        let mut has_grid = basis != CueBasis::Detected;
+        if let Some(a) = draft.as_ref().filter(|a| a.recommended) {
+            marks = a.grid_for(marks);
+            has_grid = true;
+        }
+        let info = suggestions(&clip, marks, basis, draft);
+        Ok(
+            json!({"id":id,"marks":marks,"frames":clip.frames(),"title":entry.title,"artist":entry.artist,"overview":clip.window_peaks(0,clip.frames())?,"suggestions":info["suggestions"],"has_grid":has_grid}),
+        )
+    }
+
+    pub(super) fn drop_command(&self, cmd: &str, v: &Value) -> Result<Value> {
+        if cmd == "drop_open" {
+            return self.drop_open(v);
+        }
+        let target = self.mode.lock().session()?.live.clone();
+        if cmd == "drop_listen" {
+            let request: DropRequest = field(v, "preview")?;
+            self.preview_output(true)?;
+            let (reference, old) = {
+                let mut live = target.lock();
+                let reference = request.reference_clip(&live.mix)?;
+                ensure!(request.token > live.drop_token, "Preview cancelled");
+                live.drop_token = request.token;
+                live.pending_drop = Some(request.token);
+                (reference, live.drop_preview.take())
+            };
+            drop(old);
+            // Never hold the session or mixer lock over decoding or pre-roll.
+            let candidate = self.lib.load(request.candidate.id)?;
+            let preview = DropPreview::prepare(request, reference, candidate)?;
+            let plan = preview.plan;
+            let mode = self.mode.lock();
+            ensure!(
+                Arc::ptr_eq(&target, &mode.session()?.live),
+                "Session changed"
+            );
+            self.preview_output(true)?;
+            let mut live = target.lock();
+            ensure!(
+                live.pending_drop == Some(request.token),
+                "Preview cancelled"
+            );
+            live.pending_drop = None;
+            request.reference_clip(&live.mix)?;
+            live.drop_preview = Some(preview);
+            return Ok(json!(plan));
+        }
+        let token: u64 = field(v, "token")?;
+        let output = if cmd == "drop_stop" {
+            Ok(())
+        } else {
+            self.preview_output(true)
+        };
+        let mut live = target.lock();
+        if cmd == "drop_stop" || output.is_err() {
+            // Stop can arrive before its start handler enters the decode pool.
+            live.drop_token = live.drop_token.max(token);
+            if live.pending_drop == Some(token) {
+                live.pending_drop = None;
+            }
+            if live
+                .drop_preview
+                .as_ref()
+                .is_some_and(|p| p.token() == token)
+            {
+                let old = live.drop_preview.take();
+                drop(live);
+                drop(old);
+            }
+            output?;
+            return Ok(Value::Null);
+        }
+        let active = live.drop_preview.as_mut().filter(|p| p.token() == token);
+        if cmd == "drop_status" {
+            let position = active.and_then(|p| {
+                p.heartbeat();
+                p.position()
+            });
+            return Ok(json!({"position":position}));
+        }
+        if let Some(p) = active {
+            p.levels(field(v, "gain")?, field(v, "blend")?)?;
+        }
+        Ok(Value::Null)
+    }
+}

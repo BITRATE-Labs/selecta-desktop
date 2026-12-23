@@ -29,7 +29,12 @@ export const midi: {
   read?: () => PickupPreferences;
   write?: (value: PickupPreferences) => Promise<void>;
 } = {};
+export const outputs: {
+  refresh?: (choose: boolean) => Promise<void>;
+  open?: (choice: import("../../src/api").Choice) => Promise<void>;
+} = {};
 export const music: {
+  cover?: (id: string) => Promise<string | null>;
   import?: (o: { nested?: boolean; analyze?: boolean }) => Promise<unknown>;
   cancel?: () => void;
 } = {};
@@ -37,12 +42,19 @@ export const music: {
 // Each has a `page` row in PARITY.md.
 export const page: Record<string, (args: Record<string, unknown>) => unknown> =
   {
+    audio_devices: (args) =>
+      outputs.refresh!((args.req as { choose?: boolean }).choose === true),
+    audio: (args) =>
+      outputs.open!(
+        (args.req as { choice: import("../../src/api").Choice }).choice,
+      ),
     midi: () => ({ pickup: midi.read!() }),
     midi_pickup: (args) => midi.write!(args.req as PickupPreferences),
     // A folder picked (or its files, where the browser can't remember a
     // folder), read here, never uploaded.
     import: (args) => music.import!(args.req as { nested?: boolean }),
     cancel_import: () => void music.cancel?.(),
+    cover: (args) => music.cover!((args.req as { id: string }).id),
     log: (args) => {
       const req = args.req as { action?: string; text?: string };
       if (req.action === "crashed") return false;

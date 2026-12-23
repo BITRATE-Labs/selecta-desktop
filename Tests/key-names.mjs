@@ -1,5 +1,11 @@
 import assert from "node:assert/strict";
-import { keyHint, displayKey, phaseAt } from "../src/music.ts";
+import {
+  keyPairs,
+  filterKeys,
+  keyHint,
+  displayKey,
+  phaseAt,
+} from "../src/music.ts";
 
 // An independent list in wheel order catches circular table mistakes.
 const expected = {
@@ -52,3 +58,15 @@ for (let beat = -32; beat < 1000; beat++)
 console.log(
   "PASS opposite key tooltip in all 24 keys, transpositions, no invented key, beat numbers 1 to 4",
 );
+
+assert.equal(keyPairs.length, 12);
+assert.equal(new Set(keyPairs.flatMap((k) => k.split("/"))).size, 24);
+for (const [i, pair] of keyPairs.entries()) {
+  assert.equal(pair, i + 1 + "A/" + (((i + 3) % 12) + 1) + "B");
+  const [a, b] = pair.split("/");
+  assert.equal(displayKey(displayKey(a, false).slice(0, -1)), b);
+  assert.deepEqual(filterKeys(pair), [a.toLowerCase(), b.toLowerCase()]);
+}
+assert.deepEqual(filterKeys("Fm"), ["4a"]);
+assert.deepEqual(filterKeys("7B"), ["7b"]);
+assert.equal(filterKeys(""), null);

@@ -156,7 +156,8 @@ fn refreshed_library_preserves_custom_cues_hidden_imports_and_local_lists() {
         None,
     )
     .unwrap();
-    assert_eq!(c.playlists[1].ids, [id.to_string(), id.to_string()]);
+    assert_eq!(c.playlists[0].ids, [id.to_string(), id.to_string()]);
+    assert_eq!(c.playlists[1].name, "Warm up");
     assert_eq!(
         c.linked.as_ref().unwrap().items[&id.to_string()].fields["PlayCount"],
         "19"
@@ -508,7 +509,7 @@ fn flx10_master_matches_the_deck_button_on_repeated_presses() -> Result<()> {
         assert_eq!(b.decks[3].leader, side as usize);
         assert!(b.decks[3].sync);
         assert!(
-            b.decks
+            b.decks[..4]
                 .iter()
                 .all(|d| !d.playing && d.starts == 0 && d.pos == 48_000.)
         );

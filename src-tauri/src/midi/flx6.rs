@@ -383,7 +383,7 @@ impl Driver {
             }
         }
 
-        for (i, d) in p.board.decks.iter().enumerate() {
+        for (i, d) in p.board.decks.iter().take(4).enumerate() {
             let number = i as u8;
             let channel = 0x90 + number;
             let sampler = i == 3 && self.sampler;

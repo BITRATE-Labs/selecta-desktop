@@ -39,6 +39,31 @@ export function suggestedCredit(track?: Pick<Song, "artist" | "title">) {
   return credit.length > 160 || credit.endsWith(" -") ? "ID" : credit;
 }
 
+// These are editable suggestions. Local tags cannot prove a public release.
+export function publicCredit(track?: Pick<Song, "artist" | "title">) {
+  const full = suggestedCredit(track);
+  if (!track || full === "ID") return { initial: "ID", full };
+  const sensitive =
+    /\b(?:dubplate|private|unreleased|exclusive|promo|vip|id|v\d+)\b/i.test(
+      full,
+    );
+  const artist = suggestedCredit({ artist: track.artist, title: "ID" });
+  const title = track.title
+    .replace(/\s*(?:\([^()]*\b(?:remix|edit|bootleg|flip|vip)\)|vip)\s*$/i, "")
+    .trim();
+  const base =
+    title && title !== track.title.trim()
+      ? suggestedCredit({ artist: track.artist, title })
+      : undefined;
+  return {
+    initial: sensitive ? "ID" : full,
+    full,
+    artist,
+    base,
+    edit: base && base.length <= 150 ? base + " (ID Edit)" : undefined,
+  };
+}
+
 export function descriptionText(entries: { label: string }[]) {
   return [
     "Track List:",

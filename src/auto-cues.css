@@ -60,6 +60,13 @@
 .gridDraft button {
   margin-left: auto;
 }
+.gridDraft[data-difference] {
+  background: #282319;
+  box-shadow: inset 3px 0 #ecb858;
+}
+.gridDraft[data-difference] :is(strong, small) {
+  color: #ffcf7d;
+}
 .cueListenRoute {
   display: flex;
   flex-wrap: wrap;

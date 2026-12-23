@@ -1,3 +1,5 @@
+import { Friends } from "./friends";
+import { version as appVersion } from "../package.json";
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState, type MouseEvent, type ReactNode } from "react";
 import { Avatar } from "./room-people";
@@ -196,7 +198,7 @@ export function Caption({
         </button>
         <strong data-drag>
           Selecta
-          {update && <small data-drag>{update.current.app}</small>}
+          <small data-drag>{appVersion}</small>
         </strong>
       </div>
       {children}
@@ -342,6 +344,9 @@ export function ProfileControl({
           </button>
         </form>
         {title && <div className="profileRoom">Room · {title}</div>}
+        {import.meta.env.VITE_SELECTA_FRIENDS === "true" && (
+          <Friends room={room} name={local.name} closeMenu={close} />
+        )}
         {"__TAURI_INTERNALS__" in window && (
           <button
             className="bare"

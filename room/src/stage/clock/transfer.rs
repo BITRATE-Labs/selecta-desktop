@@ -89,7 +89,8 @@ fn spare_pages(
 // decks. Spread spare transfers in a large room. At the maximum spacing
 // each receiver still has room for 25 pages/s before urgent transfers.
 fn spare_period(listeners: usize) -> u64 {
-    listeners.saturating_sub(DECKS).min(20) as u64 * 96
+    // This threshold tracks the network budget and is independent of mixer width.
+    listeners.saturating_sub(4).min(20) as u64 * 96
 }
 // Keep half the credits free for a jump, a loop or a different edit. Allow
 // several different background pages on the wire during a round trip.

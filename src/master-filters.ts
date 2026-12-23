@@ -1,7 +1,7 @@
 import type { Board, Song } from "./api";
-import { displayKey, keyboardNotes, tempo } from "./music.ts";
+import { displayKey, keyboardNotes, keyPairs, tempo } from "./music.ts";
 
-// A pane copies the displayed value once. Recommendations can use a fallback
+// Follow the displayed value. Recommendations can use a fallback
 // deck and coarser tempo, but either would be misleading on a master button.
 export function masterFilters(
   board: Board,
@@ -20,4 +20,11 @@ export function masterFilters(
     key: /^(?:[1-9]|1[0-2])[AB]$/.test(key) ? key : "",
     tempo: effectiveBpm >= 30 && effectiveBpm <= 360 ? tempo(effectiveBpm) : "",
   };
+}
+
+export type KeyMode = 0 | 1 | 2;
+export function followMasterKey(key: string, mode: KeyMode = 0) {
+  if (!key) return "";
+  const pair = keyPairs.find((pair) => pair.split("/").includes(key));
+  return pair ? (mode === 0 ? pair : pair.split("/")[mode - 1]) : "";
 }

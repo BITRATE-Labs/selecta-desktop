@@ -6,6 +6,99 @@ use std::{
     time::{Duration, Instant},
 };
 #[test]
+fn automatic_take_starts_on_first_play_and_checkpoints_through_pauses() {
+    let root = scratch("automatic");
+    let mut live = Live::default();
+    let id = Id([3; 32]);
+    let n = RATE as usize;
+    live.mix.clips[0] = Some(Arc::new(Clip::new(id, vec![[0.2; 2]; n * 5])));
+    live.mix.board.decks[0] = Deck {
+        id,
+        length: n * 5,
+        ..Default::default()
+    };
+    live.armed =
+        Some(Recorder::prepare_session(root.clone(), true, true, Actor::Solo, true).unwrap());
+    let mut buf = [Output::default(); BLOCK];
+    live.render(&mut buf);
+    assert!(live.recorder.is_none());
+    live.mix.board.decks[0].playing = true;
+    live.render(&mut buf);
+    assert_eq!(
+        live.recorder.as_ref().unwrap().accepted_frames(),
+        BLOCK as u64
+    );
+    live.mix.board.decks[0].playing = false;
+    for _ in 0..(n * 3 / BLOCK) {
+        live.render(&mut buf);
+    }
+    let mut rec = live.recorder.take().unwrap();
+    let frames = rec
+        .snapshot_wav()
+        .unwrap()
+        .recv_timeout(Duration::from_secs(5))
+        .unwrap();
+    assert!(frames >= (n * 2) as u64);
+    assert!(root.join("checkpoint.json").exists());
+    assert!(!root.join("take.json").exists());
+    let recovered = History::open(&root).unwrap();
+    assert!((2 * RATE as u64..=frames).contains(&recovered.info.frames));
+    assert!(
+        hound::WavReader::open(root.join("master.wav"))
+            .unwrap()
+            .duration()
+            >= RATE * 2
+    );
+    assert_eq!(rec.close().unwrap().frames, frames);
+    assert!(root.join("take.json").exists());
+    assert!(!root.join("checkpoint.json").exists());
+    fs::remove_dir_all(root).unwrap();
+}
+#[test]
+fn abrupt_exit_recovers_replay_and_master_without_finalizing() {
+    const CHILD: &str = "SELECTA_TEST_INTERRUPTED_WRITER";
+    if let Some(dir) = std::env::var_os(CHILD) {
+        let mut live = Live::default();
+        let mut rec = Recorder::prepare_session(dir.into(), true, true, Actor::Solo, true).unwrap();
+        rec.attach(&live.mix);
+        live.recorder = Some(rec);
+        for _ in 0..(RATE as usize * 3 / BLOCK) {
+            live.render(&mut [Output::default(); BLOCK]);
+        }
+        live.recorder
+            .as_mut()
+            .unwrap()
+            .snapshot_wav()
+            .unwrap()
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap();
+        std::process::exit(37);
+    }
+    let root = scratch("abrupt");
+    let result = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "abrupt_exit_recovers_replay_and_master_without_finalizing",
+        ])
+        .env(CHILD, &root)
+        .status()
+        .unwrap();
+    assert_eq!(result.code(), Some(37));
+    assert!(!root.join("take.json").exists());
+    use std::io::Write;
+    fs::OpenOptions::new()
+        .append(true)
+        .open(root.join("moves.jsonl"))
+        .unwrap()
+        .write_all(b"{")
+        .unwrap();
+    let history = History::open(&root).unwrap();
+    let wav = hound::WavReader::open(root.join("master.wav")).unwrap();
+    assert!(history.info.frames >= 2 * RATE as u64);
+    assert!(u64::from(wav.duration()) >= history.info.frames);
+    fs::remove_dir_all(root).unwrap();
+}
+#[test]
 fn display_clock_and_worker_backlog_are_independent() {
     let root = scratch("display");
     fs::create_dir_all(&root).unwrap();
@@ -98,6 +191,64 @@ fn display_clock_and_worker_backlog_are_independent() {
 }
 
 // Two parallel tests can observe the same Windows timestamp.
+#[test]
+fn clip_crosses_master_parts_without_repeating_or_skipping_a_frame() {
+    let root = scratch("parts");
+    fs::create_dir_all(&root).unwrap();
+    for (name, values) in [("master.wav", [0.1f32, 0.2]), ("master-2.wav", [0.3, 0.4])] {
+        let mut writer = hound::WavWriter::create(
+            root.join(name),
+            hound::WavSpec {
+                channels: 2,
+                sample_rate: RATE,
+                bits_per_sample: 32,
+                sample_format: hound::SampleFormat::Float,
+            },
+        )
+        .unwrap();
+        for v in values {
+            writer.write_sample(v).unwrap();
+            writer.write_sample(-v).unwrap();
+        }
+        writer.finalize().unwrap();
+    }
+    let mut audio = excerpt::RecordingAudio::from_path(&root.join("master.wav"), 4).unwrap();
+    let selection = excerpt::Selection {
+        start: 1,
+        end: 3,
+        fade_in: 0,
+        fade_out: 0,
+        curve: excerpt::Curve::Linear,
+    };
+    let out = root.join("test.wav");
+    audio
+        .write(selection, &mut fs::File::create(&out).unwrap())
+        .unwrap();
+    let actual = hound::WavReader::open(out)
+        .unwrap()
+        .into_samples::<i16>()
+        .map(Result::unwrap)
+        .collect::<Vec<_>>();
+    assert_eq!(actual, [6553, -6553, 9830, -9830]);
+    let path = root.join("upload.wav");
+    audio.write_master(1, 3, &path).unwrap();
+    let upload = hound::WavReader::open(&path).unwrap();
+    assert_eq!(upload.duration(), 2);
+    assert_eq!(upload.spec().sample_rate, RATE);
+    assert_eq!(upload.spec().channels, 2);
+    assert_eq!(
+        upload
+            .into_samples::<f32>()
+            .map(Result::unwrap)
+            .collect::<Vec<_>>(),
+        [0.2, -0.2, 0.3, -0.3]
+    );
+    assert!(audio.write_master(1, 3, &path).is_err());
+    assert!(audio.write_master(2, 1, &root.join("bad.wav")).is_err());
+    assert!(!root.join("bad.wav").exists());
+    drop(audio);
+    fs::remove_dir_all(root).unwrap();
+}
 fn scratch(case: &str) -> std::path::PathBuf {
     let path = std::env::current_dir()
         .unwrap()

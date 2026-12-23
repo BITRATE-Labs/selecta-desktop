@@ -1,8 +1,11 @@
+import { useDeckPresentation } from "./deck-presentation";
+import { useVisibleSides } from "./deck-count";
 import { startRowDrag } from "./row-drag";
+import { jogLayer } from "./deck-order";
+import { roomInterruption } from "./room-control";
 import { useRef, useState } from "react";
 import {
   issue,
-  sides,
   listening,
   type Deck,
   type Side,
@@ -25,7 +28,7 @@ import { ChannelMeter, Fader } from "./widgets";
 import { Icon } from "./icons";
 import { changeScale } from "./visible-audio";
 import { TimingTools } from "./deck-tools";
-import { MarkJumps } from "./mark-call";
+import { MarkJumps, TransportSnap } from "./mark-call";
 import { hint } from "./deck-hints";
 import { Wave } from "./waves";
 import { PerformancePads } from "./pads";
@@ -163,7 +166,10 @@ export function Strip({
   const [bars, setBars] = useState(4),
     [jump, selectJump] = useState(8),
     [over, highlight] = useState(false);
+  const sides = useVisibleSides();
+  const presentation = useDeckPresentation(i);
   const pressedControl = useRef(false);
+  const jog = jogLayer(i, s.pads.layer, !!s.review);
   const b = s.view.board,
     d = b.decks[i],
     room = s.room;
@@ -175,8 +181,11 @@ export function Strip({
     shift = d.key_pad ? keyboardNotes[d.key_pad - 1] : d.key_shift,
     empty = d.id === blank,
     mine = owned(s, i),
+    locked = !!room && room.role !== "solo" && !mayUse(d, s),
     following = d.sync && d.leader !== i,
-    readOnly = !ready || !mine || !!s.checking?.[i];
+    interruption = roomInterruption(room),
+    running = d.playing && !interruption,
+    readOnly = !ready || !mine || !!s.checking?.[i] || !!interruption;
   const forecast = s.plan?.decks[i],
     pending =
       forecast && forecast.id === d.id && forecast.playing !== d.playing;
@@ -196,14 +205,28 @@ export function Strip({
       : undefined;
   const marks =
     layout.marks && ready ? (
-      <MarkJumps i={i} s={s} songs={songs} disabled={readOnly} />
+      <MarkJumps
+        snapInTransport={layout.transport === "snap"}
+        i={i}
+        s={s}
+        songs={songs}
+        disabled={readOnly}
+      />
     ) : null;
   return (
     <section
-      className={"deck " + which + (over && canLoad ? " over" : "")}
+      className={"deck " + which + (over && canLoad && !locked ? " over" : "")}
+      data-locked={locked || undefined}
       data-point={"deck" + i}
-      aria-label={"Deck " + name}
+      aria-label={"Deck " + name + (locked ? ", locked" : "")}
       onDragOver={(e) => {
+        if (locked) {
+          e.dataTransfer.dropEffect = "none";
+          // The window file importer clears its drop indicator on a
+          // claimed event. A library drag instead needs a rejected event.
+          if (hasFiles(e.dataTransfer)) e.preventDefault();
+          return;
+        }
         // Take the drop even when the deck is busy, so it can say why.
         if (
           hasFiles(e.dataTransfer) ? canLoad : acceptsTrack(e.dataTransfer, i)
@@ -220,6 +243,7 @@ export function Strip({
       onDrop={(e) => {
         e.preventDefault();
         highlight(false);
+        if (locked) return;
         if (hasFiles(e.dataTransfer))
           dropFiles(i, e.dataTransfer, canLoad, !e.altKey);
         else if (acceptsTrack(e.dataTransfer, i))
@@ -227,7 +251,7 @@ export function Strip({
       }}
     >
       <div className="deckBody">
-        {replacement && (
+        {replacement && !locked && (
           <div
             className="liveReplace"
             role="group"
@@ -258,20 +282,21 @@ export function Strip({
         )}
         <div
           className="deckHead"
-          draggable={!!draggableSong}
+          data-jog={jog}
+          draggable={!locked && !!draggableSong}
           onPointerDownCapture={(e) => {
             pressedControl.current = !!(e.target as Element).closest(
               'button, input, select, a, [role="button"], [role="menu"]',
             );
           }}
           onPointerDown={(e) => {
-            if (draggableSong && !pressedControl.current)
+            if (!locked && draggableSong && !pressedControl.current)
               startRowDrag(e.nativeEvent, e.currentTarget, (data) =>
                 grabTrack(data, draggableSong, { deck: i }),
               );
           }}
           onDragStart={(e) => {
-            if (!draggableSong || pressedControl.current) {
+            if (locked || !draggableSong || pressedControl.current) {
               e.preventDefault();
               return;
             }
@@ -283,13 +308,22 @@ export function Strip({
             data-id={"clone-" + i}
             disabled={
               !ready ||
+              locked ||
               !!s.review ||
               !!listening(s) ||
               external(s.audio, i) ||
               !!s.checking?.[i]
             }
             popoverTarget={"clone-to-" + i}
-            aria-label={"Clone deck " + name}
+            aria-label={
+              "Clone deck " +
+              name +
+              (jog
+                ? jog === "L"
+                  ? ", left jog selected"
+                  : ", right jog selected"
+                : "")
+            }
             onClick={(e) => {
               const menu = document.getElementById("clone-to-" + i)!;
               const b = e.currentTarget.getBoundingClientRect();
@@ -299,16 +333,17 @@ export function Strip({
             }}
             className={
               "deckNo" +
-              (s.pads.layer[i] && !s.review ? " activeLayer" : "") +
+              (jog ? " activeLayer" : "") +
               (s.pads.layer_key[i & 1] ? " switchingLayer" : "")
             }
             data-hint={
-              s.pads.layer[i] && !s.review
-                ? "Jog · " +
+              jog
+                ? (jog === "L" ? "Left jog · " : "Right jog · ") +
                   (s.pads.bend_only[i] ? "Pitch bend only" : "Vinyl touch")
                 : "Clone deck " + name
             }
           >
+            {jog && <span aria-hidden="true">{jog}</span>}
             {name}
           </button>
           <div
@@ -326,6 +361,8 @@ export function Strip({
                   const other = b.decks[j],
                     plan = s.plan?.decks[j];
                   const blocked =
+                    locked ||
+                    listening(s) ||
                     other.playing ||
                     plan?.playing ||
                     other.holding ||
@@ -335,7 +372,7 @@ export function Strip({
                     s.checking?.[j] ||
                     external(s.audio, j) ||
                     (!other.length && other.id !== blank) ||
-                    (!!other.owner && !mayUse(other, s)) ||
+                    !mayUse(other, s) ||
                     b.decks.some((x, k) => k !== j && x.sync && x.leader === j);
                   return (
                     <button
@@ -380,10 +417,10 @@ export function Strip({
                   }
                 : undefined
             }
-            data-midi={"abcd"[i] + ".load"}
+            data-midi={cssSide(i) + ".load"}
           >
             {empty ? (
-              canLoad ? (
+              canLoad && !locked ? (
                 <button
                   type="button"
                   className="bare emptyLoad"
@@ -450,7 +487,7 @@ export function Strip({
             <small>BPM</small>
           </div>
           {(layout.parts ||
-            s.pads.dual[i & 1] ||
+            (i < 4 && s.pads.dual[i & 1]) ||
             d.part_eq ||
             d.parts != null) && <TrackParts s={s} i={i} readOnly={readOnly} />}
           <button
@@ -482,30 +519,37 @@ export function Strip({
               : "")
           }
         >
-          <span className={"trackStatus " + (d.playing ? "running" : "")}>
-            {external(s.audio, i)
-              ? s.audio.local.line[i]
-                ? "Line"
-                : "Phono"
-              : s.checking?.[i]
+          <span
+            className={"trackStatus " + (running ? "running" : "")}
+            data-hint={ready ? interruption : undefined}
+          >
+            {ready && interruption
+              ? interruption === "Reconnecting"
                 ? "Wait"
-                : error
-                  ? "Reload"
-                  : waiting
-                    ? "Wait"
-                    : held
-                      ? "Cue"
-                      : d.playing
-                        ? bpm(b, i) === 0
-                          ? "Stop"
-                          : "Play"
-                        : ready
-                          ? d.pos >= d.length
-                            ? "End"
-                            : "Ready"
-                          : empty
-                            ? "Empty"
-                            : "Wait"}
+                : "Off"
+              : external(s.audio, i)
+                ? s.audio.local.line[i]
+                  ? "Line"
+                  : "Phono"
+                : s.checking?.[i]
+                  ? "Wait"
+                  : error
+                    ? "Reload"
+                    : waiting
+                      ? "Wait"
+                      : held
+                        ? "Cue"
+                        : d.playing
+                          ? bpm(b, i) === 0
+                            ? "Stop"
+                            : "Play"
+                          : ready
+                            ? d.pos >= d.length
+                              ? "End"
+                              : "Ready"
+                            : empty
+                              ? "Empty"
+                              : "Wait"}
           </span>
           {ready && layout.times !== "remaining" && <time>{clock(d.pos)}</time>}
           {ready && layout.times !== "elapsed" && (
@@ -552,7 +596,7 @@ export function Strip({
             view={layout}
             readonly={!mine}
             error={error}
-            load={canLoad ? () => load(i) : undefined}
+            load={canLoad && !locked ? () => load(i) : undefined}
           />
         )}
         {layout.overview && (
@@ -574,6 +618,7 @@ export function Strip({
         )}
         {error && noWave && <small className="bad warning">{error}</small>}
         <div
+          inert={locked}
           className={
             "instruments " +
             (noWave ? "fills" : "") +
@@ -600,7 +645,7 @@ export function Strip({
                     disabled={readOnly}
                     className={loop ? "on" : ""}
                     onClick={() => go("toggle_loop", bars)}
-                    data-midi={"abcd"[i] + ".loop"}
+                    data-midi={cssSide(i) + ".loop"}
                     aria-label={"Loop " + name}
                     aria-pressed={loop}
                   >
@@ -629,7 +674,7 @@ export function Strip({
                 <div className="joined jump" data-hint="Jump by bars">
                   <button
                     disabled={readOnly}
-                    data-midi={"abcd"[i] + ".back"}
+                    data-midi={cssSide(i) + ".back"}
                     aria-label={"Jump back " + jump + " bars"}
                     onClick={() => go("jump", -jump)}
                   >
@@ -649,7 +694,7 @@ export function Strip({
                   </select>
                   <button
                     disabled={readOnly}
-                    data-midi={"abcd"[i] + ".ahead"}
+                    data-midi={cssSide(i) + ".ahead"}
                     aria-label={"Jump forward " + jump + " bars"}
                     onClick={() => go("jump", jump)}
                   >
@@ -659,9 +704,20 @@ export function Strip({
               )}
             </div>
           )}
-          <div className="transport">
+          <div className="transport" data-transport={layout.transport}>
+            {layout.transport === "snap" && (
+              <TransportSnap
+                i={i}
+                s={s}
+                songs={songs}
+                disabled={readOnly || !ready}
+              />
+            )}
             <button
-              data-midi={"abcd"[i] + ".hold"}
+              data-midi={cssSide(i) + ".hold"}
+              hidden={
+                layout.transport === "minimal" || layout.transport === "snap"
+              }
               className={"playRing hold " + (held ? "lit" : "")}
               aria-label={"Hold Cue " + name}
               {...hint(
@@ -694,17 +750,20 @@ export function Strip({
               Cue{layout.keys && <kbd>{hotkey(i, "S", "K")}</kbd>}
             </button>
             <button
-              data-midi={"abcd"[i] + ".play"}
+              data-midi={cssSide(i) + ".play"}
               data-id={"play" + i}
-              className={"playRing play " + (d.playing ? "lit" : "")}
+              className={"playRing play " + (running ? "lit" : "")}
               data-hint={
+                interruption ??
                 (d.playing ? "Pause" : "Play") +
-                " " +
-                name +
-                " · " +
-                hotkey(i, "A", "L")
+                  " " +
+                  name +
+                  " · " +
+                  hotkey(i, "A", "L")
               }
-              aria-label={(d.playing ? "Pause" : "Play") + " " + name}
+              aria-label={
+                (interruption ?? (d.playing ? "Pause" : "Play")) + " " + name
+              }
               disabled={readOnly || pending}
               onPointerDown={(event) => {
                 if (
@@ -721,8 +780,14 @@ export function Strip({
                   go(d.playing ? "pause" : "play");
               }}
             >
-              <Icon name={d.playing ? "pause" : "play"} fill size={24} />
-              <span className="sr">{d.playing ? "Pause" : "Play"}</span>
+              <Icon
+                name={interruption ? "clock" : running ? "pause" : "play"}
+                fill={!interruption}
+                size={24}
+              />
+              <span className="sr">
+                {interruption ?? (running ? "Pause" : "Play")}
+              </span>
               {layout.keys && <kbd>{hotkey(i, "A", "L")}</kbd>}
             </button>
           </div>
@@ -737,11 +802,11 @@ export function Strip({
           />
         </div>
       </div>
-      {layout.pitch && (
+      {(presentation ? presentation === "full" : layout.pitch) && (
         <div className="tempoRail">
           <select
             disabled={readOnly}
-            data-midi={"abcd"[i] + ".range"}
+            data-midi={cssSide(i) + ".range"}
             aria-label={"Tempo range " + name}
             {...hint(
               "Tempo range",

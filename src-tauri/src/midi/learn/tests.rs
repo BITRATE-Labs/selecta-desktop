@@ -83,3 +83,16 @@ fn one_pad_slot_has_exactly_one_override_for_press_and_release() {
     assert!(shape("a.master").is_none());
     assert!(shape("mix.hold").is_none());
 }
+#[test]
+fn learned_faders_address_all_eight_decks() {
+    for (i, side) in "abcdefgh".chars().enumerate() {
+        let target = format!("{side}.fader");
+        let mut m = pending(&target, "spare");
+        m.parse("spare", &[0xb0, 16, 12]);
+        m.accept_fixture();
+        assert_eq!(m.parse("spare", &[0xb0, 16, 64]).unwrap().target, target);
+        assert_eq!(super::super::deck_side(&side.to_string()), Some(i));
+    }
+    assert!(shape("i.fader").is_none());
+    assert!(shape("h.dual").is_none());
+}

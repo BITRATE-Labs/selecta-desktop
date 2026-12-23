@@ -45,6 +45,7 @@ impl Buffers for Simulation {
 }
 const CHUNK: usize = 240;
 pub(super) struct Pump {
+    pub desktop: desktop_cue::Bus,
     source: Route,
     patch: Patch,
     settings: Arc<Mutex<LocalControls>>,
@@ -52,7 +53,7 @@ pub(super) struct Pump {
     input: Vec<ExternalFrame>,
     block: Vec<Output>,
     phase: u32,
-    inputs: DeviceRate<5>,
+    inputs: DeviceRate<{ DECKS + 1 }>,
     outputs: DeviceRate<3>,
     speakers: super::Speakers,
     eq: MonitorEq,
@@ -62,6 +63,7 @@ impl Pump {
     pub fn new(source: Route, patch: Patch, settings: Arc<Mutex<LocalControls>>) -> Self {
         let local = *settings.lock();
         Self {
+            desktop: Default::default(),
             source,
             inputs: DeviceRate::new(patch.device.rate, RATE),
             outputs: DeviceRate::new(RATE, patch.device.rate),
@@ -110,23 +112,24 @@ impl Pump {
             let mut phase = self.phase;
             for index in first..end {
                 if has_input {
-                    let ExternalFrame {
-                        channels: [a, b, c, d],
-                        mic,
-                    } = self.frame(buffers, index);
-                    self.inputs.push(
-                        [a, b, c, d, mic]
-                            .map(|pair| pair.map(|x| if x.is_finite() { x } else { 0. })),
-                    );
+                    let frame = self.frame(buffers, index);
+                    self.inputs.push(std::array::from_fn(|i| {
+                        let pair = if i == DECKS {
+                            frame.mic
+                        } else {
+                            frame.channels[i]
+                        };
+                        pair.map(|x| if x.is_finite() { x } else { 0. })
+                    }));
                 }
                 phase += step;
                 while phase >= rate {
                     phase -= rate;
                     if has_input {
-                        let [a, b, c, d, mic] = self.inputs.at(1. - phase as f64 / step as f64);
+                        let frame = self.inputs.at(1. - phase as f64 / step as f64);
                         self.input[n] = ExternalFrame {
-                            channels: [a, b, c, d],
-                            mic,
+                            channels: std::array::from_fn(|i| frame[i]),
+                            mic: frame[DECKS],
                         };
                     }
                     n += 1;
@@ -138,7 +141,13 @@ impl Pump {
                 channels: self.patch.channels.map(|p| p.is_some()),
                 mic: self.patch.mic.is_some(),
             };
-            source.render_device(&mut self.block[..n], line, &mut self.eq);
+            source.render_device(
+                &mut self.block[..n],
+                line,
+                &mut self.eq,
+                &self.desktop,
+                self.patch.phones.is_some(),
+            );
             let mut consumed = 0;
             for index in first..end {
                 self.phase += step;

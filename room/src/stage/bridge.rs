@@ -28,6 +28,8 @@ pub struct Proposal {
 }
 #[derive(Default, Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct Leadership {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hosted: bool,
     pub leader: Option<Actor>,
     pub proposal: Option<Proposal>,
     pub generation: u64,

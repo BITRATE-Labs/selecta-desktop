@@ -1,7 +1,9 @@
 import { useEffect, useState, useRef } from "react";
+import { rates } from "./stage-delivery";
 import { send } from "./api";
 import "./obs-connect.css";
 
+const widths = [640, 960, 1280, 1600, 1920, 2560, 3840];
 type Venue = "simple" | "orbit";
 type Status = {
   collection: string | null;
@@ -22,6 +24,7 @@ type Setup = {
   adopt?: Record<string, string>;
   desktop?: boolean;
   scaled?: boolean;
+  outputFps?: number | null;
 };
 const control = <T,>(action: string, params: Record<string, unknown> = {}) =>
   send<T>("obs_control", { action, ...params });
@@ -57,7 +60,23 @@ function ConnectionPanel({ venue }: { venue: Venue }) {
   const [audioOnly, setAudioOnly] = useState(false);
   const [image, setImage] = useState("");
   const first = useRef(true);
-  const name = venue === "simple" ? "ESRR" : "Orbit";
+  const name = venue === "simple" ? "Full frame" : "Orbit UVs";
+  const key = "selecta-obs-video-" + venue;
+  const [width, setWidth] = useState(
+    () =>
+      Number(localStorage.getItem(key + "-width")) ||
+      (venue === "simple" ? 1280 : 1920),
+  );
+  const [fps, setFps] = useState(() =>
+    Number(localStorage.getItem(key + "-fps") ?? 0),
+  );
+  const [custom, setCustom] = useState(!widths.includes(width));
+  const height = (width * 9) / 16;
+  const valid =
+    width >= 640 &&
+    width <= 3840 &&
+    width % 32 === 0 &&
+    (fps === 0 || rates.includes(fps));
 
   useEffect(() => {
     if (busy) return;
@@ -138,16 +157,20 @@ function ConnectionPanel({ venue }: { venue: Venue }) {
       if (!screen.url) throw Error("Start Stage before adding this venue.");
       stageUrl = screen.url + "?live=" + venue;
     }
-    setReport(
-      await control<Setup>("setup", {
-        venue,
-        collection,
-        adopt,
-        audioOnly: onlyAudio,
-        audio: audio.url,
-        stage: stageUrl,
-      }),
-    );
+    const result = await control<Setup>("setup", {
+      venue,
+      collection,
+      adopt,
+      audioOnly: onlyAudio,
+      audio: audio.url,
+      stage: stageUrl,
+      video: onlyAudio ? undefined : { width, height, fps },
+    });
+    setReport(result);
+    if (!onlyAudio && !result.adopt) {
+      localStorage.setItem(key + "-width", String(width));
+      localStorage.setItem(key + "-fps", String(fps));
+    }
   }
   return (
     <section className="obsConnect" data-id="obs-connect" aria-busy={busy}>
@@ -167,12 +190,73 @@ function ConnectionPanel({ venue }: { venue: Venue }) {
               : "off"}
         </span>
       </div>
+      <div className="obsConnectRow">
+        <label>
+          OBS source
+          <select
+            disabled={busy}
+            value={custom ? "custom" : width}
+            onChange={(e) => {
+              setCustom(e.target.value === "custom");
+              if (e.target.value !== "custom") setWidth(Number(e.target.value));
+              setReport(undefined);
+            }}
+          >
+            {widths.map((w) => (
+              <option key={w} value={w}>
+                {w} × {(w * 9) / 16}
+              </option>
+            ))}
+            <option value="custom">Custom 16:9</option>
+          </select>
+        </label>
+        {custom && (
+          <label>
+            Width
+            <input
+              type="number"
+              min={640}
+              max={3840}
+              step={32}
+              value={width || ""}
+              disabled={busy}
+              onChange={(e) => {
+                setWidth(Number(e.target.value));
+                setReport(undefined);
+              }}
+            />
+            {valid ? "× " + height : "640 to 3840 in steps of 32"}
+          </label>
+        )}
+        <label>
+          Frame rate
+          <select
+            disabled={busy}
+            value={fps}
+            onChange={(e) => {
+              setFps(Number(e.target.value));
+              setReport(undefined);
+            }}
+          >
+            <option value={0}>Follow OBS</option>
+            {rates.map((rate) => (
+              <option key={rate} value={rate}>
+                {rate} fps
+              </option>
+            ))}
+          </select>
+        </label>
+        <span>Apply with Add to OBS / repair.</span>
+        {(fps > 30 || width > 1920) && (
+          <span className="obsWarning">Higher settings use more GPU.</span>
+        )}
+      </div>
       {collection ? (
         <>
           <div className="obsConnectRow">
             <button
               className="primary"
-              disabled={busy}
+              disabled={busy || !valid}
               onClick={() => void run(() => setup(false))}
             >
               Add to OBS / repair · {name}
@@ -206,7 +290,8 @@ function ConnectionPanel({ venue }: { venue: Venue }) {
             </button>
           </div>
           <p>
-            Setup adds sources to Selecta · {name}. Switch scenes in OBS.
+            Setup adds sources to Selecta ·{" "}
+            {venue === "simple" ? "ESRR" : "Orbit"}. Switch scenes in OBS.
             Disconnect leaves both outputs running.
           </p>
           {report?.adopt ? (
@@ -238,11 +323,19 @@ function ConnectionPanel({ venue }: { venue: Venue }) {
                   {audioOnly ? "master audio" : "Stage and master audio"}. Check
                   the picture and meters in OBS.
                 </p>
+                {!audioOnly &&
+                  fps !== 0 &&
+                  report.outputFps &&
+                  Math.abs(report.outputFps - fps) > 0.1 && (
+                    <p className="obsWarning">
+                      OBS outputs {+report.outputFps.toFixed(2)} fps. Match the
+                      source rate for smoother motion.
+                    </p>
+                  )}
                 {report.scaled && (
                   <p className="obsWarning">
                     OBS will scale {name}. Match the canvas and output to{" "}
-                    {venue === "orbit" ? "1920 × 1080" : "1280 × 720"} for pixel
-                    alignment.
+                    {width} × {height} for pixel alignment.
                   </p>
                 )}
                 <p className={report.desktop ? "obsWarning" : ""}>

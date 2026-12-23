@@ -3,6 +3,30 @@ const OWNER: Actor = Actor::Dj(1);
 const DJ: Actor = Actor::Dj(2);
 const MOD: Actor = Actor::Dj(3);
 const EXTRA: Actor = Actor::Dj(4);
+
+#[test]
+fn hosted_room_reserves_its_owner_and_keeps_time_after_they_go() -> Result<()> {
+    let mut c = setup(0);
+    c.turn.timing.hosted = true;
+    c.owner_claim = Some([1; 16]);
+    let admission = c.members.admission;
+    assert_eq!(c.deny([2; 16], admission, false), Some(Exit::Expired));
+    assert_eq!(c.deny([1; 16], admission, true), Some(Exit::Expired));
+    assert_eq!(c.deny([1; 16], admission, false), None);
+    add(&mut c, 1);
+    c.owner_claim = None;
+    assert_eq!(c.deny([2; 16], admission, false), None);
+    add(&mut c, 2);
+    assert!(c.lead(OWNER, Lead::HostHere).is_err());
+    assert!(c.lead(OWNER, Lead::Offer { target: DJ }).is_err());
+    c.depart(OWNER);
+    assert_eq!(c.access(DJ), Access::Owner);
+    assert!(c.turn.timing.hosted && c.turn.timing.leader.is_none());
+    assert!(c.lead(DJ, Lead::HostHere).is_err());
+    c.depart(DJ);
+    assert_eq!(c.deny([1; 16], admission, false), Some(Exit::Expired));
+    Ok(())
+}
 #[test]
 fn unlisted_listener_sharing_is_owner_only_and_expires_on_owner_change() -> Result<()> {
     let mut c = setup(3);
@@ -494,6 +518,43 @@ fn passing_the_clock_sends_listeners_away_and_keeps_the_room() -> Result<()> {
 }
 
 #[test]
+fn open_control_covers_fx_routed_to_another_djs_deck() -> Result<()> {
+    let mut c = setup(2);
+    let d = &mut c.board.decks[2];
+    d.owner = Some(OWNER);
+    d.playing = true;
+    d.color = 0.4;
+    for (op, value) in [(Op::BeatTarget, 2.), (Op::SelectFx, 1.), (Op::FxParts, 1.)] {
+        let change = Change::new(0, op, value);
+        c.manage(OWNER, Manage::OpenControl { enabled: false })?;
+        assert!(c.commit(DJ, change).is_err());
+        c.manage(OWNER, Manage::OpenControl { enabled: true })?;
+        c.commit(DJ, change)?;
+        assert_eq!(c.board.decks[2].owner, Some(OWNER));
+    }
+    Ok(())
+}
+
+#[test]
+fn open_control_allows_room_sampler_edits_without_taking_a_deck() -> Result<()> {
+    let mut c = setup(2);
+    listen(&mut c, 9, "Audience");
+    let clear = || Msg::Assign {
+        ticket: 1,
+        index: 0,
+        previous: None,
+        sample: None,
+    };
+    assert!(c.command(LISTENER, clear()).is_err());
+    c.board.decks[0].owner = Some(LISTENER);
+    assert!(!c.may_edit_mixer(LISTENER));
+    c.command(DJ, clear())?;
+    c.manage(OWNER, Manage::OpenControl { enabled: false })?;
+    assert!(c.assign_sample(DJ, 2, 0, None, None).is_err());
+    Ok(())
+}
+
+#[test]
 fn open_control_defaults_on_only_owner_can_disable_and_listeners_are_excluded() -> Result<()> {
     let mut c = setup(3);
     c.board.decks[0].owner = Some(OWNER);
@@ -519,5 +580,31 @@ fn open_control_defaults_on_only_owner_can_disable_and_listeners_are_excluded() 
     );
     c.manage(OWNER, Manage::OpenControl { enabled: false })?;
     assert!(c.commit(DJ, m).is_err());
+    Ok(())
+}
+
+#[test]
+fn listening_desk_can_point_without_owning_or_controlling_a_deck() -> Result<()> {
+    let mut c = setup(1);
+    listen(&mut c, 9, "Web guest");
+    let point = Pointer {
+        target: 42,
+        x: 250,
+        y: 500,
+        click: true,
+    };
+    c.command(LISTENER, Msg::Pointer(point))?;
+    assert_eq!(c.pointers.take(0), Some(vec![(LISTENER, point)]));
+    let claim = Change::new(0, Op::Claim, 1.).on(&c.board.decks[0]);
+    assert!(act(&mut c, LISTENER, 1, claim).is_err());
+    assert!(c.board.decks[0].owner.is_none());
+    c.command(LISTENER, Msg::Pointer(Pointer::default()))?;
+    assert_eq!(
+        c.pointers.take(1920),
+        Some(vec![(LISTENER, Pointer::default())])
+    );
+    c.participants.get_mut(&LISTENER).unwrap().person.connected = false;
+    c.command(LISTENER, Msg::Pointer(point))?;
+    assert!(c.pointers.take(3840).is_none());
     Ok(())
 }

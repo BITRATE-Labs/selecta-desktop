@@ -9,6 +9,7 @@
 // Nothing decoded is stored; a track is decoded again from its file each
 // time it is loaded (about a second for seven minutes of FLAC).
 import { browserMusic } from "../../src/browser-music";
+import { coverCache } from "./cover";
 import { load, keep } from "./saved.ts";
 import type { Done, Job } from "./decode-worker";
 import workerUrl from "./decode-worker.ts?worker&url";
@@ -52,7 +53,7 @@ const memory = new Map<string, Blob>();
 let cloud: Record<string, string> = {};
 let places: Record<string, Place> = {};
 let folders: FolderHandle[] = [];
-const busy = new Set<string>();
+const busy = new Map<string, Promise<void>>();
 let cancelled = false;
 /** For web/check-music.mjs: when each load was wanted, decoded and in. */
 export const timings: {
@@ -138,10 +139,49 @@ export async function startMusic(a: Ask, d: Deliver, wasm: WebAssembly.Module) {
 
 async function serve() {
   const ids = await ask<string[]>({ cmd: "wanted" }).catch(() => []);
-  for (const id of ids) if (!busy.has(id)) void prepare(id);
+  for (const id of ids) if (!busy.has(id)) void prepare(id).catch(() => {});
 }
-async function prepare(id: string) {
-  busy.add(id);
+function prepare(id: string) {
+  const pending = busy.get(id);
+  if (pending) return pending;
+  const load = loadSource(id).finally(() => busy.delete(id));
+  busy.set(id, load);
+  return load;
+}
+
+/** Use the same worker and in-flight decode as deck loads. */
+let editorRequest = 0;
+export function closeSample() {
+  editorRequest++;
+}
+export async function openSample<T>(req: { file?: boolean; id?: string }) {
+  const ticket = ++editorRequest;
+  let id = req.id;
+  if (req.file) {
+    const file = await new Promise<File | undefined>((resolve) => {
+      const picker = document.createElement("input");
+      picker.type = "file";
+      picker.accept = ".wav,.wave,.flac,.mp3";
+      picker.onchange = () => resolve(picker.files?.[0]);
+      picker.oncancel = () => resolve(undefined);
+      picker.click();
+    });
+    if (!file) return null;
+    const row = (await job({ kind: "scan", file, name: ADDED + file.name }))
+      .info as Row;
+    (row.meta ??= {}).DateAdded ??= localDay();
+    memory.set(row.id, file);
+    cover.forget(row.id);
+    await ask({ cmd: "add_rows", rows: [row], analyze: false });
+    id = row.id;
+  }
+  if (!id) throw "Choose a sample source";
+  if (!(await ask<boolean>({ cmd: "sample_cached", id }))) await prepare(id);
+  if (ticket !== editorRequest) return null;
+  return ask<T>({ cmd: "sample_open", id });
+}
+
+async function loadSource(id: string) {
   const began = performance.now();
   try {
     const n = demos.indexOf(id);
@@ -159,8 +199,7 @@ async function prepare(id: string) {
     console.warn("selecta: could not load", id, String(e));
     await ask({ cmd: "refuse", id, error: String(e) }).catch(() => {});
     void reconnect();
-  } finally {
-    busy.delete(id);
+    throw e;
   }
 }
 async function decode(id: string, measure: boolean) {
@@ -172,11 +211,13 @@ async function decode(id: string, measure: boolean) {
     measure,
   });
 }
-async function fileOf(id: string): Promise<Blob> {
+export const cover = coverCache((id) => fileOf(id, false));
+
+async function fileOf(id: string, allowDownload = true): Promise<Blob> {
   const kept = memory.get(id);
   if (kept) return kept;
   const place = places[id];
-  if (!place && cloud[id] && import.meta.env.VAULT_ENABLED) {
+  if (allowDownload && !place && cloud[id] && import.meta.env.VAULT_ENABLED) {
     const file = await (await import("./vault")).download(cloud[id]);
     memory.set(id, file);
     return file;
@@ -333,6 +374,7 @@ export async function added(
           (row.meta ??= {}).DateAdded ??= addedOn;
           rows.push(row);
           memory.set(row.id, f.file);
+          cover.forget(row.id);
           if (f.place) places[row.id] = f.place;
 
           if (entryId) cloud[row.id] = entryId;

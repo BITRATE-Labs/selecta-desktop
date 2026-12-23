@@ -58,7 +58,13 @@ impl Default for Settings {
 impl Settings {
     /// Saved settings, repaired where a value is out of range.
     pub fn parse(bytes: &[u8]) -> Result<Self> {
-        let mut s: Self = serde_json::from_slice(bytes)?;
+        let mut saved: serde_json::Value = serde_json::from_slice(bytes)?;
+        if let Some(last) = saved.get_mut("last").and_then(|v| v.as_array_mut())
+            && last.len() == 4
+        {
+            last.resize(DECKS, serde_json::json!({}));
+        }
+        let mut s: Self = serde_json::from_value(saved)?;
         s.seek_timeout_ms = s.seek_timeout_ms.min(5000);
         s.speakers = s.speakers.clamp(0., 1.);
         if !STEM_CACHE.contains(&s.stem_cache) {
@@ -251,6 +257,15 @@ mod seek_tests {
     struct Memory;
     impl Store for Memory {
         fn changed(&self, _: Settings) {}
+    }
+    #[test]
+    fn four_deck_preferences_preserve_existing_choices() -> Result<()> {
+        let saved = Settings::parse(br#"{"last":[{},{},{},{"lock":true}],"speakers":0.4}"#)?;
+        assert_eq!(saved.speakers, 0.4);
+        assert_eq!(saved.last[3].lock, Some(true));
+        assert_eq!(saved.last[7], Last::default());
+        assert_eq!(Settings::parse(&serde_json::to_vec(&saved)?)?, saved);
+        Ok(())
     }
     #[test]
     fn room_seek_timeout_is_bounded_and_survives_reload() -> Result<()> {

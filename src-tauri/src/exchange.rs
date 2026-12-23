@@ -496,3 +496,12 @@ pub fn discover(app: &Path, profile: &Path, lab: bool) -> Discovery {
         personal: false,
     }
 }
+
+pub mod djay;
+pub mod engine_dj;
+pub mod itunes;
+pub mod mediamonkey;
+pub mod mixxx;
+pub mod sqlite;
+pub mod traktor;
+pub mod usb;

@@ -1,5 +1,12 @@
 // Desktop acceptance routines. This module is reachable only through an explicit --lab scenario.
-import { type Snapshot, sides, letter, cssSide, send, blank } from "./api";
+import {
+  type Snapshot,
+  defaultSides as sides,
+  letter,
+  cssSide,
+  send,
+  blank,
+} from "./api";
 import type { harness } from "./trial";
 
 type Report = Record<string, unknown>;
@@ -23,9 +30,9 @@ const results = () =>
   sides.map((i) => ({
     search: find<HTMLInputElement>(within(i, 'input[aria-label="Search"]'))
       .value,
-    row: find(within(i, ".song")).title.split(" · ").at(-1),
+    row: find(within(i, ".song")).dataset.track,
     count: count(i),
-    key: find<HTMLSelectElement>(within(i, 'select[aria-label="Key"]')).value,
+    key: find<HTMLButtonElement>(within(i, 'button[aria-label="Key"]')).value,
     bpm: find<HTMLInputElement>(within(i, 'input[aria-label="Target BPM"]'))
       .value,
     tolerance: find<HTMLSelectElement>(
@@ -141,7 +148,7 @@ function verifyPanes(ids: string[]) {
         x.key === (i % 2 ? "7A" : "") &&
         x.bpm === String(171 + i) &&
         x.tolerance === String(3 + i),
-      "pane " + (i + 1) + " changed another pane",
+      "pane " + (i + 1) + " changed another pane " + JSON.stringify(x),
     );
   }
   return state;
@@ -239,7 +246,7 @@ export async function workspace(name: string, notes: Report, h: Driver) {
         .every((d) => d.pos === d.marks.cue && !d.playing),
       "recalled decks moved",
     );
-    notes.cueCD = recalled.view.board.decks.slice(2).map((d) => d.pos);
+    notes.cueCD = recalled.view.board.decks.slice(2, 4).map((d) => d.pos);
     const saved = (await takes()).find((t) => t.name !== "example");
     check(saved, "take missing after restart");
     await click("takes");
@@ -337,9 +344,11 @@ export async function workspace(name: string, notes: Report, h: Driver) {
       (s) => !s.review && s.record && s.room?.role === "solo",
     );
     check(
-      retry.view.board.decks.every(
-        (d, i) => d.id === ids[i] && d.pos === d.marks.cue && !d.playing,
-      ),
+      retry.view.board.decks
+        .slice(0, 4)
+        .every(
+          (d, i) => d.id === ids[i] && d.pos === d.marks.cue && !d.playing,
+        ),
       "retry cues wrong",
     );
     await sleep(350);
@@ -362,7 +371,7 @@ export async function workspace(name: string, notes: Report, h: Driver) {
       await sleep(100);
     }
     await until("small window load", (s) =>
-      s.view.board.decks.every((d) => d.length),
+      s.view.board.decks.slice(0, 4).every((d) => d.length),
     );
     for (const i of sides) await live(i, "seek", 1075210 + i * 33500);
     await click("play0");
@@ -454,7 +463,16 @@ export async function workspace(name: string, notes: Report, h: Driver) {
       "show range after BPM",
     );
     input(find('input[aria-label="Pane tolerance"]'), String(3 + i));
-    if (i % 2) choose('select[aria-label="Pane key"]', "7A");
+    if (i % 2) {
+      find(within(i, 'button[aria-label="Pane key"]')).click();
+      find(within(i, '.paneKeyField [data-mode="1"]')).click();
+      await wait(
+        () =>
+          document.querySelector(within(i, '.paneKeyField [data-key="7A"]')),
+        "exact key",
+      );
+      find(within(i, '.paneKeyField [data-key="7A"]')).click();
+    }
     await click("applyFilters");
     check(count(i) === 1, "pane threshold");
   }
@@ -564,7 +582,7 @@ export async function workspace(name: string, notes: Report, h: Driver) {
         "fourth pane focus lost",
       );
       check(
-        find(within(i, ".song.selected")).title.includes(ids[i]),
+        find(within(i, ".song.selected")).dataset.track === ids[i],
         "D selection",
       );
       tap("4");
@@ -651,6 +669,29 @@ export async function workspace(name: string, notes: Report, h: Driver) {
   channel(3, 0);
   await until("fader closed", (s) => s.view.board.decks[3].fader === 0);
   notes.dragUpdates = 102;
+  // Tests/four.mjs compares the unprocessed sum against the original WAVs.
+  // Set up that reference mix explicitly in this isolated lab profile.
+  for (const control of [
+    "rider",
+    "upward",
+    "compressor",
+    "limiter",
+    "multiband",
+    "clip",
+    "headroom",
+  ])
+    await live(0, control, 0);
+  // The independent PCM comparison starts at the authored cues. Smart
+  // preparation may have parked a paused deck at a later phrase.
+  for (const i of sides)
+    await live(i, "seek", list.songs.find((t) => t.id === ids[i])!.marks.cue);
+  await until("four authored cues", (s) =>
+    s.view.board.decks
+      .slice(0, 4)
+      .every(
+        (d, i) => d.pos === list.songs.find((t) => t.id === ids[i])!.marks.cue,
+      ),
+  );
   await click("record");
   await until("recording", (s) => s.record?.[1] && s.record[2]);
   // No intervening paints. D and C must both be selected and D must toggle back off.
@@ -666,7 +707,7 @@ export async function workspace(name: string, notes: Report, h: Driver) {
   await until("C keyboard", (s) => s.view.board.decks[2].playing);
   tap("l", true);
   const ready = await until("four playing", (s) =>
-    s.view.board.decks.every((d) => d.playing),
+    s.view.board.decks.slice(0, 4).every((d) => d.playing),
   );
   check(ready.view.phones.cue[2], "C cue off");
   await sleep(1100);
@@ -697,7 +738,9 @@ export async function workspace(name: string, notes: Report, h: Driver) {
   await sleep(800);
   const done = await snap();
   check(
-    done.view.board.decks.every((d, i) => d.starts === 1 && d.id === ids[i]),
+    done.view.board.decks
+      .slice(0, 4)
+      .every((d, i) => d.starts === 1 && d.id === ids[i]),
     "duplicate start",
   );
   for (const i of sides) await click("play" + i);
@@ -763,15 +806,17 @@ export async function shared(name: string, notes: Report, h: Driver) {
     await until("load " + letter(i), (s) => s.view.board.decks[i].length);
   }
   const loaded = await until("four ready", (s) =>
-    s.view.board.decks.every((d, i) => d.id === list.demos[i] && d.length),
+    s.view.board.decks
+      .slice(0, 4)
+      .every((d, i) => d.id === list.demos[i] && d.length),
   );
   check(
-    loaded.view.board.decks.every(
-      (d, i) => d.owner === (i % 2 ? "friend" : "host"),
-    ),
+    loaded.view.board.decks
+      .slice(0, 4)
+      .every((d, i) => d.owner === (i % 2 ? "friend" : "host")),
     "owner mismatch",
   );
-  notes.before = loaded.view.board.decks.map((d) => d.owner);
+  notes.before = loaded.view.board.decks.slice(0, 4).map((d) => d.owner);
   const q = 'input[aria-label="Search"]';
   if (host) input(find(q), "orchard");
   const cued = host ? 2 : 3;
@@ -782,10 +827,10 @@ export async function shared(name: string, notes: Report, h: Driver) {
   await sleep(2300);
   for (const i of mine) await click("play" + i);
   const playing = await until("four playing", (s) =>
-    s.view.board.decks.every((d) => d.playing),
+    s.view.board.decks.slice(0, 4).every((d) => d.playing),
   );
   check(
-    playing.view.board.decks.every((d) => d.starts === 1),
+    playing.view.board.decks.slice(0, 4).every((d) => d.starts === 1),
     "duplicate play",
   );
   check(
@@ -804,7 +849,9 @@ export async function shared(name: string, notes: Report, h: Driver) {
   const heard = await until(
     "all gains",
     (s) =>
-      s.view.board.decks.every((d, i) => d.fader === [1, 0.5, 0.75, 0.25][i]) &&
+      s.view.board.decks
+        .slice(0, 4)
+        .every((d, i) => d.fader === [1, 0.5, 0.75, 0.25][i]) &&
       s.view.levels.c > 0 &&
       s.view.levels.d > 0,
   );
@@ -822,21 +869,23 @@ export async function shared(name: string, notes: Report, h: Driver) {
   await sleep(1000);
   const done = await snap();
   check(
-    done.view.board.decks.every(
-      (d, i) =>
-        d.playing &&
-        d.id === list.demos[i] &&
-        d.starts === 1 &&
-        d.pos > playing.view.board.decks[i].pos,
-    ),
+    done.view.board.decks
+      .slice(0, 4)
+      .every(
+        (d, i) =>
+          d.playing &&
+          d.id === list.demos[i] &&
+          d.starts === 1 &&
+          d.pos > playing.view.board.decks[i].pos,
+      ),
     "deck interrupted by handoff",
   );
   check(done.room?.missed === 0, "missed move");
   notes.late = done.late;
   notes.rtt = done.room.rtt_ms;
-  notes.after = done.view.board.decks.map((d) => d.owner);
-  notes.starts = done.view.board.decks.map((d) => d.starts);
-  notes.ids = done.view.board.decks.map((d) => d.id);
+  notes.after = done.view.board.decks.slice(0, 4).map((d) => d.owner);
+  notes.starts = done.view.board.decks.slice(0, 4).map((d) => d.starts);
+  notes.ids = done.view.board.decks.slice(0, 4).map((d) => d.id);
   await send("stop");
   await sleep(1000);
   // Keep all transports running while switching sound and arming a fresh take.
@@ -863,14 +912,14 @@ export async function shared(name: string, notes: Report, h: Driver) {
     (s) => s.view.board.decks[2].color === 0.25,
   );
   check(
-    fx.view.board.decks.every((d) => d.playing && d.starts === 1),
+    fx.view.board.decks.slice(0, 4).every((d) => d.playing && d.starts === 1),
     "FX interrupted transport",
   );
   await wait(
     () => find<HTMLSelectElement>(selector).disabled,
     "both DJs using Color",
   );
-  notes.activeColor = fx.view.board.decks.map((d) => d.color);
+  notes.activeColor = fx.view.board.decks.slice(0, 4).map((d) => d.color);
   await sleep(3750);
   await live(host ? 2 : 1, "color", 0);
   await until("both dry", (s) =>
@@ -885,7 +934,8 @@ export async function shared(name: string, notes: Report, h: Driver) {
   await sleep(600);
   const end = await snap();
   check(
-    !end.room?.missed && end.view.board.decks.every((d) => d.starts === 1),
+    !end.room?.missed &&
+      end.view.board.decks.slice(0, 4).every((d) => d.starts === 1),
     "missed FX move or double start",
   );
   await send("stop");

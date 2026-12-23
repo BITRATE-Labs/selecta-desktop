@@ -47,6 +47,8 @@ export type Zone = {
   stack: (typeof passes)[number][];
   mask: string;
   invertMask: boolean;
+  maskFeather: number;
+  maskBias: number;
   opacity: number;
   opacityBand: (typeof opacityBands)[number];
   opacityDepth: number;
@@ -252,6 +254,8 @@ export function parseLayout(input: unknown): Layout {
         opacityBand = z.opacityBand ?? "off",
         opacityDepth = z.opacityDepth ?? defaultOpacityDepth,
         mask = z.mask ?? "",
+        maskFeather = z.maskFeather ?? 0,
+        maskBias = z.maskBias ?? 0,
         stack = z.stack ?? [];
       if (!blends.includes(blend as Zone["blend"]))
         at("blend must be normal, screen, add or multiply.");
@@ -261,6 +265,10 @@ export function parseLayout(input: unknown): Layout {
         at("opacityBand must be off, bass, mid, high or energy.");
       if (!finite(opacityDepth) || opacityDepth < 0 || opacityDepth > 1)
         at("opacityDepth must be between 0 and 1.");
+      if (!finite(maskFeather) || maskFeather < 0 || maskFeather > 1)
+        at("maskFeather must be between 0 and 1.");
+      if (!finite(maskBias) || maskBias < -1 || maskBias > 1)
+        at("maskBias must be between -1 and 1.");
       if (
         typeof mask !== "string" ||
         (mask !== "" &&
@@ -329,6 +337,8 @@ export function parseLayout(input: unknown): Layout {
         opacityDepth: opacityDepth as number,
         mask: mask as string,
         invertMask: z.invertMask === true,
+        maskFeather: maskFeather as number,
+        maskBias: maskBias as number,
         stack: stack as Zone["stack"],
         overlay: z.overlay === true,
         effects: effects as VisualEffect,

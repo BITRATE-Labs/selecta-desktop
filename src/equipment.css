@@ -19,10 +19,9 @@
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(74px, 1.16fr) repeat(
-      2,
-      minmax(0, 1fr)
-    );
+  grid-template-columns:
+    repeat(var(--deck-rows, 2), minmax(0, 1fr)) minmax(74px, 1.16fr)
+    repeat(var(--deck-rows, 2), minmax(0, 1fr));
   gap: 1px;
   background: #06080c;
 }
@@ -195,12 +194,11 @@
   border-radius: 2px;
   box-shadow: 0 0 2px #0a0d11;
 }
-.rotor:hover > i,
-.rotor:focus-visible > i {
+.rotor:not([aria-disabled="true"]):is(:hover, :focus-visible) > i {
   border-color: var(--color);
 }
-.rotor[aria-disabled="true"] {
-  cursor: default;
+:is(.rail, .dial)[data-disabled] {
+  opacity: 0.55;
 }
 .dialTitle {
   display: flex;
@@ -372,8 +370,7 @@
   top: 1px;
   bottom: 1px;
 }
-.rail:hover .cap,
-.rail:focus-within .cap {
+.rail:not([data-disabled]):is(:hover, :focus-within) .cap {
   border-color: var(--color);
 }
 .rail input[type="range"] {
@@ -397,6 +394,11 @@
   writing-mode: horizontal-tb;
   direction: ltr;
   cursor: ew-resize;
+}
+.rotor[aria-disabled="true"],
+.rail input[type="range"]:disabled {
+  cursor: default;
+  touch-action: auto;
 }
 .channelGain output,
 .cross output {
@@ -806,7 +808,7 @@ main.values .cross .rail output {
 }
 
 .pairLegend.right {
-  grid-column: 4 / 6;
+  grid-column: -3 / -1;
 }
 .pairLegend span {
   display: grid;
@@ -843,10 +845,26 @@ main:not(.values) .mixer:not([data-labels="full"]) .rotary .dial .dialTitle {
   --rail-offset: 6px;
   gap: 2px;
 }
-.channel .rotor:is(:hover, :focus-visible) > i {
-  border-color: var(--color);
-}
 
+main:is([data-decks="6"], [data-decks="8"]) .channel {
+  --edge: 2px;
+}
+main:is([data-decks="6"], [data-decks="8"]) .channel .chHeading .pfl span {
+  display: none;
+}
+main:is([data-decks="6"], [data-decks="8"]) .channel .chHeading .pfl {
+  padding-inline: 1px;
+}
+main:is([data-decks="6"], [data-decks="8"]) .channel .chHeading {
+  gap: 1px;
+}
+main:is([data-decks="6"], [data-decks="8"]) .channel .dial {
+  gap: 1px;
+}
+main:is([data-decks="6"], [data-decks="8"]) .channel .dialTitle {
+  min-width: 0;
+  overflow: hidden;
+}
 .faderEnds {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

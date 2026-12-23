@@ -1,3 +1,4 @@
+import { waveformObservers } from "./enrichment-data";
 import { MixContext } from "./mix-context";
 import { useTextScale } from "./display";
 import { useScrub } from "./wave-gesture";
@@ -53,7 +54,9 @@ export function binsFor(id: string) {
       .then((raw) => {
         if (!raw.byteLength || raw.byteLength % 4 !== 0)
           throw Error("This waveform could not be read.");
-        return new Uint8Array(raw);
+        const bins = new Uint8Array(raw);
+        for (const observe of waveformObservers) observe(id, bins);
+        return bins;
       })
       .catch((e) => {
         if (cache.get(id) === rows) cache.delete(id);
@@ -103,7 +106,8 @@ export function Wave({
   const [picture, setPicture] = useState<{ id: string; data: Bands }>();
   const peaks =
     picture?.id === d.id && !preparing && d.length ? picture.data : silent;
-  const [drag, move] = useState<number>();
+  const [preview, move] = useState<number>();
+  const drag = readonly ? undefined : preview;
   const [bounds, size] = useState([0, 0]);
   const {
     grid,
@@ -152,7 +156,19 @@ export function Wave({
   const span = overview ? d.length : beat * view.zoom;
   const layer = usePartLayer(d, peaks, span, stacked && !preparing);
   const from = overview ? 0 : pos - span / 2;
-  const color = hues[[view.colorA, view.colorB, view.colorC, view.colorD][i]];
+  const color =
+    hues[
+      [
+        view.colorA,
+        view.colorB,
+        view.colorC,
+        view.colorD,
+        view.colorE,
+        view.colorF,
+        view.colorG,
+        view.colorH,
+      ][i]
+    ];
   const ready = !!d.length;
   const { active, grab } = useScrub(
     i,
@@ -394,12 +410,17 @@ export function Wave({
         (readonly ? " locked" : "") +
         (ready ? " loaded" : "")
       }
+      aria-disabled={readonly || undefined}
       aria-description={
-        ready
-          ? overview
-            ? "Drag to scrub. Click to line up upcoming cues with the playing deck. Shift-click to seek freely. Right-click an auto cue to save it."
-            : "Scroll to zoom. Drag to scratch. Click a marker flag to seek."
-          : "Select a track to load"
+        readonly
+          ? "Read only"
+          : ready
+            ? overview
+              ? "Drag to scrub. Click to line up upcoming cues with the playing deck. Shift-click to seek freely. Right-click an auto cue to save it."
+              : "Scroll to zoom. Drag to scratch. Click a marker flag to seek."
+            : load
+              ? "Select a track to load"
+              : undefined
       }
       aria-label={letter(i) + (overview ? " track overview" : " beat detail")}
       onContextMenu={(e) => {
@@ -483,7 +504,7 @@ export function Wave({
       <div className="waveSurface" ref={node} />
       {ready ? (
         <>
-          {preparing && overview && (
+          {!readonly && preparing && overview && (
             <span className="seeking">Choose a starting beat</span>
           )}
           {overview &&
@@ -524,7 +545,7 @@ export function Wave({
               ))}
             </span>
           )}
-          {buffer?.ghost && (
+          {buffer?.ghost && (!readonly || buffer.ghost.automatic) && (
             <span
               className="seekGhost"
               style={{ left: left(buffer.ghost.at) }}
@@ -587,7 +608,7 @@ export function Wave({
           <div className="emptyWave">
             {stacked && <b className="waveId">{letter(i)}</b>}
             {d.id === blank ? (
-              load ? (
+              load && !readonly ? (
                 <button
                   className="loadTarget"
                   aria-label={"Load on deck " + letter(i)}
@@ -606,6 +627,11 @@ export function Wave({
             )}
           </div>
         )
+      )}
+      {readonly && d.owner && (
+        <span className="waveLock" aria-hidden="true">
+          <Icon name="lock" size={13} />
+        </span>
       )}
     </div>
   );

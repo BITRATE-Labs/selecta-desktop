@@ -1,8 +1,9 @@
-"""Open three independent collections in a clean Windows profile and restart it."""
+"""Open four independent collections in a clean Windows profile and restart it."""
 from pathlib import Path
 import hashlib
 import json
 import math
+import plistlib
 import struct
 import sys
 import threading
@@ -39,6 +40,12 @@ def digest(path):
 
 a,b,c,d = [track(name+".wav",hz) for name,hz in zip(("Shore","Shore VIP","Cafe 雨","Spare"),(87,137,187,227))]
 missing = audio / "Unavailable.wav"
+apple = source / "iTunes" / "iTunes Music Library.xml"
+apple.parent.mkdir()
+apple.write_bytes(plistlib.dumps({
+    "Tracks": {str(i): {"Track ID":i,"Name":file.stem,"Location":file.as_uri()} for i,file in enumerate((a,b),1)},
+    "Playlists":[{"Playlist ID":3,"Name":"Two versions","Playlist Items":[{"Track ID":i} for i in (2,1,2)]}]
+}))
 record = ET.Element("DJ_PLAYLISTS",Version="1.0.0")
 items = ET.SubElement(record,"COLLECTION",Entries="1")
 ET.SubElement(items,"TRACK",Name="Opening",TrackID="1",Artist="Ridge",Location=d.as_uri().replace("file:///","file://localhost/"))
@@ -96,6 +103,7 @@ assert not failure and not thread.is_alive()
 after=inventory()
 assert set(before)==set(after)
 assert [k for k in before if before[k]!=after[k]]==[str(c.relative_to(source))]
+assert initial["discovered"]
 assert initial["ids"]==[digest(a),digest(c),digest(b)]
 assert initial["refused"]==2
 assert initial["copy"]==[digest(a),digest(d),digest(b),digest(a)]
@@ -107,7 +115,7 @@ before=inventory()
 again=run_desktops(root,app,["restart"],"libraries",{"reopened":"restart"},timeout=60)["restart"]
 assert inventory()==before
 assert again["updated"]==[digest(b),digest(a),digest(d),"missing",digest(a)]
-assert again["remaining"]==["Rekordbox","VirtualDJ"]
+assert again["remaining"]==["Rekordbox","VirtualDJ","iTunes"]
 result=dict(executable=digest(app/"Selecta.exe"),initial=initial,restarted=again,originalsPreserved=True)
 (root/"proof.json").write_text(json.dumps(result,indent=2),encoding="utf-8")
 print("PASS mixed libraries, lazy binding, stale edits, repeated entries, cues, local changes and restart")

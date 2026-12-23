@@ -1,3 +1,4 @@
+import { useVisibleSides } from "./deck-count";
 import {
   useEffect,
   useLayoutEffect,
@@ -12,7 +13,6 @@ import {
   bpm,
   cssSide,
   letter,
-  sides,
   type Side,
   type Song,
   type Snapshot,
@@ -34,6 +34,7 @@ function Follow({ s, i, songs, disabled }: Props) {
   const d = board.decks[i];
   const master = board.tempo_master;
   const current = master === i;
+  const sides = useVisibleSides();
   const leaders = sides.filter(
     (j) =>
       j !== i &&
@@ -159,7 +160,7 @@ function Follow({ s, i, songs, disabled }: Props) {
       <button
         className="syncSwitch"
         aria-pressed={d.sync}
-        data-midi={"abcd"[i] + ".sync"}
+        data-midi={"abcdefgh"[i] + ".sync"}
         data-id={"sync" + i}
         disabled={disabled || !!why}
         aria-label={
@@ -285,7 +286,7 @@ export function TimingTools({
               type="button"
               disabled={props.disabled}
               className="tempoMaster"
-              data-midi={"abcd"[i] + ".syncmaster"}
+              data-midi={"abcdefgh"[i] + ".syncmaster"}
               data-id={"master-deck" + i}
               aria-pressed={s.view.board.tempo_master === i}
               aria-label={"Deck " + name + " tempo master"}
@@ -307,7 +308,7 @@ export function TimingTools({
               disabled={props.disabled}
               aria-label={"Quantize " + name}
               className={"beatSnap" + (quant ? " on" : "")}
-              data-midi={"abcd"[i] + ".quantize"}
+              data-midi={"abcdefgh"[i] + ".quantize"}
               data-id={"quant" + i}
               {...hint(
                 "Quantize",
@@ -330,7 +331,7 @@ export function TimingTools({
               className={"lockSwitch" + (d.lock ? " lit" : "")}
               aria-label={"Key lock " + name}
               aria-pressed={d.lock}
-              data-midi={"abcd"[i] + ".lock"}
+              data-midi={"abcdefgh"[i] + ".lock"}
               data-id={"lock" + i}
               onClick={() => act(i, d, "lock", d.lock ? 0 : 1)}
               {...hint(

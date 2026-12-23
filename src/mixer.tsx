@@ -1,5 +1,7 @@
 import { useLocked } from "./physical";
-import { monitoringCue, sides } from "./api";
+import { useVisibleSides } from "./deck-count";
+import { useDeckPresentation } from "./deck-presentation";
+import { monitoringCue } from "./api";
 import { mixerOrder } from "./deck-order";
 import {
   type Snapshot,
@@ -18,14 +20,8 @@ import {
   mayUse,
   listening,
 } from "./api";
-import { useState } from "react";
-import {
-  OutputPanel,
-  Reduction,
-  outputId,
-  riderStatus,
-  type Bus,
-} from "./output";
+
+import { Reduction, riderStatus, type Bus } from "./output";
 import { BeatFx } from "./controller";
 import { DisplayPreset, type Layout } from "./layout";
 import { useContext } from "react";
@@ -61,7 +57,7 @@ export function CueButton({
       aria-pressed={on}
       disabled={!!s.review}
       onClick={() => cue(i)}
-      data-midi={"abcd"[i] + ".cue"}
+      data-midi={cssSide(i) + ".cue"}
       data-id={"cue" + i}
     >
       <Icon name="phones" size={15} />
@@ -85,8 +81,12 @@ function Channel({
     label = letter(i),
     v = meterLevel(s.view.levels, i);
   const muted = !!s.review || !mayUse(d, s);
-  const faderLocked = useLocked("abcd"[i] + ".fader");
-  const keyboard = useContext(DisplayPreset) === "keyboard";
+  const faderLocked = useLocked(cssSide(i) + ".fader");
+  const preset = useContext(DisplayPreset);
+  const presentation = useDeckPresentation(i);
+  const keyboard = presentation
+    ? presentation === "full"
+    : preset === "keyboard";
   const EQ = layout.knobs ? Dial : Fader;
   const fx = s.view.board.fx;
   const partEQ = d.part_eq && !external(s.audio, i);
@@ -180,7 +180,7 @@ function Channel({
             <button
               key={route}
               data-midi={
-                "abcd"[i] +
+                cssSide(i) +
                 "." +
                 ["routeleft", "routethru", "routeright"][route + 1]
               }
@@ -205,6 +205,7 @@ function Channel({
 }
 
 export function Mixer({
+  selectBus,
   s,
   layout,
   cue,
@@ -216,10 +217,11 @@ export function Mixer({
   cue: (i: Side) => void;
   phone: (op: "blend" | "level" | "master", value?: number) => void;
   bass: () => void;
+  selectBus: (bus: Bus) => void;
 }) {
   const { board: b, levels, phones: h } = s.view;
   const cueActive = monitoringCue(s);
-  const [bus, selectBus] = useState<Bus>("master");
+
   const bypass = b.output?.limiter === false;
   const ride = !bypass && b.output?.rider ? (levels.rider ?? 0) : 0;
   const reduction =
@@ -255,7 +257,7 @@ export function Mixer({
             ? "Master EQ, compressor and limiter"
             : "Speaker and headphone EQ"
         }
-        popoverTarget={outputId}
+        aria-haspopup="dialog"
         onClick={() => selectBus(value)}
       >
         {main
@@ -276,7 +278,11 @@ export function Mixer({
   const inUse = b.decks.findIndex(
     (d) => d.playing && d.color !== 0 && d.owner && !mayUse(d, s),
   );
-  const order = mixerOrder(sides, layout.mirror, layout.alphabetical);
+  const order = mixerOrder(
+    useVisibleSides(),
+    layout.mirror,
+    layout.alphabetical,
+  );
   return (
     <section
       className={
@@ -288,7 +294,11 @@ export function Mixer({
       aria-label="Mixer"
       data-section="mixer"
       data-fx={b.fx}
-      data-labels={layout.values ? "full" : layout.knobLabels}
+      data-labels={
+        layout.values || (order.length === 2 && layout.knobLabels === "shared")
+          ? "full"
+          : layout.knobLabels
+      }
     >
       <div className="mixerColumns">
         {layout.mixer &&
@@ -297,15 +307,13 @@ export function Mixer({
             .map((i) => (
               <Channel key={i} s={s} layout={layout} i={i} cue={cue} />
             ))}
-        <OutputPanel s={s} tab={bus} select={selectBus} />
+
         <section className="monitor">
           <div
             className="master"
             onClick={(event) => {
               if ((event.target as Element).closest("button, .rotor")) return;
-              event.currentTarget
-                .querySelector<HTMLButtonElement>('[data-id="output-master"]')
-                ?.click();
+              selectBus("master");
             }}
           >
             {outputLabel("master")}
@@ -475,6 +483,7 @@ export function Mixer({
               <Channel key={i} s={s} layout={layout} i={i} cue={cue} />
             ))}
         {layout.mixer &&
+          order.length > 2 &&
           layout.knobLabels === "shared" &&
           !layout.values &&
           (layout.gain || layout.eq || layout.color) &&

@@ -168,10 +168,7 @@ impl Desk {
             if !current() || !check() || !headroom(1200) {
                 break;
             }
-            let row = if ["rb:", "vdj:", "serato:"]
-                .iter()
-                .any(|p| key.starts_with(p))
-            {
+            let row = if *epoch != 0 {
                 self.preload_native(*epoch, key, &current)
             } else {
                 Id::try_from(key.clone())

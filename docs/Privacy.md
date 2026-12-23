@@ -1,6 +1,6 @@
 # Privacy
 
-Selecta has no accounts and sends nothing about you by default. This page lists what leaves your computer and when.
+You can use Selecta without an account. This page lists what leaves your computer and when.
 
 ## What stays on your computer
 
@@ -27,7 +27,15 @@ Selecta checks for updates on GitHub, at the project's [releases page](https://g
 
 ## Usage reporting
 
-Off by default. It only sends anything if you turn it on in **Help → Usage analytics** and enter a token for a PostHog project you own. The events then go to your project, not to us. They cover opening the app, creating or joining a room, saving a recording and opening a review, with a new random ID each launch. They never include music, file paths, room codes, notes or DJ names.
+Usage reporting is off by default. Choose **Help → Usage analytics** in the DJ app or **Usage privacy** on the radio and download pages. The two destinations have independent switches.
+
+**Share usage with Selecta** appears only in builds configured for it. PostHog receives the app version, platform, page type, a random session ID and events for opening the app, playback, room joins and download clicks. For Play, Cue, Smart Snap and Align it receives totals by layout, pointer type and button size, including estimated misses and repeats. Pointer coordinates stay on your device. Reports exclude music, titles, file paths, room codes, URLs and raw errors. PostHog sees your network address. Selecta requests no location lookup.
+
+A random ID identifies returning guests in this browser or desktop profile. If you opt in while signed in, Selecta uses a separate account ID to link activity across devices where you opted in. Guest activity stays separate. **Include my DJ name** is optional. Matching names never merge profiles.
+
+Turn sharing off to clear the saved choice and guest ID and stop future reports. This does not erase reports already received. For deletion, contact the Selecta operator privately with the reporting ID shown in Usage analytics before turning sharing off. Never send an invite, password or project token.
+
+**Your own PostHog project** on Windows uses a token you supply and a fresh random ID each launch. Events cover opening the app, creating or joining a room, saving a recording and opening a review. Selecta does not receive those reports. Your existing project settings do not enable sharing with Selecta.
 
 ## Problem reports
 

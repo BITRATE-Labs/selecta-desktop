@@ -96,6 +96,23 @@ fn act(c: &mut Clock, who: Actor, side: usize, op: Op, x: f64) -> Result<()> {
     )
 }
 #[test]
+fn eight_distinct_decks_play_on_one_room_clock() -> Result<()> {
+    let mut c = room();
+    for i in 0..DECKS {
+        let who = if i % 2 == 0 { OWNER } else { FRIEND };
+        let key = select(&mut c, who, i, (i + 1) as u8)?;
+        publish(&mut c, key, 0..12)?;
+        act(&mut c, who, i, Op::Play, 0.)?;
+    }
+    c.advance(960)?;
+    for (i, deck) in c.board.decks.iter().enumerate() {
+        assert_eq!(deck.id, Id([(i + 1) as u8; 32]));
+        assert!(deck.playing && deck.pos == 960.);
+    }
+    Ok(())
+}
+
+#[test]
 fn loader_stays_with_each_selection_when_audio_is_shared() -> Result<()> {
     let mut c = room();
     c.participants.get_mut(&OWNER).unwrap().person.name = "Ada".into();
@@ -268,7 +285,8 @@ fn changing_a_stopped_position_cancels_a_pending_beat_start() -> Result<()> {
 #[test]
 fn a_seek_preempts_spare_traffic_during_the_large_room_cooldown() -> Result<()> {
     assert_eq!(spare_period(2), 0);
-    assert_eq!(spare_period(DECKS), 0);
+    assert_eq!(spare_period(4), 0);
+    assert_eq!(spare_period(8), 384);
     assert_eq!(spare_period(20), 1536);
     assert_eq!(spare_period(usize::MAX), 1920);
     let mut c = room();

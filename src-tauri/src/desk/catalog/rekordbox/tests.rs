@@ -111,13 +111,20 @@ fn source_is_deferred_and_copy_prepares_occurrences_as_one_change() -> Result<()
     assert!(desk.copy_playlist(&v).is_err());
     assert!(desk.lib.list().is_empty());
     assert!(desk.data.lock().catalog.native_ids.is_empty());
+    desk.data.lock().catalog.list(
+        &json!({"action":"create","name":"Existing empty list"}),
+        &desk.lib,
+        None,
+    )?;
     v["name"] = json!("Local copy");
     assert_eq!(desk.copy_playlist(&v)?, json!({"copied":3,"skipped":1}));
     assert_eq!(desk.lib.list().len(), 2);
     {
         let d = desk.data.lock();
         let lists = &d.catalog.playlists;
-        assert_eq!(lists.len(), 1);
+        assert_eq!(lists.len(), 2);
+        assert_eq!(lists[0].name, "Local copy");
+        assert_eq!(lists[1].name, "Existing empty list");
         let ids = &lists[0].ids;
         assert_ne!(ids[0], ids[1]);
         assert_eq!(ids[0], ids[2]);
@@ -125,6 +132,7 @@ fn source_is_deferred_and_copy_prepares_occurrences_as_one_change() -> Result<()
     }
     let old = fs::read(desk.root.join("collection.json"))?;
     assert!(desk.copy_playlist(&v).is_err());
+    assert_eq!(desk.data.lock().catalog.playlists.len(), 2);
     assert_eq!(old, fs::read(desk.root.join("collection.json"))?);
     assert_eq!(fs::read(db)?, bytes);
     Ok(())
@@ -147,8 +155,15 @@ fn double_click_reserves_one_free_deck_per_file_even_before_the_first_paint() ->
     let third = desk.reserve_native(&a)?;
     let fourth = desk.reserve_native(&b)?;
     assert_eq!((third.side, fourth.side), (2, 3));
+    let extra = [&a, &b, &a, &b]
+        .into_iter()
+        .map(|v| desk.reserve_native(v).map(|r| (v, r)))
+        .collect::<Result<Vec<_>>>()?;
     assert!(desk.reserve_native(&b).is_err());
     // Complete in reverse order. An older hash cannot choose a new deck.
+    for (v, r) in extra.into_iter().rev() {
+        desk.pick_native(v, r)?;
+    }
     desk.pick_native(&b, fourth)?;
     desk.pick_native(&a, third)?;
     desk.pick_native(&b, second)?;
@@ -157,14 +172,17 @@ fn double_click_reserves_one_free_deck_per_file_even_before_the_first_paint() ->
         let d = desk.data.lock();
         let a = d.catalog.native_ids["rb:1"].id;
         let b = d.catalog.native_ids["rb:2"].id;
-        [a, b, a, b]
+        [a, b, a, b, a, b, a, b]
     };
     let end = std::time::Instant::now() + std::time::Duration::from_secs(4);
     loop {
         let board = desk.mode.lock().session()?.planned();
         assert!(board.decks.iter().all(|d| !d.playing && d.starts == 0));
         if board.decks.map(|d| d.id) == ids {
-            assert_eq!(board.decks.map(|d| d.fader), [0., 1., 0., 1.]);
+            assert_eq!(
+                board.decks.map(|d| d.fader),
+                [0., 1., 0., 1., 0., 1., 0., 1.]
+            );
             break;
         }
         ensure!(
@@ -388,5 +406,79 @@ fn startup_connect_waits_for_index_rebind() -> Result<()> {
     connect.join().unwrap()?;
     assert!(desk.native.state.lock().is_some());
     assert!(!desk.importing.lock().active);
+    Ok(())
+}
+
+#[test]
+fn startup_finds_virtualdj_once_and_respects_remove_after_restart() -> Result<()> {
+    let (_root, desk, db) = profile()?;
+    let dir = db.parent().unwrap().join("VirtualDJ");
+    let startup = json!({"provider":"virtualdj","method":"detected"});
+    assert!(desk.other_library(&startup)?.is_null());
+    fs::create_dir(&dir)?;
+    let xml = dir.join("database.xml");
+    let song = db.parent().unwrap().parent().unwrap().join("a.wav");
+    let body = format!(
+        r#"<VirtualDJ_Database Version="8.5"><Song FilePath="{}"><Tags Title="Test"/><Scan Key="4A" Bpm="0.5"/></Song></VirtualDJ_Database>"#,
+        quick_xml::escape::escape(song.to_string_lossy())
+    );
+    fs::write(&xml, &body)?;
+    assert_eq!(desk.other_library(&startup)?["records"], 1);
+    assert!(desk.other_library(&startup)?.is_null());
+    desk.other_library(&json!({"provider":"virtualdj","method":"disconnect"}))?;
+    let path = desk.root.clone();
+    let app = desk.app_dir.clone();
+    drop(desk);
+    let desk = Desk::new(path, app, "auto-test".to_string())?;
+    assert!(desk.other_library(&startup)?.is_null());
+    assert_eq!(
+        desk.other_library(&json!({"provider":"virtualdj","method":"file"}))?["records"],
+        1
+    );
+    assert!(
+        desk.data
+            .lock()
+            .catalog
+            .collections
+            .contains_key(&Kind::VirtualDj)
+    );
+    assert_eq!(fs::read_to_string(xml)?, body);
+    Ok(())
+}
+
+#[test]
+fn linked_xml_refreshes_only_on_change_and_keeps_last_good_index() -> Result<()> {
+    let (_root, desk, db) = profile()?;
+    let folder = db.parent().unwrap().join("iTunes");
+    fs::create_dir_all(&folder)?;
+    let xml = folder.join("iTunes Music Library.xml");
+    let track = db.parent().unwrap().parent().unwrap().join("a.wav");
+    let body = format!(
+        r#"<plist><dict><key>Tracks</key><dict><key>2</key><dict><key>Name</key><string>Test</string><key>Location</key><string>{}</string></dict></dict></dict></plist>"#,
+        url::Url::from_file_path(&track).unwrap()
+    );
+    fs::write(&xml, &body)?;
+    let startup = json!({"provider":"itunes","method":"detected"});
+    let check = json!({"provider":"itunes","method":"check"});
+    let first = desk.other_library(&startup)?;
+    assert_eq!(first["records"], 1);
+    assert_eq!(first["missing"], 0);
+    assert!(desk.other_library(&check)?.is_null());
+    fs::write(&xml, "<plist>")?;
+    assert!(desk.other_library(&check).is_err());
+    assert_eq!(
+        desk.native.other_summary()["itunes"]["epoch"],
+        first["epoch"]
+    );
+    let changed = body.replace("Test", "Second edition");
+    fs::write(&xml, &changed)?;
+    let second = desk.other_library(&check)?;
+    assert_ne!(second["epoch"], first["epoch"]);
+    assert_eq!(fs::read_to_string(xml)?, changed);
+    let original = desk.resolve_native(&json!({"epoch":1,"key":"rb:1"}))?;
+    let imported = desk.resolve_native(&json!({"epoch":second["epoch"],"key":"itunes:track:2"}))?;
+    assert_eq!(original["id"], imported["id"]);
+    desk.other_library(&json!({"provider":"itunes","method":"disconnect"}))?;
+    assert!(desk.other_library(&startup)?.is_null());
     Ok(())
 }

@@ -165,12 +165,12 @@ export class PracticeDesk {
   motion(): Answer {
     return this.answer(this.x.desk_motion());
   }
-  /** Interleaved stereo at 48 kHz, valid until the next call. `now` is
+  /** Speakers, cue and clean master blocks (each interleaved stereo), valid until the next call. `now` is
    * the audio clock in milliseconds; a room steps on it. */
   render(frames: number, now: number): Float32Array {
     // Rendering can grow the memory, which detaches the old buffer.
     const p = this.x.desk_render(frames, now);
-    return new Float32Array(this.x.memory.buffer, p, frames * 2);
+    return new Float32Array(this.x.memory.buffer, p, frames * 6);
   }
   /** One frame from a room socket. */
   netReceive(conn: number, lane: number, data: Uint8Array, now: number) {

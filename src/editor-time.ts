@@ -1,7 +1,76 @@
 export const atFrame = (frame: number, length: number) =>
   Math.max(0, Math.min(length - 1, Math.round(frame)));
 
+// Bar 1 starts at the earliest downbeat that rounds to an in-track frame.
+export function barsBeforeReference(grid: number, beat: number) {
+  return Math.floor((grid + 0.5) / (4 * beat));
+}
+
+// Match the ruler, including beats that land between two audio frames.
+export function barBeat(frame: number, grid: number, beat: number) {
+  if (!(beat > 0 && Number.isFinite(beat))) return "";
+  const n = Math.floor((frame - grid) / beat);
+  const index =
+    4 * barsBeforeReference(grid, beat) +
+    (frame >= Math.round(grid + (n + 1) * beat) ? n + 1 : n);
+  return index < 0 ? "" : `${Math.floor(index / 4) + 1}.${(index % 4) + 1}`;
+}
+
 type GridOrigin = { grid: number; bar_offset: number; phrase_offset: number };
+
+// Translate markers for fine timing corrections only. A different beat,
+// phrase grouping or tempo needs its own analysis.
+type CueGrid = Partial<GridOrigin> & { grid: number };
+const phaseBars = (g: CueGrid) =>
+  (g.bar_offset ?? 0) + 4 * (g.phrase_offset ?? 0);
+
+// Compare recurring boundaries, not the timestamps chosen to anchor them.
+export function gridDifference(
+  current: CueGrid & { bpm: number },
+  detected: CueGrid & { bpm: number },
+  hz: number,
+) {
+  if (
+    ![current.grid, detected.grid, current.bpm, detected.bpm, hz].every(
+      Number.isFinite,
+    ) ||
+    current.bpm <= 0 ||
+    detected.bpm <= 0 ||
+    hz <= 0
+  )
+    return;
+  const bpm = Number((detected.bpm - current.bpm).toFixed(2));
+  if (bpm) return `Tempo ${Math.abs(bpm)} BPM ${bpm > 0 ? "faster" : "slower"}`;
+  const beat = (60 * hz) / current.bpm;
+  const offset = (detected.grid - current.grid) / beat;
+  const whole = Math.round(offset);
+  const ms = Math.round(((offset - whole) * beat * 1000) / hz);
+  const when = (n: number) => (n < 0 ? "earlier" : "later");
+  if (Math.abs(ms) > 20) return `Beat timing ${Math.abs(ms)} ms ${when(ms)}`;
+  const nearest = (n: number, period: number) =>
+    n - period * Math.round(n / period);
+  const downbeat = nearest(whole, 4);
+  if (Math.abs(downbeat) === 2) return "Downbeats differ by 2 beats";
+  if (downbeat) return `Downbeat 1 beat ${when(downbeat)}`;
+  const bars = whole / 4 + phaseBars(detected) - phaseBars(current);
+  for (const period of [4, 16]) {
+    const shift = nearest(bars, period);
+    if (!shift) continue;
+    if (Math.abs(shift) === period / 2)
+      return `${period * 4}-beat groups differ by ${period / 2} bars`;
+    return `${period * 4}-beat groups start ${Math.abs(shift)} bar${Math.abs(shift) === 1 ? "" : "s"} ${when(shift)}`;
+  }
+}
+
+export function cueShift(from: CueGrid, to: CueGrid, beat: number) {
+  const bars = Math.round((to.grid - from.grid) / (4 * beat));
+  const delta = Math.round(to.grid - from.grid - bars * 4 * beat);
+  if (
+    Math.abs(delta) <= beat / 8 &&
+    (phaseBars(to) + bars - phaseBars(from)) % 16 === 0
+  )
+    return delta;
+}
 
 // The anchor is a downbeat. Rolling by one beat would relabel the whole song.
 // Keep the same 16- and 64-beat accents when choosing an in-file downbeat.

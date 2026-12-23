@@ -335,7 +335,7 @@ export function FolderSetup({
               checked={analyze}
               onChange={(e) => prepare(e.target.checked)}
             />
-            Find missing tempos while the decks are idle
+            Find missing keys and tempos while the decks are idle
           </label>
           <label className="check">
             <input

@@ -75,8 +75,11 @@ export function roomSnapshot(r: Room | undefined) {
   if (start && next.access === "owner") {
     const l = start;
     start = undefined;
-    if (!l.openControl && next.settings?.open_control != null)
-      void setOpenControl(false);
+    if (
+      next.settings?.open_control != null &&
+      next.settings.open_control !== l.openControl
+    )
+      void setOpenControl(l.openControl);
     if (l.listed) void setListing(djName(l.name) || next.name);
     if (!l.requests || !l.reactions) void setSettings(l.requests, l.reactions);
   }
@@ -98,7 +101,10 @@ export async function named(name: string, then: () => void) {
   if (!joined) throw Error("Leave the room and join again with a name.");
   after = then;
   try {
-    await send("offline", { endShared: false });
+    // A listener is renaming themselves, even if other DJs are playing.
+    await send("offline", {
+      endShared: feed.live && feed.access === "listener",
+    });
     await send("join", { invite: joined, name, attempt: Date.now() });
   } catch (e) {
     after = undefined;

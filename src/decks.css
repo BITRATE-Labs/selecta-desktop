@@ -14,6 +14,22 @@
 .wave.loaded:not(.locked):active {
   cursor: grabbing;
 }
+.wave.locked {
+  cursor: default;
+  touch-action: auto;
+}
+.waveLock {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: grid;
+  padding: 2px;
+  border-radius: 3px;
+  color: #c4cedb;
+  background: #090d13e6;
+  pointer-events: none;
+}
 .wave .waveSurface,
 .wave canvas,
 .wave .emptyWave {
@@ -522,14 +538,14 @@ footer .zoom button {
   flex-direction: column;
   justify-content: center;
   align-items: center;
-  gap: clamp(4px, 3cqh, 9px);
+  gap: clamp(7px, 4cqh, 10px);
   container: transport/size;
 }
 .instruments .playRing {
   flex: none;
   position: relative;
   border-radius: 50%;
-  --ring: min(99cqw, 45cqh);
+  --ring: min(99cqw, 45cqh, calc(50cqh - 5px));
   width: var(--ring);
   height: var(--ring);
   color: var(--light);
@@ -606,7 +622,7 @@ footer .zoom button {
 .bankModes button {
   font-size: calc(clamp(10px, 5cqw, 12px) * var(--text-scale));
   font-weight: 500;
-  padding: 0 1px;
+  padding: 0 1px 3px;
   border-radius: 3px;
   position: relative;
   background: #151a21;
@@ -1065,4 +1081,87 @@ main:not(.values) .tempoRail .rail output {
   .liveReplace button {
     min-height: 26px;
   }
+}
+
+/* Keep Cue level with the mode tabs and Play level with both pad rows. */
+.deck
+  .instruments:has(
+    .transport:is(
+      [data-transport="wide"],
+      [data-transport="minimal"],
+      [data-transport="snap"]
+    )
+  ) {
+  --transport: clamp(38px, 11cqw, 76px);
+}
+.deck
+  .instruments
+  .transport:is(
+    [data-transport="wide"],
+    [data-transport="minimal"],
+    [data-transport="snap"]
+  ) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 0.85fr) minmax(0, 2.15fr);
+  gap: clamp(5px, 3cqh, 8px);
+}
+.deck .instruments .transport[data-transport="minimal"] {
+  grid-template-rows: minmax(0, 1fr);
+}
+.deck .instruments .transport .hold[hidden] {
+  display: none;
+}
+.deck .instruments .transport:not([data-transport="traditional"]) .playRing {
+  width: 100%;
+  height: 100%;
+  border-radius: 5px;
+  box-shadow: none;
+  font-size: clamp(10px, 23cqw, 14px);
+}
+.deck .instruments .transport:not([data-transport="traditional"]) .hold {
+  border-width: 1px;
+  border-color: color-mix(in srgb, var(--amber) 48%, transparent);
+}
+.deck .instruments .transport:not([data-transport="traditional"]) .play {
+  border-radius: 8px;
+}
+.deck
+  .instruments
+  .transport:not([data-transport="traditional"])
+  .play:not(.lit):enabled:not(:active) {
+  background: color-mix(in srgb, var(--green) 13%, #101820);
+}
+.deck
+  .instruments
+  .transport:not([data-transport="traditional"])
+  .play:enabled:hover {
+  box-shadow: inset 0 0 0 2px var(--green);
+}
+.deck .instruments .transport:not([data-transport="traditional"]) .play svg {
+  width: min(55cqw, 42cqh, 36px);
+  height: auto;
+  max-height: 80%;
+}
+.deck .instruments .transport:not([data-transport="traditional"]) kbd {
+  top: 1px;
+  right: 1px;
+  left: auto;
+}
+
+.deck .transport .smartSnapButton {
+  width: 100%;
+  border-radius: 5px;
+  color: var(--accent);
+  border: 1px solid currentColor;
+  background: #17363b;
+}
+.deck .transport .smartSnapButton svg {
+  height: 82%;
+  max-height: 24px;
+  width: auto;
+}
+.deck .transport .smartSnapButton:enabled:is(:hover, :focus-visible) {
+  background: #7de8dd;
+  color: #0e2226;
 }

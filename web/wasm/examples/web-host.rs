@@ -60,6 +60,18 @@ fn main() -> Result<()> {
         }
         None => None,
     };
+    // Optional fixture outside the browser's imported music folder.
+    let shared = if let Some(path) = args.next() {
+        let mut e = selecta_engine::scan(std::path::Path::new(&path))?;
+        e.marks.bpm = 174.;
+        e.tagged = true;
+        e.has_grid = true;
+        lib.entries.write().insert(e.id, e.clone());
+        Some(e)
+    } else {
+        None
+    };
+    let mut advertised = vec![];
     let host = if let Some(a) = &own {
         lib.entries.write().insert(a.id, a.clone());
         let host = Host::start(lib, Playout::Internet, listing.is_some())?;
@@ -141,6 +153,7 @@ fn main() -> Result<()> {
     let started = Instant::now();
     let mut b = false;
     let mut minute = 1;
+    let mut last_points = Vec::new();
     let (mut seen, mut asks, mut listeners) = (0, vec![], usize::MAX);
     while started.elapsed() < Duration::from_secs(seconds) {
         thread::sleep(Duration::from_millis(100));
@@ -167,12 +180,66 @@ fn main() -> Result<()> {
         let Some(g) = s.status.lock().group.clone() else {
             continue;
         };
+        if let Some(e) = &shared {
+            use serde_json::json;
+            let key = "a".repeat(64);
+            for role in s.library_peers() {
+                let index = json!({
+                    "op":"index", "revision":1, "offset":0, "more":false,
+                    "lists":[{"key":key,"title":"Host crate","browse":true,"dj":true,
+                        "download":false,"contribute":false,"preview":false}]
+                });
+                if !advertised.contains(&role) && s.send_library(role, index).is_ok() {
+                    advertised.push(role);
+                }
+            }
+            for (role, msg) in s.drain_library() {
+                if msg["op"] == "refresh" {
+                    advertised.retain(|r| *r != role);
+                }
+                if msg["op"] == "fetch" && msg["key"] == key {
+                    let page = json!({
+                        "op":"page","revision":1,"key":key,"offset":0,"next":null,
+                        "tracks":[{"id":e.id,"title":"Shared demo","artist":"Host","key":"",
+                            "marks":e.marks,"tagged":true,"has_grid":true}]
+                    });
+                    s.send_library(role, page)?;
+                }
+            }
+            for (role, side, id) in s.drain_library_loads() {
+                if id == e.id {
+                    s.approve_library_load(role, side, id)?;
+                    println!("SHARED {role:?} {side}");
+                }
+            }
+        }
         let name = |role| {
             g.people
                 .iter()
                 .find(|p| p.role == role)
                 .map_or(String::new(), |p| p.name.clone())
         };
+        let points: Vec<_> = g
+            .pointers
+            .iter()
+            .map(|p| (p.role, p.seq, p.point))
+            .collect();
+        if points != last_points {
+            for &(role, _, point) in &points {
+                println!(
+                    "POINTER {} {} {} {} {}",
+                    point.target,
+                    point.x,
+                    point.y,
+                    point.click,
+                    name(role)
+                );
+            }
+            if points.is_empty() {
+                println!("POINTER CLEAR");
+            }
+            last_points = points;
+        }
         let last = seen;
         for r in g.reactions.iter().filter(|r| r.id > last) {
             println!("REACTED {:?} {}", r.kind, name(r.role));
@@ -222,9 +289,9 @@ fn main() -> Result<()> {
                     s.request(c)
                 }),
                 ["set", side, op, value] => change(side, op, value).and_then(|c| s.request(c)),
-                ["pointer"] => {
+                ["pointer"] | ["pointer", _] => {
                     s.pointer(selecta_room::stage::Pointer {
-                        target: 123,
+                        target: words.get(1).map_or(Ok(123), |s| s.parse())?,
                         x: 225,
                         y: 430,
                         click: true,

@@ -89,12 +89,12 @@ export function Address({
   );
 }
 
-export const zones = ["", "a", "b", "c", "d", "mix"];
+export const zones = ["", ..."abcdefgh", "mix"];
 export const zoneName = (zone: string) =>
   zone === "mix"
     ? "Mixer"
     : zone
-      ? "Deck " + ("abcd".indexOf(zone) + 1)
+      ? "Deck " + ("abcdefgh".indexOf(zone) + 1)
       : "All";
 export function Bindings({
   status,

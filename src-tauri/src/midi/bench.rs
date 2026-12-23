@@ -27,7 +27,7 @@ pub(super) struct Check {
     seen: HashSet<(u8, u8)>,
     rows: VecDeque<Row>,
     lamp: Option<usize>,
-    external: [bool; 4],
+    external: [bool; selecta_engine::DECKS],
     jumps: JumpCheck,
 }
 impl Check {
@@ -43,7 +43,7 @@ impl Check {
             seen: HashSet::new(),
             rows: VecDeque::with_capacity(LIMIT),
             lamp: None,
-            external: [false; 4],
+            external: [false; selecta_engine::DECKS],
             jumps: JumpCheck::new(model, offsets),
         }
     }
@@ -207,7 +207,10 @@ impl Midi {
         }
         Ok(Value::Null)
     }
-    pub fn test_lights(&self, external: &mut [bool; 4]) -> Option<feedback::Panel> {
+    pub fn test_lights(
+        &self,
+        external: &mut [bool; selecta_engine::DECKS],
+    ) -> Option<feedback::Panel> {
         let check = self.check.lock();
         let c = check.as_ref()?;
         *external = c.external;

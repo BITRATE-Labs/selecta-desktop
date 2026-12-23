@@ -2,8 +2,8 @@
 //! replacement estimate. Audio, deck changes and the instant split keep going.
 use super::*;
 use crossbeam_channel::{RecvTimeoutError, bounded};
+use detail::cache_signature as signature;
 use detail::{BYTES, CHUNK, Span};
-use sha2::{Digest, Sha256};
 use std::{
     io::{Read, Write},
     path::Path,
@@ -25,16 +25,6 @@ fn slot(root: &Path, id: Id, page: usize) -> PathBuf {
     root.join("Stems-v1")
         .join(id.to_string())
         .join(format!("{page:04}.bin"))
-}
-fn signature(id: Id, index: usize, bytes: &[u8]) -> [u8; 32] {
-    let mut h = Sha256::new();
-    // The v1 signature must stay byte-for-byte stable for existing prepared
-    // pages, including those required by saved replays.
-    h.update(b"Rise-HT-1");
-    h.update(id.0);
-    h.update((index as u64).to_le_bytes());
-    h.update(bytes);
-    h.finalize().into()
 }
 fn persist(root: &Path, clip: &Clip, index: usize, bytes: &[u8]) -> Result<()> {
     ensure!(bytes.len() == BYTES, "Incomplete stem segment");
@@ -188,6 +178,7 @@ struct Progress {
     waiting: bool,
     waiting_audio: bool,
     ready: Vec<Span>,
+    vocals: Vec<[usize; 2]>,
     active: Option<usize>,
     error: Option<String>,
 }
@@ -531,6 +522,9 @@ impl Desk {
             }
             job.disk.retain(|&i| !c.detail_ready(i));
             let p = &mut job.progress;
+            if p.ready != ready {
+                p.vocals = c.vocal_ranges();
+            }
             p.ready = ready;
             p.waiting = p.preparing && !busy && !preload::headroom(PREPARE_MIB);
             let area = if p.enabled {

@@ -221,7 +221,7 @@ impl Desk {
     ) -> Result<usize> {
         let _writer = self.files.lock();
         let mut data = self.data.lock();
-        let previous_lists = data.catalog.playlists.len();
+        let mut copied = false;
         let mut undo = vec![];
         {
             let mut library = self.lib.entries.write();
@@ -275,6 +275,10 @@ impl Desk {
                 volume: edition.reader.volume(),
             }),
         );
+        let reconnected = edition
+            .reader
+            .kind()
+            .filter(|k| data.catalog.removed_sources.remove(k));
         let paused = data.catalog.source_paused;
         if explicit {
             data.catalog.source_paused = false
@@ -284,10 +288,11 @@ impl Desk {
             if let Some(edit) = copy {
                 data.catalog
                     .list(edit, &self.lib, Some(&edition.index.lists))?;
+                copied = true;
                 count = data
                     .catalog
                     .playlists
-                    .get(previous_lists)
+                    .first()
                     .context("Playlist was not copied")?
                     .ids
                     .len();
@@ -302,8 +307,13 @@ impl Desk {
             data.catalog.beatport.stamps = previous_stamps;
             data.catalog.beatport.automatic = previous_automatic;
             edition.install(&mut data.catalog, previous);
+            if let Some(kind) = reconnected {
+                data.catalog.removed_sources.insert(kind);
+            }
             data.catalog.source_paused = paused;
-            data.catalog.playlists.truncate(previous_lists);
+            if copied {
+                data.catalog.playlists.remove(0);
+            }
             let mut library = self.lib.entries.write();
             for (id, entry) in undo.into_iter().rev() {
                 if let Some(entry) = entry {

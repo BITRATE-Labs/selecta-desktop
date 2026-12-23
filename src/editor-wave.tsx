@@ -26,7 +26,13 @@ import { Pop } from "./widgets";
 import { binsFor } from "./waves";
 import { drawWave } from "./wave-painter";
 import { division } from "./wave-envelope";
-import { atFrame, stepBeat, visibleRange } from "./editor-time";
+import {
+  atFrame,
+  barBeat,
+  barsBeforeReference,
+  stepBeat,
+  visibleRange,
+} from "./editor-time";
 import { current } from "./motion";
 import { atScreen, now } from "./transport-view";
 import "./editor.css";
@@ -143,7 +149,7 @@ function pins(song: Song, marks: Marks): Pin[] {
         ? [start]
         : [start, { at: c.bass_at, type: "auto", label: "Auto cue · bass" }];
     }),
-    { at: marks.grid, type: "first", label: "First beat" },
+    { at: marks.grid, type: "first", label: "Downbeat reference" },
     { at: marks.cue, type: "start", label: "Start cue" },
     ...(marks.drop > 0 && marks.drop !== marks.cue
       ? [{ at: marks.drop, type: "drop" as const, label: "Drop" }]
@@ -210,7 +216,8 @@ function Plot({
       ctx.restore();
       ctx.fillStyle = "#04091388";
       ctx.fillRect(0, h / 2, w, 1);
-      const first = Math.ceil((start - grid) / beat);
+      const priorBars = barsBeforeReference(grid, beat);
+      const first = Math.ceil((start - grid - 0.5) / beat);
       const last = Math.floor((start + span - grid) / beat);
       const firstGroup = phrases ? (bar_offset ?? 0) * 4 : 0;
       const from = overview
@@ -250,12 +257,12 @@ function Plot({
           ctx.fillRect(x + 5, h - 10, 1, 10);
         }
         if (
-          n >= 0 &&
+          n >= -4 * priorBars &&
           level >= 4 &&
           (level >= 16 || (beat * w) / span > 13 * text)
         ) {
           ctx.fillText(
-            String(n / 4 + 1),
+            String(priorBars + n / 4 + 1),
             x + (level === 64 ? 9 : 5),
             inset - 2,
           );
@@ -309,6 +316,8 @@ export function EditorWave({
   const at = cursor.following ? head : cursor.at,
     center = cursor.following ? head : cursor.center;
   const beat = (HZ * 60) / marks.bpm;
+  const playhead = cursor.following ? head : atFrame(d.pos, length);
+  const position = barBeat(playhead, marks.grid, beat) || clock(playhead, true);
   const minimum = Math.min(length, Math.max(1, Math.round(beat)));
   const fixed = visibleRange(center, length, beat, windowSize);
   const detail =
@@ -519,9 +528,19 @@ export function EditorWave({
           );
         })}
         {!cursor.following && (
-          <span className="editorDeckPosition" style={{ left: x(d.pos) }} />
+          <span className="editorNeedle" style={{ left: x(at) }} />
         )}
-        <span className="editorNeedle" style={{ left: x(at) }} />
+        {length > 0 && playhead >= start && playhead <= start + span && (
+          <span
+            className="editorDeckPosition"
+            aria-hidden="true"
+            style={{ left: `clamp(1px, ${x(playhead)}, 100% - 2px)` }}
+          >
+            <b className={playhead > start + span * 0.8 ? "before" : undefined}>
+              {position}
+            </b>
+          </span>
+        )}
         {!overview && !raw && (
           <span className="editorStatus">{error || "Loading waveform…"}</span>
         )}
@@ -584,7 +603,7 @@ export function EditorWave({
           </button>
           <button
             type="button"
-            data-hint="The first beat is never snapped"
+            data-hint="Snaps cues and drops. The downbeat reference stays exactly where you set it."
             aria-pressed={snap}
             onClick={toggle}
           >

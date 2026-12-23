@@ -135,6 +135,26 @@ fn two_desks_share_by_proof_then_revoke() -> Result<()> {
     ask("preview")?;
     event("denied")?;
 
+    let toggle = |enabled: bool| {
+        owner.dispatch(
+            json!({"cmd":"sharing","action":"room_share","room":a["room"],"enabled":enabled}),
+        )
+    };
+    assert_eq!(toggle(true)?["roomShare"], true);
+    let share = event("index")?;
+    assert_eq!(share["lists"][0]["dj"], true);
+    assert_eq!(share["lists"][0]["download"], false);
+    assert_eq!(share["lists"][0]["contribute"], false);
+    guest.mode.lock().session()?.send_library(
+        serde_json::from_value(role.clone())?,
+        json!({"op":"refresh"}),
+    )?;
+    assert_eq!(event("index")?["lists"][0]["preview"], true);
+    assert_eq!(toggle(false)?["roomShare"], false);
+    assert!(event("index")?["lists"].as_array().unwrap().is_empty());
+    ask("preview")?;
+    event("denied")?;
+
     let save = |policy: &Policy| {
         let settings = owner.dispatch(json!({"cmd":"sharing","action":"settings"}))?;
         owner.dispatch(json!({"cmd":"sharing","action":"save","policy":policy,"epoch":settings["settings"]["epoch"]}))
@@ -214,4 +234,23 @@ fn two_desks_share_by_proof_then_revoke() -> Result<()> {
     ask("preview")?;
     event("denied")?;
     Ok(())
+}
+
+#[test]
+fn room_share_is_temporary_and_respects_explicit_denials() {
+    let mut state = Sharing::default();
+    let who = Actor::Dj(2);
+    assert!(!state.rights(who, "all").browse);
+    state.room_share = true;
+    let r = state.rights(who, "mine-1");
+    assert!(r.dj && r.preview && r.browse && !r.contribute && !r.download);
+    state.policy.rules.push(Rule {
+        scope: "mine-1".into(),
+        audience: "room".into(),
+        rights: Rights::default(),
+    });
+    assert!(!state.rights(who, "mine-1").browse);
+    assert!(!state.policy.persistent().rights("all", who, None).browse);
+    state.enter_room(17);
+    assert!(!state.rights(who, "all").browse);
 }

@@ -70,6 +70,19 @@ export type Playlist = {
   note?: string;
   warning?: string;
 };
+export function playlistName(
+  lists: readonly Pick<Playlist, "name">[] = [],
+  now = new Date(),
+) {
+  const local = new Date(now.getTime() - now.getTimezoneOffset() * 60_000);
+  const stamp = local.toISOString().slice(0, 19);
+  const names = new Set(lists.map((l) => l.name.toLowerCase()));
+  let name = stamp;
+  for (let n = 2; names.has(name.toLowerCase()); n++)
+    name = stamp + " (" + n + ")";
+  return name;
+}
+
 export type Fields = Record<string, string>;
 export type Imported = {
   fields: Fields;
@@ -98,6 +111,14 @@ export type LinkedLibrary = {
 export const providerNames = {
   serato: "Serato",
   virtualdj: "VirtualDJ",
+  traktor: "Traktor Pro",
+  engine: "Engine DJ",
+  usb: "Rekordbox USB",
+  mixxx: "Mixxx",
+  djay: "djay Pro",
+  itunes: "Apple Music / iTunes",
+  musicbee: "MusicBee",
+  mediamonkey: "MediaMonkey",
 } as const;
 export type Provider = keyof typeof providerNames;
 export const providers = Object.keys(providerNames) as Provider[];
@@ -249,6 +270,22 @@ const minor = [
   "Bm",
 ];
 const major = ["C", "D♭", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B♭", "B"];
+// Each pair shares a tonic. A single key (including the master shortcut)
+// remains an exact match, even when the library uses standard notation.
+export const keyPairs = wheelMinor
+  .map((number, pitch) => ({
+    number,
+    pair: number + "A/" + wheelMajor[pitch] + "B",
+  }))
+  .sort((a, b) => a.number - b.number)
+  .map((x) => x.pair);
+export function filterKeys(key: string) {
+  return key
+    ? (keyPairs.includes(key) ? key.split("/") : [key]).map((k) =>
+        displayKey(k).toLowerCase(),
+      )
+    : null;
+}
 export function displayKey(raw: string, camelot = true, shift = 0) {
   const text = raw.trim();
   const value = text

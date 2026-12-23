@@ -94,7 +94,9 @@ export async function resizeLibrary(
   );
   await click("demo");
   for (const i of [2, 3] as const) await h.loadRow(i, pack.practice[i - 2]);
-  await until("ready", (s) => s.view.board.decks.every((d) => d.length));
+  await until("ready", (s) =>
+    s.view.board.decks.slice(0, 4).every((d) => d.length),
+  );
   for (const i of [0, 1, 2, 3] as const) {
     await h.live(i, "seek", Math.round((5 + i * 7) * 48000));
   }

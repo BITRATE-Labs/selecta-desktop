@@ -1,6 +1,6 @@
 // All positions are mixer frames. This read-only projection never starts,
 // quantizes, seeks or otherwise alters a deck.
-import type { Four, Levels } from "./api";
+import type { DeckSlots, Levels } from "./api";
 
 export type Head = {
   id: string;
@@ -16,7 +16,7 @@ export type Motion = {
   at: number;
   review?: boolean;
   seeks?: number;
-  decks: Four<Head>;
+  decks: DeckSlots<Head>;
   levels: Levels;
 };
 export type Anchor = Motion & { when: number; history?: number[] };

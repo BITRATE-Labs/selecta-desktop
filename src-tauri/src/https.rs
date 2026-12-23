@@ -26,18 +26,48 @@ fn validate(target: &Url, token: Option<&str>) -> Result<()> {
     }
     Ok(())
 }
+pub(crate) fn friend_link(action: Option<&str>, code: Option<&str>) -> Result<Url> {
+    match action {
+        Some("verify") => Ok(Url::parse("https://friends.selecta.basicbit.net/verify")?),
+        Some("listen") => {
+            let code = code.context("Missing listener code")?;
+            ensure!(
+                code.len() == 6
+                    && code
+                        .bytes()
+                        .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit()),
+                "Invalid listener code"
+            );
+            Ok(Url::parse(&format!(
+                "https://selecta.basicbit.net/#listen={code}"
+            ))?)
+        }
+        _ => anyhow::bail!("Unknown friends action"),
+    }
+}
+
+pub(crate) const SOUNDCLOUD_UPLOAD: &str = "https://soundcloud.com/upload";
+
 /// Only for fixed public destinations selected by the user. The caller
 /// has validated the path, or constructed it from checked identifiers.
 pub(crate) fn open_in_browser(url: &Url) -> Result<()> {
     ensure!(
-        url.scheme() == "https"
-            && url.port().is_none()
-            && url.username().is_empty()
-            && url.password().is_none()
-            && matches!(
-                url.host_str(),
-                Some("www.beatport.com" | "api.beatport.com" | "sandbox.vrdex.net" | "github.com")
-            ),
+        url.as_str() == SOUNDCLOUD_UPLOAD
+            || (url.scheme() == "https"
+                && url.port().is_none()
+                && url.username().is_empty()
+                && url.password().is_none()
+                && matches!(
+                    url.host_str(),
+                    Some(
+                        "www.beatport.com"
+                            | "api.beatport.com"
+                            | "sandbox.vrdex.net"
+                            | "github.com"
+                            | "friends.selecta.basicbit.net"
+                            | "selecta.basicbit.net"
+                    )
+                )),
         "Unknown browser destination"
     );
     #[cfg(windows)]
@@ -450,6 +480,31 @@ mod windows {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn friend_links_only_open_fixed_destinations() {
+        assert_eq!(
+            friend_link(Some("verify"), None).unwrap().as_str(),
+            "https://friends.selecta.basicbit.net/verify"
+        );
+        assert_eq!(
+            friend_link(Some("listen"), Some("CZM0H2"))
+                .unwrap()
+                .as_str(),
+            "https://selecta.basicbit.net/#listen=CZM0H2"
+        );
+        for invalid in [
+            "",
+            "12345",
+            "abc123",
+            "1234567",
+            "A/B?CD",
+            "https://example.org",
+        ] {
+            assert!(friend_link(Some("listen"), Some(invalid)).is_err());
+        }
+        assert!(friend_link(Some("open"), None).is_err());
+    }
+
     #[test]
     fn service_addresses_and_headers_are_bounded() {
         let ok = Url::parse("https://example.invalid/api/path?query=Demo").unwrap();

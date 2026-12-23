@@ -362,7 +362,10 @@ impl Link {
         fs::create_dir_all(folder.join("media"))?;
         for (name, body) in LAYOUTS {
             let file = folder.join(format!("{name}.json"));
-            let stale = fs::read(&file).map_or(true, |old| OLD_DEFAULTS.contains(&fnv(&old)));
+            let stale = match fs::read(&file) {
+                Ok(old) => OLD_DEFAULTS.contains(&fnv(&old)),
+                Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+            };
             if stale {
                 fs::write(file, body)?;
             }

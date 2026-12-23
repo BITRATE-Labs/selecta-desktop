@@ -32,6 +32,12 @@ use std::{
     time::Instant,
 };
 
+pub(crate) fn deck_side(side: &str) -> Option<usize> {
+    let [byte] = side.as_bytes() else { return None };
+    let index = byte.checked_sub(b'a')? as usize;
+    (index < selecta_engine::DECKS).then_some(index)
+}
+
 mod packet;
 mod pickup;
 pub use packet::{Gesture, Key};

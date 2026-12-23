@@ -3,7 +3,7 @@
 // to each channel so that misrouting is observable even on the first frame.
 import {
   send,
-  sides,
+  defaultSides as sides,
   HZ,
   type Deck,
   type Midi,
@@ -300,7 +300,9 @@ export async function controllerPlus(
   await press(0x94, 71);
   await until(
     "microphone fx",
-    (s) => s.view.board.beat_fx?.target === 6 && s.view.board.beat_fx.on,
+    (s) =>
+      s.view.board.beat_fx?.target === s.view.board.decks.length + 2 &&
+      s.view.board.beat_fx.on,
   );
   await click("audio-settings");
   await wait(() => el("mic-0"), "live routing");

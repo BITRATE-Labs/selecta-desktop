@@ -171,6 +171,7 @@ pub struct Desk {
     pub midi: Arc<Midi>,
     data: Mutex<Data>,
     room_attempt: AtomicU64,
+    startup_claimed: std::sync::atomic::AtomicBool,
     files: Mutex<()>,
     _writer: fs::File,
     stems: stems::Jobs,
@@ -317,6 +318,15 @@ impl Desk {
             native: Default::default(),
             beatport: Default::default(),
             generation: AtomicU64::new(0),
+            startup_claimed: std::sync::atomic::AtomicBool::new(
+                !cfg!(windows)
+                    || !qa.is_empty()
+                    || std::env::args_os().len() != 1
+                    || selecta_room::version::portable_base(&app_dir)
+                        .join("Versions/starting.json")
+                        .try_exists()
+                        .unwrap_or(true),
+            ),
             app_dir,
             qa,
             core: Core::new(lib, session, preferences, demo_ids, practice_ids, error),
@@ -330,6 +340,9 @@ impl Desk {
         });
         desk.prepare_samples();
         desk.stem_workers()?;
+        if desk.qa.is_empty() {
+            desk.resume_keys();
+        }
         Ok(desk)
     }
     pub(crate) fn flx_fixture(&self) -> bool {
@@ -375,6 +388,12 @@ impl Desk {
         }
     }
     fn takes(&self) -> Result<Value> {
+        let open = self
+            .mode
+            .lock()
+            .session()
+            .ok()
+            .and_then(|s| s.live.lock().recorder.as_ref().map(|r| r.root.clone()));
         let mut names = Vec::new();
         if !self.demo_ids.is_empty() && self.app_dir.join("Example/take.json").is_file() {
             names.push("example".to_owned());
@@ -397,6 +416,9 @@ impl Desk {
             let Ok(dir) = self.take_dir(&key) else {
                 continue;
             };
+            if open.as_ref() == Some(&dir) {
+                continue;
+            }
             if let Ok(info) = takes::listed(&dir) {
                 let data = self.data.lock();
                 let favorite = data.favorites.get(&key).copied();
@@ -420,6 +442,15 @@ impl Desk {
         self.core.enter(mode, session);
     }
     fn start(&self, s: &Session, replay: bool, wav: bool) -> Result<String> {
+        self.prepare_recording(s, replay, wav, false)
+    }
+    fn prepare_recording(
+        &self,
+        s: &Session,
+        replay: bool,
+        wav: bool,
+        automatic: bool,
+    ) -> Result<String> {
         ensure!(
             self.audio.status.lock().mixing(),
             "Open a working audio output first"
@@ -431,21 +462,33 @@ impl Desk {
         let status = s.status.lock().clone();
         ensure!(status.online, "Wait for the private connection");
         ensure!(s.live.lock().recorder.is_none(), "Already recording");
-        self.check_take_folder()?;
+        self.check_take_folder(automatic)?;
         let key = format!(
             "take-{}-{:04x}",
             SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis(),
             rand::random::<u16>()
         );
-        let mut rec = Recorder::prepare(self.take_dir(&key)?, replay, wav, status.role)?;
+        let mut rec =
+            Recorder::prepare_session(self.take_dir(&key)?, replay, wav, status.role, automatic)?;
         let mut live = s.live.lock();
-        rec.attach(&live.mix);
+        ensure!(live.recorder.is_none(), "Already recording");
+        live.armed = None;
+        if automatic {
+            rec.origin = live.mix.frame;
+            rec.notes.origin = rec.origin;
+        } else {
+            rec.attach(&live.mix);
+        }
         if let Some(group) = &status.group {
             group.remember(&mut rec, live.mix.frame);
         }
         let clock = counter_ms();
         self.screens.lock().clear();
-        live.recorder = Some(rec);
+        if automatic {
+            live.armed = Some(rec);
+        } else {
+            live.recorder = Some(rec);
+        }
         drop(live);
         if !self.qa.is_empty() {
             fs::write(
@@ -460,6 +503,7 @@ impl Desk {
             Mode::Active(s) => {
                 let mut live = s.live.lock();
                 live.at_boundary();
+                live.armed = None;
                 live.recorder.take()
             }
             _ => None,
@@ -616,6 +660,7 @@ impl Desk {
                 result["audio"]["error"].as_str().unwrap_or_default()
             ),
         );
+        result["audio"]["desktop"] = self.audio.status.lock().desktop.view();
         result["audio"]["local"] = json!(*self.audio.local.lock());
         result["warning"] = self.take_warning();
         result["learning"] = self.midi.focus();
@@ -740,6 +785,7 @@ impl Desk {
                 | "sample_edit"
                 | "sample_listen"
                 | "cue_listen"
+                | "drop_listen"
                 | "recall"
                 | "audio"
                 | "local_audio"
@@ -814,6 +860,9 @@ impl Desk {
             )?,
             "headset_state" => return Ok(json!(self.headset.status())),
             "cue_listen" | "cue_stop" => return self.cue_preview(cmd, &v),
+            "drop_open" | "drop_listen" | "drop_stop" | "drop_mix" | "drop_status" => {
+                return self.drop_command(cmd, &v);
+            }
             "sample_open" | "sample_wave" | "sample_edit" | "sample_listen" | "sample_stop" => {
                 return self.sample_command(cmd, &v);
             }
@@ -840,6 +889,14 @@ impl Desk {
                     });
                 }
                 return result;
+            }
+            "selecta_analytics" => {
+                return crate::analytics::request(&v, self.usage.network_available());
+            }
+            "open_friends" => {
+                let link = crate::https::friend_link(v["action"].as_str(), v["code"].as_str())?;
+                crate::https::open_in_browser(&link)?;
+                return Ok(Value::Null);
             }
             "usage_settings" => return Ok(self.usage.settings()),
             "usage_set" => self.usage.configure(field(&v, "choice")?)?,
@@ -907,6 +964,14 @@ impl Desk {
                 )?)?;
                 return Ok(Value::Null);
             }
+            "soundcloud_upload_page" => {
+                if self.qa.is_empty() {
+                    crate::https::open_in_browser(&url::Url::parse(
+                        crate::https::SOUNDCLOUD_UPLOAD,
+                    )?)?;
+                }
+                return Ok(Value::Null);
+            }
             "beatport" => return self.beatport_request(&v),
             "privacy" | "previews" | "xml" | "cancel_xml" | "cancel_import" | "playlist"
             | "cues" | "pads" | "bank" | "pad" => {
@@ -927,6 +992,43 @@ impl Desk {
             "edit" => self.edit(&v)?,
             "link" => self.link(Core::pair(&v)?)?,
             "recall" => self.recall(field(&v, "n")?, Core::pair(&v)?)?,
+            "arm_recording" => {
+                if !self.qa.is_empty() {
+                    return Ok(Value::Null);
+                }
+                let mode = self.mode.lock();
+                let s = mode.session()?;
+                let replay = field(&v, "replay")?;
+                let wav = field(&v, "wav")?;
+                {
+                    let live = s.live.lock();
+                    if live.recorder.is_some()
+                        || live
+                            .armed
+                            .as_ref()
+                            .is_some_and(|r| r.wav == wav && r.replay == replay)
+                    {
+                        return Ok(Value::Null);
+                    }
+                }
+                self.prepare_recording(s, replay, wav, true)?;
+            }
+            "disarm_recording" => {
+                let rec = {
+                    let mode = self.mode.lock();
+                    let mut live = mode.session()?.live.lock();
+                    live.armed = None;
+                    if live.recorder.as_ref().is_some_and(|r| r.automatic) {
+                        live.at_boundary();
+                        live.recorder.take()
+                    } else {
+                        None
+                    }
+                };
+                if let Some(rec) = rec {
+                    rec.close()?;
+                }
+            }
             "start" => {
                 let mode = self.mode.lock();
                 return Ok(json!(self.start(
@@ -956,7 +1058,12 @@ impl Desk {
                 return Ok(json!(at));
             }
             "takes" => return self.takes(),
-            "recordings" => self.recordings(&v)?,
+            "recordings" => {
+                if v["action"] == "passages" {
+                    return self.recorded_passages(&v);
+                }
+                self.recordings(&v)?
+            }
             "review" => {
                 return self.review_open(
                     field::<String>(&v, "key")?.as_str(),
@@ -1019,7 +1126,8 @@ impl Desk {
                 self.save()?;
                 return Ok(json!(points));
             }
-            "tracklist_sources" | "tracklist_preview" | "tracklist_save" | "tracklist_copy" => {
+            "tracklist_sources" | "tracklist_preview" | "tracklist_save" | "tracklist_copy"
+            | "tracklist_package" => {
                 return self.tracklist(cmd, &v);
             }
             "export" => {
@@ -1051,8 +1159,23 @@ impl Desk {
                     Ordering::Acquire,
                 );
             }
+            "room" if v["startupCheck"] == true => {
+                return Ok(json!(
+                    if self.startup_claimed.swap(true, Ordering::AcqRel) {
+                        "skip"
+                    } else if session::previous_clock(&self.root) {
+                        "previous"
+                    } else {
+                        "ready"
+                    }
+                ));
+            }
             "offline" | "host" | "room" | "join" => {
                 let mut mode = self.mode.lock();
+                let startup = cmd == "room" && v["startup"] == true;
+                if startup {
+                    self.startup_idle(mode.session()?)?;
+                }
                 if cmd == "offline" && v["endShared"] == true {
                     let session = mode.session()?;
                     ensure!(session.status.lock().role != Actor::Solo, "No shared set");
@@ -1116,6 +1239,9 @@ impl Desk {
                             "Your session changed. Try again"
                         );
                         mode.room_switch(&v)?;
+                        if startup {
+                            self.startup_idle(mode.session()?)?;
+                        }
                         ensure!(
                             !self.audio.armed(),
                             "Disconnect local line and mic inputs first"
@@ -1168,6 +1294,9 @@ impl Desk {
                         None
                     };
                 self.practice(&mut mode, session);
+                if startup {
+                    return Ok(json!(mode.session()?.status.lock().invite));
+                }
                 if let Some(decks) = carry {
                     let room = mode.session()?;
                     for (side, d) in decks.into_iter().enumerate() {
@@ -1183,14 +1312,25 @@ impl Desk {
                     }
                 }
             }
+            "desktop_cue_level" => self
+                .audio
+                .status
+                .lock()
+                .desktop
+                .level(field(&v, "level")?)?,
+            "desktop_cue" => self
+                .audio
+                .desktop_cue(field(&v, "device")?, field(&v, "level")?)?,
             "audio_devices" => self.audio.refresh()?,
             "asio_drivers" => return Ok(json!(self.audio.drivers()?)),
             "asio_inspect" => return Ok(json!(self.audio.inspect(field(&v, "name")?)?)),
             "audio" => {
                 let c: audio::Choice = field(&v, "choice")?;
                 ensure!(c.pair <= 32, "Invalid channel pair");
-                let mode = self.mode.lock();
-                if c.armed() {
+                // Output-only driver checks can take seconds. Keep transport
+                // available while the existing device is still playing.
+                let mode = c.armed().then(|| self.mode.lock());
+                if let Some(mode) = &mode {
                     let s = mode.session()?;
                     ensure!(
                         s.status.lock().role == Actor::Solo,
@@ -1202,6 +1342,7 @@ impl Desk {
                     );
                 }
                 self.audio.change(c)?;
+                let mode = mode.unwrap_or_else(|| self.mode.lock());
                 if !self.audio.mic_enabled()
                     && let Ok(s) = mode.session()
                     && s.planned().beat_fx.target == MIC

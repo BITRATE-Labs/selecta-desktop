@@ -15,6 +15,57 @@ impl LoadOptions {
 }
 
 impl Deck {
+    // Compare the inputs to beat phase across an edit, regardless of which
+    // control, linked deck or client produced it.
+    pub(super) fn phase_state(&self, i: usize) -> (f64, f64, f64, Option<usize>, bool, bool) {
+        (
+            self.pos,
+            self.marks.grid,
+            self.marks.bpm,
+            self.follows(i).then_some(self.leader),
+            self.phase_ready(),
+            self.looping(),
+        )
+    }
+    fn phase_ready(&self) -> bool {
+        self.ready() && self.playing && !self.holding && !self.key_preview && !self.jog.moving()
+    }
+    fn phase_unit(&self) -> f64 {
+        // Half-beat and shorter pad loops legitimately wrap inside a beat.
+        // On exit the full beat becomes the common unit again.
+        if self.looping() {
+            let subdivisions = beat(self.marks.bpm) / (self.loop_out - self.loop_in);
+            if subdivisions > 1. && (subdivisions - subdivisions.round()).abs() < 1e-6 {
+                return 1. / subdivisions.round();
+            }
+        }
+        1.
+    }
+    pub(super) fn matched_position(&self, pos: f64, source: &Deck, before: bool) -> Option<f64> {
+        let unit = self.phase_unit().min(source.phase_unit());
+        let step = beat(self.marks.bpm) * unit;
+        let phase = (source.pos - source.marks.grid) / beat(source.marks.bpm);
+        let delta = phase / unit - (pos - self.marks.grid) / step;
+        // Exactly halfway between two valid beats, prefer the earlier one.
+        let correction = (delta - (delta + 0.5).floor()) * step;
+        let bounds = if self.looping() {
+            self.loop_in..self.loop_out
+        } else {
+            0.0..self.length as f64
+        };
+        if correction.abs() < 1e-6 && bounds.contains(&pos) {
+            return Some(pos);
+        }
+        let target = pos + correction;
+        [target, target + step, target - step]
+            .into_iter()
+            .find(|p| bounds.contains(p) && (!before || *p <= pos))
+    }
+    fn release_sync(&mut self, tempo: f64) {
+        self.hold(tempo);
+        self.sync = false;
+        self.explicit_sync = false;
+    }
     pub fn follows(&self, side: usize) -> bool {
         self.sync && self.leader != side
     }
@@ -155,10 +206,7 @@ impl Board {
                     || self.decks[d.leader].has_grid == Some(false)
                     || (d.has_grid.is_some() && !d.in_range(self.bpm(i))))
             {
-                let d = &mut self.decks[i];
-                d.hold(tempo);
-                d.sync = false;
-                d.explicit_sync = false;
+                self.decks[i].release_sync(tempo);
             }
         }
     }
@@ -283,7 +331,7 @@ impl Board {
     }
     /// Align the nearest beat without moving a master, skipping a stopped
     /// deck's cue or causing a second Play. The loop interval is half-open.
-    pub(super) fn align_after(&mut self, changed: u8, marker: Option<usize>) {
+    pub(super) fn align_after(&mut self, changed: u8, marker: Option<usize>, exact: u8) {
         if changed == 0 {
             return;
         }
@@ -296,45 +344,22 @@ impl Board {
                 continue;
             }
             let source = &self.decks[d.leader];
-            let eligible = |deck: &Deck| {
-                deck.ready()
-                    && deck.playing
-                    && !deck.holding
-                    && !deck.key_preview
-                    && !deck.jog.moving()
-            };
-            if !eligible(d) || !eligible(source) {
+            if !d.phase_ready() || !source.phase_ready() {
                 continue;
             }
-            let step = beat(d.marks.bpm);
-            let phase = (source.pos - source.marks.grid) / beat(source.marks.bpm);
-            let delta = phase - (d.pos - d.marks.grid) / step;
-            let correction = (delta - delta.round()) * step;
-            if correction.abs() < 1e-6 {
-                continue;
-            }
-            let (start, end) = if d.looping() {
-                (d.loop_in, d.loop_out)
+            let before = marker == Some(i);
+            let matched = d.matched_position(d.pos, source, before);
+            let preserve = exact & ((1 << i) | (1 << d.leader)) != 0;
+            if let Some(pos) = matched.filter(|&p| !preserve || p == d.pos) {
+                self.decks[i].pos = pos;
             } else {
-                (0., d.length as f64)
-            };
-            if marker == Some(i) {
-                // Start at the matching phase just before the attack. Never
-                // wrap past the mark if the file has no room for a lead-in.
-                let before = if correction > 0. {
-                    correction - step
-                } else {
-                    correction
-                };
-                self.decks[i].pos = (d.pos + before).max(start);
-                continue;
-            }
-            let target = d.pos + correction;
-            if let Some(p) = [target, target + step, target - step]
-                .into_iter()
-                .find(|p| (start..end).contains(p))
-            {
-                self.decks[i].pos = p;
+                // An exact hand edit or a protected attack can leave no legal
+                // beat. Keep the tempo without claiming a phase lock.
+                let tempo = self.bpm(i);
+                if before && matched.is_none() {
+                    self.decks[i].pos = if d.looping() { d.loop_in } else { 0. };
+                }
+                self.decks[i].release_sync(tempo);
             }
         }
     }
@@ -349,6 +374,7 @@ impl Board {
             && let Some(next) = self.next_source(old, true)
         {
             self.promote(next);
+            self.align_after(1 << next, None, 0);
         }
     }
     pub(super) fn complete_motion(&mut self, moving: u8, was_live: u8) {
@@ -369,7 +395,7 @@ impl Board {
                 let source = if d.follows(i) { d.leader } else { i };
                 clocks |= 1 << source;
             }
-            self.align_after(clocks, None);
+            self.align_after(clocks, None, 0);
         }
     }
     /// An expired jog lease must land at the same frame whatever block size

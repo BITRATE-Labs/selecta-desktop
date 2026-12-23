@@ -183,8 +183,8 @@ mod tests {
             at: 0,
             n: 480,
             seq: 1,
-            pos: [0.; 4],
-            play: [true; 4],
+            pos: [0.; DECKS],
+            play: [true; DECKS],
             levels: Levels {
                 a: 0.7,
                 phones: 0.5,
@@ -196,7 +196,7 @@ mod tests {
         assert!(c.spans.is_empty());
         for n in 1..=6 {
             row.at = n * 480;
-            row.pos = [row.at as f64; 4];
+            row.pos = [row.at as f64; DECKS];
             if n >= 3 {
                 row.pos[1] += 24000.;
             }

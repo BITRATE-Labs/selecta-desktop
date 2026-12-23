@@ -1,3 +1,4 @@
+import { badgeDetails, type Badge } from "./discovery";
 import { useTrackSelection } from "./track-selection";
 import { PlayedContext } from "./mix-context";
 import { startRowDrag } from "./row-drag";
@@ -16,7 +17,7 @@ import {
 } from "react";
 import {
   type Song,
-  type Four,
+  type DeckSlots,
   sides,
   cssSide,
   letter,
@@ -193,6 +194,7 @@ export function here(e: MouseEvent<HTMLElement>): Point {
 
 export const CrateRows = memo(function CrateRows({
   reasons,
+  badges,
   source,
   playlist: displayed,
   sorting,
@@ -215,6 +217,7 @@ export const CrateRows = memo(function CrateRows({
 }: {
   source: string;
   reasons?: ReadonlyMap<string, string>;
+  badges?: ReadonlyMap<string, Badge>;
   emptyMessage?: ReactNode;
   playlist?: Playlist;
   sorting: boolean;
@@ -225,7 +228,7 @@ export const CrateRows = memo(function CrateRows({
   index: number;
   select: (id: string, occurrence: number) => void;
   open: (song: Song, shift?: boolean) => void;
-  loaded: Four<string>;
+  loaded: DeckSlots<string>;
   show: Column[];
   dense: boolean;
   sort: Sort;
@@ -466,6 +469,7 @@ export const CrateRows = memo(function CrateRows({
         {rows.slice(start, end).map((t, j) => {
           const slot = position(start + j);
           const added = displayed?.overlay?.placed.has(slot);
+          const badge = badges?.get(t.id);
           const on = sides.filter((i) => loaded[i] === t.id);
           const label = on.length
             ? "Loaded on " +
@@ -589,6 +593,26 @@ export const CrateRows = memo(function CrateRows({
                       ))}
                       {/* Covers stay in one column; status marks follow them. */}
                       <Sleeve id={t.id} skip={!!t.unavailable || t.remote} />
+                      {badge && (
+                        <span
+                          className="recommendBadge"
+                          role="img"
+                          aria-label={badgeDetails[badge]}
+                          data-hint={badgeDetails[badge]}
+                        >
+                          {
+                            {
+                              marked: "◆",
+                              release: "✦",
+                              added: "✚",
+                              practice: "♬",
+                              debut: "☆",
+                              livePair: "●",
+                              practicedPair: "◇",
+                            }[badge]
+                          }
+                        </span>
+                      )}
                       {(t.privateList || t.privateTrack) && (
                         <span
                           {...hint(

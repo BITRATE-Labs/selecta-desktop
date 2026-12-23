@@ -280,7 +280,14 @@ impl Desk {
     ) -> Result<Value> {
         let mut can_match = false;
         let report = self.import_job(true, || {
-            let batch = collect()?;
+            let mut batch = collect()?;
+            if !analyze {
+                for e in &mut batch.entries {
+                    if grids::needs_key(e) {
+                        e.meta.insert("KeyAnalysis".into(), "off".into());
+                    }
+                }
+            }
             can_match = batch
                 .entries
                 .iter()
@@ -290,7 +297,7 @@ impl Desk {
                 batch
                     .entries
                     .iter()
-                    .filter(|e| !e.tagged)
+                    .filter(|e| !e.tagged || grids::needs_key(e))
                     .map(|e| e.id)
                     .collect()
             } else {

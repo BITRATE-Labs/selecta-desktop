@@ -91,10 +91,10 @@ impl Default for Driver {
     fn default() -> Self {
         Self {
             seen: Box::new([[u16::MAX; 128]; 32]),
-            flash: [0; 4],
-            hold: [0; 4],
-            levels: [0; 4],
-            pad_page: [255; 4],
+            flash: [0; DECKS],
+            hold: [0; DECKS],
+            levels: [0; DECKS],
+            pad_page: [255; DECKS],
             packets: Vec::with_capacity(420),
         }
     }
@@ -145,7 +145,7 @@ impl Driver {
             self.send(0x96, n, light(b.beat_fx.parts & bit != 0));
             self.send(0x96, n + 3, light(b.beat_fx.parts == bit));
         }
-        for i in 0..DECKS {
+        for i in 0..4 {
             let d = b.decks[i];
             let idx = i as u8;
             let note = 0x90 | idx;

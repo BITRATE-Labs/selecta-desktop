@@ -1,4 +1,4 @@
-import { send, sides } from "./api";
+import { send, defaultSides as sides } from "./api";
 import type { MonitorStatus } from "./headset";
 import type { harness } from "./trial";
 function check(b: unknown, message: string): asserts b {
@@ -38,7 +38,9 @@ export async function monitorTest(
   await click("demo");
   for (const i of [2, 3] as const) await h.loadRow(i, crate.demos[i]);
   await until("decks ready", (s) =>
-    s.view.board.decks.every((d, i) => d.length && d.id === crate.demos[i]),
+    s.view.board.decks
+      .slice(0, 4)
+      .every((d, i) => d.length && d.id === crate.demos[i]),
   );
   for (const i of sides) {
     await live(i, "seek", i < 2 ? 1136000 : 535000);
@@ -190,7 +192,10 @@ export async function monitorTest(
   const s = await snap();
   notes.late = s.late;
   check(
-    !s.late && s.view.board.decks.every((d, i) => d.starts === Number(i !== 3)),
+    !s.late &&
+      s.view.board.decks
+        .slice(0, 4)
+        .every((d, i) => d.starts === Number(i < 3)),
     "changed transport",
   );
   await send("stop");

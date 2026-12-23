@@ -388,7 +388,7 @@ fn e1_feedback_addresses_levels_and_load_pulses() {
     p.pages[1] = 1;
     p.level[0] = 1.;
     for bank in 0..8 {
-        p.modes = [bank; 4];
+        p.modes = [bank; selecta_engine::DECKS];
         driver.draw(p, prefs);
         if bank == 0 {
             for packet in [

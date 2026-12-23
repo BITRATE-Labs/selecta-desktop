@@ -58,6 +58,12 @@ pub(super) const KEY: Field = spec("track key", &["key"], false);
 pub(super) const BPM: Field = spec("track bpm", &["bpm"], false);
 pub(super) const LENGTH: Field = spec("track length", &["length_ms", "duration_ms"], false);
 pub(super) const ISRC: Field = spec("track isrc", &["isrc"], false);
+pub(super) const RELEASE_DATE: Field = spec(
+    "track release date",
+    &["release_date", "publish_date"],
+    false,
+);
+pub(super) const GENRE: Field = spec("track genre", &["genre"], false);
 pub(super) const RELEASE: Field = spec("track release", &["release"], false);
 /// Where the connection check looks for each field.
 pub(super) const PAGE_FIELDS: &[&Field] = &[&ROWS, &NEXT, &TOTAL];
@@ -72,6 +78,8 @@ pub(super) const TRACK_FIELDS: &[&Field] = &[
     &BPM,
     &LENGTH,
     &ISRC,
+    &RELEASE_DATE,
+    &GENRE,
     &RELEASE,
 ];
 
@@ -141,7 +149,21 @@ pub(super) fn track(raw: &Value) -> Result<TrackInfo> {
         .filter(|v| (1.0..=5_400_000.).contains(v))
         .unwrap_or_default()
         / 1000.;
+    let mut release_date = text(pick(r, &RELEASE_DATE), 32);
+    if release_date.is_empty() {
+        release_date = text(pick(pick(r, &RELEASE), &RELEASE_DATE), 32);
+    }
+    let genre = pick(r, &GENRE);
     Ok(TrackInfo {
+        release_date,
+        genre: text(
+            if genre.is_string() {
+                genre
+            } else {
+                &genre["name"]
+            },
+            100,
+        ),
         id: id(pick(r, &TRACK_ID))?,
         title: name,
         artist: artists,

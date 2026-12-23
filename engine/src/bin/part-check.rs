@@ -1,4 +1,4 @@
-//! Listen to the actual channel outputs and time the same four-deck renderer
+//! Listen to the actual channel outputs and time the live mixer
 //! with 5 ms blocks. This is a local processing measurement, not USB latency.
 use anyhow::{Context, Result, ensure};
 use selecta_engine::*;

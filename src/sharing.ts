@@ -56,6 +56,7 @@ type Response = {
   settings?: SharingState;
   events: Update[];
   active?: boolean;
+  roomShare?: boolean;
 };
 let crates: SharedCrate[] = [];
 const listeners = new Set<() => void>();
@@ -73,7 +74,15 @@ function publish(next: SharedCrate[]) {
 export function useSharedCrates() {
   return useSyncExternalStore(subscribe, snapshot);
 }
+let generation = 0;
 let room = 0;
+let sharingHere = false;
+export function useRoomShare() {
+  return useSyncExternalStore(subscribe, () => sharingHere);
+}
+export function setRoomShare(enabled: boolean) {
+  return request("room_share", { enabled });
+}
 let indexGeneration = 0;
 let audio: AudioContext | undefined;
 let playing: AudioBufferSourceNode | undefined;
@@ -97,7 +106,9 @@ function apply(response: Response) {
   let next =
     room === response.room ? crates.filter((c) => people.has(c.owner)) : [];
   room = response.room;
-  let changed = next.length !== crates.length;
+  let changed =
+    next.length !== crates.length || sharingHere !== !!response.roomShare;
+  sharingHere = !!response.roomShare;
   for (const event of response.events) {
     switch (event.op) {
       case "index": {
@@ -167,13 +178,14 @@ function apply(response: Response) {
 let queue: Promise<unknown> = Promise.resolve();
 function request(action: string, params: Record<string, unknown> = {}) {
   const current = room;
+  const session = generation;
   const task = queue.then(async () => {
     const reply = await send<Response>("sharing", {
       action,
       room: current,
       ...params,
     });
-    apply(reply);
+    if (session === generation) apply(reply);
     return reply;
   });
   queue = task.catch(() => {});
@@ -217,6 +229,12 @@ export async function sharedContribute(
 ) {
   await request("add", { owner, key, ids });
 }
+export async function roomShareCount() {
+  const r = await request("settings");
+  return r.settings?.rules.filter(
+    (rule) => rule.audience === "room" && rule.browse,
+  ).length;
+}
 export function openSharing(scope: string) {
   window.dispatchEvent(new CustomEvent("selecta-sharing", { detail: scope }));
 }
@@ -244,16 +262,22 @@ export function SharingHost({ active }: { active: boolean }) {
   }, []);
   useEffect(() => {
     if (!active) {
+      sharingHere = false;
+      room = 0;
+      playing?.stop();
+      requested = undefined;
       publish([]);
       return;
     }
     let stopped = false;
     let timer = 0;
     let failed = false;
+    let refresh = true;
     async function poll() {
       let delay = 250;
       try {
-        const result = await request("poll");
+        const result = await request("poll", { refresh });
+        refresh = false;
         failed = false;
         if (result.active || result.events.length) delay = 25;
       } catch (e) {
@@ -265,6 +289,7 @@ export function SharingHost({ active }: { active: boolean }) {
     }
     void poll();
     return () => {
+      generation++;
       stopped = true;
       window.clearTimeout(timer);
       playing?.stop();

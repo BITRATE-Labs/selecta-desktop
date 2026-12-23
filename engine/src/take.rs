@@ -10,12 +10,12 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
     collections::HashMap,
     fs::{self, File},
-    io::{BufRead, BufReader, BufWriter, Write},
+    io::{BufRead, BufReader, BufWriter, Read, Write},
     path::Path,
     sync::Arc,
 };
 
-const REPLAY_VERSION: u32 = 5;
+const REPLAY_VERSION: u32 = 6;
 
 #[derive(Debug, Copy, Clone, Serialize, Deserialize)]
 pub struct Screen {
@@ -109,10 +109,67 @@ pub struct Inspection {
     pub last: Event,
 }
 
-fn lines<T: DeserializeOwned>(file: &Path) -> Result<Vec<T>> {
-    BufReader::new(File::open(file)?)
+#[derive(Serialize, Deserialize)]
+struct Checkpoint {
+    info: Info,
+    bytes: [u64; 4],
+}
+
+// Keep the wire protocol strict. Only old recordings may contain four strips,
+// and their master, sampler and microphone occupied FX destinations 4 to 6.
+fn expand_legacy_row(row: &mut serde_json::Value) -> Result<()> {
+    use serde_json::{Value, json};
+    for (path, fill) in [
+        ("/pos", json!(0)),
+        ("/play", json!(false)),
+        ("/phones/cue", json!(false)),
+        ("/levels/pre_fader", json!(0)),
+        ("/levels/pre_rms", json!(0)),
+        ("/Initial", json!([])),
+        ("/At/heads", Value::Null),
+    ] {
+        if let Some(a) = row.pointer_mut(path).and_then(Value::as_array_mut)
+            && a.len() == 4
+        {
+            a.resize(DECKS, fill);
+        }
+    }
+    if let Some(decks) = row
+        .pointer_mut("/board/decks")
+        .and_then(Value::as_array_mut)
+        && decks.len() == 4
+    {
+        for deck in &Board::default().decks[4..] {
+            decks.push(serde_json::to_value(deck)?);
+        }
+    }
+    if let Some(target) = row.pointer_mut("/board/beat_fx/target")
+        && let Some(old @ 4..=6) = target.as_u64()
+    {
+        *target = json!(old + (DECKS - 4) as u64);
+    }
+    if row.pointer("/change/op").and_then(Value::as_str) == Some("beat_target")
+        && let Some(target) = row.pointer_mut("/change/value")
+        && let Some(old) = target.as_f64()
+        && (4.0..=6.0).contains(&old)
+    {
+        *target = json!(old + (DECKS - 4) as f64);
+    }
+    Ok(())
+}
+
+fn lines<T: DeserializeOwned>(file: &Path, bytes: u64, version: u32) -> Result<Vec<T>> {
+    BufReader::new(File::open(file)?.take(bytes))
         .lines()
-        .map(|l| Ok(serde_json::from_str(&l?)?))
+        .map(|l| {
+            let line = l?;
+            if version >= 6 {
+                return Ok(serde_json::from_str(&line)?);
+            }
+            let mut row = serde_json::from_str(&line)?;
+            expand_legacy_row(&mut row)?;
+            Ok(serde_json::from_value(row)?)
+        })
         .collect()
 }
 impl History {
@@ -122,14 +179,27 @@ impl History {
             .flat_map(|e| e.board.sampler.cuts.iter().flatten().copied())
     }
     pub fn open(root: &Path) -> Result<Self> {
-        let info: Info = serde_json::from_slice(&fs::read(root.join("take.json"))?)?;
+        let (info, limits): (Info, _) = if root.join("take.json").is_file() {
+            (
+                serde_json::from_slice(&fs::read(root.join("take.json"))?)?,
+                [u64::MAX; 4],
+            )
+        } else {
+            let checkpoint: Checkpoint =
+                serde_json::from_slice(&fs::read(root.join("checkpoint.json"))?)?;
+            (checkpoint.info, checkpoint.bytes)
+        };
         ensure!(
             info.replay && matches!(info.version, 2..=REPLAY_VERSION),
             "No compatible replay"
         );
-        let events: Vec<Event> = lines(&root.join("moves.jsonl"))?;
-        let rows: Vec<Row> = lines(&root.join("levels.jsonl"))?;
-        let screens: Vec<Screen> = lines(&root.join("display.jsonl"))?;
+        let mut events: Vec<Event> = lines(&root.join("moves.jsonl"), limits[0], info.version)?;
+        let rows: Vec<Row> = lines(&root.join("levels.jsonl"), limits[1], info.version)?;
+        let mut screens: Vec<Screen> = lines(&root.join("display.jsonl"), limits[2], info.version)?;
+        if limits[0] != u64::MAX {
+            events.retain(|e| e.at <= info.frames);
+            screens.retain(|s| s.at <= info.frames);
+        }
         ensure!(
             !events.is_empty() && !rows.is_empty() && events[0].at == 0 && rows[0].at == 0,
             "Empty take"
@@ -159,7 +229,11 @@ impl History {
         );
         let pointer_file = root.join("readers.jsonl");
         let pointers: Vec<Pointer> = if pointer_file.is_file() {
-            lines(&pointer_file)?
+            let mut saved: Vec<Pointer> = lines(&pointer_file, limits[3], info.version)?;
+            if limits[3] != u64::MAX {
+                saved.retain(|p| p.at() <= info.frames);
+            }
+            saved
         } else {
             vec![]
         };
@@ -255,9 +329,23 @@ impl History {
                 ",Deck{name}_SHA256,Deck{name}_position,Deck{name}_play,Deck{name}_low,Deck{name}_mid,Deck{name}_high,Deck{name}_fader,Deck{name}_trim,Deck{name}_assign,Deck{name}_color"
             )?;
         }
+        for (columns, field) in [
+            ("color_fx,cross,master_gain", "peak_post"),
+            ("master_peak,visible_frame", "on_air"),
+            (
+                "beat_fx,beat_target,beat_enabled,beat_length,beat_depth,sampler_level,sampler_mask,sampler_peak_post",
+                "parts",
+            ),
+            ("fx_parts", "part_eq"),
+        ] {
+            write!(f, ",{columns}")?;
+            for name in NAMES {
+                write!(f, ",Deck{name}_{field}")?;
+            }
+        }
         writeln!(
             f,
-            ",color_fx,cross,master_gain,Deck1_peak_post,Deck2_peak_post,Deck3_peak_post,Deck4_peak_post,master_peak,visible_frame,Deck1_on_air,Deck2_on_air,Deck3_on_air,Deck4_on_air,beat_fx,beat_target,beat_enabled,beat_length,beat_depth,sampler_level,sampler_mask,sampler_peak_post,Deck1_parts,Deck2_parts,Deck3_parts,Deck4_parts,fx_parts,Deck1_part_eq,Deck2_part_eq,Deck3_part_eq,Deck4_part_eq,tempo_master,limiter_reduction_db,compressor_reduction_db,limiter_ceiling_dbfs,master_low_db,master_mid_db,master_high_db,compressor_enabled,threshold_db,ratio,attack_ms,release_ms,makeup_db,recovery_ms"
+            ",tempo_master,limiter_reduction_db,compressor_reduction_db,limiter_ceiling_dbfs,master_low_db,master_mid_db,master_high_db,compressor_enabled,threshold_db,ratio,attack_ms,release_ms,makeup_db,recovery_ms"
         )?;
         for r in &self.rows {
             let view = self.inspect(r.at);
@@ -279,16 +367,13 @@ impl History {
                     d.color
                 )?;
             }
+            write!(f, ",{},{},{}", b.fx.name(), b.cross, b.master)?;
+            for peak in r.levels.channels() {
+                write!(f, ",{peak}")?;
+            }
             write!(
                 f,
-                ",{},{},{},{},{},{},{},{},{}",
-                b.fx.name(),
-                b.cross,
-                b.master,
-                r.levels.a,
-                r.levels.b,
-                r.levels.c,
-                r.levels.d,
+                ",{},{}",
                 r.levels.master,
                 view.displayed
                     .map_or_else(String::new, |s| s.at.to_string())
@@ -299,7 +384,7 @@ impl History {
             let fx = b.beat_fx;
             write!(
                 f,
-                ",{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
+                ",{},{},{},{},{},{},{},{}",
                 fx.name(),
                 fx.destination(),
                 fx.on,
@@ -307,17 +392,15 @@ impl History {
                 fx.depth,
                 b.sampler.level,
                 b.sampler.mask,
-                r.levels.sampler,
-                b.decks[0].parts,
-                b.decks[1].parts,
-                b.decks[2].parts,
-                b.decks[3].parts,
-                fx.parts,
-                b.decks[0].part_eq,
-                b.decks[1].part_eq,
-                b.decks[2].part_eq,
-                b.decks[3].part_eq
+                r.levels.sampler
             )?;
+            for d in b.decks {
+                write!(f, ",{}", d.parts)?;
+            }
+            write!(f, ",{}", fx.parts)?;
+            for d in b.decks {
+                write!(f, ",{}", d.part_eq)?;
+            }
             let m = b.output;
             writeln!(
                 f,
@@ -610,11 +693,16 @@ pub struct Live {
     /// Local editor preview sits after the recorder. A headphone preview
     /// never follows the master when the device disappears.
     pub audition: Option<Audition>,
+    pub drop_preview: Option<Box<DropPreview>>,
+    pub pending_drop: Option<u64>,
+    pub drop_token: u64,
     /// Independent read-and-reset peak meter for a second display.
     pub monitor_levels: Levels,
     pub mix: Mixer,
     pub clock: Option<RoomClock>,
     pub recorder: Option<Recorder>,
+    /// Prepared off the audio thread. No silence is written before playback.
+    pub armed: Option<Recorder>,
     /// One count per actual transport start, once exposed on a non-muted bus.
     /// The consumer writes only to the local collection, off the audio thread.
     pub on_air: Option<Sender<Id>>,
@@ -712,6 +800,14 @@ impl Live {
         }
         while !out.is_empty() {
             self.at_boundary();
+            if self.armed.is_some()
+                && self.recorder.is_none()
+                && self.mix.board.decks.iter().any(|d| d.playing)
+                && let Some(mut rec) = self.armed.take()
+            {
+                rec.attach(&self.mix);
+                self.recorder = Some(rec);
+            }
             let n = self.mix.slice_len(out.len());
             if let Some(rec) = &mut self.recorder {
                 rec.mark(&self.mix);
@@ -762,6 +858,10 @@ impl Live {
                     self.mix.phones.level,
                     self.mix.board.master,
                 );
+            }
+            // Audition audio stays local, downstream of the recorder and master send.
+            if let Some(preview) = &mut self.drop_preview {
+                preview.render(&self.mix, &mut out[..n]);
             }
             out = &mut out[n..];
             input = input.offset(n);
@@ -814,24 +914,13 @@ impl Player {
     /// Load and validate on the desktop worker, never in the audio callback.
     pub fn use_master(&mut self, path: &Path) -> Result<()> {
         ensure!(self.history.info.wav, "Master recording was disabled");
-        let mut file = hound::WavReader::open(path)?;
-        let spec = file.spec();
-        ensure!(
-            spec.sample_rate == RATE
-                && spec.channels == 2
-                && spec.sample_format == hound::SampleFormat::Float
-                && spec.bits_per_sample == 32
-                && u64::from(file.duration()) == self.history.info.frames,
-            "Master does not match the take"
-        );
+        let mut file = excerpt::RecordingAudio::from_path(path, self.history.info.frames)?;
         let mut audio = Vec::new();
-        audio.try_reserve_exact(file.duration() as usize)?;
-        let mut samples = file.samples::<f32>();
-        while let Some(x) = samples.next() {
-            let frame = [x?, samples.next().context("Missing right channel")??];
-            ensure!(frame.iter().all(|f| f.is_finite()), "Invalid master sample");
+        audio.try_reserve_exact(file.frames() as usize)?;
+        file.scan(0, file.frames(), |_, frame| {
             audio.push(frame);
-        }
+            Ok(())
+        })?;
         self.master = Some(audio.into_boxed_slice());
         Ok(())
     }

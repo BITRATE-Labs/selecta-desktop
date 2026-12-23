@@ -1,31 +1,42 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useSyncExternalStore, useLayoutEffect, useRef, useState } from "react";
 import type { clockFor } from "./stage-live";
+import type { PreviewStats } from "./stage-resolution";
 
 type Props = {
   layout: unknown;
   base: string;
   test?: boolean;
   onReady?: (ok: boolean, error?: string) => void;
+  onRate?: (stats?: PreviewStats) => void;
   onMusic?: (music: ReturnType<typeof clockFor>) => void;
 };
 
 // Keep the Stage origin, deck state and media URLs inside the viewer. Drafts
 // travel only down a private message channel, never through the Stage server.
-export function StageMonitor({ layout, base, test, onReady, onMusic }: Props) {
+export function StageMonitor({
+  layout,
+  base,
+  test,
+  onReady,
+  onMusic,
+  onRate,
+}: Props) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [loaded, setLoaded] = useState(0);
-  const callbacks = useRef({ onReady, onMusic });
+  const callbacks = useRef({ onReady, onMusic, onRate });
   const expiry = useRef<number | undefined>(undefined);
   useLayoutEffect(() => {
-    callbacks.current = { onReady, onMusic };
+    callbacks.current = { onReady, onMusic, onRate };
   });
   useLayoutEffect(() => () => clearTimeout(expiry.current), []);
+  const fps = useMonitorRate();
   const url = /^http:\/\/127\.0\.0\.1:\d+\/[a-f0-9]{32}\/$/i.test(base)
-    ? base + "?monitor=1"
+    ? base + "?monitor=1&fps=" + fps
     : "";
   const draft = JSON.stringify(layout);
   useLayoutEffect(() => {
     callbacks.current.onReady?.(false);
+    callbacks.current.onRate?.();
     if (!url) return;
     const timer = setTimeout(
       () => callbacks.current.onReady?.(false, "Stage preview timed out."),
@@ -33,6 +44,10 @@ export function StageMonitor({ layout, base, test, onReady, onMusic }: Props) {
     );
     const { port1, port2 } = new MessageChannel();
     port1.onmessage = ({ data }) => {
+      if (typeof data.rate === "number") {
+        callbacks.current.onRate?.(data);
+        return;
+      }
       if (data.music) {
         const clock: ReturnType<typeof clockFor> = data.music;
         clearTimeout(expiry.current);
@@ -81,4 +96,19 @@ export function StageMonitor({ layout, base, test, onReady, onMusic }: Props) {
       onLoad={() => setLoaded((n) => n + 1)}
     />
   );
+}
+
+const rateKey = "selecta-preview-fps";
+function subscribe(update: () => void) {
+  window.addEventListener(rateKey, update);
+  return () => window.removeEventListener(rateKey, update);
+}
+export function useMonitorRate() {
+  return useSyncExternalStore(subscribe, () =>
+    localStorage.getItem(rateKey) === "60" ? 60 : 30,
+  );
+}
+export function setMonitorRate(rate: string) {
+  localStorage.setItem(rateKey, rate);
+  window.dispatchEvent(new Event(rateKey));
 }

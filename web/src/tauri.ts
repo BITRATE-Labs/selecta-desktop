@@ -1,3 +1,4 @@
+import { hostedEnabled, startHosted, cancelHosted } from "./hosted";
 // `@tauri-apps/api/core` for the practice page (web/vite.config.ts aliases
 // it). The desktop UI in ../../src calls `invoke` exactly as on Windows;
 // this module answers from the practice desk in the AudioWorklet, from the
@@ -5,17 +6,29 @@
 // command's row lives in ../PARITY.md, the only list; so do the menu items
 // that lead to a refused command, which the menus show disabled.
 import parity from "../PARITY.md?raw";
-import { music, page, readMenu, readTable } from "./commands";
+import { installRecorder, recordingActive } from "./recorder";
+import { BrowserOutputs } from "./browser-outputs";
+import { outputs, music, page, readMenu, readTable } from "./commands";
 import type { Done } from "./decode-worker";
-import { cancelImport, importFolder, startMusic, timings } from "./music";
+import {
+  cancelImport,
+  closeSample,
+  cover,
+  importFolder,
+  openSample,
+  startMusic,
+  timings,
+} from "./music";
 import workletUrl from "./practice-worklet.ts?worker&url";
 import { lookupRoom, publicRooms } from "./relay";
 import socketsUrl from "./room-sockets.ts?worker&url";
 import { keep, load } from "./saved";
 import type { Snapshot, Library, PickupPreferences } from "../../src/api";
+let routing: BrowserOutputs | undefined;
 let controllers:
   ReturnType<typeof import("./browser-midi").installMidi> | undefined;
 
+(globalThis as { selectaHosted?: boolean }).selectaHosted = hostedEnabled;
 const table = readTable(parity);
 const menu = readMenu(parity);
 (
@@ -28,6 +41,7 @@ const menu = readMenu(parity);
 };
 music.import = (o) => importFolder(o);
 music.cancel = cancelImport;
+music.cover = cover;
 
 const utf8 = new TextDecoder();
 const bytes = (s: string) => new TextEncoder().encode(s);
@@ -38,6 +52,7 @@ const waiting = new Map<number, (r: Reply) => void>();
 const arriving = new Map<string, (error?: string) => void>();
 
 let stopped = "";
+let stopRecording: (() => void) | undefined;
 function call(kind: string, data: Uint8Array): Promise<Reply> {
   if (stopped) return Promise.reject(stopped);
   if (!node) return Promise.reject("Practice hasn't started");
@@ -68,10 +83,32 @@ export async function invoke<T>(
 ): Promise<T> {
   const name =
     cmd === "request" ? String((args.req as { cmd: string }).cmd) : cmd;
+  if (name === "room" && hostedEnabled)
+    return startHosted(
+      args.req as Record<string, unknown>,
+      ask,
+      admitted,
+    ) as Promise<T>;
+  if (name === "cancel_room")
+    cancelHosted((args.req as Record<string, unknown>).attempt);
   const row = table.get(name);
   if (!row) throw "Not available in the browser yet";
   if (row.kind === "later" || row.kind === "never") throw row.reason;
   if (row.kind === "page") return page[name](args) as T;
+  if (recordingActive && (name === "sample_listen" || name === "cue_listen")) {
+    const req = args.req as {
+      separate?: boolean;
+      preview?: { separate?: boolean };
+    };
+    if (!(name === "sample_listen" ? req.separate : req.preview?.separate))
+      throw "Use separate headphones to preview while recording.";
+  }
+  if (name === "sample_stop" && (args.req as { close?: boolean }).close)
+    closeSample();
+  if (name === "sample_open")
+    return openSample<T>(
+      args.req as { file?: boolean; id?: string },
+    ) as Promise<T>;
   if (name === "public_rooms") {
     const input = (args.req as { code?: string })?.code;
     if (input !== undefined) {
@@ -87,15 +124,19 @@ export async function invoke<T>(
     return ask<T>({ cmd: "public_rooms", rooms });
   }
   if (name === "join") {
-    await ask(args.req as Record<string, unknown>);
-    return admitted() as T;
+    const req = args.req as Record<string, unknown>;
+    const attempt = req.attempt ?? Date.now();
+    await ask({ ...req, attempt });
+    return admitted(attempt) as T;
   }
   if (cmd === "request") {
     const req = args.req as Record<string, unknown>;
     const result = await ask<T>(req);
     if (name === "library") controllers?.catalog((result as Library).catalog);
-    if (name === "snapshot")
+    if (name === "snapshot") {
+      routing?.describe((result as Snapshot).audio);
       controllers?.observe(result as Snapshot, !!req.navigation);
+    }
     return result;
   }
   if (cmd === "transport_view") return json<T>("motion");
@@ -110,11 +151,11 @@ export async function invoke<T>(
 }
 
 // As the desktop does, a join returns once the room has welcomed this DJ.
-async function admitted() {
+async function admitted(attempt: unknown) {
   const until = Date.now() + 16000;
-  while (!(await ask<boolean>({ cmd: "admitted" }))) {
+  while (!(await ask<boolean>({ cmd: "admitted", attempt }))) {
     if (Date.now() > until) {
-      await ask({ cmd: "offline" }).catch(() => {});
+      await ask({ cmd: "cancel_room", attempt }).catch(() => {});
       throw "Room took too long to respond. Try again.";
     }
     await new Promise((ok) => setTimeout(ok, 25));
@@ -197,7 +238,8 @@ export async function start(onLoad?: (l: Load) => void) {
   const none = new Uint8Array();
   const worklet = new AudioWorkletNode(ctx, "selecta-practice", {
     numberOfInputs: 0,
-    outputChannelCount: [2],
+    numberOfOutputs: 3,
+    outputChannelCount: [2, 2, 2],
     processorOptions: {
       module,
       seed: crypto.getRandomValues(new Uint8Array(32)),
@@ -208,6 +250,12 @@ export async function start(onLoad?: (l: Load) => void) {
     },
   });
   worklet.connect(ctx.destination);
+  const routes = new BrowserOutputs(ctx, worklet, (separate) =>
+    ask<void>({ cmd: "cue_route", separate }),
+  );
+  routing = routes;
+  outputs.refresh = (choose) => routes.refresh(choose);
+  outputs.open = (choice) => routes.open(choice);
   sockets = new Worker(socketsUrl, { type: "module" });
   const net = new MessageChannel();
   sockets.postMessage({ type: "port", port: net.port1 }, [net.port1]);
@@ -234,6 +282,7 @@ export async function start(onLoad?: (l: Load) => void) {
         // Every pending and later command gets the same plain answer.
         const why = m.why ? utf8.decode(m.why) : "";
         stopped = "Audio stopped. Reload Selecta to continue.";
+        stopRecording?.();
         controllers?.stop();
         console.error("Selecta audio engine stopped", m.error, why);
         arriving.forEach((answer) => answer(stopped));
@@ -254,6 +303,9 @@ export async function start(onLoad?: (l: Load) => void) {
       }
     };
   });
+  stopRecording = installRecorder(ctx, worklet, () =>
+    ask<void>({ cmd: "stop_previews" }),
+  );
   await startMusic(ask, deliver, module);
   const { installMidi } = await import("./browser-midi");
   controllers = installMidi(module, ask, pickup);

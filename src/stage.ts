@@ -12,7 +12,8 @@ import { parseLayout, type Layout, type Zone } from "./stage-layout";
 import { drawScene, problem, standby, type DeckView } from "./stage-draw";
 import simple from "./stage-simple.json";
 import orbit from "./stage-orbit.json";
-import { monitorSize } from "./stage-resolution";
+import { frameGate, liveSize, rates } from "./stage-delivery";
+import { monitorSize, PreviewPerformance } from "./stage-resolution";
 
 type Deck = {
   id: string;
@@ -56,6 +57,11 @@ const venue = query.get("live");
 const live = venue === "simple" || venue === "orbit";
 const embedded = query.get("monitor") === "1" && window.parent !== window;
 const monitor = !live && embedded;
+const requestedRate = Number(query.get("fps"));
+// OBS paces the browser source itself. Only throttle embedded monitors.
+const previewRate = rates.includes(requestedRate) ? requestedRate : 30;
+const previewDue = frameGate(previewRate);
+const preview = embedded ? new PreviewPerformance(previewRate) : undefined;
 let port: MessagePort | undefined;
 const demo = !live && !monitor && query.get("demo") === "1";
 const shot = demo && query.has("beat") ? Number(query.get("beat")) : NaN;
@@ -321,6 +327,9 @@ function paint() {
   if (!visibleMonitor) return;
   if (!frozen) animation = requestAnimationFrame(paint);
   const t = frozen ? heardAt : now();
+  if (embedded && !previewDue(t)) return;
+  const stats = preview?.tick(t);
+  if (stats && monitor) port?.postMessage(stats);
   if (live && t - heardAt > 1500) {
     // A stalled stream may resume without resending the layout. Blank it
     // while it is stale and dispose media on actual EventSource loss.
@@ -342,8 +351,17 @@ function paint() {
   const w = scene?.w ?? (venue === "orbit" ? 1920 : 1280),
     h = scene?.h ?? (venue === "orbit" ? 1080 : 720);
   const [width, height] = embedded
-    ? monitorSize(w, h, innerWidth, innerHeight, devicePixelRatio)
-    : [w, h];
+    ? monitorSize(
+        w,
+        h,
+        innerWidth,
+        innerHeight,
+        devicePixelRatio,
+        preview?.scale,
+      )
+    : live
+      ? liveSize(innerWidth, innerHeight, w, h)
+      : [w, h];
   if (canvas.width !== width) canvas.width = width;
   if (canvas.height !== height) canvas.height = height;
   if (!scene && (live || monitor)) {
@@ -387,6 +405,7 @@ function paint() {
       cross: p.cross ?? 0.5,
     });
   const state = {
+    performance: preview,
     windowFrame,
     frame,
     t,
@@ -424,6 +443,7 @@ function listenForDraft() {
     if (event.source !== window.parent || !channel || !event.data) return;
     port?.close();
     port = channel;
+    preview?.reset();
     if (now() - heardAt >= 180)
       channel.postMessage({ music: clockFor(music, false) });
     test = event.data.test === true;
@@ -454,8 +474,10 @@ async function start() {
       new IntersectionObserver(([entry]) => {
         const resume = entry.isIntersecting && !visibleMonitor;
         visibleMonitor = entry.isIntersecting;
-        if (resume) animation = requestAnimationFrame(paint);
-        else if (!visibleMonitor) cancelAnimationFrame(animation);
+        if (resume) {
+          preview?.reset();
+          animation = requestAnimationFrame(paint);
+        } else if (!visibleMonitor) cancelAnimationFrame(animation);
       }).observe(canvas);
     } else requestAnimationFrame(paint);
     return;

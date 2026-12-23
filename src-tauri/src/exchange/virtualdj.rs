@@ -39,7 +39,7 @@ fn extension(file: &Path) -> String {
 // Reject network drives, device names, streams, redirects and placeholders
 // before opening a source or treating a database location as playable.
 #[cfg(windows)]
-fn local_path(path: &Path) -> bool {
+pub(crate) fn local_path(path: &Path) -> bool {
     use std::path::{Component, Prefix};
     use windows_sys::Win32::Storage::FileSystem::GetDriveTypeW;
     let Some(Component::Prefix(prefix)) = path.components().next() else {
@@ -82,7 +82,7 @@ fn local_path(path: &Path) -> bool {
 }
 
 #[cfg(not(windows))]
-fn local_path(path: &Path) -> bool {
+pub(crate) fn local_path(path: &Path) -> bool {
     path.is_absolute()
         && !path.as_os_str().to_string_lossy().starts_with("//")
         && !path
@@ -111,7 +111,7 @@ fn ordinary(m: &fs::Metadata) -> bool {
     }
 }
 
-fn plain_file(path: &Path, checked: &mut HashSet<PathBuf>) -> Result<fs::Metadata> {
+pub(crate) fn plain_file(path: &Path, checked: &mut HashSet<PathBuf>) -> Result<fs::Metadata> {
     for dir in path
         .ancestors()
         .skip(1)
@@ -424,7 +424,7 @@ pub(crate) fn validate(path: &Path, item: &Exported) -> Result<()> {
         item.fields
             .get("Size")
             .is_none_or(|size| size.parse::<u64>().ok() == Some(meta.len())),
-        "The file has changed. Refresh VirtualDJ before loading it."
+        "The file has changed. Refresh the library before loading it."
     );
     Ok(())
 }

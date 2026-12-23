@@ -17,11 +17,10 @@ import {
   type Song,
   type Library,
   type Side,
-  type Four,
+  type DeckSlots,
   filterTracks,
   send,
   complain,
-  sides,
 } from "./api";
 import { type Layout, columns, type Column } from "./layout";
 import { Icon } from "./icons";
@@ -59,14 +58,27 @@ import {
   libraryIndex,
 } from "./library-parts";
 import { MasterFilterContext, MixContext, PlayedContext } from "./mix-context";
-import { recordingPairs, subscribeSets } from "./set-history";
+import { DiscoveryBar } from "./discovery-bar";
+import {
+  discoverySources,
+  scopedSongs,
+  historyFilter,
+  requiresDeck,
+  type HistoryFilter,
+} from "./discovery";
+import { recordingHistory, subscribeSets } from "./set-history";
 import { recommend, genres, matchesGenre, queuePicks } from "./mix-marks";
 import { addTracks } from "./track-selection";
-import { displayKey, keyHint } from "./music";
+import { displayKey } from "./music";
+import { followMasterKey, type KeyMode } from "./master-filters";
+import { KeyPicker } from "./key-picker";
 import { roomBrowser } from "./shared-browser";
+import { useLab } from "./labs";
+import { DropPreview } from "./drop-preview";
 import { useSharedContents, useSharedCrates } from "./sharing";
 import { queueKey } from "./smart-load";
 export const splits = ["one", "splitX", "splitY", "quad"] as const;
+const paneIndices = [0, 1, 2, 3] as const;
 type Split = (typeof splits)[number];
 export const splitNames = {
   one: "One pane",
@@ -82,6 +94,9 @@ type Shelf = {
   source: string;
   search: string;
   key: string;
+  followKey?: boolean;
+  keyMode?: KeyMode;
+  followTempo?: boolean;
   tempo: string;
   pct: string;
   selected: string;
@@ -93,6 +108,9 @@ type Shelf = {
   sideWidth: number;
   sizes: ColumnSizes;
   localOnly: boolean;
+  discover?: boolean;
+  setFilter?: HistoryFilter;
+  recommendationScope?: string;
   genre: string;
   energy: number;
   quality: AudioQuality;
@@ -130,7 +148,7 @@ function read(): State {
   const fresh: State = {
     mode: "splitX",
     active: 0,
-    panes: sides.map((i) =>
+    panes: paneIndices.map((i) =>
       i === 1
         ? { ...empty(), source: doubles, sort: { by: "order", desc: false } }
         : empty(),
@@ -164,7 +182,13 @@ function read(): State {
         return empty();
       const d = { ...empty(), ...p };
       d.sideHidden = p.sideHidden === true;
+      d.followKey = p.followKey === true;
+      d.followTempo = p.followTempo === true;
+      d.keyMode = p.keyMode === 1 || p.keyMode === 2 ? p.keyMode : 0;
       d.localOnly = p.localOnly === true;
+      d.discover = p.discover === true;
+      d.recommendationScope =
+        typeof p.recommendationScope === "string" ? p.recommendationScope : "";
       if (typeof d.genre !== "string") d.genre = "";
       if (![0, 1, 2, 3, 4, 5].includes(d.energy)) d.energy = 0;
       if (!Object.hasOwn(qualities, d.quality)) d.quality = "any";
@@ -195,11 +219,13 @@ const percent = (value: string) =>
     : "6";
 function MasterFilter({
   field,
+  following,
   camelot,
   update,
   expanded = false,
 }: {
   field: "key" | "tempo";
+  following: boolean;
   camelot: boolean;
   update: (patch: Partial<Shelf>) => void;
   expanded?: boolean;
@@ -208,17 +234,24 @@ function MasterFilter({
   const key = field === "key";
   const name = key ? "key" : "BPM";
   const display = key ? displayKey(value, camelot) : value;
-  const label = "Use master " + name;
+  const label = "Follow master " + name;
   return (
     <button
       type="button"
       className="bare masterFilter"
       aria-label={label}
-      disabled={!value}
+      aria-pressed={following}
+      disabled={!value && !following}
       data-hint={
         value ? label + " · " + display : "Master " + name + " unavailable"
       }
-      onClick={() => update(key ? { key: value } : { tempo: value })}
+      onClick={() =>
+        update(
+          key
+            ? { followKey: !following, key: "" }
+            : { followTempo: !following, tempo: "" },
+        )
+      }
     >
       <Icon name={key ? "song" : "clock"} size={15} />
       {expanded && (display ? (key ? display : display + " BPM") : name)}
@@ -290,8 +323,8 @@ type PanelProps = {
   active: boolean;
   change: (i: number, patch: Partial<Shelf>) => void;
   activate: (n: number) => void;
-  loaded: Four<string>;
-  can: Four<boolean>;
+  loaded: DeckSlots<string>;
+  can: DeckSlots<boolean>;
   put: (
     i: Side | undefined,
     t: Song,
@@ -322,7 +355,7 @@ const WindowPane = memo(function WindowPane({
   splitter,
   practiceControls,
   lib,
-  pane: p,
+  pane: savedPane,
   preview,
   local,
   hovered,
@@ -344,6 +377,14 @@ const WindowPane = memo(function WindowPane({
   bind,
   focus,
 }: PanelProps) {
+  const masterValues = useContext(MasterFilterContext);
+  const p = {
+    ...savedPane,
+    key: savedPane.followKey
+      ? followMasterKey(masterValues.key, savedPane.keyMode)
+      : savedPane.key,
+    tempo: savedPane.followTempo ? masterValues.tempo : savedPane.tempo,
+  };
   const search = useRef<HTMLInputElement>(null);
   const update = useCallback(
     (v: Partial<Shelf>) => change(number, v),
@@ -437,13 +478,45 @@ const WindowPane = memo(function WindowPane({
       </button>
     ) : null;
   const mix = useContext(MixContext);
+  const [addingPlaying, setAddingPlaying] = useState(false);
+  const playingTracks = useMemo(() => {
+    if (!playlist || !(playlist.key.startsWith("mine-") || playlist.overlay))
+      return [];
+    const seen = new Set(
+      playlist.ids.map((id) => lib.catalog?.native_ids?.[id]?.id ?? id),
+    );
+    const tracks: Song[] = [];
+    for (const id of mix.playing) {
+      const song = catalog.items.get(id);
+      if (!song || song.remote || song.unavailable || seen.has(id)) continue;
+      seen.add(id);
+      tracks.push(song);
+    }
+    return tracks;
+  }, [catalog, playlist, mix.playing, lib.catalog]);
   const played = useContext(PlayedContext);
-  const recorded = useSyncExternalStore(subscribeSets, recordingPairs);
-  const { rows: sourceRows, reasons } = useMemo(
+  const recorded = useSyncExternalStore(subscribeSets, recordingHistory);
+  const discoverLab = useLab("discover");
+  const showModes = discoverLab && source === "recommended";
+  const discover = showModes && !!p.discover;
+  const setFilter =
+    source === "recommended" ? historyFilter(p.setFilter) : "all";
+  const scopes = useMemo(
+    () => (showModes ? discoverySources(catalog) : []),
+    [catalog, showModes],
+  );
+  const scopeKey = showModes ? (p.recommendationScope ?? "") : "";
+  const scope = scopes.find((s) => s.key === scopeKey);
+  const missingScope = !!scopeKey && !scope;
+  const {
+    rows: sourceRows,
+    reasons,
+    badges,
+  } = useMemo(
     () =>
       source === "recommended"
         ? recommend(
-            catalog.pick("all"),
+            missingScope ? [] : scopedSongs(catalog, scope),
             mix.ids,
             mix.key,
             mix.tempo,
@@ -454,10 +527,26 @@ const WindowPane = memo(function WindowPane({
             undefined,
             played,
             mix.genre,
-            recorded,
+            recorded.pairs,
+            { discover, history: recorded, filter: setFilter },
           )
-        : { rows: remote?.tracks ?? catalog.pick(source), reasons: undefined },
-    [catalog, source, mix, played, recorded, remote],
+        : {
+            rows: remote?.tracks ?? catalog.pick(source),
+            reasons: undefined,
+            badges: undefined,
+          },
+    [
+      catalog,
+      source,
+      mix,
+      played,
+      recorded,
+      remote,
+      scope,
+      missingScope,
+      setFilter,
+      discover,
+    ],
   );
   const { ordered, sorting } = useSongOrder(
     sourceRows,
@@ -570,6 +659,8 @@ const WindowPane = memo(function WindowPane({
     return () => bind(number, null);
   }, [index, rows, select, bind, number, pick, source]);
   const filterId = "filter-pane-" + number;
+  const dropPreview = useLab("dropPreview");
+  const [previewSlot, setPreviewSlot] = useState<HTMLSpanElement | null>(null);
   const filterButton = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const [showOptions, show] = useState(false);
@@ -607,6 +698,9 @@ const WindowPane = memo(function WindowPane({
     };
   }, [showOptions]);
   const enabled = !!(
+    setFilter !== "all" ||
+    p.followKey ||
+    p.followTempo ||
     p.key ||
     p.tempo ||
     p.localOnly ||
@@ -617,8 +711,11 @@ const WindowPane = memo(function WindowPane({
   );
   const clearFilters = () =>
     update({
+      ...(source === "recommended" ? { setFilter: "all" as const } : {}),
       tempo: "",
       key: "",
+      followKey: false,
+      followTempo: false,
       pct: "6",
       localOnly: false,
       genre: "",
@@ -647,13 +744,10 @@ const WindowPane = memo(function WindowPane({
   }, [locked]);
   const width = (w: number) =>
     update({ sideWidth: Math.min(350, Math.max(85, Math.round(w))) });
-  const currentKey = displayKey(p.key, camelot);
-  // A transposed or remote master may have a key absent from the local library.
-  const options =
-    currentKey && !keys.includes(currentKey) ? [currentKey, ...keys] : keys;
   const master = (field: "key" | "tempo", expanded = false) => (
     <MasterFilter
       field={field}
+      following={!!(field === "key" ? p.followKey : p.followTempo)}
       camelot={camelot}
       update={update}
       expanded={expanded}
@@ -705,6 +799,26 @@ const WindowPane = memo(function WindowPane({
         >
           <Icon name="sidebar" size={16} />
         </button>
+        {playlist && (playlist.key.startsWith("mine-") || playlist.overlay) && (
+          <button
+            type="button"
+            className="bare"
+            data-id="add-playing"
+            aria-label="Add playing tracks to this playlist"
+            data-hint={
+              "Add playing tracks to " + playlist.name + " · Skip duplicates"
+            }
+            disabled={addingPlaying || !playingTracks.length}
+            onClick={() => {
+              setAddingPlaying(true);
+              void addTracks(playlist, playingTracks, "skip")
+                .catch(complain)
+                .finally(() => setAddingPlaying(false));
+            }}
+          >
+            <Icon name="addPlaying" size={17} />
+          </button>
+        )}
         <div className="search">
           <Icon name="search" size={15} />
           <input
@@ -752,17 +866,16 @@ const WindowPane = memo(function WindowPane({
         {showFilters && (
           <div className="quick">
             {master("key")}
-            <select
-              {...keyHint(currentKey, camelot)}
-              value={currentKey}
-              aria-label="Key"
-              onChange={(e) => update({ key: displayKey(e.target.value) })}
-            >
-              <option value="">All keys</option>
-              {options.map((k) => (
-                <option key={k}>{k}</option>
-              ))}
-            </select>
+            <KeyPicker
+              label="Key"
+              value={p.key}
+              mode={p.keyMode}
+              following={p.followKey}
+              setMode={(keyMode) => update({ keyMode })}
+              keys={keys}
+              camelot={camelot}
+              change={(key) => update({ key, followKey: false })}
+            />
             {master("tempo")}
             <div className="bpmFilter">
               <input
@@ -773,7 +886,9 @@ const WindowPane = memo(function WindowPane({
                 min={30}
                 max={360}
                 value={p.tempo}
-                onChange={(e) => update({ tempo: e.target.value })}
+                onChange={(e) =>
+                  update({ tempo: e.target.value, followTempo: false })
+                }
               />
               {hasTempo(p.tempo) && (
                 <Tolerance
@@ -842,8 +957,14 @@ const WindowPane = memo(function WindowPane({
           )}
           {rows.length}
         </span>
+        {dropPreview && active && !remote && (
+          <span className="previewSlot" ref={setPreviewSlot} />
+        )}
         {splitter}
       </div>
+      {dropPreview && active && !remote && previewSlot && (
+        <DropPreview song={rows[index]} put={put} slot={previewSlot} />
+      )}
       <div
         id={filterId}
         ref={panel}
@@ -874,20 +995,19 @@ const WindowPane = memo(function WindowPane({
               {master("tempo", true)}
             </div>
             <div className="filterFields">
-              <label>
+              <div className="paneKeyField">
                 Key
-                <select
-                  {...keyHint(p.key, camelot)}
-                  aria-label="Pane key"
-                  value={displayKey(p.key, camelot)}
-                  onChange={(e) => update({ key: displayKey(e.target.value) })}
-                >
-                  <option value="">All keys</option>
-                  {options.map((k) => (
-                    <option key={k}>{k}</option>
-                  ))}
-                </select>
-              </label>
+                <KeyPicker
+                  label="Pane key"
+                  value={p.key}
+                  mode={p.keyMode}
+                  following={p.followKey}
+                  setMode={(keyMode) => update({ keyMode })}
+                  keys={keys}
+                  camelot={camelot}
+                  change={(key) => update({ key, followKey: false })}
+                />
+              </div>
               <label>
                 BPM
                 <input
@@ -895,7 +1015,9 @@ const WindowPane = memo(function WindowPane({
                   aria-label="Pane BPM"
                   step="any"
                   value={p.tempo}
-                  onChange={(e) => update({ tempo: e.target.value })}
+                  onChange={(e) =>
+                    update({ tempo: e.target.value, followTempo: false })
+                  }
                   placeholder="Any"
                   min={30}
                   max={360}
@@ -1007,6 +1129,33 @@ const WindowPane = memo(function WindowPane({
           </>
         )}
       </div>
+      {source === "recommended" && (
+        <DiscoveryBar
+          showModes={showModes}
+          filter={setFilter}
+          hasDeck={mix.ids.length > 0}
+          setFilter={(value) =>
+            update({
+              setFilter: value,
+              sort: { by: "order", desc: false },
+              selected: "",
+              occurrence: undefined,
+            })
+          }
+          discover={discover}
+          scopes={scopes}
+          scopeKey={scopeKey}
+          change={(discover, recommendationScope) =>
+            update({
+              discover,
+              recommendationScope,
+              sort: { by: "order", desc: false },
+              selected: "",
+              occurrence: undefined,
+            })
+          }
+        />
+      )}
       <div
         className={
           "paneBody" +
@@ -1078,7 +1227,8 @@ const WindowPane = memo(function WindowPane({
           />
         )}
         <CrateRows
-          reasons={reasons}
+          reasons={showModes ? undefined : reasons}
+          badges={badges}
           source={source}
           sizes={p.sizes}
           resize={locked ? undefined : (sizes) => update({ sizes })}
@@ -1091,6 +1241,14 @@ const WindowPane = memo(function WindowPane({
                 <span className="libraryBusy" aria-hidden="true" />
                 {checking ? "Loading tracks…" : "Sorting tracks…"}
               </div>
+            ) : missingScope ? (
+              <p>Source unavailable. Choose another playlist or folder.</p>
+            ) : requiresDeck(setFilter) && !mix.ids.length ? (
+              <p>Load a track to compare pairings, or clear Set history.</p>
+            ) : setFilter !== "all" && !sourceRows.length ? (
+              <p>
+                No matches in saved set history. Try another history filter.
+              </p>
             ) : remote ? (
               <div className="emptyLibrary" role="status">
                 {remote.loading
@@ -1192,7 +1350,21 @@ const WindowPane = memo(function WindowPane({
           }}
         />
       )}
-      {job && <ListEdit job={job} close={closeJob} />}
+      {job && (
+        <ListEdit
+          job={job}
+          lists={lib.catalog?.playlists}
+          close={closeJob}
+          created={(source) =>
+            update({
+              source,
+              selected: "",
+              occurrence: undefined,
+              sort: { by: "order", desc: false },
+            })
+          }
+        />
+      )}
     </article>
   );
 });
@@ -1334,9 +1506,9 @@ export const Browser = memo(function Browser({
   const bind = useCallback((n: number, api: PaneApi | null) => {
     apis.current[n] = api;
   }, []);
-  const loaded = useMemo(() => ids.split("|") as Four<string>, [ids]);
+  const loaded = useMemo(() => ids.split("|") as DeckSlots<string>, [ids]);
   const can = useMemo(
-    () => [...allowed].map((c) => c === "1") as Four<boolean>,
+    () => [...allowed].map((c) => c === "1") as DeckSlots<boolean>,
     [allowed],
   );
   const crates = useSharedCrates();
@@ -1502,8 +1674,8 @@ export const Browser = memo(function Browser({
     return [
       name,
       pane.search,
-      pane.key,
-      pane.tempo && pane.tempo + " BPM",
+      pane.followKey ? "Master key" : pane.key,
+      pane.followTempo ? "Master BPM" : pane.tempo && pane.tempo + " BPM",
       pane.localOnly && "Local",
       pane.period !== "any" &&
         dateFields[pane.dateField] + " · " + periods[pane.period],
@@ -1605,7 +1777,7 @@ export const Browser = memo(function Browser({
           go(undefined);
         }}
       >
-        {sides.slice(0, count).map((n) => (
+        {paneIndices.slice(0, count).map((n) => (
           <WindowPane
             checking={checking}
             locked={layout.locked}
@@ -1705,7 +1877,7 @@ export const Browser = memo(function Browser({
                   splitNames[arrange.to]}
             </p>
             <div className={"paneMap " + gridMode}>
-              {sides.slice(0, paneCount[gridMode]).map((i) => {
+              {paneIndices.slice(0, paneCount[gridMode]).map((i) => {
                 const rank = arrange.picks.indexOf(i);
                 return (
                   <button

@@ -366,6 +366,21 @@ export function AsioSetup({ s, close }: { s: Snapshot; close: () => void }) {
                 Last outputs recalled for review. Inputs are off.
               </small>
             )}
+            {d.outputs.length === 4 && /DDJ[ -]?FLX[ -]?10/i.test(d.driver) && (
+              <div className="driverPick">
+                <button
+                  type="button"
+                  data-id="flx10-cue-pairs"
+                  onClick={() => {
+                    noteRecall(false);
+                    set({ ...patch, master: 0, phones: 1, booth: null });
+                  }}
+                >
+                  FLX10 · Master 1 + 2 · Cue 3 + 4
+                </button>
+                <small>Check both pairs at low volume before going live.</small>
+              </div>
+            )}
             <section className="patchBox">
               <div className="patchHeading">
                 <strong>Outputs</strong>
@@ -487,6 +502,12 @@ export function AsioSetup({ s, close }: { s: Snapshot; close: () => void }) {
         {(issueText || error || a.error) && (
           <p role="alert" className="bad">
             {issueText || error || a.error}
+          </p>
+        )}
+        {visible && /FLX.?10/i.test(driver) && (
+          <p className="bad">
+            This driver has crashed Selecta during setup. Test offline before a
+            set.
           </p>
         )}
         {a.overloads > 0 && (

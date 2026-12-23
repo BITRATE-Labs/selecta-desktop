@@ -72,7 +72,9 @@ export async function deckTools(
   await click("demo");
   for (const i of [2, 3] as const) await h.loadRow(i, demo.demos[i]);
   await until("all four edits", (s) =>
-    s.view.board.decks.every((d, i) => d.length && d.id === demo.demos[i]),
+    s.view.board.decks
+      .slice(0, 4)
+      .every((d, i) => d.length && d.id === demo.demos[i]),
   );
   for (let i = 0; i < 4; i++) {
     const tabs = Array.from(
@@ -572,7 +574,7 @@ export async function deckTools(
   const closed = await until("closed faders, live inputs", (s) => {
     const v = s.view.levels;
     return (
-      s.view.board.decks.every((d) => d.fader === 0) &&
+      s.view.board.decks.slice(0, 4).every((d) => d.fader === 0) &&
       v.pre_fader?.slice(0, 3).every((x) => x > 0.01) &&
       v.pre_fader[3] === 0 &&
       [v.a, v.b, v.c, v.d, v.master].every((x) => x === 0)
@@ -640,10 +642,12 @@ export async function deckTools(
   await click("doneView");
   check(!document.querySelector(".markPads"), "jump shortcuts still present");
   const final = await snap();
-  notes.starts = final.view.board.decks.map((d) => d.starts);
+  notes.starts = final.view.board.decks.slice(0, 4).map((d) => d.starts);
   check(
     !final.late &&
-      final.view.board.decks.every((d, i) => d.starts === Number(i !== 3)),
+      final.view.board.decks
+        .slice(0, 4)
+        .every((d, i) => d.starts === Number(i < 3)),
     "unexpected transport change",
   );
   await live(0, "fader", 0.7);

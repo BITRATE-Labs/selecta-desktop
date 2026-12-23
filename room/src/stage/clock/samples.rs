@@ -26,8 +26,7 @@ impl Clock {
     ) -> Result<()> {
         ensure!(index < 16, "Unknown sampler pad");
         ensure!(
-            self.turn.timing.leader == Some(who)
-                || self.board.decks.iter().any(|d| d.owner == Some(who)),
+            self.may_edit_mixer(who),
             "Take a deck to edit the room sampler"
         );
         ensure!(

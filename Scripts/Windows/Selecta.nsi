@@ -234,6 +234,9 @@ Section "Selecta"
   StrCmp $Previous "" 0 +2
     CreateShortcut "${STARTENTRY}" "$INSTDIR\Selecta.exe" "" "$INSTDIR\Selecta.exe" 0 SW_SHOWNORMAL "" "Selecta"
   !ifndef REHEARSAL
+    WriteRegStr HKCU "Software\Classes\selecta" "" "URL:Selecta room"
+    WriteRegStr HKCU "Software\Classes\selecta" "URL Protocol" ""
+    WriteRegStr HKCU "Software\Classes\selecta\shell\open\command" "" '"$INSTDIR\Selecta.exe" --invite "%1"'
     WriteRegStr HKCU "${REGKEY}" "DisplayName" "Selecta"
     WriteRegStr HKCU "${REGKEY}" "DisplayVersion" "${RELEASE}"
     WriteRegStr HKCU "${REGKEY}" "InstallLocation" "$INSTDIR"
@@ -273,6 +276,9 @@ Section "Uninstall"
   !include "${REMOVE_FILES}"
   Delete "${STARTENTRY}"
   !ifndef REHEARSAL
+    ReadRegStr $0 HKCU "Software\Classes\selecta\shell\open\command" ""
+    StrCmp $0 '"$INSTDIR\Selecta.exe" --invite "%1"' 0 +2
+      DeleteRegKey HKCU "Software\Classes\selecta"
     DeleteRegKey HKCU "${REGKEY}"
   !endif
   Delete "$INSTDIR\Selecta.install"

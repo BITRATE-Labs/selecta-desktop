@@ -245,12 +245,7 @@ impl Midi {
             let Some((deck, name)) = key.split_once('.') else {
                 continue;
             };
-            let side = match deck {
-                "b" => 1,
-                "c" => 2,
-                "d" => 3,
-                _ => 0,
-            };
+            let side = super::deck_side(deck).unwrap_or(0);
             let target = match name {
                 "phones" => result["view"]["phones"]["level"].as_f64(),
                 "blend" => result["view"]["phones"]["blend"].as_f64(),
@@ -292,6 +287,43 @@ mod tests {
         assert!(!p.take("deck", "a.low", 0.1, 0.8, false, after));
         assert!(!p.take("second", "a.low", 0.9, 0.8, false, after));
         assert!(p.take("deck", "a.pitch", 0.1, 0.5, true, after));
+    }
+
+    #[test]
+    fn learned_fader_pickup_tracks_deck_eight_independently_of_deck_one() {
+        let midi = Midi::new(
+            std::env::temp_dir()
+                .join(rand::random::<u64>().to_string())
+                .join("midi.json"),
+        );
+        midi.test_ports();
+        midi.state.lock().controls.insert(
+            "h.fader".into(),
+            learn::Binding {
+                key: super::super::Key {
+                    port: "lab-spare".into(),
+                    status: 0xb0,
+                    number: 16,
+                },
+                reverse: false,
+            },
+        );
+        let mut board = Board::default();
+        board.decks[0].fader = 0.;
+        board.decks[7].fader = 0.5;
+        {
+            let mut p = midi.pickup.lock();
+            p.preferences.mode = Mode::Catch;
+            let now = Instant::now();
+            assert!(!p.take("lab-spare", "h.fader", 0.3, 0.5, false, now));
+            assert!(p.take("lab-spare", "h.fader", 0.5, 0.5, false, now));
+        }
+        let mut result = json!({});
+        midi.telemetry(&mut result, &board, &LocalControls::default());
+        assert_eq!(result["midi_positions"]["h.fader"]["waiting"], false);
+        board.decks[7].fader = 0.8;
+        midi.telemetry(&mut result, &board, &LocalControls::default());
+        assert_eq!(result["midi_positions"]["h.fader"]["waiting"], true);
     }
 
     #[test]

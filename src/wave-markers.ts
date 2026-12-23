@@ -2,6 +2,41 @@ import type { Lane } from "./wave-painter";
 
 type Marks = Pick<Lane, "points" | "cue" | "drop" | "w">;
 
+// Pair marks at the same sample. Only their artwork moves, never the cue.
+export function* mixDiamonds(
+  tags: NonNullable<Lane["mixTags"]>,
+  project: (at: number) => number,
+  width: number,
+  height: number,
+  size: number,
+) {
+  const groups = new Map<number, string[]>();
+  for (const { at, color } of tags) {
+    const px = project(at);
+    if (px < 0 || px > width) continue;
+    const group = groups.get(px);
+    if (group) group.push(color);
+    else groups.set(px, [color]);
+  }
+  for (const [px, colors] of groups) {
+    const cols = Math.ceil(colors.length / 2);
+    const rows = Math.min(colors.length, 2);
+    // Allow two pixels per diamond for its outline and separation.
+    const step = Math.min(size * 2 + 2, height / rows, width / cols);
+    const radius = Math.max(0, step / 2 - 1);
+    const left = Math.max(
+      0,
+      Math.min(width - cols * step, px - (cols * step) / 2),
+    );
+    for (const [i, color] of colors.entries()) {
+      const solo = i % 2 === 0 && i === colors.length - 1;
+      const x = left + (Math.floor(i / 2) + 0.5) * step;
+      const y = height / 2 + (solo ? 0 : i % 2 ? step / 2 : -step / 2);
+      yield { x, y, radius, color };
+    }
+  }
+}
+
 // Painting and hit testing must agree when nearby marks compete for space.
 export function* visibleAuto(lane: Marks, x: (at: number) => number) {
   let previous = -10;

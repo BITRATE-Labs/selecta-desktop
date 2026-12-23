@@ -259,3 +259,57 @@ test("the earlier incoming entry also wins across two reference decks", () => {
   assert.equal(result.side, 1);
   assert.equal(result.destination, 32 * beat);
 });
+
+import { loadStart } from "../src/drop-align.ts";
+test("Live load starts at zero with only parked decks or when replacing the sole playing deck", () => {
+  const choice = { mode: "auto", start: "one" };
+  const board = { decks: [deck(50), deck()], tempo_master: 0 };
+  assert.equal(loadStart(board, 0, choice), "beginning");
+  assert.equal(loadStart(board, 1, choice), "one");
+  board.decks[0].playing = false;
+  assert.equal(loadStart(board, 1, choice), "beginning");
+  assert.equal(loadStart(board, 1, { mode: "assisted", start: "one" }), "one");
+  assert.equal(loadStart(board, 1, { mode: "classic", start: "cue" }), "cue");
+  assert.equal(
+    loadStart({ decks: [deck(25), deck(50), deck()] }, 2, choice),
+    "one",
+  );
+});
+test("a parked cue after the first drop cannot veto a valid automatic lead-in", () => {
+  const b = deck();
+  b.pos = b.marks.cue = 160 * beat;
+  const result = plan(deck(64), b);
+  assert.equal(result?.destination, 64 * beat);
+  assert.equal(b.marks.cue, 160 * beat);
+});
+
+test("a drop parked just behind its cue after beat correction still gets a lead-in", () => {
+  const b = deck(0, 128.1);
+  b.pos = b.marks.cue = b.marks.drop;
+  assert.equal(plan(deck(64), b)?.destination, 64 * beat);
+});
+test("a short intro can enter on a 16-beat subdivision when the next phrase is too far", () => {
+  const b = deck(0, 32);
+  b.pos = b.marks.cue = b.marks.drop;
+  const result = plan(deck(75), b);
+  assert.equal(result?.at, 96 * beat);
+  assert.equal(result?.destination, 11 * beat);
+});
+
+test("a short intro still loads before the drop when no safe sync is available", () => {
+  const b = deck(0, 16);
+  b.pos = b.marks.cue = b.marks.drop;
+  assert.equal(preparedPosition(b, {}, "one", 48000), 0);
+  assert.equal(preparedPosition(b, {}, "cue", 48000), b.marks.cue);
+  assert.equal(preparedPosition(b, {}, "drop", 48000), b.marks.drop);
+});
+test("early and late imported markers preserve phase without changing track data", () => {
+  for (const offset of [-0.18, -1 / beat, 1 / beat, 0.18]) {
+    const b = deck(0, 128 + offset);
+    b.pos = b.marks.cue = b.marks.drop;
+    const before = structuredClone(b);
+    const pair = plan(deck(64), b);
+    assert.ok(Math.abs(pair.destination - 64 * beat) < 0.001);
+    assert.deepEqual(b, before);
+  }
+});

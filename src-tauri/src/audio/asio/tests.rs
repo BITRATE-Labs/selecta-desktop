@@ -6,10 +6,18 @@ fn patch() -> Patch {
         master: 1,
         phones: Some(3),
         booth: Some(0),
-        channels: [Some(0), Some(1), None, None],
+        channels: [Some(0), Some(1), None, None, None, None, None, None],
         mic: Some(8),
     }
 }
+#[test]
+fn saved_four_channel_patches_keep_new_channels_disconnected() {
+    let mut data = serde_json::to_value(patch()).unwrap();
+    data["channels"].as_array_mut().unwrap().truncate(4);
+    let saved: Patch = serde_json::from_value(data).unwrap();
+    assert_eq!(saved.channels, patch().channels);
+}
+
 fn routing() -> (Route, Arc<Mutex<Live>>, Arc<Mutex<LocalControls>>) {
     let mut live = Live::default();
     live.mix.phones.cue[1] = true;
@@ -45,7 +53,7 @@ fn asio_rejects_duplicate_or_changed_ports_and_any_invalid_indices() {
         p.channels[2] = bad;
         assert!(p.check(&inventory).is_err());
     }
-    p.channels = [None; 4];
+    p.channels = [None; DECKS];
     p.mic = None;
     p.check(&inventory).unwrap();
     assert_eq!(p.count_in(), 0);

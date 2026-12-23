@@ -56,6 +56,7 @@ function choices(r: Room, g: RoomGroup, person: Person): Choice[] {
     live &&
     !self &&
     !proposal &&
+    !g.timing.hosted &&
     !g.ballot &&
     (leader === r.role || (!leader && own))
   )
@@ -127,12 +128,32 @@ function choices(r: Room, g: RoomGroup, person: Person): Choice[] {
   return entries;
 }
 
+// The title bar can reuse a portrait from the profile or People panel.
+// Joining a room must never trigger a picture lookup for each participant.
+const portraits = new Map<string, string>();
+const portraitChange = new EventTarget();
+
 export function Avatar({
   person: p,
+  cachedOnly = false,
 }: {
   person: Pick<Person, "name" | "role" | "profile">;
+  cachedOnly?: boolean;
 }) {
-  const [pictures] = useState(showVrdexPictures);
+  const [pictures, setPictures] = useState(showVrdexPictures);
+  useEffect(() => {
+    const update = () => {
+      const enabled = showVrdexPictures();
+      if (!enabled) portraits.clear();
+      setPictures(enabled);
+    };
+    window.addEventListener("selecta-profile", update);
+    window.addEventListener("storage", update);
+    return () => {
+      window.removeEventListener("selecta-profile", update);
+      window.removeEventListener("storage", update);
+    };
+  }, []);
   const [portrait, load] = useState<{
     src: string;
     id: string;
@@ -142,10 +163,25 @@ export function Avatar({
     slug = p.profile?.slug;
   useEffect(() => {
     if (!pictures || !id || !slug) return;
+    const key = JSON.stringify([id, slug]);
+    if (cachedOnly) {
+      const refresh = () => {
+        const src = portraits.get(key);
+        if (src) load({ src, id, slug });
+      };
+      refresh();
+      portraitChange.addEventListener(key, refresh);
+      return () => portraitChange.removeEventListener(key, refresh);
+    }
     let mounted = true;
     send<string>("vrdex_picture", { id, slug })
       .then((src) => {
-        if (mounted && src) load({ src, id, slug });
+        if (!mounted || !src) return;
+        load({ src, id, slug });
+        portraits.set(key, src);
+        if (portraits.size > 8)
+          portraits.delete(portraits.keys().next().value!);
+        portraitChange.dispatchEvent(new Event(key));
       })
       .catch(() => {
         /* Initials work offline. */
@@ -153,9 +189,9 @@ export function Avatar({
     return () => {
       mounted = false;
     };
-  }, [pictures, id, slug]);
+  }, [pictures, id, slug, cachedOnly]);
   const image =
-    portrait && portrait.id === id && portrait.slug === slug
+    pictures && portrait && portrait.id === id && portrait.slug === slug
       ? portrait.src
       : null;
   const name = p.name.trim();
@@ -178,6 +214,17 @@ export function Avatar({
       ) : (
         initials
       )}
+    </span>
+  );
+}
+export function RoomFaces({ DJs, group }: { DJs: Person[]; group: RoomGroup }) {
+  return (
+    <span className="roomFaces" aria-hidden="true">
+      {DJs.slice(0, 4).map((p) => (
+        <span key={p.role} data-hint={roleName(p.role, group)}>
+          <Avatar person={p} cachedOnly />
+        </span>
+      ))}
     </span>
   );
 }
@@ -226,6 +273,9 @@ export function Pending({ r, g }: LiveRoom) {
   const b = g.ballot;
   const me = g.people.find((x) => x.role === r.role);
   const [hosting, confirm] = useState(false);
+  const canHost = !(
+    globalThis as { selectaUnavailable?: (item: string) => string | undefined }
+  ).selectaUnavailable?.("start-room");
   const name = (who: Role) => roleName(who, g);
   const lead = (action: string) =>
     issue("lead", { change: { action, id: p?.id } });
@@ -280,7 +330,9 @@ export function Pending({ r, g }: LiveRoom) {
           </b>
           <small>
             {asked && target
-              ? "Your computer will keep the room in time. Keep the app open or pass leadership before you quit."
+              ? canHost
+                ? "Keep Selecta open while you lead. Pass leadership before you quit."
+                : "Only DJs using Selecta for Windows can lead."
               : asked
                 ? "The current leader keeps time until the handoff."
                 : "Checking each DJ’s connection. The mix keeps playing."}
@@ -291,13 +343,15 @@ export function Pending({ r, g }: LiveRoom) {
             <button data-id="decline-lead" onClick={() => lead("decline")}>
               Decline
             </button>
-            <button
-              data-id="accept-lead"
-              className="primary"
-              onClick={() => lead("accept")}
-            >
-              Accept
-            </button>
+            {canHost && (
+              <button
+                data-id="accept-lead"
+                className="primary"
+                onClick={() => lead("accept")}
+              >
+                Accept
+              </button>
+            )}
           </>
         ) : (mine || target) && p.step !== "switching" ? (
           <button data-id="cancel-lead" onClick={() => lead("cancel")}>
@@ -307,26 +361,32 @@ export function Pending({ r, g }: LiveRoom) {
       </div>
     );
   }
-  if (!leader && me?.live && me.access !== "listener")
+  if (!g.timing.hosted && !leader && me?.live && me.access !== "listener")
     return (
       <div className="roomRequest" role="status">
         <Icon name="clock" size={22} />
         <div>
-          <b>Choose a new leader</b>
+          <b>The room needs a leader</b>
           <small>
-            {hosting
-              ? "Keep the app open to keep everyone in time, or pass leadership before you quit."
-              : "The last leader’s computer is still keeping time."}
+            {!canHost
+              ? "Ask a DJ using Selecta for Windows to take over."
+              : hosting
+                ? "Keep Selecta open while you lead. Pass leadership before you quit."
+                : "The mix is still running. Take over to keep the room in sync."}
           </small>
         </div>
-        {hosting && <button onClick={() => confirm(false)}>Cancel</button>}
-        <button
-          className="primary"
-          data-id="lead-here"
-          onClick={() => (hosting ? lead("host_here") : confirm(true))}
-        >
-          {hosting ? "Move clock here" : "Lead here"}
-        </button>
+        {canHost && (
+          <>
+            {hosting && <button onClick={() => confirm(false)}>Cancel</button>}
+            <button
+              className="primary"
+              data-id="lead-here"
+              onClick={() => (hosting ? lead("host_here") : confirm(true))}
+            >
+              {hosting ? "Confirm takeover" : "Lead here"}
+            </button>
+          </>
+        )}
       </div>
     );
   return null;

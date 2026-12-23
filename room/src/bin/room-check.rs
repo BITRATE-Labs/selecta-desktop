@@ -99,7 +99,7 @@ impl Desk {
             let mut block = vec![Output::default(); size];
             let start = Instant::now();
             let mut count = 0;
-            let mut starts = [0; 4];
+            let mut starts = [0; selecta_engine::DECKS];
             while !sync.load(Ordering::Acquire) {
                 let mut live = l.lock();
                 let at = live.mix.frame;
@@ -388,14 +388,16 @@ fn main() -> Result<()> {
     e.act(3, Op::Fader, 0.4)?;
     e.act(3, Op::Play, 0.)?;
     a.wait("four playing", |s| {
-        s.board().decks.iter().all(|d| d.playing)
+        s.board().decks[..4].iter().all(|d| d.playing)
     })?;
     b.act(1, Op::Low, 0.)?;
     a.act(0, Op::Pitch, 2.)?;
     a.act(0, Op::Lock, 1.)?;
     a.act(0, Op::Loop, 1.)?;
     let newcomer = Desk::open(&invite, 5, None, epoch)?;
-    newcomer.wait("late mix", |s| s.board().decks.iter().all(|d| d.playing))?;
+    newcomer.wait("late mix", |s| {
+        s.board().decks[..4].iter().all(|d| d.playing)
+    })?;
     let refused = d.room.status.lock().blocked;
     a.room.offer_to(0, ids[0], 1, Some(newcomer.who()))?;
     d.wait("offered", |s| s.board().decks[0].offered)?;
@@ -438,7 +440,9 @@ fn main() -> Result<()> {
     })?;
     pause(900 + extra_play_ms);
     ensure!(
-        b.board().decks.iter().all(|d| d.starts == 1 && d.playing),
+        b.board().decks[..4]
+            .iter()
+            .all(|d| d.starts == 1 && d.playing),
         "Duplicate play or unexpected stop"
     );
     let mut peers = vec![&a, &c, &d, &e, &newcomer];

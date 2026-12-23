@@ -11,7 +11,7 @@ export type SetDraft = {
   minimum: number;
   accepted: string[];
 };
-type Saved = SetDraft & { name: string; pairs: Pair[] };
+type Saved = SetDraft & { name: string; pairs: Pair[]; tracks?: string[] };
 const storage = "selecta-reviewed-sets-v1";
 export function overlapKey({ a, b, start, end }: Overlap) {
   return JSON.stringify([a, b, start, end]);
@@ -37,6 +37,9 @@ export function readSets(db: Pick<Storage, "getItem"> = localStorage): Saved[] {
         Array.isArray(r.accepted) &&
         r.accepted.every((k: unknown) => typeof k === "string") &&
         Array.isArray(r.pairs) &&
+        (r.tracks === undefined ||
+          (Array.isArray(r.tracks) &&
+            r.tracks.every((id: unknown) => typeof id === "string"))) &&
         r.pairs.every(
           (p: unknown) =>
             Array.isArray(p) &&
@@ -48,7 +51,10 @@ export function readSets(db: Pick<Storage, "getItem"> = localStorage): Saved[] {
     throw new Error("Can't read saved sets.");
   return rows;
 }
-export function initialSet(meta: Review, rows: Saved[]): SetDraft {
+export function initialSet(
+  meta: Pick<Review, "name" | "info">,
+  rows: Saved[],
+): SetDraft {
   const frames = meta.info.frames;
   const saved = rows.find((s) => s.name === meta.name && s.frames === frames);
   if (saved) return saved;
@@ -71,40 +77,79 @@ export function learnedPairs(rows: Saved[]) {
   return [...pairs.values()];
 }
 const listeners = new Set<() => void>();
-let cached: Pair[] | undefined;
+export function listeningHistory(rows: Saved[]) {
+  const practiced = new Set<string>();
+  const performed = new Set<string>();
+  const livePairs = new Map<string, Map<string, number>>();
+  const practicePairs = new Map<string, Map<string, number>>();
+  for (const row of rows) {
+    if (row.mode === "Review") continue;
+    const into = row.mode === "Performance" ? performed : practiced;
+    for (const id of row.tracks ?? row.pairs.flat()) into.add(id);
+    const index = row.mode === "Performance" ? livePairs : practicePairs;
+    // Count distinct sets. Repeated passages and swapped decks are one vote.
+    const seen = new Set<string>();
+    for (const [a, b] of row.pairs) {
+      const key = JSON.stringify(a < b ? [a, b] : [b, a]);
+      if (a === b || seen.has(key)) continue;
+      seen.add(key);
+      for (const [left, right] of [
+        [a, b],
+        [b, a],
+      ]) {
+        const partners = index.get(left) ?? new Map<string, number>();
+        partners.set(right, (partners.get(right) ?? 0) + 1);
+        index.set(left, partners);
+      }
+    }
+  }
+  return { practiced, performed, livePairs, practicePairs };
+}
+export type ListeningHistory = ReturnType<typeof listeningHistory>;
+let cached: (ListeningHistory & { pairs: Pair[] }) | undefined;
 export function subscribeSets(listener: () => void) {
   listeners.add(listener);
   return () => {
     listeners.delete(listener);
   };
 }
-export function recordingPairs() {
+export function recordingHistory() {
   if (!cached) {
+    let rows: Saved[] = [];
     try {
-      cached = learnedPairs(readSets());
+      rows = readSets();
     } catch {
-      cached = [];
+      /* Leave damaged set history untouched. */
     }
+    cached = { pairs: learnedPairs(rows), ...listeningHistory(rows) };
   }
   return cached;
+}
+export function recordingPairs() {
+  return recordingHistory().pairs;
 }
 export function saveSet(
   name: string,
   draft: SetDraft,
   candidates: Overlap[],
   db: Pick<Storage, "getItem" | "setItem"> = localStorage,
+  passages?: Review["passages"],
 ) {
   const accepted = new Set(draft.accepted);
   const pairs: Pair[] = [];
   for (const c of candidates) {
-    if (
-      draft.mode === "Performance" ||
-      (draft.mode === "Review" && accepted.has(overlapKey(c)))
-    )
+    if (draft.mode !== "Review" || accepted.has(overlapKey(c)))
       pairs.push([c.a, c.b]);
   }
   const rows = readSets(db).filter((r) => r.name !== name);
-  rows.push({ ...draft, name, pairs });
+  const tracks = passages && [
+    ...new Set(
+      passages
+        .filter((p) => p.start < draft.end && p.end > draft.start)
+        .map((p) => p.id),
+    ),
+  ];
+  rows.push({ ...draft, name, pairs, tracks });
   db.setItem(storage, JSON.stringify(rows));
   cached = undefined;
   listeners.forEach((fn) => fn());

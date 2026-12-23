@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   performedOrder,
   suggestedCredit,
+  publicCredit,
   descriptionText,
 } from "../src/tracklist-draft.ts";
 
@@ -49,5 +50,32 @@ test("description contains just numbered reviewed labels, including distinct IDs
   assert.equal(
     descriptionText([{ label: "A - Track" }, { label: "ID" }, { label: "ID" }]),
     "Track List:\n1. A - Track\n2. ID\n3. ID",
+  );
+});
+
+test("publication options hide ambiguous versions until the DJ chooses a credit", () => {
+  for (const title of [
+    "Pulse VIP",
+    "Pulse (Unreleased)",
+    "Pulse (Dubplate)",
+    "Pulse v2",
+    "Pulse [private edit]",
+  ]) {
+    const option = publicCredit({ artist: "BASIC", title });
+    assert.equal(option.initial, "ID");
+    assert.equal(option.full, "BASIC - " + title);
+    assert.equal(option.artist, "BASIC - ID");
+  }
+  assert.equal(
+    publicCredit({ artist: "BASIC", title: "Pulse (Nova Remix)" }).edit,
+    "BASIC - Pulse (ID Edit)",
+  );
+  assert.equal(
+    publicCredit({ artist: "BASIC", title: "Pulse (Original Mix)" }).initial,
+    "BASIC - Pulse",
+  );
+  assert.deepEqual(
+    publicCredit({ artist: "BASIC", title: "C:/work/song.wav" }),
+    { initial: "ID", full: "ID" },
   );
 });

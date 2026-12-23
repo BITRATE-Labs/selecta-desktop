@@ -28,10 +28,22 @@ pub fn source_window(frames: usize, i: usize) -> Option<std::ops::Range<usize>> 
 use super::parts::Estimate;
 use sha2::{Digest, Sha256};
 use std::sync::OnceLock;
+pub fn cache_signature(id: Id, index: usize, bytes: &[u8]) -> [u8; 32] {
+    let mut h = Sha256::new();
+    // The v1 signature must stay byte-for-byte stable for existing prepared
+    // pages, including those required by saved replays.
+    h.update(b"Rise-HT-1");
+    h.update(id.0);
+    h.update((index as u64).to_le_bytes());
+    h.update(bytes);
+    h.finalize().into()
+}
+
 #[derive(Debug)]
 struct Region {
     samples: Box<[[i16; 4]]>,
     fingerprint: Id,
+    vocals: u16,
 }
 #[derive(Default, Debug)]
 pub(crate) struct Store(OnceLock<Box<[OnceLock<Region>]>>);
@@ -86,6 +98,33 @@ impl Clip {
         }
         spans
     }
+    /// Half-second ranges in source time. Ignore isolated vocal transients.
+    pub fn vocal_ranges(&self) -> Vec<[usize; 2]> {
+        let mut out = Vec::new();
+        let Some(slots) = self.detail.0.get() else {
+            return out;
+        };
+        let mut start = None;
+        for (i, slot) in slots.iter().enumerate() {
+            let mask = slot.get().map_or(0, |r| r.vocals);
+            for bit in 0..12 {
+                let at = i * 12 + bit;
+                if mask & (1 << bit) != 0 {
+                    start.get_or_insert(at);
+                } else if let Some(from) = start.take()
+                    && at - from >= 2
+                {
+                    out.push([from, at]);
+                }
+            }
+        }
+        if let Some(from) = start
+            && slots.len() * 12 - from >= 2
+        {
+            out.push([from, slots.len() * 12]);
+        }
+        out
+    }
     pub fn detail_publish(&self, i: usize, bytes: &[u8]) -> Result<()> {
         ensure!(
             i < self.detail_len() && bytes.len() == BYTES,
@@ -95,14 +134,40 @@ impl Clip {
             .detail
             .0
             .get_or_init(|| (0..self.detail_len()).map(|_| OnceLock::new()).collect());
-        slots[i].get_or_init(|| Region {
-            fingerprint: Id(Sha256::digest(bytes).into()),
-            samples: bytes
+        slots[i].get_or_init(|| {
+            let samples: Box<[[i16; 4]]> = bytes
                 .as_chunks::<8>()
                 .0
                 .iter()
                 .map(|v| std::array::from_fn(|j| i16::from_le_bytes([v[2 * j], v[2 * j + 1]])))
-                .collect(),
+                .collect();
+            // One bit per half second. Require both audible vocal energy and
+            // a meaningful share of the mix to reject quiet stem leakage.
+            let mut vocals = 0;
+            let base = i * CHUNK;
+            for (bin, part) in samples[EDGE..EDGE + CHUNK.min(self.frames() - base)]
+                .chunks(CHUNK / 12)
+                .enumerate()
+            {
+                let mut voice = 0.;
+                let mut mix = 0.;
+                let mut count = 0;
+                for k in (0..part.len()).step_by(16) {
+                    let [_, _, a, b] = part[k];
+                    let [l, r] = self.frame(base + bin * (CHUNK / 12) + k);
+                    voice += (a as f32 / SCALE).powi(2) + (b as f32 / SCALE).powi(2);
+                    mix += l * l + r * r;
+                    count += 2;
+                }
+                if voice > count as f32 * 0.0001 && voice > mix * 0.045 {
+                    vocals |= 1 << bin;
+                }
+            }
+            Region {
+                samples,
+                vocals,
+                fingerprint: Id(Sha256::digest(bytes).into()),
+            }
         });
         Ok(())
     }
@@ -245,6 +310,17 @@ impl WaveRegion {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn vocal_strips_merge_across_ready_regions_and_skip_leakage() {
+        let c = Clip::new(Id::default(), vec![[0.25, 0.25]; CHUNK * 3]);
+        let vocal = [0, 0, 0, 0, 0, 8, 0, 8].repeat(SAMPLES);
+        c.detail_publish(1, &vocal).unwrap();
+        assert_eq!(c.vocal_ranges(), vec![[12, 24]]);
+        c.detail_publish(0, &vocal).unwrap();
+        c.detail_publish(2, &[0, 0, 0, 0, 8, 0, 8, 0].repeat(SAMPLES))
+            .unwrap();
+        assert_eq!(c.vocal_ranges(), vec![[0, 24]]);
+    }
     fn filled(x: i16) -> Vec<u8> {
         let [a, b] = x.to_le_bytes();
         [a, b, a, b, 0, 0, 0, 0].repeat(SAMPLES)

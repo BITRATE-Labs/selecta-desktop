@@ -5,6 +5,7 @@ import {
   type PointerEvent,
   type ReactNode,
 } from "react";
+import { LayoutExchange } from "./visual-layout-exchange";
 import { StageMonitor } from "./stage-live-monitor";
 import {
   passes,
@@ -369,6 +370,12 @@ export function VisualLayout({
       }}
     >
       <div className="vlList">
+        <LayoutExchange
+          key={w}
+          layout={layout}
+          media={media}
+          apply={(scene) => commit(() => scene)}
+        />
         {simple && (
           <>
             <h3>Add layer</h3>
@@ -739,16 +746,40 @@ export function VisualLayout({
                   onPick={(v) => patch({ mask: v === "None" ? undefined : v })}
                 />
                 {same("mask").endsWith(".webm") && (
-                  <label>
-                    Invert mask
-                    <input
-                      type="checkbox"
-                      checked={primary.invertMask === true}
-                      onChange={(e) =>
-                        patch({ invertMask: e.currentTarget.checked })
-                      }
-                    />
-                  </label>
+                  <>
+                    {(["maskFeather", "maskBias"] as const).map((key) => {
+                      const value = same(key, 0);
+                      return (
+                        <label key={key}>
+                          {key === "maskFeather" ? "Feather" : "Reveal"} ·{" "}
+                          {value === ""
+                            ? "Mixed"
+                            : Math.round(Number(value) * 100) + "%"}
+                          <input
+                            type="range"
+                            min={key === "maskFeather" ? 0 : -1}
+                            max={1}
+                            step={0.01}
+                            value={value}
+                            onChange={(e) =>
+                              patch({ [key]: e.currentTarget.valueAsNumber })
+                            }
+                            onDoubleClick={() => patch({ [key]: 0 })}
+                          />
+                        </label>
+                      );
+                    })}
+                    <label>
+                      Invert mask
+                      <input
+                        type="checkbox"
+                        checked={primary.invertMask === true}
+                        onChange={(e) =>
+                          patch({ invertMask: e.currentTarget.checked })
+                        }
+                      />
+                    </label>
+                  </>
                 )}
                 <h3>Effects</h3>
                 {stack.map((pass, index) => (

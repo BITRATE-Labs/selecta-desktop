@@ -134,6 +134,8 @@ fn track(m: &Fields) -> Option<TrackInfo> {
         key: camelot(get(m, "key")),
         bpm,
         isrc: String::new(),
+        release_date: clean(get(m, "release_date"), 32),
+        genre: clean(get(m, "genre"), 100),
         seconds,
     })
 }

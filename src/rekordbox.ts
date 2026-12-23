@@ -2,7 +2,7 @@ import { attachBeatport } from "./beatport";
 import { invoke } from "@tauri-apps/api/core";
 import { send, type Library, type Song } from "./api";
 import type { Playlist, SourceFolder } from "./music";
-import { decorate, links, type Provider } from "./music";
+import { decorate, links, providers, type Provider } from "./music";
 type Shelf = { rows: Song[]; lists: Playlist[]; outline?: SourceFolder[] };
 type SourceName = Provider | "xml";
 const active = new Map<
@@ -14,6 +14,9 @@ export function rowSource(id: string): SourceName | undefined {
   if (id.startsWith("serato:") || id.startsWith("serato-list-"))
     return "serato";
   if (id.startsWith("vdj:") || id.startsWith("vdj-list-")) return "virtualdj";
+  return providers.find(
+    (key) => id.startsWith(key + ":") || id.startsWith(key + "-list-"),
+  );
 }
 export function selectedEpoch(lib: Library, key: string) {
   const name = rowSource(key);

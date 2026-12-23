@@ -46,6 +46,8 @@ fn saved(key: &str, items: usize) -> SavedList {
                 key: String::new(),
                 bpm: 0.,
                 isrc: String::new(),
+                release_date: String::new(),
+                genre: String::new(),
                 seconds: 0.,
             })
             .collect(),

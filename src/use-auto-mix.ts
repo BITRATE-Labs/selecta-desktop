@@ -23,7 +23,11 @@ type Run = {
   deadline?: number;
   consumed?: string[];
 };
-export function useAutoMix(s: Snapshot | undefined, lib: Library) {
+export function useAutoMix(
+  s: Snapshot | undefined,
+  lib: Library,
+  visible: Side[],
+) {
   const run = useRef<Run | undefined>(undefined);
   const [on, set] = useState(false);
   const ids = lib.catalog?.playlists?.find((p) => p.key === queueKey)?.ids;
@@ -89,7 +93,7 @@ export function useAutoMix(s: Snapshot | undefined, lib: Library) {
         const song = songMap(lib.songs).get(id);
         if (!song || song.unavailable || song.remote)
           throw Error("First track unavailable.");
-        const target = r.recycle?.side ?? firstFreeDeck(s);
+        const target = r.recycle?.side ?? firstFreeDeck(s, visible);
         if (
           target === undefined ||
           external(s.audio, target) ||
@@ -200,7 +204,7 @@ export function useAutoMix(s: Snapshot | undefined, lib: Library) {
     } catch (e) {
       stop(e);
     }
-  }, [s, ids, lib, on]);
+  }, [s, ids, lib, on, visible]);
   return {
     on,
     visible: on || (!!ids?.length && s?.room?.role === "solo"),

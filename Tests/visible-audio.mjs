@@ -1,4 +1,54 @@
 import assert from "node:assert/strict";
+import {
+  barBeat,
+  cueShift,
+  gridDifference,
+  shiftGrid,
+} from "../src/editor-time.ts";
+const beat = (48000 * 60) / 175;
+const grid = 33456;
+const base = { grid, bar_offset: 0, phrase_offset: 0 };
+const deck = { ...base, bpm: 175 };
+const compare = (patch) => gridDifference(deck, { ...deck, ...patch }, 48000);
+assert.equal(compare({ grid: 16800 }), "Downbeat 1 beat earlier");
+assert.equal(compare({ grid: grid + 240 }), undefined);
+assert.equal(compare({ grid: grid + 2400 }), "Beat timing 50 ms later");
+assert.equal(compare({ grid: Math.round(grid + 64 * beat) }), undefined);
+assert.equal(
+  compare({
+    grid: Math.round(grid + 4 * beat),
+    bar_offset: 3,
+    phrase_offset: 3,
+  }),
+  undefined,
+);
+assert.equal(compare({ bar_offset: 1 }), "16-beat groups start 1 bar later");
+assert.equal(
+  compare({ phrase_offset: 3 }),
+  "64-beat groups start 4 bars earlier",
+);
+assert.equal(compare({ bpm: 174 }), "Tempo 1 BPM slower");
+assert.equal(compare({ bpm: 0 }), undefined);
+assert.equal(
+  compare({ grid: Math.round(grid + 2 * beat) }),
+  "Downbeats differ by 2 beats",
+);
+assert.equal(compare({ phrase_offset: 2 }), "64-beat groups differ by 8 bars");
+assert.equal(cueShift(base, { ...base, grid: grid + 48 }, beat), 48);
+assert.equal(cueShift(base, { ...base, grid: 16800 }, beat), undefined);
+assert.equal(cueShift(base, { ...base, bar_offset: 1 }, beat), undefined);
+const early = { ...base, grid: 20 };
+assert.equal(cueShift(early, shiftGrid(early, -48, beat, 480000), beat), -48);
+assert.equal(barBeat(grid - 1, grid, beat), "");
+assert.equal(barBeat(grid, grid, beat), "1.1");
+assert.equal(barBeat(Math.round(grid + 254 * beat), grid, beat), "64.3");
+assert.equal(barBeat(Math.round(grid + 256 * beat) - 1, grid, beat), "64.4");
+assert.equal(barBeat(Math.round(grid + 256 * beat), grid, beat), "65.1");
+const later = Math.round(grid + 256 * beat);
+assert.equal(barBeat(later, later, beat), "65.1");
+assert.equal(barBeat(grid, later, beat), "1.1");
+assert.equal(barBeat(later - 1, later, beat), "64.4");
+assert.equal(barBeat(0, Math.round(256 * beat), beat), "1.1");
 import { dragWindow, zoomAround, windowDrag } from "../src/visible-audio.ts";
 const box = { start: 2000, span: 2000 };
 for (const x of [0, 0.15, 0.5, 1]) {

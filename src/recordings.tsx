@@ -1,9 +1,83 @@
-import { useEffect, useState } from "react";
-import { clock, complain, send } from "./api";
+import { useEffect, useRef, useState } from "react";
+import { importLabels, queueLabel, type SessionTake } from "./session-label";
+import {
+  clock,
+  complain,
+  send,
+  hasInputs,
+  listening,
+  type Snapshot,
+} from "./api";
 import { Icon } from "./icons";
 import { Pop } from "./widgets";
 const storage = "selecta-desktop.recording-format";
 const liveMode = "selecta-desktop.performance";
+const autoKey = "selecta-desktop.auto-record";
+
+export function readRecordedSet(key: string, recover = true) {
+  return send<SessionTake | null>("recordings", {
+    action: "passages",
+    key,
+    recover,
+  });
+}
+
+export function useSessionLabels(
+  s: Snapshot | undefined,
+  performance: boolean,
+) {
+  const ready = !!s?.recordings && "__TAURI_INTERNALS__" in window;
+  const active = s?.recordings?.active ?? undefined;
+  const seen = useRef(new Set<string>());
+  useEffect(() => {
+    if (!ready || !active) return;
+    seen.current.add(active);
+    try {
+      queueLabel(
+        localStorage,
+        active,
+        performance ? "Performance" : "Practice",
+      );
+    } catch {
+      complain(
+        "Couldn’t save the session label. You can set it in Recordings.",
+      );
+    }
+  }, [ready, active, performance]);
+  useEffect(() => {
+    if (!ready) return;
+    // Let the writer finish. On relaunch we can also recover the most recent
+    // committed checkpoint from a session interrupted by a crash.
+    let cancelled = false;
+    async function processClosed(retry: boolean) {
+      let writing = false;
+      try {
+        await importLabels(localStorage, active, async (key) => {
+          if (cancelled) return null;
+          try {
+            const recent = seen.current.has(key);
+            const take = await readRecordedSet(key, !recent);
+            if (!take && recent) writing = true;
+            return take;
+          } catch {
+            if (!cancelled)
+              complain("Couldn’t read a saved set. Check it in Recordings.");
+            return null;
+          }
+        });
+      } catch {
+        complain("Couldn’t save set history. Check Recordings.");
+      }
+      if (retry && writing && !cancelled)
+        timer = window.setTimeout(() => void processClosed(false), 5000);
+    }
+    let timer = window.setTimeout(() => void processClosed(true), 1000);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [ready, active]);
+}
 
 export function LiveFlag({ disabled }: { disabled: boolean }) {
   const [marked, set] = useState<number>();
@@ -76,6 +150,14 @@ function read(): Format {
 }
 export function useRecordingFormat() {
   const [format, set] = useState(read);
+  const [automatic, enable] = useState(() => {
+    if (!("__TAURI_INTERNALS__" in window)) return false;
+    try {
+      return localStorage.getItem(autoKey) !== "0";
+    } catch {
+      return true;
+    }
+  });
   const [performance, switchMode] = useState(() => {
     try {
       return localStorage.getItem(liveMode) === "1";
@@ -85,6 +167,15 @@ export function useRecordingFormat() {
   });
   return {
     format,
+    automatic,
+    setAutomatic(value: boolean) {
+      enable(value);
+      try {
+        localStorage.setItem(autoKey, value ? "1" : "0");
+      } catch {
+        complain("The recording preference could not be saved.");
+      }
+    },
     performance,
     setPerformance(value: boolean) {
       switchMode(value);
@@ -103,6 +194,34 @@ export function useRecordingFormat() {
       }
     },
   };
+}
+export function useAutoRecording(
+  s: Snapshot | undefined,
+  enabled: boolean,
+  format: Format,
+  suspended: boolean,
+) {
+  const info = s?.recordings;
+  const inputs = !!s && hasInputs(s.audio);
+  const replay = !inputs && format !== "audio";
+  const wav = inputs || format !== "replay";
+  const armed = info?.armed;
+  const disarm = !!info && !enabled && (!!armed || info.automatic);
+  const arm =
+    enabled &&
+    !suspended &&
+    !!info &&
+    !info.stopped &&
+    !!s?.room?.online &&
+    !s.review &&
+    !s.record &&
+    !listening(s) &&
+    (s.audio.running || s.audio.continuing) &&
+    (armed?.[0] !== replay || armed?.[1] !== wav);
+  useEffect(() => {
+    if (disarm) void send("disarm_recording").catch(complain);
+    else if (arm) void send("arm_recording", { replay, wav }).catch(complain);
+  }, [arm, disarm, replay, wav, info?.folder, s?.room?.invite]);
 }
 export function RecordingSettings({
   format,
@@ -142,8 +261,8 @@ export function RecordingSettings({
         </div>
         <p>
           {performance
-            ? "Flag moments during the set. Clip them later from Recordings."
-            : "Flag a moment or trim a clip while recording."}
+            ? "Performance replays count toward live history and teach Selecta your doubles. Make clips afterwards."
+            : "Practice stays out of live history. Mark Mix still counts."}
         </p>
         <p>
           Record starts immediately when you press it. Choose what this computer

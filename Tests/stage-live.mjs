@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { frameKey } from "../src/stage-frame.ts";
+const { AbortController, DOMException } = globalThis;
 import {
   LiveProgram,
   clipFrame,
@@ -11,12 +13,54 @@ import {
 
 const show = (revision, fadeMs = 0) => ({ revision, layout: revision, fadeMs });
 
+test("all eight presented pictures survive a batched playback clock", () => {
+  let present;
+  const video = {
+    currentTime: 1,
+    getVideoPlaybackQuality: () => ({ totalVideoFrames: 30 }),
+    requestVideoFrameCallback(callback) {
+      present = callback;
+    },
+  };
+  frameKey(video);
+  const seen = new Set();
+  for (let i = 1; i <= 8; i++) {
+    present(0, { mediaTime: 1 + i / 30 });
+    seen.add(frameKey(video));
+  }
+  assert.equal(seen.size, 8);
+});
+
+test("presentation callbacks pace copies even when decoder statistics arrive in batches", () => {
+  let present;
+  let subscriptions = 0;
+  const video = {
+    currentTime: 0,
+    requestVideoFrameCallback(callback) {
+      subscriptions++;
+      present = callback;
+    },
+  };
+  assert.equal(frameKey(video), 0);
+  video.currentTime = 0.01;
+  assert.equal(frameKey(video), 0);
+  video.currentTime = 0.033;
+  present();
+  assert.equal(frameKey(video), 0.033);
+  video.currentTime = 0.12;
+  assert.equal(frameKey(video), 0.12);
+  video.currentTime = 0;
+  assert.equal(frameKey(video), 0);
+  assert.equal(subscriptions, 2);
+});
+
 test("a looping clip holds its last picture through gaps and shares it across zones", async (t) => {
   const video = {
     readyState: 2,
     videoWidth: 640,
     videoHeight: 360,
     currentTime: 3,
+    getVideoPlaybackQuality: () => ({ totalVideoFrames: 24 }),
     play: async () => {},
     pause() {},
     removeAttribute() {},

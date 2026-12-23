@@ -1,3 +1,5 @@
+import { deckCounts } from "./deck-order";
+import { transportDefault, transportValid } from "./control-stats";
 import { waveScales } from "./visible-audio";
 import {
   createContext,
@@ -49,6 +51,7 @@ export const columnName = {
 };
 export type Column = keyof typeof columnName;
 export const columns = Object.keys(columnName) as Column[];
+
 export const hues = {
   Lagoon: "#39dce2",
   Tangerine: "#ff9853",
@@ -57,6 +60,7 @@ export const hues = {
   Rose: "#ff738d",
   Gold: "#ffd265",
   Ice: "#77afff",
+  Orchid: "#f093e8",
 };
 type Hue = keyof typeof hues;
 const defaults = {
@@ -90,6 +94,11 @@ const defaults = {
   colorB: "Tangerine" as Hue,
   colorC: "Violet" as Hue,
   colorD: "Jade" as Hue,
+  colorE: "Rose" as Hue,
+  colorF: "Gold" as Hue,
+  colorG: "Ice" as Hue,
+  colorH: "Orchid" as Hue,
+  deckCount: 4,
   pitch: true,
   loop: false,
   jump: false,
@@ -116,6 +125,7 @@ const defaults = {
   dense: true,
   labels: true,
   keys: false,
+  transport: transportDefault("controller"),
   library: true,
   artist: true,
   key: true,
@@ -166,7 +176,7 @@ const presetKey = locationKey + ".preset";
 const bookKey = (p: Preset) =>
   p === "keyboard" ? locationKey : locationKey + "." + p;
 export function presetDefaults(preset: Preset, view: View): Layout {
-  const base = initial[view];
+  const base = { ...initial[view], transport: transportDefault(preset) };
   switch (preset) {
     case "keyboard":
       return base;
@@ -210,16 +220,12 @@ function read(preset: Preset): Book {
       for (const k of Object.keys(checked) as Array<keyof Layout>) {
         const v = savedPage[k];
         if (typeof v !== typeof checked[k]) continue;
-        if (
-          (k === "colorA" ||
-            k === "colorB" ||
-            k === "colorC" ||
-            k === "colorD") &&
-          !Object.hasOwn(hues, v)
-        )
+        if (/^color[A-H]$/.test(k) && !Object.hasOwn(hues, v)) continue;
+        if (k === "deckCount" && !deckCounts.some((count) => count === v))
           continue;
         if (k === "knobLabels" && !["shared", "quiet", "full"].includes(v))
           continue;
+        if (k === "transport" && !transportValid(v)) continue;
         if (k === "markPosition" && !["time", "pads"].includes(v)) continue;
         if (k === "times" && !["both", "elapsed", "remaining"].includes(v))
           continue;
@@ -297,10 +303,11 @@ export function useLayout(reviewing = false) {
   const layout = useMemo(
     () => ({
       ...book.pages[view],
+      deckCount: shared.deckCount,
       camelot: shared.camelot,
       quantize: shared.quantize,
     }),
-    [book, view, shared.camelot, shared.quantize],
+    [book, view, shared.deckCount, shared.camelot, shared.quantize],
   );
   const patch: Update = (values) =>
     write((previous) => {
@@ -315,6 +322,9 @@ export function useLayout(reviewing = false) {
             ...(p === preset && values.locked !== undefined
               ? { locked: values.locked }
               : {}),
+            ...(values.deckCount === undefined
+              ? {}
+              : { deckCount: values.deckCount }),
             ...(values.camelot === undefined
               ? {}
               : { camelot: values.camelot }),
@@ -334,6 +344,10 @@ export function useLayout(reviewing = false) {
     "--b": hues[layout.colorB],
     "--c": hues[layout.colorC],
     "--d": hues[layout.colorD],
+    "--e": hues[layout.colorE],
+    "--f": hues[layout.colorF],
+    "--g": hues[layout.colorG],
+    "--h": hues[layout.colorH],
     "--space-scale": "var(--text-scale)",
     "--waves-h": scaled(layout.waveHeight),
     "--mixer-w": scaled(layout.mixerWidth),
@@ -462,15 +476,16 @@ export function LayoutPanel({
     window.addEventListener("keydown", escape);
     return () => window.removeEventListener("keydown", escape);
   }, [close]);
-  const accent = (side: "A" | "B" | "C" | "D") => {
-    const key = ("color" + side) as "colorA" | "colorB" | "colorC" | "colorD";
+  const letters = ["A", "B", "C", "D", "E", "F", "G", "H"] as const;
+  const accent = (side: (typeof letters)[number]) => {
+    const key = `color${side}` as const;
     return (
-      <div className="swatches">
-        <span>Deck {"ABCD".indexOf(side) + 1}</span>
+      <div key={side} className="swatches">
+        <span>Deck {letters.indexOf(side) + 1}</span>
         {(Object.keys(hues) as Hue[]).map((c) => (
           <button
             key={c}
-            aria-label={"Deck " + ("ABCD".indexOf(side) + 1) + " " + c}
+            aria-label={"Deck " + (letters.indexOf(side) + 1) + " " + c}
             aria-pressed={layout[key] === c}
             onClick={() => patch({ [key]: c })}
             style={{ background: hues[c] }}
@@ -525,6 +540,20 @@ export function LayoutPanel({
       <div className="prefBody">
         {tab === "Decks" && (
           <>
+            <div className="deckCounts" role="group" aria-label="Visible decks">
+              <span>Decks</span>
+              {deckCounts.map((deckCount) => (
+                <button
+                  key={deckCount}
+                  data-id={"deck-count-" + deckCount}
+                  type="button"
+                  aria-pressed={layout.deckCount === deckCount}
+                  onClick={() => patch({ deckCount })}
+                >
+                  {deckCount}
+                </button>
+              ))}
+            </div>
             <label>
               Deck height{" "}
               <input
@@ -536,6 +565,22 @@ export function LayoutPanel({
                 value={layout.height}
                 onChange={(e) => patch({ height: +e.target.value })}
               />
+            </label>
+            <label>
+              Play and Cue
+              <select
+                data-id="transport-style"
+                value={layout.transport}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  if (transportValid(v)) patch({ transport: v });
+                }}
+              >
+                <option value="wide">Wide Play and compact Cue</option>
+                <option value="snap">Smart Snap above Play</option>
+                <option value="minimal">Play only</option>
+                <option value="traditional">Traditional rings</option>
+              </select>
             </label>
             <label>
               Time display
@@ -560,10 +605,7 @@ export function LayoutPanel({
                 <option value="pads">By pads</option>
               </select>
             </label>
-            {accent("A")}
-            {accent("B")}
-            {accent("C")}
-            {accent("D")}
+            {letters.slice(0, layout.deckCount).map(accent)}
           </>
         )}
         {tab === "Mixer" && (

@@ -1,4 +1,11 @@
+import { SaveStartupRoom } from "./startup-room";
+import { useVisibleSides } from "./deck-count";
+import { laneCount } from "./deck-coverage";
+import { VoicePanel } from "./voice";
+import { guestPreview } from "./guest-preview";
+import { roomInterruption } from "./room-control";
 import {
+  desktopInvite,
   djLink,
   deskInvite,
   listenerLink,
@@ -165,13 +172,19 @@ export function ConfirmShare({ s }: { s: Snapshot }) {
 function Invite({ room }: { room: Room }) {
   const [copied, copy] = useState(""),
     [manual, show] = useState("");
+  const [failedCopy, copyFailed] = useState(false);
   async function share(value: string) {
+    copyFailed(false);
     try {
       await navigator.clipboard.writeText(value);
       copy(value);
       show("");
     } catch {
-      show(value);
+      if (value === invitation) {
+        show("");
+        copy("");
+        copyFailed(true);
+      } else show(value);
     }
   }
   const invitation = djLink(room.invite);
@@ -270,27 +283,15 @@ function Invite({ room }: { room: Room }) {
           {hidden ? "Disable code" : failed ? "Dismiss" : "Cancel"}
         </button>
       )}
-      {invitation && (
-        <details className="directInvite">
-          <summary>Direct DJ access</summary>
-          <div>
-            {button(
-              "Copy DJ link",
-              invitation,
-              "copy-dj-link",
-              "Anyone with this link can join as a DJ without approval.",
-            )}
-            <div className="codeGroup">
-              <code className="roomCode">{room.invite}</code>
-              {button(
-                "Copy DJ code",
-                room.invite,
-                "copy-dj-code",
-                "Bypass DJ approval",
-              )}
-            </div>
-          </div>
-        </details>
+      {invitation &&
+        button(
+          "Copy DJ link",
+          invitation,
+          "copy-dj-link",
+          "Anyone with this link can join as a DJ without approval.",
+        )}
+      {failedCopy && (
+        <span role="alert">Allow clipboard access to copy the DJ link.</span>
       )}
       {manual && (
         <label className="manualInvite">
@@ -335,25 +336,33 @@ function RoomHeader({ r, g }: Group) {
 }
 type Group = { g: RoomGroup; r: Room };
 function DeckActivity({ g, s }: { g: RoomGroup; s: Snapshot }) {
+  const interruption = roomInterruption(s.room);
+  const visible = useVisibleSides();
+  const count = laneCount(
+    visible.length,
+    g.decks.flatMap((d, i) => (d || s.view.board.decks[i]?.owner ? [i] : [])),
+  );
   return (
     <section className="sharedDecks">
       <div className="roomSubhead">
         <h3>Decks</h3>
       </div>
-      {g.decks.map((d, i) => {
+      {g.decks.slice(0, count).map((d, i) => {
         const playing = s.view.board.decks[i].playing;
         const source = d ? roleName(d.source, g) : "";
         const state = !d
           ? "Empty"
-          : d.failed
-            ? "Unavailable"
-            : d.waiting
-              ? "Buffering"
-              : d.incomplete
-                ? "Partial"
-                : playing
-                  ? "Playing"
-                  : "Ready";
+          : interruption
+            ? interruption
+            : d.failed
+              ? "Unavailable"
+              : d.waiting
+                ? "Buffering"
+                : d.incomplete
+                  ? "Partial"
+                  : playing
+                    ? "Playing"
+                    : "Ready";
         const info =
           d &&
           (d.failed
@@ -436,7 +445,13 @@ function Details({ g, r }: Group) {
       <div className="techStats">
         <div>
           <span>Room leader</span>
-          <b>{g.timing.leader ? name(g.timing.leader) : "Connecting"}</b>
+          <b>
+            {g.timing.hosted
+              ? "Hosted by Selecta"
+              : g.timing.leader
+                ? name(g.timing.leader)
+                : "Connecting"}
+          </b>
         </div>
         <div>
           <span>Room protocol</span>
@@ -515,6 +530,7 @@ function Activity({ g, r, s }: Group & { s: Snapshot }) {
         <RoomPeople s={s} r={r} g={g} />
         <DeckActivity g={g} s={s} />
       </div>
+      <VoicePanel s={s} />
       <Details g={g} r={r} />
     </div>
   );
@@ -553,6 +569,9 @@ function InvitePreview({
   );
   const connected = useRef("");
   const active = useRef(false);
+  const [preview] = useState(() =>
+    guestPreview(() => resolveInvite(code), send),
+  );
   const cancelled = useRef(false);
   const currentVolume = useRef(volume);
   const room = s.room?.group;
@@ -566,28 +585,19 @@ function InvitePreview({
     warn("");
     setConnection(1);
     try {
-      if (connected.current) {
-        await send("offline", { endShared: false });
-        connected.current = "";
-      }
-      const invite = await resolveInvite(code);
-      if (cancelled.current) return;
-      await send("speakers", { value: currentVolume.current });
-      if (cancelled.current) return;
-      await send("join", {
-        invite,
-        name: who,
-        attempt: Date.now(),
-        profile: null,
-      });
-      if (cancelled.current) return;
+      const invite = await preview.enter(who, () => currentVolume.current);
+      if (!invite || cancelled.current) return;
       joinedWith(invite.startsWith("listen/") ? invite : "");
       connected.current = who;
       setConnection(2);
     } catch (err) {
       setConnection(0);
       request(false);
-      warn(String(err));
+      warn(
+        /needs a newer app/i.test(String(err))
+          ? "This browser version is too old for the room. Reload the page or open the latest Selecta for Windows."
+          : String(err),
+      );
     } finally {
       active.current = false;
     }
@@ -598,17 +608,24 @@ function InvitePreview({
     return () => clearTimeout(timer);
   }, []);
   useEffect(() => {
-    if (!requested || connection !== 2) return;
+    if (cancelled.current || !requested || connection !== 2) return;
     const chosen = djName(nickname) || guest;
     if (chosen === connected.current) {
       if (chosen !== guest) saveName(chosen);
       close();
     } else void enter(chosen);
   });
-  const leave = () => {
+  const leave = async () => {
+    if (cancelled.current) return;
     cancelled.current = true;
-    void send("offline", { endShared: false }).catch(() => {});
-    close();
+    try {
+      await preview.cancel();
+      close();
+    } catch (err) {
+      cancelled.current = false;
+      request(false);
+      warn(String(err));
+    }
   };
   return (
     <Pop title={title} close={leave}>
@@ -655,6 +672,14 @@ function InvitePreview({
         >
           {requested ? "Joining…" : error ? "Try again" : "Join room"}
         </button>
+        {desktopInvite(code) && (
+          <a className="openDesktop" href={desktopInvite(code)}>
+            Open in Selecta for Windows
+          </a>
+        )}
+        <a href="/download" target="_blank" rel="noreferrer">
+          Download for Windows
+        </a>
       </form>
     </Pop>
   );
@@ -694,9 +719,11 @@ export function RoomSetup({
     [confirmLeave, confirm] = useState(false);
   // The website can't start a room (web/PARITY.md); it says why. Selecta
   // for Windows defines no such function.
-  const cantStart = (
+  const browserOnly = (
     globalThis as { selectaUnavailable?: (item: string) => string | undefined }
   ).selectaUnavailable?.("start-room");
+  const hosted = !!(globalThis as { selectaHosted?: boolean }).selectaHosted;
+  const cantStart = hosted ? undefined : browserOnly;
   const [tab, select] = useState<"room" | "join">(
     cantStart || invite ? "join" : "room",
   );
@@ -709,6 +736,7 @@ export function RoomSetup({
   const attempt = useRef(0);
   function cancel() {
     if (attempt.current) void send("cancel_room", { attempt: attempt.current });
+    attempt.current = 0;
     close();
   }
   useEffect(() => {
@@ -771,7 +799,13 @@ export function RoomSetup({
       if (cmd === "offline" && (confirmLeave || r.group?.ended) && s.record)
         await send("stop");
       if (cmd !== "offline" && !localTrial) attempt.current = Date.now();
-      if (cmd === "join") code = await resolveInvite(code);
+      if (cmd === "join") {
+        const current = attempt.current;
+        code = await resolveInvite(code);
+        if (current !== attempt.current) return;
+      }
+      if ((cmd === "room" || cmd === "join") && s.recordings?.automatic)
+        await send("disarm_recording");
       await send(cmd, {
         attempt: attempt.current,
         replaceDecks: confirmed?.decks,
@@ -802,7 +836,7 @@ export function RoomSetup({
       working(false);
     }
   }
-  if (direct && cantStart)
+  if (direct && browserOnly)
     return <InvitePreview code={direct} s={s} close={close} />;
   return (
     <Pop
@@ -852,7 +886,7 @@ export function RoomSetup({
               ? "Playback will stop. These tracks will load paused on the same decks and their audio will be shared with the room."
               : "This will stop and unload all of your tracks."}
           </p>
-          {pending.cmd === "room" && (
+          {pending.cmd === "room" && !browserOnly && (
             <fieldset className="startOptions">
               <label className="check">
                 <input
@@ -935,6 +969,14 @@ export function RoomSetup({
               disabled={busy}
             />
           )}
+          {tab === "room" && !browserOnly && (
+            <SaveStartupRoom listing={listing} name={name} />
+          )}
+          {tab === "room" && hosted && (
+            <p className="roomHint">
+              Selecta’s server processes shared tracks in memory.
+            </p>
+          )}
           {tab === "join" && (
             <label>
               Room code
@@ -950,7 +992,7 @@ export function RoomSetup({
                 autoFocus
                 onChange={(e) => {
                   warn("");
-                  token(e.target.value);
+                  token(pastedCode(e.target.value));
                 }}
                 required
               />
@@ -999,7 +1041,9 @@ export function RoomSetup({
                   : "Starting…"
                 : tab === "join"
                   ? "Join room"
-                  : "Start room"}
+                  : hosted
+                    ? "Start hosted room"
+                    : "Start room"}
             </button>
           </div>
           <PublicRooms

@@ -9,7 +9,14 @@ import {
 import { Icon } from "./icons";
 import { Pop } from "./widgets";
 
-type Request = "file" | "folder" | "refresh" | "reopen" | "disconnect";
+type Request =
+  | "check"
+  | "detected"
+  | "file"
+  | "folder"
+  | "refresh"
+  | "reopen"
+  | "disconnect";
 export function readLinked(
   provider: Provider,
   method: Request,
@@ -18,7 +25,7 @@ export function readLinked(
   return send<SourceSummary | null>("xml", { provider, method, otherDrive });
 }
 
-function describe(summary: SourceSummary, provider: Provider) {
+function describe(summary: SourceSummary, provider: Provider | "rekordbox") {
   const plural = (n: number, word: string) =>
     n.toLocaleString() + " " + word + (n === 1 ? "" : "s");
   return [
@@ -32,11 +39,25 @@ function describe(summary: SourceSummary, provider: Provider) {
     .join(" · ");
 }
 
+const hints: Record<Provider, string> = {
+  serato: "_Serato_ folder, crate or closed library database",
+  virtualdj: "database.xml beside MyLists or Playlists",
+  traktor: "collection.nml in your Traktor folder",
+  engine: "Engine Library / Database2 / m.db on your computer or drive",
+  usb: "PIONEER / rekordbox / export.pdb or an unencrypted exportLibrary.db",
+  mixxx: "mixxxdb.sqlite in your Mixxx folder",
+  mediamonkey: "MM5.DB or MM.DB",
+  djay: "MediaLibrary.db or an exported playlist CSV",
+  itunes: "Export your library as XML",
+  musicbee: "iTunes-compatible library XML",
+};
 export function LinkedLibraries({
+  openRekordbox,
   lib,
   progress,
   close,
 }: {
+  openRekordbox: () => void;
   lib: Library;
   progress: Progress;
   close: () => void;
@@ -44,163 +65,192 @@ export function LinkedLibraries({
   const [pending, start] = useState<Provider>();
   const [confirm, ask] = useState<Provider>();
   const [otherDrive, chooseDrive] = useState(false);
-  const [error, warn] = useState("");
+  const [error, warn] = useState<{ provider: Provider; message: string }>();
   const busy = progress.active || !!pending;
   async function run(provider: Provider, method: Request) {
     if (busy) return;
     start(provider);
-    warn("");
+    warn(undefined);
     ask(undefined);
     try {
       await readLinked(provider, method, otherDrive);
     } catch (e) {
-      warn(String(e));
+      warn({ provider, message: String(e) });
     } finally {
       start(undefined);
     }
   }
   return (
-    <Pop title="Serato & VirtualDJ" close={close}>
+    <Pop title="Music libraries" close={close}>
       <div className="xmlSetup collectionSetup">
-        {providers.map((provider) => {
-          const saved = lib.catalog?.collections?.[provider];
-          const summary = lib.collections?.[provider];
-          const name = providerNames[provider];
-          const serato = provider === "serato";
-          const opening =
-            progress.provider === provider || pending === provider;
-          const pick = (
-            <>
-              {serato && (
-                <label className="followSource">
-                  <input
-                    type="checkbox"
-                    checked={otherDrive}
-                    onChange={(e) => chooseDrive(e.target.checked)}
-                    disabled={busy}
-                  />
-                  Music is on another drive or in a backup folder
-                </label>
-              )}
-              <div className="line">
-                {serato && (
-                  <button
-                    disabled={busy}
-                    data-id="serato-folder"
-                    onClick={() => run(provider, "folder")}
-                  >
-                    <Icon name="folder" />
-                    Choose folder…
-                  </button>
-                )}
-                <button
-                  disabled={busy}
-                  data-id={provider + "-file"}
-                  onClick={() => run(provider, "file")}
-                >
-                  {serato
-                    ? "Choose crate or database…"
-                    : "Choose database.xml…"}
-                </button>
-              </div>
-            </>
-          );
-          return (
-            <section
-              key={provider}
-              className="sourceStatus"
-              data-id={provider + "-status"}
-            >
-              <div className="sourceTitle">
-                <Icon name={saved ? "library" : "folder"} size={19} />
-                <div>
-                  <strong>{name}</strong>
-                  <p data-id={provider + "-count"}>
-                    {opening
-                      ? "Opening…"
-                      : summary
-                        ? describe(summary, provider)
-                        : saved
-                          ? "Last saved tracks · Refresh to reopen the collection"
-                          : serato
-                            ? "Open the _Serato_ folder, a single crate or a closed library database."
-                            : "Open database.xml with its MyLists or Playlists folder beside it."}
-                  </p>
-                </div>
-                {saved && (
-                  <button
-                    disabled={busy}
-                    data-id={provider + "-refresh"}
-                    onClick={() => run(provider, "refresh")}
-                  >
-                    <Icon name="reset" />
-                    Refresh
-                  </button>
-                )}
-              </div>
-              {saved ? (
-                <div>
-                  <p className="sourcePath">{saved.link.file}</p>
-                  {saved.volume && (
-                    <p className="sourcePath">Music · {saved.volume}</p>
-                  )}
-                  <details>
-                    <summary>Change library</summary>
-                    {pick}
-                    {confirm === provider ? (
-                      <div className="line">
-                        <span>
-                          Remove this link and its imported cues from the
-                          browser?
-                        </span>
-                        <button disabled={busy} onClick={() => ask(undefined)}>
-                          Cancel
-                        </button>
-                        <button
-                          data-id={provider + "-confirm"}
-                          disabled={busy}
-                          onClick={() => run(provider, "disconnect")}
-                        >
-                          Remove link
-                        </button>
-                      </div>
-                    ) : (
-                      <button
-                        className="bare"
-                        data-id={provider + "-remove"}
-                        disabled={busy}
-                        onClick={() => ask(provider)}
-                      >
-                        Remove link…
-                      </button>
-                    )}
-                  </details>
-                </div>
-              ) : (
-                pick
-              )}
-            </section>
-          );
-        })}
-        {progress.active && progress.provider && (
-          <div className="line">
-            <progress
-              value={progress.total ? progress.completed : undefined}
-              max={Math.max(1, progress.total)}
-            />
-            <button
-              disabled={progress.cancel}
-              onClick={() => send("cancel_import").catch(complain)}
-            >
-              Cancel
+        <section className="sourceStatus">
+          <div className="sourceTitle">
+            <Icon name="library" size={19} />
+            <div>
+              <strong>Rekordbox</strong>
+              <p>
+                {lib.native
+                  ? describe(lib.native, "rekordbox")
+                  : lib.catalog?.linked
+                    ? "Linked"
+                    : "Desktop collection or XML export"}
+              </p>
+            </div>
+            <button disabled={busy} onClick={openRekordbox}>
+              Manage…
             </button>
           </div>
-        )}
-        {error && (
-          <p role="alert" className="bad">
-            {error}
-          </p>
-        )}
+        </section>
+        {[...providers]
+          .sort(
+            (a, b) =>
+              Number(!!lib.catalog?.collections?.[b]) -
+              Number(!!lib.catalog?.collections?.[a]),
+          )
+          .map((provider) => {
+            const saved = lib.catalog?.collections?.[provider];
+            const summary = lib.collections?.[provider];
+            const name = providerNames[provider];
+            const serato = provider === "serato";
+            const opening =
+              progress.provider === provider || pending === provider;
+            const pick = (
+              <>
+                {serato && (
+                  <label className="followSource">
+                    <input
+                      type="checkbox"
+                      checked={otherDrive}
+                      onChange={(e) => chooseDrive(e.target.checked)}
+                      disabled={busy}
+                    />
+                    Music is on another drive or in a backup folder
+                  </label>
+                )}
+                <div className="line">
+                  {serato && (
+                    <button
+                      disabled={busy}
+                      data-id="serato-folder"
+                      onClick={() => run(provider, "folder")}
+                    >
+                      <Icon name="folder" />
+                      Choose folder…
+                    </button>
+                  )}
+                  <button
+                    disabled={busy}
+                    data-id={provider + "-file"}
+                    onClick={() => run(provider, "file")}
+                  >
+                    {serato
+                      ? "Choose crate or database…"
+                      : provider === "virtualdj"
+                        ? "Choose database.xml…"
+                        : "Choose file…"}
+                  </button>
+                </div>
+              </>
+            );
+            return (
+              <section
+                key={provider}
+                className="sourceStatus"
+                data-id={provider + "-status"}
+              >
+                <div className="sourceTitle">
+                  <Icon name={saved ? "library" : "folder"} size={19} />
+                  <div>
+                    <strong>{name}</strong>
+                    <p data-id={provider + "-count"}>
+                      {opening
+                        ? "Opening…"
+                        : summary
+                          ? describe(summary, provider)
+                          : saved
+                            ? "Last saved tracks · Refresh to reopen the collection"
+                            : hints[provider]}
+                    </p>
+                  </div>
+                  {!saved && !serato && pick}
+                  {saved && (
+                    <button
+                      disabled={busy}
+                      data-id={provider + "-refresh"}
+                      onClick={() => run(provider, "refresh")}
+                    >
+                      <Icon name="reset" />
+                      Refresh
+                    </button>
+                  )}
+                </div>
+                {saved ? (
+                  <div>
+                    <details>
+                      <summary>Change library</summary>
+                      <p className="sourcePath">{saved.link.file}</p>
+                      {saved.volume && (
+                        <p className="sourcePath">Music · {saved.volume}</p>
+                      )}
+
+                      {pick}
+                      {confirm === provider ? (
+                        <div className="line">
+                          <span>
+                            Remove this link and its imported cues from the
+                            browser?
+                          </span>
+                          <button
+                            disabled={busy}
+                            onClick={() => ask(undefined)}
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            data-id={provider + "-confirm"}
+                            disabled={busy}
+                            onClick={() => run(provider, "disconnect")}
+                          >
+                            Remove link
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          className="bare"
+                          data-id={provider + "-remove"}
+                          disabled={busy}
+                          onClick={() => ask(provider)}
+                        >
+                          Remove link…
+                        </button>
+                      )}
+                    </details>
+                  </div>
+                ) : serato ? (
+                  pick
+                ) : null}
+                {error?.provider === provider && (
+                  <p role="alert" className="bad">
+                    {error.message}
+                  </p>
+                )}
+                {progress.active && progress.provider === provider && (
+                  <div className="line">
+                    <progress
+                      value={progress.total ? progress.completed : undefined}
+                      max={Math.max(1, progress.total)}
+                    />
+                    <button
+                      disabled={progress.cancel}
+                      onClick={() => send("cancel_import").catch(complain)}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                )}
+              </section>
+            );
+          })}
         <p>
           Selecta checks linked libraries when it opens. Your cues and playlist
           changes stay in Selecta. The original files are read-only.

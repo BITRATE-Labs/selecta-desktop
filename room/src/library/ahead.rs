@@ -47,8 +47,7 @@ impl Cache {
         self.ahead.retain(|x| x.clip.id != ready.clip.id);
         self.ahead.push_front(ready);
         // Keep rows earlier in this request ahead of neighbouring rows.
-        // Allow an older, unreferenced fifth or sixth edit to make room.
-        // Never evict deck-owned copies or the four most recent loads.
+        // Only evict unreferenced edits outside the most recent deck loads.
         while self.frames() > TOTAL && self.played.len() > DECKS {
             let Some(pos) = self
                 .played

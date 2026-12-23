@@ -1,8 +1,13 @@
 import { useState, useRef, useEffect, useCallback } from "react";
 import { createPortal } from "react-dom";
 import { send } from "./api";
-import { StageMonitor } from "./stage-live-monitor";
+import {
+  StageMonitor,
+  useMonitorRate,
+  setMonitorRate,
+} from "./stage-live-monitor";
 import { VisualLayout } from "./visual-layout";
+import type { PreviewStats } from "./stage-resolution";
 import { ObsConnect } from "./obs-connect";
 import { defaultIntensity, parseLayout, visualEffects } from "./stage-layout";
 import simple from "./stage-simple.json";
@@ -32,7 +37,7 @@ import "./visuals.css";
 type DeskShow = Draft & { program?: Program };
 type Stage = { url?: string; clients?: number };
 const builtIn = { simple, orbit } as unknown as Record<Venue, VisualScene>;
-const label = { simple: "ESRR", orbit: "Orbit" };
+const label = { simple: "Full frame", orbit: "Orbit UVs" };
 const blank: Inventory = { media: [], layouts: {}, shows: {} };
 const effectHints = {
   off: "Show the original footage and turn off flashes.",
@@ -149,6 +154,7 @@ export function Visuals({
     setDock(side);
     localStorage.setItem("selecta-program-dock", side);
   }
+  const previewRate = useMonitorRate();
   const [open, display] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [stage, setStage] = useState<Stage>({});
@@ -166,6 +172,7 @@ export function Visuals({
   const [auto, setAuto] = useState(false);
   const [mode, setMode] = useState<"fade" | "cut">("fade");
   const [pending, setPending] = useState(false);
+  const [measured, setMeasured] = useState<PreviewStats>();
   const [ready, setReady] = useState<string>();
   const [retry, retryPreview] = useState(0);
   const edits = useRef(0);
@@ -502,7 +509,7 @@ export function Visuals({
     <iframe
       className="stageMonitor"
       aria-label="Program output"
-      src={base + "?live=" + venue + "&monitor=1"}
+      src={base + "?live=" + venue + "&monitor=1&fps=" + previewRate}
       tabIndex={-1}
       style={{
         width: "100%",
@@ -584,7 +591,7 @@ export function Visuals({
               <strong>Visuals</strong>
               {stopSharing}
               <select
-                aria-label="Venue"
+                aria-label="Layout template"
                 disabled={pending}
                 value={venue}
                 onChange={(e) => {
@@ -598,8 +605,8 @@ export function Visuals({
                   changeVenue(e.target.value as Venue);
                 }}
               >
-                <option value="simple">ESRR · 1280 × 720</option>
-                <option value="orbit">Orbit · 1920 × 1080</option>
+                <option value="simple">Full frame</option>
+                <option value="orbit">Orbit UVs</option>
               </select>
               {(["switch", "layout", "obs"] as const).map((p, i) => (
                 <button
@@ -622,6 +629,15 @@ export function Visuals({
                 <option value="off">Deck monitor off</option>
                 <option value="left">Monitor left</option>
                 <option value="right">Monitor right</option>
+              </select>
+              <select
+                aria-label="Preview frame rate"
+                value={previewRate}
+                onChange={(e) => setMonitorRate(e.target.value)}
+                data-hint="Affects the preview and deck monitor only. 60 fps uses more GPU."
+              >
+                <option value={30}>Preview 30 fps</option>
+                <option value={60}>Preview 60 fps</option>
               </select>
               <span className="vjStatus">
                 {base
@@ -670,7 +686,27 @@ export function Visuals({
                   <div className="vjScreens">
                     <div className="vjScreen">
                       <div>
-                        <strong>Preview</strong>
+                        <strong>
+                          Preview{" "}
+                          {measured != null && ready && (
+                            <small
+                              style={{
+                                color:
+                                  measured.rate < previewRate * 0.9 ||
+                                  measured.gap > 100
+                                    ? "var(--amber)"
+                                    : "var(--muted)",
+                              }}
+                              data-hint={`Preview only. Longest gap between clip frames in the last 2 seconds: ${measured.gap} ms. Preview resolution: ${Math.round(measured.scale * 100)}%.`}
+                            >
+                              {measured.rate} fps
+                              {measured.gap > 100 &&
+                                ` · ${measured.gap} ms hold`}
+                              {measured.scale < 1 &&
+                                ` · ${Math.round(measured.scale * 100)}%`}
+                            </small>
+                          )}
+                        </strong>
                         <span>
                           {ready === JSON.stringify(draft)
                             ? "Ready"
@@ -684,6 +720,7 @@ export function Visuals({
                           key={venue + retry}
                           base={base}
                           layout={draft}
+                          onRate={setMeasured}
                           onReady={onReady}
                           onMusic={onMusic}
                         />

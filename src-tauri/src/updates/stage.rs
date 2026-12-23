@@ -158,14 +158,22 @@ pub(crate) fn launch(dir: &Path) -> Result<Launch> {
     if base != dir {
         store.installed(dir, &Build::default())?;
     } else if let Some(next) = store.next(&Version::parse(selecta_room::version::APP)?)
-        && spawn(&next).is_ok()
+        && spawn_with_invite(&next, crate::invite::argument()?).is_ok()
     {
         return Ok(Launch::Forwarded);
     }
     Ok(Launch::Local(selecta_room::version::data_dir(base)))
 }
 pub(super) fn spawn(dir: &Path) -> std::io::Result<()> {
+    spawn_with_invite(dir, None)
+}
+fn spawn_with_invite(dir: &Path, code: Option<String>) -> std::io::Result<()> {
     let mut command = std::process::Command::new(dir.join("Selecta.exe"));
+    if let Some(code) = code {
+        command
+            .arg("--invite")
+            .arg(format!("selecta://join/{code}"));
+    }
     command.current_dir(dir);
     #[cfg(windows)]
     {

@@ -1,5 +1,22 @@
 use super::*;
 #[test]
+fn track_metadata_uses_release_dates_and_genres_without_playlist_dates() -> Result<()> {
+    let rows = read_page(
+        &json!({"results":[
+            {"track":{"id":42,"name":"A","publish_date":"2026-12-12","genre":{"name":"Drum & Bass"}}},
+            {"track":{"id":43,"name":"B","release":{"release_date":"2026-03-04"}}},
+            {"track":{"id":44,"name":"C"},"release_date":"2026-10-10"}
+        ]}),
+        false,
+    )?;
+    assert_eq!(rows["rows"][0]["release_date"], "2026-12-12");
+    assert_eq!(rows["rows"][0]["genre"], "Drum & Bass");
+    assert_eq!(rows["rows"][1]["release_date"], "2026-03-04");
+    assert!(rows["rows"][2].get("release_date").is_none());
+    Ok(())
+}
+
+#[test]
 fn formats_normalize_and_hide_links() -> Result<()> {
     let item = json!({"id":874321,"artists":[{"name":"Paper"},{"name":"Leaf"}],"name":"Sun","mix_name":"VIP","length_ms":240500,"bpm":174,"key":{"camelot_letter":"A","camelot_number":6},"url":"do-not-export"});
     let data = json!({"count":2,"results":[{"track":item,"position":0},{"track":item,"position":1}],"next":null});

@@ -2,7 +2,12 @@ import { useState } from "react";
 import { keyHint } from "./music";
 import { clock, HZ, send, type Marks } from "./api";
 import { Icon } from "./icons";
-import { nearestBeat, shiftGrid } from "./editor-time";
+import {
+  cueShift,
+  gridDifference,
+  nearestBeat,
+  shiftGrid,
+} from "./editor-time";
 import {
   EditorWave,
   EditorWindow,
@@ -11,7 +16,7 @@ import {
 } from "./editor-wave";
 
 const positions = [
-  { id: "grid", name: "First beat", icon: "grid" },
+  { id: "grid", name: "Downbeat reference", icon: "grid" },
   { id: "cue", name: "Start cue", icon: "mark" },
   { id: "drop", name: "Drop", icon: "drop" },
 ] as const;
@@ -22,7 +27,7 @@ const groups = [
     id: "bar_offset",
     label: "16 beats",
     unit: "4-beat bars",
-    anchor: "the first beat",
+    anchor: "the downbeat reference",
   },
   {
     id: "phrase_offset",
@@ -86,18 +91,41 @@ export function Edit({
     cue: preview("cue"),
     drop: preview("drop"),
   };
-  // A custom draft has no corresponding suggestions until it is saved.
-  // Preserve cues and loops throughout. Never paint another grid's markers.
-  const matches = (
-    grid: Pick<Marks, "bpm" | "grid" | "bar_offset" | "phrase_offset">,
-  ) =>
-    grid.bpm === marks.bpm &&
-    grid.grid === marks.grid &&
-    (grid.bar_offset ?? 0) === marks.bar_offset &&
-    (grid.phrase_offset ?? 0) === marks.phrase_offset;
-  const shown = matches(d.marks)
-    ? song
-    : { ...song, suggestions: draft && matches(draft) ? draft.cues : [] };
+  const basis = beforePreview && draft ? draft : d.marks;
+  const difference =
+    draft && (d.has_grid || song.onGrid || fields.gridSet)
+      ? gridDifference(
+          beforePreview
+            ? {
+                ...beforePreview,
+                bpm: Number(beforePreview.bpm),
+                grid: Math.round(Number(beforePreview.grid) * HZ),
+              }
+            : marks,
+          draft,
+          HZ,
+        )
+      : undefined;
+  const cues = beforePreview && draft ? draft.cues : song.suggestions;
+  const delta =
+    basis.bpm === marks.bpm
+      ? cueShift(basis, marks, (HZ * 60) / marks.bpm)
+      : undefined;
+  const shown = {
+    ...song,
+    suggestions:
+      delta == null
+        ? []
+        : !delta
+          ? cues
+          : cues
+              ?.map((c) => ({
+                ...c,
+                at: c.at + delta,
+                bass_at: c.bass_at == null ? undefined : c.bass_at + delta,
+              }))
+              .filter((c) => c.at >= 0 && c.at < d.length),
+  };
   const snapped = snap
     ? nearestBeat(cursor.at, marks.grid, (HZ * 60) / marks.bpm, d.length)
     : cursor.at;
@@ -196,14 +224,25 @@ export function Edit({
           cursor={cursor}
           snap={snap}
           toggle={() => toggle(!snap)}
-          phrases={phrases}
+          phrases={phrases || !!difference?.includes("-beat groups")}
         />
         {draft && !exact && (
-          <div className="gridDraft">
+          <div
+            className="gridDraft"
+            data-difference={difference ? true : undefined}
+          >
             <span className="autoDiamond" aria-hidden="true" />
-            <strong>{beforePreview ? "Previewing" : "Detected"}</strong>
-            <span>{draft.bpm} BPM</span>
-            <span>First beat {clock(draft.grid, true)}</span>
+            <strong>
+              {beforePreview ? "Previewing Selecta grid" : "Selecta grid"}
+            </strong>
+            {difference ? (
+              <span>{difference}</span>
+            ) : (
+              <>
+                <span>{draft.bpm} BPM</span>
+                <span>Downbeat reference {clock(draft.grid, true)}</span>
+              </>
+            )}
             {!draft.recommended && <small>Check the grid by ear</small>}
             <button
               type="button"
@@ -222,13 +261,12 @@ export function Edit({
                   bar_offset: source.bar_offset,
                   phrase_offset: source.phrase_offset,
                 });
-                cursor.move(Math.round(Number(source.grid) * HZ));
                 setShift(undefined);
                 backup(beforePreview ? undefined : fields);
                 warn("");
               }}
             >
-              {beforePreview ? "Undo preview" : "Preview grid"}
+              {beforePreview ? "Undo preview" : "Preview grid & auto cues"}
             </button>
           </div>
         )}
@@ -279,6 +317,11 @@ export function Edit({
                   <button
                     type="button"
                     data-id={"pin-" + id}
+                    data-hint={
+                      id === "grid"
+                        ? "Choose any downbeat. The grid extends in both directions."
+                        : undefined
+                    }
                     aria-label={"Set " + name.toLowerCase() + " here"}
                     onClick={() => {
                       change(id, seconds(at));
@@ -350,7 +393,9 @@ export function Edit({
         </div>
         {!exact && (
           <div className="gridShift" role="status">
-            {shift ? (
+            {delta == null && cues?.length ? (
+              <span>Save the grid to recalculate auto cues.</span>
+            ) : shift ? (
               <>
                 Grid {Math.abs(shift.ms)} ms{" "}
                 {shift.ms < 0 ? "earlier" : "later"}.

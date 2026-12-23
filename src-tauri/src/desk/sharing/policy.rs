@@ -1,13 +1,5 @@
 use super::*;
 use std::collections::HashSet;
-#[derive(Clone, Default, Serialize, Deserialize)]
-pub(super) struct Rights {
-    pub browse: bool,
-    pub preview: bool,
-    pub dj: bool,
-    pub download: bool,
-    pub contribute: bool,
-}
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct Rule {
     pub scope: String,
@@ -92,7 +84,11 @@ impl Policy {
         saved.rules.retain(|r| !r.audience.starts_with("guest:"));
         saved
     }
+    #[cfg(test)]
     pub fn rights(&self, scope: &str, who: Actor, device: Option<&str>) -> Rights {
+        self.grant(scope, who, device).unwrap_or_default()
+    }
+    pub fn grant(&self, scope: &str, who: Actor, device: Option<&str>) -> Option<Rights> {
         let friend = self
             .friends
             .iter()
@@ -109,10 +105,10 @@ impl Policy {
         for k in [scope, "all"] {
             for a in audiences.into_iter().flatten() {
                 if let Some(r) = self.rules.iter().find(|r| r.scope == k && r.audience == a) {
-                    return r.rights.clone();
+                    return Some(r.rights.clone());
                 }
             }
         }
-        Rights::default()
+        None
     }
 }

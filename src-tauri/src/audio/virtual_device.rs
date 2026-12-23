@@ -65,6 +65,7 @@ pub(super) struct DeviceOutput {
 impl DeviceOutput {
     pub(super) fn new(probe: Device, route: Route, controls: Arc<Mutex<LocalControls>>) -> Self {
         let renderer = Renderer::new(route, probe.rate, controls);
+        renderer.separate.store(true, Ordering::Release);
         Self {
             probe,
             renderer,

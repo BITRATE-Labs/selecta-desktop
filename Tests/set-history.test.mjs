@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { recommend } from "../src/mix-marks.ts";
 import {
+  listeningHistory,
   readSets,
   saveSet,
   learnedPairs,
@@ -87,4 +88,70 @@ test("recorded matches boost either partner once, below manual marks, and respec
     rank(pairs, new Set(["three"])).rows.map((r) => r.id),
     ["four", "one"],
   );
+});
+
+test("performance history distinguishes tracks from pairings and never relaxes a strict filter", () => {
+  const db = store(),
+    draft = initialSet(meta, []);
+  const save = (name, mode, a, b) =>
+    saveSet(
+      name,
+      { ...draft, mode },
+      [
+        { ...candidate, a, b },
+        { ...candidate, a: b, b: a },
+      ],
+      db,
+    );
+  save("show", "Performance", "one", "live");
+  save("solo", "Performance", "other", "practiced");
+  save("home", "Practice", "practiced", "one");
+  save("review", "Review", "one", "unconfirmed");
+  const rows = ["unknown", "live", "practiced", "played", "one"].map((id) => ({
+    id,
+    artist: "",
+    key: "4A",
+    marks: { bpm: 174 },
+  }));
+  const picks = (filter, ids = ["one"], discover = false) => {
+    const saved = readSets(db);
+    return recommend(
+      rows,
+      ids,
+      ids.length ? "4A" : "",
+      ids.length ? 174 : 0,
+      "",
+      [],
+      (s) => s.key,
+      [],
+      new Map(),
+      new Set(["played"]),
+      "",
+      learnedPairs(saved),
+      { history: listeningHistory(saved), filter, discover },
+    );
+  };
+  const ids = (result) => result.rows.map((s) => s.id);
+  assert.deepEqual(ids(picks("unplayed")), ["unknown"]);
+  assert.deepEqual(ids(picks("unplayed", [])), ["unknown"]);
+  assert.deepEqual(ids(picks("newPair")).sort(), ["practiced", "unknown"]);
+  assert.deepEqual(ids(picks("practicedPair")), ["practiced"]);
+  assert.deepEqual(ids(picks("livePair")), ["live"]);
+  assert.deepEqual(ids(picks("livePair", ["one", "other"])).sort(), [
+    "live",
+    "practiced",
+  ]);
+  assert.deepEqual(ids(picks("livePair", ["unknown"])), []);
+  assert.equal(ids(picks("all"))[0], "live");
+  assert.equal(ids(picks("all", ["one"], true))[0], "practiced");
+  assert.equal(picks("all").badges.get("unknown"), "debut");
+  assert.equal(picks("all").badges.get("live"), "livePair");
+  assert.equal(
+    listeningHistory(readSets(db)).livePairs.get("one").get("live"),
+    1,
+  );
+  save("home", "Performance", "one", "practiced");
+  assert.deepEqual(ids(picks("practicedPair")), []);
+  save("show", "Practice", "one", "live");
+  assert.deepEqual(ids(picks("unplayed")).sort(), ["live", "unknown"]);
 });

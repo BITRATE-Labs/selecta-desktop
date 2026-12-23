@@ -7,7 +7,8 @@ import { badge, type chromeRenderer } from "./stage-brand";
 import { fabric } from "./stage-fabric";
 import { drawBand, drawPlayer } from "./stage-booth";
 import { music } from "./stage-music";
-import { clipFrame, mediaRect } from "./stage-live";
+import { clipFrame, copiedFrame, mediaRect } from "./stage-live";
+import type { PreviewPerformance } from "./stage-resolution";
 import { drawMedia } from "./stage-effects";
 import { Painter, type Lane } from "./wave-painter";
 import type { Anchor } from "./transport-view";
@@ -46,6 +47,7 @@ export type DeckView = {
   loop_out: number;
 };
 export type Scene = {
+  performance?: PreviewPerformance;
   frame?: Anchor;
   t: number;
   /** Decks the app reports; zones past this draw a placeholder. */
@@ -546,7 +548,14 @@ export function drawScene(ctx: Ctx, layout: Layout, s: Scene) {
         h,
         music,
         zone.mask.endsWith(".webm")
-          ? videoMatte(s.clip(zone.mask), zone.invertMask)
+          ? videoMatte(
+              s.clip(zone.mask),
+              zone.invertMask,
+              zone.maskFeather,
+              zone.maskBias,
+              s.performance ? Math.max(1, Math.ceil(w * scale)) : undefined,
+              s.performance ? Math.max(1, Math.ceil(h * scale)) : undefined,
+            )
           : zone.mask
             ? s.image(zone.mask)
             : undefined,
@@ -780,6 +789,10 @@ function content(
       ctx.fillStyle = "#0b1118";
       ctx.fillRect(0, 0, w, h);
       const frame = typeof v === "string" ? undefined : clipFrame(v, s.t);
+      if (s.performance && typeof v !== "string") {
+        const key = copiedFrame(v);
+        if (key !== undefined) s.performance.picture(v, key, s.t);
+      }
       if (!frame)
         return centred(
           ctx,

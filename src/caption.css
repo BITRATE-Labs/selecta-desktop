@@ -52,6 +52,8 @@ header .windowTools button:active {
 }
 header .brand button {
   width: 54px;
+  grid-template-rows: minmax(0, 1fr);
+  overflow: clip;
 }
 header .brand .logo {
   width: 100%;
@@ -121,9 +123,6 @@ header .windowTools {
   }
 }
 @container title (max-width: 1210px) {
-  header .brand strong {
-    display: none;
-  }
   header .windowTools button {
     width: 39px;
   }
@@ -258,8 +257,16 @@ main header > .menuSlot {
   left: 0;
 }
 @container title (max-width: 1480px) {
+  header .brand strong {
+    flex-direction: column;
+    justify-content: center;
+    align-items: flex-start;
+    line-height: 1.1;
+  }
   header .brand small {
-    display: none;
+    margin: 1px 0 0;
+    font-size: 11px;
+    letter-spacing: 0;
   }
   header .menuBar > div > button {
     padding-inline: 5px;
@@ -311,6 +318,34 @@ header button.profileButton {
   height: 24px;
   flex-basis: 24px;
   font-size: 11px;
+}
+header .roomFaces {
+  display: flex;
+  align-items: center;
+}
+.roomFaces > span + span {
+  margin-left: -5px;
+}
+.roomFaces > span:hover {
+  z-index: 1;
+}
+.roomFaces .djAvatar,
+.roomFaces .djAvatar img {
+  width: 24px;
+  height: 24px;
+  overflow: hidden;
+  font-size: 10px;
+  box-shadow: 0 0 0 2px #171e27;
+}
+@container title (max-width: 1480px) {
+  .roomFaces > span:nth-child(n + 3) {
+    display: none;
+  }
+}
+@container title (max-width: 1080px) {
+  .roomFaces > span + span {
+    display: none;
+  }
 }
 .profileName,
 .profileRoom {

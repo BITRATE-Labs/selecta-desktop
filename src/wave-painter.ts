@@ -1,7 +1,7 @@
 import { atScreen, horizon, type WaveId, type Anchor } from "./transport-view";
 import { cueColors, cuePaths, type CueArt } from "./cue-art";
 import { envelope, division, waveScale } from "./wave-envelope";
-import { visibleAuto } from "./wave-markers";
+import { mixDiamonds, visibleAuto } from "./wave-markers";
 // Rust sends peak, bass, body and treble in that order for each bin.
 export type Bands = Uint8Array;
 export type Lane = WaveId & {
@@ -536,15 +536,8 @@ export class Painter {
     pip(cue, "#ffc354", false, "Cue");
     // Separate diamonds leave the original cue flag and its color intact.
     if (lane.mixTags?.length) {
-      const radius = lane.overview ? 3.5 : 5;
-      const occupied = new Map<number, number>();
-      for (const { at, color } of lane.mixTags) {
-        const px = x(at);
-        if (px < 0 || px > w) continue;
-        const row = occupied.get(at) ?? 0;
-        occupied.set(at, row + 1);
-        const py =
-          h / 2 + (row % 2 ? 1 : -1) * Math.ceil(row / 2) * (radius * 2 + 1);
+      const dots = mixDiamonds(lane.mixTags, x, w, h, lane.overview ? 3.5 : 5);
+      for (const { x: px, y: py, radius, color } of dots) {
         ctx.beginPath();
         ctx.moveTo(px, py - radius);
         ctx.lineTo(px + radius, py);

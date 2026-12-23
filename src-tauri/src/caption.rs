@@ -19,6 +19,14 @@ pub enum Action {
 pub fn caption(window: WebviewWindow, action: Action) -> Result<bool, String> {
     use Action::*;
     let result = match action {
+        // The lab locates only its own windows by PID and rehearsal title.
+        RoomTitle(_)
+            if window
+                .title()
+                .is_ok_and(|title| title.ends_with(" | isolated rehearsal")) =>
+        {
+            return Ok(true);
+        }
         RoomTitle(name) => {
             let name: String = name.chars().filter(|c| !c.is_control()).take(40).collect();
             let base = concat!("Selecta ", env!("CARGO_PKG_VERSION"));

@@ -185,7 +185,7 @@ impl Client {
             omit_pulse: faults.omit_pulse,
             unreachable_first_clock: faults.unreachable_first_clock,
             ticket: 0,
-            issued: [0; 4],
+            issued: [0; selecta_engine::DECKS],
             approved: Default::default(),
             sample_offers: Default::default(),
             authorized: Default::default(),

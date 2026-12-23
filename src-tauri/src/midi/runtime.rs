@@ -95,7 +95,7 @@ pub(super) struct Output {
     connection: Option<(String, MidiOutputConnection)>,
     pub(super) lights: profile::Lights,
     pub(super) sweep: sweep::Runner,
-    external: [bool; 4],
+    external: [bool; selecta_engine::DECKS],
 }
 impl Output {
     pub(super) fn start_meters(&mut self) -> Result<()> {
@@ -125,7 +125,7 @@ impl Output {
     }
     fn close(&mut self) {
         self.cancel_meters();
-        self.external = [false; 4];
+        self.external = [false; selecta_engine::DECKS];
         if let Some((_, mut conn)) = self.connection.take() {
             self.lights.dark();
             for packet in self.lights.packets() {
@@ -326,6 +326,17 @@ impl Midi {
     }
     pub fn navigate(&self, op: &str, side: usize, value: i32) {
         let mut q = self.navigation.lock();
+        // Combine consecutive detents, keeping the original stale-input deadline.
+        // Reversals must clamp separately at the ends of the list.
+        if op == "browse"
+            && let Some((_, last)) = q.back_mut()
+            && last.op == op
+            && last.side == side
+            && last.value.signum() == value.signum()
+        {
+            last.value = last.value.saturating_add(value);
+            return;
+        }
         if q.len() == 64 {
             q.clear();
             return;

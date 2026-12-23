@@ -87,7 +87,7 @@ impl Desk {
                 }
             }
             let file = if info.wav {
-                RecordingAudio::open(File::open(dir.join("master.wav"))?, info.frames)?
+                RecordingAudio::from_path(&dir.join("master.wav"), info.frames)?
             } else {
                 let (history, clips) =
                     sources.context("Open the replay first to recreate its stereo mix")?;
@@ -115,7 +115,7 @@ impl Desk {
                 .to_string_lossy()
                 .to_string();
             (
-                RecordingAudio::open(File::open(path.join("master.wav"))?, frames)?,
+                RecordingAudio::from_path(&path.join("master.wav"), frames)?,
                 marks,
                 name,
                 frames,

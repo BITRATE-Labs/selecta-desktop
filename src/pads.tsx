@@ -17,6 +17,7 @@ import {
   complain,
   HZ,
   letter,
+  mayUse,
 } from "./api";
 import {
   hotCue,
@@ -70,6 +71,7 @@ export function PerformancePads({
     page = s.pads.pages[i],
     flash = s.pads.flash[i];
   const shifted = !!s.pads.shift[i] && !s.review;
+  const locked = !mayUse(d, s);
   const [hit, light] = useState(0);
   useEffect(() => {
     if (!flash) return;
@@ -114,14 +116,14 @@ export function PerformancePads({
       window.removeEventListener("blur", end);
       end();
     };
-  }, [bank, page, i, d.id, d.rev]);
+  }, [bank, page, i, d.id, d.rev, locked]);
   return (
     <div
       className={"bank " + bank + (shifted ? " shifted" : "")}
       onContextMenu={(e) => {
         e.stopPropagation();
         e.preventDefault();
-        if (!s.review) config();
+        if (!locked && !s.review) config();
       }}
     >
       <div className={"bankModes" + (complex && !sampler ? " extra" : "")}>
@@ -131,8 +133,9 @@ export function PerformancePads({
               key={k}
               className={k === "sampler" ? "samplerMode" : undefined}
               type="button"
-              data-midi={"abcd"[i] + ".bank" + k}
+              data-midi={"abcdefgh"[i] + ".bank" + k}
               data-id={"mode-" + i + "-" + k}
+              disabled={locked}
               aria-pressed={bank === k}
               aria-label={padNames[k] + " pads on deck " + letter(i)}
               data-hint={
@@ -151,6 +154,7 @@ export function PerformancePads({
             aria-label={"Pad mode on deck " + letter(i)}
             value={bank}
             data-id={"pad-mode-" + i}
+            disabled={locked}
             onChange={(e) =>
               issue("bank", { side: i, bank: e.target.value, page: 0 })
             }
@@ -164,8 +168,9 @@ export function PerformancePads({
         </label>
         <button
           className="padPage"
-          data-midi={"abcd"[i] + ".pageflip"}
+          data-midi={"abcdefgh"[i] + ".pageflip"}
           data-id={"page-" + i}
+          disabled={locked}
           aria-label={
             "Deck " +
             letter(i) +
@@ -182,6 +187,7 @@ export function PerformancePads({
         <button
           className="bankOptions"
           data-id={"pad-options-" + i}
+          disabled={locked}
           data-hint={
             sampler
               ? "Edit samples, level and cue"
@@ -301,6 +307,7 @@ export function PerformancePads({
           const press = (shift = false) => {
             if (
               (sampler || d.length) &&
+              !locked &&
               !s.review &&
               !releases.current.has(index)
             ) {
@@ -320,15 +327,11 @@ export function PerformancePads({
             <button
               key={index}
               type="button"
-              data-midi={"abcd"[i] + ".padhold" + (index + 1)}
+              data-midi={"abcdefgh"[i] + ".padhold" + (index + 1)}
               data-id={"pad-" + i + "-" + index}
-              disabled={
-                !!s.review ||
-                (!sampler &&
-                  (!d.length || (!!d.owner && d.owner !== s.room?.role)))
-              }
+              disabled={locked || !!s.review || (!sampler && !d.length)}
               onContextMenu={
-                sampler
+                sampler && !locked
                   ? (e) => {
                       e.preventDefault();
                       e.stopPropagation();

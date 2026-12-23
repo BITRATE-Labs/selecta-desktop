@@ -35,7 +35,7 @@ const root = join(import.meta.dirname, "..");
 const minutes = Number(process.argv[2] ?? 5);
 // Optionally only some steps, by letter ("de"); joining and taking deck B
 // always run.
-const only = process.argv[3] ?? "abcdef";
+const only = process.argv[3] ?? "abcdefpn";
 const relayPort = 8799;
 const relay = `127.0.0.1:${relayPort}`;
 const run = join(
@@ -109,6 +109,8 @@ const seconds = minutes * 60 + 720;
 const idA = track(join(music, "Room A 174.wav"), true, seconds);
 const idB = track(join(music, "Room B 174.wav"), false, seconds);
 
+const sharedPath = join(run, "Shared demo.wav");
+const sharedId = only.includes("s") ? track(sharedPath, true, 35) : "";
 const server = await serve(site);
 const origin = `http://127.0.0.1:${server.address().port}`;
 // Only the process tree started here is ever stopped.
@@ -200,6 +202,7 @@ try {
       "Room check",
       "own",
       join(music, "Room A 174.wav"),
+      ...(sharedId ? [sharedPath] : []),
     ],
     {
       stdio: ["pipe", "pipe", "inherit"],
@@ -308,6 +311,116 @@ try {
     return list.length;
   };
 
+  // Exercise the UI event handler and the native host, not just the snapshot.
+  const checkPointers = async (page, label) => {
+    const target =
+      [..."a.fader"].reduce(
+        (n, c) => Math.imul(n ^ c.charCodeAt(0), 16777619),
+        2166136261,
+      ) >>> 0;
+    const position = await page.evaluate(`(() => {
+      const r=document.querySelector('[data-midi="a.fader"]').getBoundingClientRect();
+      return {x:r.left+r.width/2, y:r.top+r.height/4};
+    })()`);
+    const cursor = hostLine(
+      new RegExp("^POINTER " + target + " [0-9]+ [0-9]+ false " + label + "$"),
+      5000,
+    );
+    await page.call("Input.dispatchMouseEvent", {
+      type: "mouseMoved",
+      ...position,
+    });
+    const [, , x, y] = (await cursor).split(" ").map(Number);
+    check(
+      Math.abs(x - 500) < 50 && Math.abs(y - 250) < 20,
+      "browser fader coordinates",
+    );
+    await say("pointer " + target);
+    await waitFor(
+      "host cursor rendered over fader",
+      () =>
+        page.evaluate(`(() => {
+      const arrow=document.querySelector('.friendPointer:not([hidden])[data-peer="dj-1"]');
+      if(!arrow)return false;
+      const r=document.querySelector('[data-midi="a.fader"]').getBoundingClientRect();
+      const a=arrow.getBoundingClientRect();
+      return Math.abs(a.left-r.left-r.width*.225)<3 && Math.abs(a.top-r.top-r.height*.43)<3;
+    })()`),
+      4000,
+    );
+    const cleared = hostLine(/^POINTER CLEAR$/, 3500);
+    await page.call("Input.dispatchMouseEvent", {
+      type: "mouseMoved",
+      x: 1,
+      y: 1,
+    });
+    await cleared;
+    await waitFor(
+      "idle cursor hidden",
+      () =>
+        page.evaluate(
+          "!document.querySelector('.friendPointer:not([hidden])')",
+        ),
+      4000,
+    );
+  };
+  await step(
+    "n. direct DJ link accepts a nickname during playback",
+    async () => {
+      const P = await other.open();
+      const guest = controls(P);
+      try {
+        await P.call("Page.navigate", {
+          url: origin + "/app.html#join=" + encodeURIComponent(code),
+        });
+        await waitFor("nickname", () =>
+          P.evaluate(
+            '!!document.querySelector(".invitePreview input[type=text]")',
+          ),
+        );
+        await guest.until(
+          "playing before rename",
+          (s) => s.room?.group && deck(s, 0).playing,
+          40000,
+        );
+        await guest.click(".invitePreview input[type=text]");
+        await P.call("Input.insertText", { text: "Named guest" });
+        await guest.click("[data-id=watch-live]");
+        await waitFor("modal closed", async () => {
+          const err = await P.evaluate(
+            'document.querySelector(".invitePreview [role=alert]")?.textContent',
+          );
+          if (err) throw Error(err);
+          return P.evaluate('!document.querySelector(".invitePreview")');
+        });
+        await guest.until(
+          "renamed with playback",
+          (s) =>
+            s.room?.online &&
+            s.room.group?.people.some((p) => p.name === "Named guest") &&
+            deck(s, 0).playing,
+          40000,
+        );
+        check(
+          !events.some((e) => e.op === "pause"),
+          "renaming paused the host",
+        );
+        await guest.click("[data-id=room]");
+        await waitFor("room panel", () =>
+          P.evaluate('!!document.querySelector(".person")'),
+        );
+        check(
+          await P.evaluate(
+            '!document.querySelector(".directInvite, [data-id=copy-dj-code]")',
+          ),
+          "private code exposed",
+        );
+        await guest.read("offline", { endShared: true });
+      } finally {
+        await other.closeTab(P);
+      }
+    },
+  );
   await step("a. join by code as a DJ through the B2B dialog", async () => {
     await D.call("Page.navigate", { url: `${origin}/app.html` });
     await waitFor("page", () =>
@@ -365,17 +478,7 @@ try {
         ),
       5000,
     );
-    await say("pointer");
-    await d.until(
-      "remote DJ cursor",
-      (s) => room(s)?.group?.pointers?.some((p) => p.target === 123),
-      4000,
-    );
-    await d.until(
-      "idle cursor fades",
-      (s) => !room(s)?.group?.pointers?.length,
-      4000,
-    );
+    await checkPointers(D, "Web DJ");
     await delay(800);
     await d.click("[data-id=mode-0-jump]");
     await D.shot("a3-in-room");
@@ -393,16 +496,66 @@ try {
     };
   });
 
+  await step(
+    "p. public guest can point both ways before taking a deck",
+    async () => {
+      const P = await other.open();
+      const guest = controls(P);
+      await guest.size(1280, 850);
+      await P.call("Page.navigate", { url: origin + "/app.html" });
+      await waitFor("guest start", () =>
+        P.evaluate("!!document.querySelector('[data-id=practice-start]')"),
+      );
+      await P.evaluate(
+        'localStorage.setItem("selecta-room-name","Web guest");true',
+      );
+      await guest.click("[data-id=practice-start]");
+      await waitFor("guest decks", () =>
+        P.evaluate("!!document.querySelector('.deck')"),
+      );
+      const invite = await waitFor(
+        "public listing",
+        async () =>
+          (await guest.read("public_rooms")).find((r) =>
+            r.invite.startsWith("listen/"),
+          )?.invite,
+      );
+      await guest.read("join", {
+        invite,
+        name: "Web guest",
+        attempt: Date.now(),
+        profile: null,
+      });
+      await guest.until(
+        "listening on desk",
+        (s) =>
+          room(s)?.online &&
+          room(s).group?.people.some(
+            (p) => p.role === room(s).role && p.access === "listener" && p.live,
+          ),
+        20000,
+      );
+      await checkPointers(P, "Web guest");
+      await other.closeTab(P);
+      return { guestPointer: true };
+    },
+  );
+
   let bStart = 0;
   await step(
     "a. take deck B, load a 174 BPM track, sync and play over A",
     async () => {
       if (await D.evaluate("!!document.querySelector('[data-id=back-decks]')"))
         await d.click("[data-id=back-decks]");
-      check(
-        !(await control(D, { side: 1, op: "select", id: idB })),
-        "select refused",
+      await d.until(
+        "DJ online before loading",
+        (s) =>
+          room(s)?.online &&
+          room(s).group?.people.some((p) => p.role === room(s).role && p.live),
+        15000,
       );
+      const refusal = await control(D, { side: 1, op: "select", id: idB });
+      check(!refusal, "select refused: " + refusal);
       await d.until(
         "B ready",
         (s) =>
@@ -426,6 +579,51 @@ try {
       await delay(1500);
       await D.shot("a4-playing-over-A");
       return { b_play_at: bStart, beats_after_a: (bStart - aStart) / BEAT };
+    },
+  );
+
+  await step(
+    "s. browse a desktop crate and load a host-only track",
+    async () => {
+      check(
+        !(await d.read("library")).songs.some((t) => t.id === sharedId),
+        "shared track already local",
+      );
+      await waitFor("host playlist", () =>
+        D.evaluate(`!!document.querySelector('[data-source^="room:"]')`),
+      );
+      await d.click('[data-source^="room:"]');
+      const row = `[data-room-source] [data-track="${sharedId}"]`;
+      await waitFor("shared track", () =>
+        D.evaluate(`!!document.querySelector(${JSON.stringify(row)})`),
+      );
+      await d.click(row, "right");
+      await waitFor("load action", () =>
+        D.evaluate(`!!document.querySelector('[data-load="2"]:enabled')`),
+      );
+      await D.shot("s1-shared-crate");
+      await d.click('[data-load="2"]');
+      await delay(800);
+      await D.shot("s2-shared-load");
+      await d.until(
+        "shared deck ready",
+        (s) =>
+          deck(s, 2).id === sharedId &&
+          deck(s, 2).length > 0 &&
+          !room(s).group.decks[2]?.waiting,
+        45000,
+      );
+      const before = (await d.read("snapshot")).room.reconnects;
+      await D.evaluate("selectaRoomDrop(); true");
+      await d.until(
+        "reconnected DJ",
+        (s) => room(s).online && room(s).reconnects > before,
+        30000,
+      );
+      await waitFor("shared row restored after reconnect", () =>
+        D.evaluate(`!!document.querySelector(${JSON.stringify(row)})`),
+      );
+      return { loaded: true, restored: true };
     },
   );
 

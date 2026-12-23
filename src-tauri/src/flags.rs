@@ -26,11 +26,11 @@ const TABLE: [(&str, &str, bool, bool); 7] = [
         true,
         true,
     ),
-    ("asio", "ASIO output", false, true),
-    ("steamvr", "SteamVR headset display", false, true),
+    ("asio", "ASIO output", true, true),
+    ("steamvr", "SteamVR headset display", true, true),
     ("beatport_signin", "Beatport sign-in", false, true),
     ("stems", "Studio stems", true, true),
-    ("stage", "Stage page for OBS", false, true),
+    ("stage", "Stage page for OBS", true, true),
     ("agent", "Agent control (local API)", false, true),
 ];
 const FILE: &str = "features.json";
@@ -148,7 +148,7 @@ mod tests {
                 let release = resolve(true, overrides)[flag as usize];
                 assert_eq!(
                     release,
-                    matches!(name, "flx" | "stems"),
+                    matches!(name, "flx" | "stems" | "stage" | "steamvr" | "asio"),
                     "{name} in a release build"
                 );
             }

@@ -1,6 +1,14 @@
 import { dropPairs, timingKey, knownDrops } from "./drop-timing.ts";
 import { landmarks } from "./smart-snap.ts";
+import { dateRange, localDay, matchesDate } from "./audio-filter.ts";
 import type { Song, Deck } from "./api";
+import {
+  alternate,
+  novelty,
+  pairingHistory,
+  type Discovery,
+  type Badge,
+} from "./discovery.ts";
 export type Group = { id: string; at: number }[];
 export type Tag = {
   at: number;
@@ -135,6 +143,14 @@ function sharedPartners(
   }
   return best;
 }
+// Keep ties steady while browsing, even if a library refresh reorders rows.
+function dailyOrder(id: string, day: number) {
+  let h = day;
+  for (let i = 0; i < id.length; i++)
+    h = Math.imul(h ^ id.charCodeAt(i), 16777619);
+  return Math.imul(h ^ (h >>> 16), 0x45d9f3b) >>> 0;
+}
+
 export function recommend(
   rows: Song[],
   ids: string[],
@@ -148,11 +164,75 @@ export function recommend(
   played?: ReadonlySet<string>,
   genre = "",
   recorded: readonly [string, string][] = [],
+  discovery?: Discovery,
 ) {
+  const badges = new Map<string, Badge>();
+  const assess = discovery && novelty(discovery);
   const styles = new Set(genres(genre).map((t) => t.toLowerCase()));
   const reasons = new Map<string, string>();
   const loaded = new Set(ids),
     matches = new Map<string, number>();
+  const history = discovery?.history;
+  const pairings = history && pairingHistory(history, loaded);
+  const filter = discovery?.filter ?? "all";
+  const eligible = (s: Song) =>
+    !s.unavailable &&
+    !loaded.has(s.id) &&
+    !played?.has(s.id) &&
+    (!pairings || pairings.allows(s.id, filter));
+  const debut = (id: string) =>
+    !!history?.performed.size && !history.performed.has(id);
+  if (
+    !loaded.size &&
+    !discovery?.discover &&
+    !key &&
+    !bpm &&
+    !artist &&
+    !genre
+  ) {
+    const now = discovery?.now ?? new Date();
+    const day = Date.parse(localDay(now)) / 86400000;
+    const week = dateRange("7", now),
+      month = dateRange("30", now);
+    const marked = new Set(groups.flatMap((group) => group.map((p) => p.id)));
+    const paired = new Set(recorded.flat());
+    const seen = new Set<string>();
+    const picks = [];
+    for (const s of rows) {
+      if (!eligible(s) || seen.has(s.id)) continue;
+      seen.add(s.id);
+      const score = marked.has(s.id)
+        ? 4
+        : paired.has(s.id)
+          ? 3
+          : matchesDate(s, "released", week)
+            ? 2
+            : matchesDate(s, "added", month)
+              ? 1
+              : 0;
+      if (score)
+        reasons.set(
+          s.id,
+          [
+            "",
+            "Added in the last 30 days",
+            "Released in the last 7 days",
+            "Recorded double",
+            "Marked mix",
+          ][score],
+        );
+      const badge =
+        assess?.(s, false, score >= 3).badge ??
+        (debut(s.id) ? "debut" : undefined);
+      if (badge) badges.set(s.id, badge);
+      picks.push({ s, score, order: dailyOrder(s.id, day) });
+    }
+    picks.sort(
+      (a, b) =>
+        b.score - a.score || a.order - b.order || a.s.id.localeCompare(b.s.id),
+    );
+    return { rows: picks.map((p) => p.s), reasons, badges };
+  }
   for (const g of groups) {
     const count = new Set(g.filter((p) => loaded.has(p.id)).map((p) => p.id))
       .size;
@@ -174,7 +254,7 @@ export function recommend(
       .filter(Boolean),
   );
   const ranked = rows
-    .filter((s) => !s.unavailable && !loaded.has(s.id) && !played?.has(s.id))
+    .filter(eligible)
     .map((s) => {
       const delta =
         bpm > 0 && s.marks.bpm > 0 ? Math.abs(s.marks.bpm / bpm - 1) : 1;
@@ -196,9 +276,14 @@ export function recommend(
         : undefined;
       const weight = keyWeight(key, wheel(s));
       const common = shared.get(s.id) ?? 0;
+      const live = pairings?.live.get(s.id) ?? 0;
+      const practiced = !live && pairings?.practice.has(s.id);
       const why = [
         matches.has(s.id) && "Marked mix",
-        partners.has(s.id) && "Recorded double",
+        live > 0 && "Played together live",
+        practiced && "Practiced together",
+        !live && partners.has(s.id) && "Recorded double",
+        debut(s.id) && "No plays in saved performances",
         common > 0 && common + " shared mix partners",
         delayed && "Matching drop delay",
         weight === 40 && "Same key",
@@ -212,23 +297,53 @@ export function recommend(
         .filter(Boolean)
         .join(" · ");
       if (why) reasons.set(s.id, why);
-      return {
+      const fit =
+        weight + (style ? 6 : 0) + tempo + (same ? 5 : 0) + (delayed ? 12 : 0);
+      const score =
+        (matches.get(s.id) ?? 0) * 80 +
+        (matches.has(s.id)
+          ? 0
+          : live
+            ? 46 + Math.min(12, (live - 1) * 4)
+            : partners.has(s.id)
+              ? 36
+              : 0) +
+        Math.min(18, common * 5) +
+        fit;
+      const hint = assess?.(
         s,
-        score:
-          (matches.get(s.id) ?? 0) * 80 +
-          (partners.has(s.id) && !matches.has(s.id) ? 36 : 0) +
-          Math.min(18, common * 5) +
-          weight +
-          (style ? 6 : 0) +
-          tempo +
-          (same ? 5 : 0) +
-          (delayed ? 12 : 0),
-      };
+        matches.has(s.id),
+        matches.has(s.id) || partners.has(s.id),
+      );
+      const badge = matches.has(s.id)
+        ? hint?.badge
+        : live
+          ? "livePair"
+          : practiced
+            ? "practicedPair"
+            : (hint?.badge ?? (debut(s.id) ? "debut" : undefined));
+      if (badge) badges.set(s.id, badge);
+      // New releases may launch an empty session. Once a tempo exists,
+      // reserve the discovery slots for candidates that can mix at that speed.
+      const fresh =
+        discovery?.discover && hint && (bpm <= 0 || delta <= 0.06)
+          ? fit +
+            hint.bonus +
+            (practiced
+              ? 28
+              : !live && loaded.size && history?.livePairs?.size
+                ? 8
+                : 0)
+          : 0;
+      return { s, score, fresh };
     })
-    .filter((x) => x.score > 0)
-    .sort((a, b) => b.score - a.score)
-    .map((x) => x.s);
-  return { rows: ranked, reasons };
+    .filter((x) => x.score > 0 || x.fresh > 0)
+    .sort((a, b) => b.score - a.score);
+  return {
+    rows: discovery?.discover ? alternate(ranked) : ranked.map((x) => x.s),
+    reasons,
+    badges,
+  };
 }
 export function rank(...args: Parameters<typeof recommend>) {
   return recommend(...args).rows;

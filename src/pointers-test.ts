@@ -67,6 +67,10 @@ export async function testPointers(
         const arrow = cursor();
         if (!arrow || !arrow.innerText.includes(label)) return false;
         const at = arrow.getBoundingClientRect();
+        notes["last-" + target] = {
+          expected: [b.left + b.width / 2, b.top + b.height * ratio],
+          actual: [at.left, at.top],
+        };
         return (
           Math.abs(at.left - b.left - b.width / 2) < 3 &&
           Math.abs(at.top - b.top - b.height * ratio) < 3

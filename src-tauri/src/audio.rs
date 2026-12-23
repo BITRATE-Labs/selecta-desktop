@@ -1,6 +1,8 @@
 //! WASAPI streams are pinned to the devices selected at open. No default-device
 //! fallback is allowed for a disconnected cue endpoint.
 mod asio;
+pub(crate) use asio::probe_entry;
+mod desktop_cue;
 mod duplex;
 mod microphone;
 mod signals;
@@ -49,13 +51,24 @@ impl Source {
             Self::Review(r) => r.lock().render(frames),
         }
     }
-    fn render_device(&self, frames: &mut [Output], line: LineFeed<'_>, eq: &mut MonitorEq) -> bool {
+    fn render_device(
+        &self,
+        frames: &mut [Output],
+        line: LineFeed<'_>,
+        eq: &mut MonitorEq,
+        desktop: &desktop_cue::Bus,
+        separate: bool,
+    ) -> bool {
         match self {
             Self::Live(l) => {
                 let mut live = l.lock();
+                if !separate && let Some(preview) = &mut live.drop_preview {
+                    preview.stop();
+                }
                 live.render_local(frames, line);
                 // The recorder, Stage and OBS have already taken the clean master.
                 eq.speakers(frames, &live.mix.phones.eq);
+                desktop.mix(frames, live.mix.phones.level);
                 live.monitor_spectrum.write(frames);
                 let h = &live.mix.phones;
                 h.cue.contains(&true) || h.sampler || (line.mic && line.controls.mic_cue)
@@ -98,6 +111,8 @@ pub struct DeviceInfo {
 }
 #[derive(Clone, Default, Serialize)]
 pub struct Status {
+    #[serde(skip)]
+    pub desktop: desktop_cue::Bus,
     pub choice: Choice,
     pub devices: Vec<DeviceInfo>,
     pub microphones: Vec<String>,
@@ -375,10 +390,11 @@ impl Audio {
                         })
                     };
                     if let Err(e) = result {
-                        if switching && req.choice.asio.is_none() {
+                        if switching {
                             backup.start();
                         }
                         let mut x = shared.lock();
+                        x.desktop.stop();
                         x.running = false;
                         x.separate = false;
                         x.continuing = *backup.active.lock();
@@ -531,7 +547,15 @@ impl Audio {
             if self.isolated {
                 p.check(&asio::simulated())?
             } else {
-                p.check(&p.device)?
+                p.check(&p.device)?;
+                // Do not open a second instance of an active single-client driver.
+                let current = self.status.lock().choice.asio.clone();
+                if current
+                    .as_ref()
+                    .is_none_or(|a| a.device.driver != p.device.driver)
+                {
+                    asio::check_driver(p)?;
+                }
             }
         }
         // A fresh physical switch or explicit UI action is required after
@@ -725,6 +749,7 @@ fn open(
             gate.store(false, Ordering::Release);
             let mut x = state.lock();
             x.separate = false;
+            x.desktop.stop();
             if main_lost {
                 failed.store(true, Ordering::Release);
                 backup.start();
@@ -759,7 +784,9 @@ fn open(
     }
     let mut mic_error = None;
     let mut render = Renderer::new(route.clone(), main.rate, controls.clone());
+    render.desktop = state.lock().desktop.clone();
     render.speaker_cue = choice.speaker_cue;
+    render.separate = gate.clone();
     if !choice.microphone.is_empty() {
         match microphone::open(&host, &choice.microphone, controls, state.clone()) {
             Ok((stream, read)) => {
@@ -862,6 +889,8 @@ fn build(
 // Small pull cache limits callback locking. Playback positions stay at 48 kHz.
 // EQ runs at mixer rate. Speaker volume follows device-rate conversion.
 struct Renderer {
+    separate: Arc<AtomicBool>,
+    desktop: desktop_cue::Bus,
     speaker_cue: bool,
     cue_mix: f32,
     mic: Option<Monitor>,
@@ -884,7 +913,9 @@ impl Renderer {
             controls,
             speakers,
             eq: MonitorEq::default(),
+            desktop: Default::default(),
             speaker_cue: false,
+            separate: Arc::new(AtomicBool::new(false)),
             cue_mix: 0.,
             mic: None,
             block: [Output::default(); 96],
@@ -920,9 +951,17 @@ impl Renderer {
                             ..Default::default()
                         },
                         &mut self.eq,
+                        &self.desktop,
+                        self.separate.load(Ordering::Acquire) && !self.speaker_cue,
                     )
                 } else {
-                    src.render_device(&mut self.block, LineFeed::default(), &mut self.eq)
+                    src.render_device(
+                        &mut self.block,
+                        LineFeed::default(),
+                        &mut self.eq,
+                        &self.desktop,
+                        self.separate.load(Ordering::Acquire) && !self.speaker_cue,
+                    )
                 };
                 // Crossfade the device copy over 5 ms after all master taps.
                 if self.speaker_cue {
@@ -1043,6 +1082,64 @@ mod tests {
     }
 
     #[test]
+    fn flx10_four_outputs_keep_a_closed_fader_cue_private_at_44100() {
+        let mut device = asio::simulated();
+        device.driver = "DDJ-FLX10 ASIO Driver".into();
+        device.outputs = (1..=4).map(|n| format!("OUT {n}")).collect();
+        device.rate = 44100;
+        device.preferred = 256;
+        device.min = 256;
+        device.max = 256;
+        device.step = 0;
+        let patch = asio::Patch {
+            device,
+            frames: 256,
+            master: 0,
+            phones: Some(1),
+            booth: None,
+            channels: [None; DECKS],
+            mic: None,
+        };
+        patch.check(&patch.device).unwrap();
+        let route = two_signals();
+        let Source::Live(bus) = route.lock().clone() else {
+            unreachable!()
+        };
+        bus.lock().mix.board.decks[1].fader = 0.;
+        let local = LocalControls {
+            speakers: 1.,
+            ..Default::default()
+        };
+        let mut pump = duplex::Pump::new(route, patch.clone(), Arc::new(Mutex::new(local)));
+        let mut buffers = duplex::Simulation::new(&patch);
+        for selected in [true, false, true] {
+            bus.lock().mix.phones.cue[1] = selected;
+            let mut peaks = [0f32; 4];
+            for block in 0..18 {
+                pump.run(&mut buffers);
+                if block > 10 {
+                    for (peak, channel) in peaks.iter_mut().zip(&buffers.output) {
+                        for sample in channel {
+                            assert!(sample.is_finite());
+                            *peak = peak.max(sample.abs());
+                        }
+                    }
+                }
+            }
+            assert!(peaks[0] > 0.1 && peaks[1] < 0.001, "master {peaks:?}");
+            assert!(
+                peaks[2] < 0.001
+                    && if selected {
+                        peaks[3] > 0.1
+                    } else {
+                        peaks[3] < 0.001
+                    },
+                "cue {peaks:?}"
+            );
+        }
+    }
+
+    #[test]
     fn lost_monitor_keeps_room_obs_and_take_on_one_clock() -> Result<()> {
         use selecta_engine::take::{MasterSend, Recorder, RoomClock};
         let dir = tempfile::tempdir()?;
@@ -1089,6 +1186,63 @@ mod tests {
         assert_eq!(rec.accepted_frames(), l.mix.frame);
         assert!(l.mix.frame >= 4800);
         assert_eq!(rec.close()?.frames, l.mix.frame);
+        Ok(())
+    }
+
+    #[test]
+    fn drop_preview_stops_before_speaker_cue_can_monitor_it() -> Result<()> {
+        let route = two_signals();
+        let Source::Live(live) = route.lock().clone() else {
+            unreachable!()
+        };
+        let point = |i| DropPoint {
+            id: Id([i; 32]),
+            at: 1000.,
+            bpm: 120.,
+        };
+        let request = DropRequest {
+            token: 1,
+            side: 0,
+            rev: 1,
+            reference: point(1),
+            candidate: point(2),
+            tempo: 120.,
+            lead: 0.,
+            gain: 1.,
+            blend: 1.,
+            offset: 0,
+        };
+        {
+            let mut l = live.lock();
+            l.mix.phones.cue[1] = false;
+            l.mix.phones.cue[0] = true;
+            l.mix.board.decks[1].fader = 0.;
+            l.drop_preview = Some(DropPreview::prepare(
+                request,
+                request.reference_clip(&l.mix)?,
+                l.mix.clips[1].clone().unwrap(),
+            )?);
+        }
+        let mut renderer = Renderer::new(route, RATE, Default::default());
+        renderer.separate.store(true, Ordering::Release);
+        for _ in 0..480 {
+            renderer.next();
+        }
+        assert!(
+            live.lock()
+                .drop_preview
+                .as_ref()
+                .unwrap()
+                .position()
+                .unwrap()
+                > 0
+        );
+        renderer.separate.store(false, Ordering::Release);
+        renderer.speaker_cue = true;
+        for _ in 0..480 {
+            assert_eq!(renderer.next().master[1], 0.);
+        }
+        assert_eq!(live.lock().drop_preview.as_ref().unwrap().position(), None);
         Ok(())
     }
 
@@ -1195,7 +1349,7 @@ mod tests {
                         master: 1,
                         phones: Some(3),
                         booth: Some(0),
-                        channels: [None; 4],
+                        channels: [None; DECKS],
                         mic: None,
                     };
                     patch.device.rate = rate;
@@ -1296,7 +1450,7 @@ mod tests {
                 master: 1,
                 phones: Some(3),
                 booth: Some(0),
-                channels: [None; 4],
+                channels: [None; DECKS],
                 mic: None,
             };
             patch.device.rate = rate;
@@ -1327,7 +1481,7 @@ mod tests {
             master: 1,
             phones: Some(3),
             booth: Some(0),
-            channels: [None; 4],
+            channels: [None; DECKS],
             mic: None,
         };
         patch.device.rate = 44100;

@@ -1,3 +1,5 @@
+import { trackJoin } from "./analytics-join";
+import { sharedControl } from "./room-control";
 import { blocked } from "./control-choices";
 import type {
   Catalog,
@@ -7,17 +9,18 @@ import type {
   PadBank,
   Progress,
 } from "./music";
-import { displayKey } from "./music";
+import { displayKey, filterKeys } from "./music";
 import { stamp } from "./input-source";
 import { invoke } from "@tauri-apps/api/core";
 export const HZ = 48000;
 export const blank = "0".repeat(64);
-export type Side = 0 | 1 | 2 | 3;
-export const sides: Side[] = [0, 1, 2, 3];
-export type Four<T> = [T, T, T, T];
-export const cssSide = (i: number) => "abcd"[i];
+export type Side = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7;
+export const sides: Side[] = [0, 1, 2, 3, 4, 5, 6, 7];
+export const defaultSides = sides.slice(0, 4);
+export type DeckSlots<T> = T[];
+export const cssSide = (i: number) => "abcdefgh"[i];
 export const hotkey = (i: Side, a: string, b: string) =>
-  (i >= 2 ? "⇧ " : "") + (i % 2 ? b : a);
+  (i >= 4 ? "Ctrl+Alt+" : "") + (i & 2 ? "⇧ " : "") + (i % 2 ? b : a);
 export type Role = "solo" | "host" | "friend" | "system" | `dj-${number}`;
 const names: Record<string, string> = {
   solo: "Solo",
@@ -100,6 +103,7 @@ export type RoomGroup = {
   samples: SamplePad[];
   people: Person[];
   timing: {
+    hosted?: boolean;
     leader: Role | null;
     generation: number;
     switched_at: number | null;
@@ -137,7 +141,7 @@ export type RoomGroup = {
     | "update_app"
     | "update_room"
     | "full";
-  decks: Four<Loading | null>;
+  decks: DeckSlots<Loading | null>;
   transfers: {
     title: string;
     source: Role;
@@ -194,11 +198,7 @@ export function listening(s: Pick<Snapshot, "room">) {
 }
 export function mayUse(d: Pick<Deck, "owner">, s: Pick<Snapshot, "room">) {
   const r = s.room;
-  if (
-    r?.group?.settings?.open_control &&
-    r.group.people.some((p) => p.role === r.role && p.access !== "listener")
-  )
-    return true;
+  if (sharedControl(r)) return true;
   return d.owner ? d.owner === r?.role : !listening(s);
 }
 export function roomTrack(card: RoomCard, d: Deck): Song {
@@ -388,7 +388,7 @@ export type MasterBus = {
 };
 export type Phones = {
   eq?: Tone;
-  cue: Four<boolean>;
+  cue: DeckSlots<boolean>;
   sampler?: boolean;
   master: boolean;
   blend: number;
@@ -419,14 +419,14 @@ export type Board = {
   tempo_master?: Side;
   beat_fx?: BeatEffect;
   sampler?: { mask: number; level: number; cuts?: (SampleCut | null)[] };
-  decks: Four<Deck>;
+  decks: DeckSlots<Deck>;
   cross: number;
   master: number;
   fx: ColorFx;
 };
 export type Levels = {
-  pre_fader?: Four<number>;
-  pre_rms?: Four<number>;
+  pre_fader?: DeckSlots<number>;
+  pre_rms?: DeckSlots<number>;
   limiting?: number;
   compression?: number;
   boost?: number;
@@ -446,6 +446,10 @@ export type Levels = {
   b: number;
   c: number;
   d: number;
+  e?: number;
+  f?: number;
+  g?: number;
+  h?: number;
   master: number;
   phones: number;
 };
@@ -468,6 +472,7 @@ export type Event = {
     id: string;
     cut?: SampleCut;
     partner?: { id: string; rev: number };
+    destination?: Side;
   };
 };
 export type Listen = {
@@ -499,7 +504,7 @@ export type AsioPatch = {
   master: number;
   phones: number | null;
   booth: number | null;
-  channels: Four<number | null>;
+  channels: DeckSlots<number | null>;
   mic: number | null;
 };
 export type LocalAudio = {
@@ -510,8 +515,8 @@ export type LocalAudio = {
   mic_level: number;
   booth: number;
   speakers: number;
-  input: Four<number>;
-  line: Four<boolean>;
+  input: DeckSlots<number>;
+  line: DeckSlots<boolean>;
 };
 export type Choice = {
   speaker_cue?: boolean;
@@ -541,6 +546,7 @@ export function external(a: Audio, i: Side) {
   return a.choice.asio?.channels[i] != null && a.local.input[i] === 1;
 }
 export type Audio = {
+  desktop?: { device: string; level: number; connected: boolean } | null;
   microphones?: string[];
   detail: string;
   running: boolean;
@@ -580,7 +586,7 @@ export type DeckSettings = {
   confirm_close: boolean;
   studio: boolean;
   stem_cache: number;
-  last: Four<{
+  last: DeckSlots<{
     sync: boolean | null;
     lock: boolean | null;
     assign: number | null;
@@ -593,6 +599,7 @@ export type StemProgress = {
   id: string;
   rev: number;
   ready: StemSpan[];
+  vocals?: [number, number][];
   enabled: boolean;
   preparing: boolean;
   waiting: boolean;
@@ -610,7 +617,7 @@ export type Snapshot = {
   midi_positions?: Record<string, MidiPosition>;
   midi_targets?: string[];
   obs?: { connected: boolean; missed: number };
-  stems?: { available: boolean; decks: Four<StemProgress | null> };
+  stems?: { available: boolean; decks: DeckSlots<StemProgress | null> };
   deck_settings: DeckSettings;
   headset?: boolean;
   samples?: SamplePad[];
@@ -619,20 +626,20 @@ export type Snapshot = {
   token: number;
   recent: [string, number][];
   pads: {
-    banks: Four<PadBank>;
-    pages: Four<number>;
-    flash: Four<number>;
-    quant: Four<boolean>;
+    banks: DeckSlots<PadBank>;
+    pages: DeckSlots<number>;
+    flash: DeckSlots<number>;
+    quant: DeckSlots<boolean>;
     lead: Side | null;
-    layer: Four<boolean>;
+    layer: DeckSlots<boolean>;
     dual: [boolean, boolean];
     layer_key: [boolean, boolean];
-    shift: Four<boolean>;
-    bend_only: Four<boolean>;
+    shift: DeckSlots<boolean>;
+    bend_only: DeckSlots<boolean>;
   };
   navigation?: { op: string; side: Side; value: number }[];
   generation: number;
-  checking?: Four<boolean>;
+  checking?: DeckSlots<boolean>;
   importing: Progress;
   grids?: { done: number; total: number; found: number; paused: boolean };
   late?: number;
@@ -641,13 +648,16 @@ export type Snapshot = {
   review?: Listen;
   record?: [number, boolean, boolean, boolean, number];
   recordings?: {
+    active?: string | null;
+    armed?: [boolean, boolean] | null;
+    automatic?: boolean;
     folder: string;
     custom: boolean;
     free: number | null;
     stopped: string | null;
   };
   wait?: number | null;
-  drop?: Four<number | null>;
+  drop?: DeckSlots<number | null>;
   audio: Audio;
   room?: Room;
   warning: string;
@@ -769,10 +779,12 @@ export type Midi = {
 export const send = <T = void>(
   cmd: string,
   params: Record<string, unknown> = {},
-) =>
-  blocked(cmd, params)
-    ? Promise.reject(new Error("This control is locked to hardware."))
-    : invoke<T>("request", { req: { cmd, ...stamp(cmd, params) } });
+) => {
+  if (blocked(cmd, params))
+    return Promise.reject(new Error("This control is locked to hardware."));
+  const request = invoke<T>("request", { req: { cmd, ...stamp(cmd, params) } });
+  return cmd === "join" ? trackJoin(request, params.preview === true) : request;
+};
 // Send the first action immediately. A continuous drag may replace its own
 // last unsent position, but never a button press, an edit or another control.
 type Pending = {
@@ -906,7 +918,7 @@ export function filterTracks(
   pct: string,
 ) {
   const words = search.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  const chosen = key ? displayKey(key).toLowerCase() : "";
+  const chosen = filterKeys(key);
   const bpm = Number(tempo),
     limit = (bpm * Number(pct)) / 100;
   if (!words.length && !chosen && !bpm) return rows;
@@ -915,7 +927,7 @@ export function filterTracks(
     if (bpm && (!s.tagged || Math.abs(s.marks.bpm - bpm) > limit)) return false;
     if (chosen) {
       if (!equivalent.has(s.key))
-        equivalent.set(s.key, displayKey(s.key).toLowerCase() === chosen);
+        equivalent.set(s.key, chosen.includes(displayKey(s.key).toLowerCase()));
       if (!equivalent.get(s.key)) return false;
     }
     if (!words.length) return true;
@@ -924,6 +936,7 @@ export function filterTracks(
   });
 }
 
-export const channelLevel = (v: Levels, i: Side) => [v.a, v.b, v.c, v.d][i];
+export const channelLevel = (v: Levels, i: Side) =>
+  [v.a, v.b, v.c, v.d, v.e, v.f, v.g, v.h][i] ?? 0;
 export const meterLevel = (v: Levels, i: Side) =>
   v.pre_fader?.[i] ?? channelLevel(v, i);

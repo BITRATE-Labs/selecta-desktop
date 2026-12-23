@@ -1,6 +1,13 @@
 // Entirely synthetic E1 traffic in an isolated packaged WebView. These are
 // literal wire fixtures, independent of the decoder's control-name map.
-import { type Midi, type Side, type Snapshot, send, sides, HZ } from "./api";
+import {
+  type Midi,
+  type Side,
+  type Snapshot,
+  send,
+  defaultSides as sides,
+  HZ,
+} from "./api";
 import type { harness } from "./trial";
 function check(ok: unknown, message: string): asserts ok {
   if (!ok) throw Error(message);
@@ -265,7 +272,7 @@ export async function controllerTest(
       (s) =>
         s.record?.[1] &&
         !s.record[2] &&
-        s.view.board.decks.every((d) => d.length && !d.playing),
+        s.view.board.decks.slice(0, 4).every((d) => d.length && !d.playing),
     );
     await cc(0xb1, 19, 16383);
     await sleep(140);
@@ -378,6 +385,12 @@ export async function controllerTest(
   await press(0x96, 70);
   await wait(() => !document.querySelector(".controllerTree"), "browse tracks");
   check(!track(await snap()).length, "Entering a playlist loaded a deck");
+  const shelf = '[data-pane="0"] .song';
+  document.querySelector<HTMLElement>(shelf)?.click();
+  await wait(
+    () => document.querySelector(shelf + ".selected"),
+    "mouse selection",
+  );
   const picks = [1, 2, 3, 0];
   notes.picks = picks.map((n) => ids[n]);
   for (const i of sides) {
@@ -385,6 +398,17 @@ export async function controllerTest(
     await until(
       "browse + load deck " + (i + 1),
       (s) => track(s, i).id === ids[picks[i]] && track(s, i).length,
+    );
+    await wait(
+      () => {
+        const selected = document.querySelectorAll<HTMLElement>(
+          shelf + ".selected",
+        );
+        return (
+          selected.length === 1 && selected[0].dataset.track === ids[picks[i]]
+        );
+      },
+      "highlight follows browse + load deck " + (i + 1),
     );
   }
   notes.deckLayers = sides.map((i) => i + 1);
@@ -745,7 +769,7 @@ export async function controllerTest(
   const hitState = await until(
     "sample Beat FX",
     (s) =>
-      s.view.board.beat_fx?.target === 5 &&
+      s.view.board.beat_fx?.target === s.view.board.decks.length + 1 &&
       s.view.board.beat_fx.on &&
       s.view.levels.master > 0 &&
       s.view.levels.sampler,

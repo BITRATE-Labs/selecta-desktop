@@ -138,7 +138,7 @@ pub fn run(songs: &[Entry]) -> Result<()> {
     c.act(2, Op::Play, 0.)?;
     d.act(3, Op::Play, 0.)?;
     a.wait("four live decks", |x| {
-        x.board().decks.iter().all(|d| d.playing)
+        x.board().decks[..4].iter().all(|d| d.playing)
     })?;
     a.act(0, Op::Loop, 1.)?;
     a.act(0, Op::Pitch, 1.5)?;
@@ -180,7 +180,7 @@ pub fn run(songs: &[Entry]) -> Result<()> {
     c.act(2, Op::High, 0.8)?;
     let late = Desk::open(&invite(&a), 4, None, now)?;
     late.wait("late on another clock", |x| {
-        x.board().decks.iter().all(|d| d.playing)
+        x.board().decks[..4].iter().all(|d| d.playing)
     })?;
     pause(420);
     let joined = compare(&a, &[&late])?;
@@ -205,7 +205,9 @@ pub fn run(songs: &[Entry]) -> Result<()> {
     pause(460);
     for s in all {
         ensure!(
-            s.board().decks.iter().all(|d| d.playing && d.starts == 1),
+            s.board().decks[..4]
+                .iter()
+                .all(|d| d.playing && d.starts == 1),
             "Interrupted transport"
         );
         ensure!(

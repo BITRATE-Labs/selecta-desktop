@@ -82,6 +82,7 @@ export function Logo({ levels }: { levels?: Snapshot["view"]["levels"] }) {
   );
 }
 export function Pop({
+  closeId,
   dismissOutside = false,
   title,
   heading,
@@ -90,6 +91,7 @@ export function Pop({
 }: {
   title: string;
   heading?: ReactNode;
+  closeId?: string;
   dismissOutside?: boolean;
   close: () => void;
   children: ReactNode;
@@ -129,7 +131,7 @@ export function Pop({
     >
       <div className="popHead">
         {heading ?? <h2>{title}</h2>}
-        <button onClick={close} aria-label="Close">
+        <button data-id={closeId} onClick={close} aria-label="Close">
           <Icon name="close" size={19} />
         </button>
       </div>
@@ -267,12 +269,12 @@ function useGesture({
   useLayoutEffect(() => {
     if (
       shadow !== undefined &&
-      (shadow < min || shadow > max || shadow === v)
+      (muted || shadow < min || shadow > max || shadow === v)
     ) {
       clearTimeout(timeout.current);
       set(undefined);
     }
-  }, [v, shadow, min, max]);
+  }, [v, shadow, min, max, muted]);
   const fraction = (shown - min) / (max - min);
   const value =
     units === "color"
@@ -316,8 +318,8 @@ function useGesture({
     "data-signal": signal,
     "data-midi":
       signal &&
-      (/^[0-3]\./.test(signal)
-        ? "abcd"[Number(signal[0])] + signal.slice(1)
+      (/^[0-7]\./.test(signal)
+        ? "abcdefgh"[Number(signal[0])] + signal.slice(1)
         : "mix." + (signal === "level" ? "phones" : signal)),
     "data-shown": shown,
     "data-hint":
@@ -372,6 +374,7 @@ export function Dial(props: Props) {
     <div
       className="dial"
       {...attr}
+      data-disabled={muted || undefined}
       data-hint={hint || attr["data-hint"]}
       data-offset={ghost != null || undefined}
     >
@@ -391,7 +394,7 @@ export function Dial(props: Props) {
           from.current = { x: e.clientX, y: e.clientY, v: shown };
         }}
         onPointerMove={(e) => {
-          if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+          if (!muted && e.currentTarget.hasPointerCapture(e.pointerId)) {
             const a = from.current;
             const next =
               a.v +
@@ -405,7 +408,7 @@ export function Dial(props: Props) {
             );
           }
         }}
-        onDoubleClick={() => change(zero)}
+        onDoubleClick={() => !muted && change(zero)}
         onKeyDown={(e) => {
           if (muted) return;
           const n = e.shiftKey ? step : step * 4;
@@ -496,6 +499,11 @@ const Rail = memo(function Rail(props: FaderProps) {
     !!pitch && (props.pickup != null || !!props.parked),
   );
   const muted = props.muted || locked;
+  const reset = () => {
+    if (muted) return;
+    if (props.onReset) props.onReset();
+    else change(zero);
+  };
   const fill = 100 * (pitch ? 1 - fraction : fraction);
   const style = { "--fill": fill + "%" } as CSSProperties;
   return (
@@ -507,10 +515,11 @@ const Rail = memo(function Rail(props: FaderProps) {
         (small ? "small " : "")
       }
       {...attr}
+      data-disabled={muted || undefined}
       data-hint={hint || attr["data-hint"]}
       data-offset={ghost != null || undefined}
       aria-description={
-        pitch
+        pitch && !muted
           ? (props.pickup != null
               ? "Move to the amber mark to pick up the tempo. "
               : "") + "Shift + drag for fine tempo."
@@ -566,6 +575,7 @@ const Rail = memo(function Rail(props: FaderProps) {
           onPointerMove={(e) => {
             const drag = fine.current;
             if (
+              !muted &&
               drag &&
               drag.id === e.pointerId &&
               e.currentTarget.hasPointerCapture(e.pointerId)
@@ -578,14 +588,11 @@ const Rail = memo(function Rail(props: FaderProps) {
             fine.current = null;
           }}
           onChange={(e) => {
-            if (!fine.current) change(+e.target.value);
+            if (!muted && !fine.current) change(+e.target.value);
           }}
-          onDoubleClick={() => (props.onReset ? props.onReset() : change(zero))}
+          onDoubleClick={reset}
           onKeyDown={(e) => {
-            if (e.key === "Enter") {
-              if (props.onReset) props.onReset();
-              else change(zero);
-            }
+            if (e.key === "Enter") reset();
           }}
         />
       </div>

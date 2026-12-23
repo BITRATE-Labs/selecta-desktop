@@ -8,6 +8,7 @@ pub mod input;
 pub mod motion;
 pub mod preferences;
 pub mod session;
+pub mod sharing;
 use anyhow::{Context, Result, bail, ensure};
 use parking_lot::Mutex;
 use preferences::Profile;
@@ -408,7 +409,10 @@ impl Core {
                         phones: mix.phones,
                         levels: mix.levels.take(),
                     };
-                    let leader = usize::from(b.decks[1].playing && !b.decks[0].playing);
+                    let leader = b
+                        .clock_deck()
+                        .or_else(|| b.decks.iter().position(|d| d.playing))
+                        .unwrap_or(0);
                     let wait = b.wait_bars(leader);
                     let drop = std::array::from_fn::<_, DECKS, _>(|i| b.until_drop(i));
                     let plan = mix.forecast().2;
@@ -434,7 +438,8 @@ impl Core {
                                 let d = planned.decks[n];
                                 (d.id, d.rev) != p.links[n]
                                     || !d.ready()
-                                    || d.owner.is_some_and(|a| a != room.role)
+                                    || (d.owner.is_some_and(|a| a != room.role)
+                                        && !room.shared_control())
                             })
                         {
                             p.dual[l] = false;
@@ -523,7 +528,10 @@ impl Core {
     // Resolve free slots here, with the same lock as local and native picks.
     // Explicit destinations and approved private shares never move.
     pub fn first_free_deck(&self, host: &dyn Platform, s: &Session) -> Result<(usize, u64)> {
-        let role = s.status.lock().role;
+        let (role, shared) = {
+            let status = s.status.lock();
+            (status.role, status.shared_control())
+        };
         let (live, plan) = {
             let live = s.live.lock();
             (live.mix.board, live.mix.forecast().2)
@@ -534,7 +542,7 @@ impl Core {
                 !host.checking(i)
                     && d.id == Id::default()
                     && live.decks[i].id == Id::default()
-                    && d.owner.is_none_or(|owner| owner == role)
+                    && (shared || d.owner.is_none_or(|owner| owner == role))
                     && !d.playing
                     && !d.holding
                     && !d.jog.moving()
@@ -696,7 +704,7 @@ impl Core {
         if m.op == Op::BeatTarget && m.value == MIC as f64 {
             ensure!(host.mic(), "Assign a local microphone in Audio first");
         }
-        if m.op.linkable() && self.pads.lock().dual[m.side & 1] {
+        if m.side < 4 && m.op.linkable() && self.pads.lock().dual[m.side & 1] {
             let board = s.planned();
             let mut p = self.pads.lock();
             if p.dual[m.side & 1] {

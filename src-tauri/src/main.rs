@@ -1,4 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod analytics;
 mod art;
 mod audio;
 mod caption;
@@ -11,6 +12,7 @@ mod explorer;
 mod flags;
 mod headset;
 mod https;
+mod invite;
 mod logs;
 mod midi;
 mod protected;
@@ -375,6 +377,16 @@ fn launch() -> anyhow::Result<()> {
             | "mapping-review"
             | "look"
     );
+    let initial = invite::argument()?;
+    let inbox = root.clone();
+    let mut window_lock = if trial {
+        None
+    } else {
+        let Some(lock) = invite::claim(&root, initial.as_deref())? else {
+            return Ok(());
+        };
+        Some(lock)
+    };
     let desk = Desk::new(root, app_dir.clone(), qa)?;
     desk.start_music_index()?;
     desk.start_bp_sync()?;
@@ -387,6 +399,9 @@ fn launch() -> anyhow::Result<()> {
             let frame=WebviewWindowBuilder::new(app,"main",WebviewUrl::default());
             #[cfg(windows)]
             let frame=frame.initialization_script(explorer::script(app));
+            let frame=if let Some(code)=initial.as_ref() {
+                frame.initialization_script(format!("history.replaceState(null,'','#join={code}')"))
+            } else { frame };
             let frame=if trial {
                 frame.initialization_script(format!("{}({file_lab},{scrub_lab});", include_str!("lab-input.js")))
                     .additional_browser_args("--disable-features=msEdgeSidebarV2,msWebOOUI,CalculateNativeWinOcclusion --disable-backgrounding-occluded-windows --disable-background-networking --disable-renderer-backgrounding --disable-background-timer-throttling --no-first-run")
@@ -419,7 +434,10 @@ fn launch() -> anyhow::Result<()> {
             }
             #[cfg(windows)]
             if trial {caption::behind_desktop_work(&w)?;}
-            if !trial {updates::started(&app_dir)?;}
+            if !trial {
+                invite::listen(w.clone(),inbox)?;
+                updates::started(&app_dir)?;
+            }
             Ok(())
         });
     let app = builder.build(tauri::generate_context!())?;
@@ -466,6 +484,7 @@ fn launch() -> anyhow::Result<()> {
             }
         }
         if let tauri::RunEvent::Exit = event {
+            drop(window_lock.take());
             match ending.updates.relaunch() {
                 Ok(true) => logs::line("updates restart: opening the staged version"),
                 Ok(false) => {}
@@ -476,6 +495,12 @@ fn launch() -> anyhow::Result<()> {
     Ok(())
 }
 fn main() {
+    if env::args_os()
+        .nth(1)
+        .is_some_and(|s| s == "--check-asio-output")
+    {
+        std::process::exit(audio::probe_entry());
+    }
     if let Some(op) = env::args_os().nth(1)
         && (op == "--check-channel" || op == "--verify-channel")
     {

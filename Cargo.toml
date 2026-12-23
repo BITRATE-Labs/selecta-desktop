@@ -1,10 +1,11 @@
 [workspace]
 resolver = "2"
+exclude = ["vendor/maolan-asio"]
 members = ["engine", "room", "desk", "src-tauri", "web/wasm"]
 default-members = ["engine", "room", "desk"]
 
 [workspace.package]
-version = "0.7.7"
+version = "0.7.9"
 edition = "2024"
 
 [workspace.dependencies]

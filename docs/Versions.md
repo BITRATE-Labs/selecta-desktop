@@ -2,6 +2,16 @@
 
 Open **Help → Version and updates**. The app number tells you which fixes you have. The room number tells you whether you can play together. The 0.6.0 installer and 0.6.1 previews require a one-time manual upgrade. Every Windows build checks the public [GitHub releases](https://github.com/BITRATE-Labs/selecta-desktop/releases) and accepts only a release signed with the key built into it.
 
+## What's new in 0.7.9
+
+- Play on up to eight decks. Room 2.13 requires everyone to update, including browser listeners.
+- Find opening tracks, filter by performance history and label sets as you record.
+- Enable Drop Preview in Labs to audition a pair through a separate headphone output.
+- Export a trimmed master and reviewed credits for SoundCloud.
+
+- Stage, SteamVR and ASIO are available. Windows audio remains the startup default.
+- Monitor audio from another Windows playback device in headphones with a separate volume control.
+
 ## What's new in 0.7.7
 
 - Share selected playlists with DJs in a room. Choose who can browse, preview, load or download tracks in Library > Sharing.
@@ -63,7 +73,9 @@ flowchart TD
 
 **Room codes** need the new desktop on each computer. A code replaces the old address-based invitation. Relay version 1 handles pairing. Both encrypted connections then check the mixer protocol before any music moves.
 
-**Room 2.12** adds optional library sharing for admitted DJs. The room clock and both desktops need 2.12 for sharing. Room 2.11 clients can still join.
+**Room 2.13** supports eight decks. Every participant needs room 2.13, including the browser listener. Earlier versions use four-deck snapshots and different Beat FX target numbers.
+
+**Room 2.12** adds optional library sharing for admitted DJs. The room clock and both desktops need 2.12 for sharing. Room 2.11 clients can still join a 2.12 room.
 
 **Room 2.11** requires everyone to update, including browser listeners. Each desktop prepares Studio audio locally and reports when it is ready. The room clock coordinates when Studio starts. Prepared audio stays on each computer. While a browser listener is connected, the whole room uses Instant.
 

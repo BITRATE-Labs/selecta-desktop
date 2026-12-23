@@ -10,6 +10,7 @@ pub mod rate;
 pub mod rhythm;
 pub mod spectrum;
 pub mod take;
+pub mod tonality;
 pub mod track;
 pub use mix::*;
 pub use track::*;

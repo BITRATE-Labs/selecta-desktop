@@ -49,7 +49,7 @@ fn every_flash_target_is_a_control_on_the_desk() {
         let known = if zone == "mix" {
             &actions["mix"][name]
         } else {
-            assert!("abcd".contains(zone), "{target}");
+            assert!(crate::midi::deck_side(zone).is_some(), "{target}");
             &actions["deck"][name]
         };
         assert!(known.is_string(), "{target} is not a MIDI Learn control");

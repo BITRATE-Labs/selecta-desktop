@@ -24,7 +24,7 @@ export async function checkCollections(
     await seen("seen-" + phase);
   }
   const pane = '[data-pane="0"] ';
-  const dialog = 'dialog[open][aria-label="Serato & VirtualDJ"] ';
+  const dialog = 'dialog[open][aria-label="Music libraries"] ';
   const button = (sel: string) =>
     wait(() => document.querySelector<HTMLButtonElement>(sel), sel);
   const close = async () => {
@@ -63,6 +63,7 @@ export async function checkCollections(
   if (reopen) {
     const s = await linked("serato");
     await linked("virtualdj");
+    await linked("itunes");
     await source(s.link.lists[0].key);
     notes.updated = (await ordered(5)).map((id) =>
       id.startsWith("serato:missing:") ? "missing" : id,
@@ -86,18 +87,23 @@ export async function checkCollections(
       saved.catalog.playlists[0].ids.length === 4,
       "offline copy lost on disconnect",
     );
-    notes.remaining = ["Rekordbox", "VirtualDJ"];
+    notes.remaining = ["Rekordbox", "VirtualDJ", "iTunes"];
     return;
   }
 
+  // Start from an unlinked profile. The linked-libraries menu is only
+  // opened below to inspect the result of normal startup discovery.
+  await linked("serato");
+  await linked("virtualdj");
+  const apple = await linked("itunes");
+  notes.discovered = true;
   await send("xml", { method: "choose" });
   const first = (await lib()).songs[0]?.id;
   check(first, "initial edit unavailable");
   await click("linked-libraries");
-  await click("serato-folder");
   await tracksReady("serato");
-  await click("virtualdj-file");
   await tracksReady("virtualdj");
+  await tracksReady("itunes");
   const before = await lib();
   check(before.songs.length === 1, "browsing resolved audio eagerly");
   check(
@@ -107,6 +113,15 @@ export async function checkCollections(
   );
   await shot("linked");
   await close();
+  await source(apple.link.lists[0].key);
+  const appleRows = await ordered(3);
+  check(
+    appleRows[0].startsWith("itunes:") &&
+      appleRows[0] === appleRows[2] &&
+      appleRows[0] !== appleRows[1],
+    "Apple playlist order",
+  );
+  notes.apple = appleRows;
   const crate = (await linked("serato")).link;
   const vinyl = crate.lists[0];
   await source(vinyl.key);

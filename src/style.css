@@ -254,6 +254,18 @@ footer,
 .d {
   --color: var(--d);
 }
+.e {
+  --color: var(--e);
+}
+.f {
+  --color: var(--f);
+}
+.g {
+  --color: var(--g);
+}
+.h {
+  --color: var(--h);
+}
 .boot {
   display: flex;
   align-items: center;
@@ -290,7 +302,69 @@ main.stacking:not(.full) {
   );
   --size: calc(var(--controls-h) + var(--lanes-h) + 7px);
 }
-main.reviewMode {
+main[data-decks="2"] {
+  --deck-count: 2;
+  --deck-rows: 1;
+}
+main[data-decks="6"] {
+  --deck-count: 6;
+  --deck-rows: 3;
+  --mixer-extra: 116px;
+}
+main[data-decks="8"] {
+  --deck-count: 8;
+  --deck-rows: 4;
+  --mixer-extra: 218px;
+}
+/* Preserve the library and an independently operable strip for every deck.
+   Short windows scroll each bank below its last fully visible strip. */
+main:is([data-decks="6"], [data-decks="8"]):not(.full) {
+  --ceiling: max(360px, calc(100vh - 220px));
+  --rows-height: calc(146px * var(--deck-rows));
+  --size: min(max(var(--rows-height), var(--desk-h)), var(--ceiling));
+}
+main[data-decks="8"]:not(.full):not(.reviewMode) {
+  --ceiling: max(360px, calc(100vh - clamp(142px, 100vh - 580px, 220px)));
+}
+main:is([data-decks="6"], [data-decks="8"]).stacking:not(.full) {
+  --controls-h: min(
+    max(var(--rows-height), var(--desk-h)),
+    calc(var(--ceiling) - 119px)
+  );
+  --lanes-h: clamp(
+    112px,
+    var(--waves-h),
+    calc(var(--ceiling) - 7px - var(--controls-h))
+  );
+  --size: calc(var(--controls-h) + var(--lanes-h) + 7px);
+}
+main:is([data-decks="6"], [data-decks="8"]) .deckColumn {
+  overflow-y: auto;
+}
+main:is([data-decks="6"], [data-decks="8"]) .deckColumn > .deck {
+  min-height: 110px;
+}
+main:is([data-decks="6"], [data-decks="8"]):not(.externalMixer) .desk > .mixer {
+  flex-basis: min(calc(var(--mixer-w) + var(--mixer-extra)), 40vw);
+}
+.deckCounts {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.deckCounts span {
+  margin-right: auto;
+}
+.deckCounts button {
+  min-width: 36px;
+}
+.deckCounts button[aria-pressed="true"] {
+  color: var(--accent, #78e8de);
+  background: #1b393c;
+  border-color: currentColor;
+}
+main.reviewMode,
+main.reviewMode:is([data-decks="6"], [data-decks="8"]):not(.full) {
   --ceiling: clamp(
     355px,
     calc(100vh - 386px),
@@ -402,6 +476,15 @@ header nav {
   padding-inline: 10px;
   background: #11151b;
 }
+.sessionLabel[aria-pressed="true"] {
+  color: var(--accent);
+  border-color: currentColor;
+}
+@media (max-width: 1450px) {
+  .sessionLabel > span {
+    display: none;
+  }
+}
 .speakerLevel {
   display: flex;
   align-items: center;
@@ -499,7 +582,7 @@ header nav {
 .stacked {
   position: relative;
   display: grid;
-  grid-template-rows: repeat(4, minmax(0, 1fr));
+  grid-template-rows: repeat(var(--deck-count, 4), minmax(0, 1fr));
   height: var(
     --lanes-h,
     clamp(84px, var(--waves-h), calc(var(--size) - 270px))

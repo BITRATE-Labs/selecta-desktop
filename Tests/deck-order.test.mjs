@@ -1,6 +1,40 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { deckOrder, mixerOrder, deckPairs } from "../src/deck-order.ts";
+import {
+  deckOrder,
+  mixerOrder,
+  deckPairs,
+  jogLayer,
+  visibleDeckCount,
+  shortcutSide,
+} from "../src/deck-order.ts";
+test("a reserved or playing deck reveals its whole pair, within the connected board", () => {
+  const active = [false, false, false, false, false, false, false, false];
+  assert.equal(visibleDeckCount(2, active), 2);
+  assert.equal(visibleDeckCount(5, active), 4);
+  assert.equal(visibleDeckCount(8, active.slice(0, 4)), 4);
+  active[4] = true;
+  assert.equal(visibleDeckCount(4, active), 6);
+  active[7] = true;
+  assert.equal(visibleDeckCount(2, active), 8);
+  assert.equal(visibleDeckCount(8, active), 8);
+});
+test("the upper bank preserves the standard left/right and Shift layout", () => {
+  for (let i = 0; i < 8; i++) {
+    const key = i % 2 ? "l" : "a";
+    assert.equal(shortcutSide(key, !!(i & 2), i >= 4), i);
+  }
+});
+test("jog sides follow physical layers even when the deck layout is mirrored", () => {
+  const labels = (layers, review = false) =>
+    [0, 1, 2, 3].map((i) => jogLayer(i, layers, review));
+  assert.deepEqual(labels([true, false, false, true]), ["L", "", "", "R"]);
+  assert.deepEqual(labels([false, true, true, false]), ["", "R", "L", ""]);
+  assert.deepEqual(labels([false, true, false, false]), [null, "R", null, ""]);
+  const none = [null, null, null, null];
+  assert.deepEqual(labels([false, false, false, false]), none);
+  assert.deepEqual(labels([true, true, false, false], true), none);
+});
 for (const count of [2, 4, 6, 8]) {
   const sides = Array.from({ length: count }, (_, i) => i);
   test(

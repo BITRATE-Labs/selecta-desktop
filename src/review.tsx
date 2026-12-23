@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { firstAfter } from "./transport-view";
 import { useReplayScrub } from "./replay-scrub";
+import { fxDestination, laneCount } from "./deck-coverage";
 import {
   type Snapshot,
   type Side,
@@ -32,14 +33,6 @@ import { beatNames, lengths } from "./controller";
 import { partNames } from "./track-parts";
 import { hits, padEffects, keyboardNotes } from "./music";
 import { type Layout } from "./layout";
-const destination = (n: number) =>
-  n === 4
-    ? "Master"
-    : n === 5
-      ? "Sampler"
-      : n === 6
-        ? "Mic"
-        : "Deck " + letter(n);
 const partGain = (op: string) =>
   op === "high"
     ? "Vocal"
@@ -77,9 +70,7 @@ function describeMove(e: Event, notes: Review["notes"], partEq = e.partEq) {
   const paired = e.change.partner && !["split", "copy_deck"].includes(k);
   const deck =
     prefix +
-    (paired
-      ? letter(side & 1) + " + " + letter((side & 1) + 2)
-      : letter(side)) +
+    (paired ? letter(side & ~2) + " + " + letter(side | 2) : letter(side)) +
     " ";
   const signed = (n: number) => (n > 0 ? "+" : "") + n;
   const slot = Math.abs(value) - 1;
@@ -94,15 +85,26 @@ function describeMove(e: Event, notes: Review["notes"], partEq = e.partEq) {
     case "fx_parts":
       return prefix + "Deck FX · " + partNames(value);
     case "split":
-      return deck + "moved " + partNames(value) + " → " + letter(side ^ 2);
+      return (
+        deck +
+        "moved " +
+        partNames(value) +
+        " → " +
+        letter(e.change.destination ?? side ^ 2)
+      );
     case "copy_deck":
-      return deck + "copied → " + letter(side ^ 1) + " · paused";
+      return (
+        deck +
+        "copied → " +
+        letter(e.change.destination ?? side ^ 1) +
+        " · paused"
+      );
     case "beat_on":
       return prefix + "Beat FX " + (value ? "on" : "off");
     case "beat_select":
       return prefix + "Beat FX · " + beatNames[value];
     case "beat_target":
-      return prefix + "Beat FX → " + destination(value);
+      return prefix + "Beat FX → " + fxDestination(value, sides.length);
     case "beat_time":
       return prefix + "Beat FX · " + lengths[value] + " beat";
     case "beat_depth":
@@ -225,6 +227,17 @@ export function Timeline({
   const title = (id: string) => name(id) + " · " + id.slice(0, 8);
   const [side, select] = useState<Side>(() =>
     meta.passages.some((p) => p.side === 1) ? 1 : (meta.passages[0]?.side ?? 0),
+  );
+  const lanes = useMemo(
+    () =>
+      sides.slice(
+        0,
+        laneCount(
+          4,
+          meta.passages.map((p) => p.side),
+        ),
+      ),
+    [meta.passages],
   );
   const { clicks, edits, audible } = useMemo(() => {
     const clicks = meta.passages.filter((p) => p.side === side);
@@ -513,7 +526,7 @@ export function Timeline({
       )}
       <div className="scrub">
         <div className="laneLabels">
-          {sides.map((i) => (
+          {lanes.map((i) => (
             <b className={cssSide(i)} key={i}>
               {letter(i)}
             </b>
@@ -521,6 +534,7 @@ export function Timeline({
         </div>
         <div
           className="lanes"
+          style={{ height: lanes.length * 10 }}
           onClick={(e) => {
             const box = e.currentTarget.getBoundingClientRect();
             goto(Math.floor(((e.clientX - box.x) * total) / box.width));
@@ -539,7 +553,11 @@ export function Timeline({
                 clock(p.end, true)
               }
               className={cssSide(p.side)}
-              style={{ left: pct(p.start), width: pct(p.end - p.start) }}
+              style={{
+                left: pct(p.start),
+                width: pct(p.end - p.start),
+                top: 1 + p.side * 10,
+              }}
             />
           ))}
           {points.map((m) => (
@@ -593,7 +611,7 @@ export function Timeline({
       </div>
       <div className="passages">
         <div className="joined">
-          {sides.map((i) => (
+          {lanes.map((i) => (
             <button
               data-id={"entries" + i}
               key={i}
@@ -656,7 +674,7 @@ export function Timeline({
                   " · " +
                     beatNames[sound.beat_fx.effect] +
                     " → " +
-                    destination(sound.beat_fx.target)}
+                    fxDestination(sound.beat_fx.target, sides.length)}
                 {(sound.beat_fx?.parts ?? 7) !== 7 &&
                   " · Deck FX on " + partNames(sound.beat_fx!.parts!)}
                 {!!row.levels.sampler && " · Sampler " + db(row.levels.sampler)}

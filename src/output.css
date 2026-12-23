@@ -12,8 +12,14 @@
   line-height: 1.5;
 }
 
-.outputPanel.fullBus {
-  width: min(78rem, 95vw);
+dialog:has(.outputNav) {
+  width: min(82rem, 96vw);
+}
+dialog:has(.outputNav) .audioTabs {
+  flex-wrap: wrap;
+}
+dialog:has(.outputNav) .outputNav {
+  flex-wrap: wrap;
 }
 .fullBus .soundStrip {
   display: grid;
@@ -321,61 +327,15 @@
   }
 }
 .outputPanel {
-  position: fixed;
-  margin: auto;
-  padding: clamp(14px, 1.6rem, 24px);
-  width: min(40rem, 96vw);
-  max-height: min(90vh, calc(100vh - 24px));
-  overflow: auto;
-  overscroll-behavior: contain;
   color: var(--ink);
   font-size: 1.26rem;
-  border: 1px solid #526171;
-  border-radius: 4px;
-  background: #171e27;
-  box-shadow:
-    0 14px 64px #000a,
-    inset 0 1px #ffffff09;
 }
-.outputPanel header,
 .outputReset,
-.processingHead,
-.outputPanel header > div {
+.processingHead {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 0.6rem;
-}
-.outputPanel header {
-  height: auto;
-  min-height: 0;
-  padding: 0;
-  background: none;
-  border: 0;
-  box-shadow: none;
-}
-.outputPanel header > div {
-  background: #0c121b;
-  padding: 3px;
-  border-radius: 4px;
-  gap: 3px;
-}
-.outputPanel header button {
-  border: 0;
-  box-shadow: none;
-  background: none;
-  padding: 0.6rem 0.85rem;
-  color: var(--muted);
-  font-size: 1.24rem;
-  gap: 0.5rem;
-}
-.outputPanel header button[aria-pressed="true"] {
-  color: #95f0e1;
-  background: #21403f;
-}
-.outputPanel header button:hover {
-  color: white;
-  background: #303b48;
 }
 .outputPanel p {
   font-size: 1.15rem;
@@ -475,11 +435,7 @@
   min-height: 2.6rem;
   white-space: nowrap;
 }
-@media (max-height: 600px) {
-  .outputPanel {
-    max-height: calc(100vh - 14px);
-  }
-}
+
 .gainAmount.autoGain > i {
   position: relative;
   height: 0.7rem;

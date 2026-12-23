@@ -90,7 +90,7 @@ The site is a Worker with static assets only (`web/wrangler.jsonc`, Worker `sele
 
    Each result's `console` must show no CSP or CORS errors.
 
-The site has no server code, analytics or third-party scripts. Practice keeps deck settings, the catalogue and folder handles in the browser's IndexedDB; music files are read where they are and never uploaded; listening stores nothing. No cross-origin isolation headers are needed.
+The site uses no third-party scripts. Optional usage reporting requires a configured build and consent. See [Privacy](../docs/Privacy.md). The DJ app keeps deck settings, the catalogue and folder handles in the browser's IndexedDB; files stay local unless shared. No cross-origin isolation headers are needed.
 
 ## Known limits
 

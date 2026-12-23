@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  desktopInvite,
   djLink,
   djInvite,
   deskInvite,
@@ -48,6 +49,12 @@ test("room cursors identify shared controls and ignore private cue", () => {
 test("DJ codes stay in the fragment and short listener codes must be unique", () => {
   const raw = "ABCD-1234-EFGH-5678-WXYZ";
   const url = new URL(djLink(raw)!);
+  assert.equal(pastedCode("`8EWY2U`"), "8EWY2U");
+  assert.equal(pastedCode("```\n" + url.href + "\n```"), raw);
+  assert.equal(desktopInvite(raw), "selecta://join/" + raw);
+  assert.equal(desktopInvite("8EWY2U"), "selecta://join/8EWY2U");
+  assert.equal(desktopInvite("AAAAAA?evil"), undefined);
+
   assert.equal(url.search, "");
   assert.equal(url.pathname, "/");
   assert.equal(url.hash.length, 21);

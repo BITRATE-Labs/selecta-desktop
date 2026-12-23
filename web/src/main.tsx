@@ -30,8 +30,11 @@ import {
   type Status,
 } from "./room";
 import "./web.css";
+import { activate } from "../../src/analytics-runtime";
+import { RadioAnalytics, AnalyticsPreferences } from "../../src/analytics-ui";
 
-const deckName = "ABCD";
+import { radioFrame, type RadioFrame } from "./radio";
+import { PeakHistory, RadioIcon, RadioVolume, Tracks } from "./radio-player";
 const reactionNames: Record<ReactionKind, string> = {
   fire: "Fire",
   hands: "Hands up",
@@ -151,7 +154,7 @@ function Home({ join }: { join: (code: string, name?: string) => void }) {
           spellCheck={false}
           autoComplete="off"
           value={code}
-          onChange={(e) => setCode(e.target.value)}
+          onChange={(e) => setCode(pastedCode(e.target.value))}
         />
         <button disabled={!code.trim()}>Listen</button>
       </form>
@@ -212,14 +215,22 @@ function Home({ join }: { join: (code: string, name?: string) => void }) {
 
 function Footer() {
   return (
-    <footer className="appLinks">
-      <a href="/app" data-id="practice">
-        Open DJ app
-      </a>
-      <a href="/download" className="desktopLink">
-        Download for Windows
-      </a>
-    </footer>
+    <>
+      {" "}
+      <footer className="appLinks ctas">
+        <a href="/app" data-id="practice">
+          <RadioIcon name="decks" />
+          Open DJ app
+          <RadioIcon name="arrow" />
+        </a>
+        <a href="/download" className="desktopLink">
+          <RadioIcon name="windows" />
+          Download for Windows
+          <RadioIcon name="download" />
+        </a>
+      </footer>
+      <AnalyticsPreferences />
+    </>
   );
 }
 
@@ -244,6 +255,7 @@ function Room({
   leave: () => void;
 }) {
   const [status, setStatus] = useState<Status | null>(null);
+  const [frame, setFrame] = useState<RadioFrame>();
   const [volume, setVolume] = useState(0.5);
   const [locked, setLocked] = useState(false);
   const [feed, setFeed] = useState<Feed>(outside);
@@ -275,6 +287,12 @@ function Room({
 
   const onStatus = (s: Status) => {
     setStatus(s);
+    const now = performance.now();
+    setFrame((previous) =>
+      s.kind === "listening"
+        ? radioFrame(previous, s.view.decks, s.peak, now)
+        : undefined,
+    );
     if (s.kind !== "listening") return;
     shown.current = s.view;
     const { feed: next, bubbles: fresh } = readRoom(feedRef.current, {
@@ -401,156 +419,152 @@ function Room({
   }, [title]);
   const view = status?.kind === "listening" ? status.view : shown.current;
   const stopped = status?.kind === "stopped" ? status : null;
-  const playing =
-    view?.decks.map((d, i) => ({ ...d, i })).filter((d) => d.title) ?? [];
   const listener = feed.access === "listener";
   const others = feed.count - feed.names.length;
   const ask = asking && feed.ask !== "declined" ? "pending" : feed.ask;
   return (
     <main className="room">
+      <RadioAnalytics status={status} audible={volume > 0 && !locked} />
       {status?.kind === "listening" && view && (
         <RoomToast room={view} hidden={!!notice} />
       )}
       <header>
-        <h1>{title}</h1>
-        <button className="plain" onClick={leave}>
-          Leave
+        <div className="brand">
+          <img src="/selecta.svg" alt="" width={33} height={28} />
+          Selecta <span>Radio</span>
+        </div>
+        <button className="leave" onClick={leave}>
+          <RadioIcon name="exit" /> Leave
         </button>
       </header>
-      {!status ? (
-        <button className="start" onClick={start}>
-          Start listening
-        </button>
-      ) : stopped ? (
-        <section className="stopped" role="alert">
-          <p className={"state stopped " + stopped.stop}>{stopped.message}</p>
-          <div className="actions">
-            {stopped.stop === "outdated" ? (
-              <button onClick={() => location.reload()}>Reload</button>
-            ) : (
-              <button onClick={start}>Try again</button>
-            )}
-            <button className="plain" onClick={leave}>
-              Back to rooms
-            </button>
-          </div>
-        </section>
-      ) : (
-        <>
-          {locked && (
-            <button
-              className="start"
-              onClick={() => void room.current?.ctx.resume()}
-            >
-              Enable sound
-            </button>
+      <div className="player">
+        <div className="hero">
+          {status && !stopped && (
+            <p className={"state " + status.kind} aria-live="polite">
+              <i />
+              {describe(status, frame)}
+            </p>
           )}
-          <p className={"state " + status.kind} aria-live="polite">
-            {describe(status)}
-          </p>
-          {view && (
-            <div className="stage">
-              <Bubbles listen={listen} />
-              {status.kind === "listening" && (
-                <Cursors points={view.pointers} />
-              )}
-              <ul className="decks">
-                {playing.length === 0 && (
-                  <li className="quiet">No tracks loaded yet.</li>
-                )}
-                {playing.map((d) => (
-                  <li
-                    key={d.i}
-                    className={d.playing && d.level > 0.001 ? "live" : ""}
-                  >
-                    <span className="deck">{deckName[d.i]}</span>
-                    <span className="track">
-                      {d.title}
-                      {d.artist && <span className="quiet"> {d.artist}</span>}
-                    </span>
-                    <span className="quiet">{d.dj ?? ""}</span>
-                  </li>
-                ))}
-              </ul>
+          <h1>{title}</h1>
+          {view && !stopped && status?.kind === "listening" && (
+            <div className="who">
+              <RadioIcon name="people" />
+              {view.people.length + (view.people.length === 1 ? " DJ" : " DJs")}
+              <b>·</b>
+              <RadioIcon name="phones" />
+              <span data-id="audience-count">
+                {feed.count ? feed.count + " listening" : "No one listening"}
+              </span>
             </div>
           )}
-          {view && (
-            <section className="audience" aria-labelledby="audience">
-              <p>
-                {view.people.length
-                  ? "DJs: " + view.people.map((p) => p.name || "DJ").join(", ")
-                  : "No DJs connected."}
+          {frame && <PeakHistory history={frame.history} />}
+          {!status ? (
+            <button className="start" onClick={start}>
+              Start listening
+            </button>
+          ) : stopped ? (
+            <section className="stopped" role="alert">
+              <p className={"state stopped " + stopped.stop}>
+                {stopped.message}
               </p>
-              <h2 id="audience" data-id="audience-count">
-                {feed.count ? feed.count + " listening" : "No one listening"}
-              </h2>
-              {!!feed.names.length && (
-                <p className="quiet" data-id="audience-names">
-                  {feed.names.join(", ")}
-                  {others > 0 &&
-                    " and " + others + (others === 1 ? " other" : " others")}
-                </p>
-              )}
-              {feed.settings?.reactions && (
-                <div className="reactionPicker" role="group" aria-label="React">
-                  {(Object.keys(reactionKinds) as ReactionKind[]).map((k) => (
-                    <button
-                      key={k}
-                      className="bare"
-                      data-id={"react-" + k}
-                      aria-label={reactionNames[k]}
-                      onClick={() => react(k)}
-                    >
-                      {reactionKinds[k]}
-                    </button>
-                  ))}
-                </div>
-              )}
-              {feed.settings && !feed.settings.reactions && (
-                <p className="quiet">The host turned reactions off.</p>
-              )}
-              {listener && feed.settings?.requests && (
-                <div className="playAsk">
-                  {askText[ask] && <span>{askText[ask]}</span>}
-                  {(ask === "idle" || ask === "declined") && (
-                    <button data-id="request-play" onClick={request}>
-                      {ask === "declined" ? "Ask again" : "Request to play"}
-                    </button>
-                  )}
-                </div>
-              )}
-              {dj && (
-                <p className="accepted" data-id="accepted">
-                  You’re in. {taking}
-                </p>
-              )}
-              {notice && (
-                <p className="notice" role="status">
-                  {notice}
-                </p>
-              )}
+              <div className="actions">
+                {stopped.stop === "outdated" ? (
+                  <button onClick={() => location.reload()}>Reload</button>
+                ) : (
+                  <button onClick={start}>Try again</button>
+                )}
+                <button className="plain" onClick={leave}>
+                  Back to rooms
+                </button>
+              </div>
             </section>
+          ) : (
+            <>
+              {locked && (
+                <button
+                  className="start"
+                  onClick={() => void room.current?.ctx.resume()}
+                >
+                  Enable sound
+                </button>
+              )}
+              <RadioVolume volume={volume} change={setVolume} />
+            </>
           )}
-          <div className="controls">
-            <meter
-              min={0}
-              max={1}
-              value={status.kind === "listening" ? status.peak : 0}
-              aria-label="Master level"
-            />
-            <label>
-              Volume
-              <input
-                type="range"
-                min={0}
-                max={1}
-                step={0.01}
-                value={volume}
-                onChange={(e) => setVolume(+e.target.value)}
-              />
-            </label>
+        </div>
+        {view && !stopped && (
+          <div className="stage">
+            <Bubbles listen={listen} />
+            <Tracks decks={view.decks} frame={frame} />
           </div>
-        </>
+        )}
+      </div>
+      {view && !stopped && status?.kind === "listening" && (
+        <section className="audience" aria-label="People and reactions">
+          <div className="radioActions">
+            {feed.settings?.reactions && (
+              <div
+                className="reactionPicker buttons"
+                role="group"
+                aria-label="React"
+              >
+                {(Object.keys(reactionKinds) as ReactionKind[]).map((k) => (
+                  <button
+                    key={k}
+                    data-id={"react-" + k}
+                    aria-label={reactionNames[k]}
+                    onClick={() => react(k)}
+                  >
+                    {reactionKinds[k]}
+                  </button>
+                ))}
+              </div>
+            )}
+            {feed.settings && !feed.settings.reactions && (
+              <p className="quiet">The host turned reactions off.</p>
+            )}
+            {listener && feed.settings?.requests && (
+              <div className="playAsk">
+                {askText[ask] && <span>{askText[ask]}</span>}
+                {(ask === "idle" || ask === "declined") && (
+                  <button
+                    className="request"
+                    data-id="request-play"
+                    onClick={request}
+                  >
+                    <RadioIcon name="decks" />
+                    {ask === "declined" ? "Ask again" : "Request to play"}
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+          <div className="people">
+            <p>
+              {view.people.length
+                ? "DJs: " + view.people.map((p) => p.name || "DJ").join(", ")
+                : "No DJs connected."}
+            </p>
+            {!!feed.names.length && (
+              <p data-id="audience-names">
+                Listening: {feed.names.join(", ")}
+                {others > 0 &&
+                  " and " + others + (others === 1 ? " other" : " others")}
+              </p>
+            )}
+          </div>
+          {!!view.pointers?.length && <Cursors points={view.pointers} />}
+          {dj && (
+            <p className="accepted" data-id="accepted">
+              You’re in. {taking}
+            </p>
+          )}
+          {notice && (
+            <p className="notice" role="status">
+              {notice}
+            </p>
+          )}
+        </section>
       )}
       {gate && (
         <NameGate
@@ -606,7 +620,7 @@ function NameGate({
   );
 }
 
-function describe(s: Status): string {
+function describe(s: Status, frame?: RadioFrame): string {
   switch (s.kind) {
     case "starting":
       return "Starting audio";
@@ -621,13 +635,14 @@ function describe(s: Status): string {
     case "stopped":
       return s.message;
     case "listening":
-      return s.view.decks.some((d) => d.playing && d.level > 0.001)
+      return frame?.channels.some((c) => c.label === "In mix")
         ? "Live"
-        : "Connected. Nothing playing";
+        : "Connected";
   }
 }
 
 function App() {
+  useEffect(() => activate("radio"), []);
   const problem = unsupported();
   const [room, setRoom] = useState<{ code: string; name?: string } | null>(
     null,

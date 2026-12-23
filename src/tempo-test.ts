@@ -141,7 +141,7 @@ export async function tempoTest(
     await click("record");
     for (const i of decks) await click("play" + i);
     await until("four decks", (s) =>
-      s.view.board.decks.every((d) => d.playing && d.lock),
+      s.view.board.decks.slice(0, 4).every((d) => d.playing && d.lock),
     );
     const observations = [];
     for (const leader of [0, 1] as const) {
@@ -153,9 +153,9 @@ export async function tempoTest(
         "all following",
         (s) =>
           s.view.board.tempo_master === leader &&
-          s.view.board.decks.every(
-            (d, i) => i === leader || (d.sync && d.leader === leader),
-          ),
+          s.view.board.decks
+            .slice(0, 4)
+            .every((d, i) => i === leader || (d.sync && d.leader === leader)),
       );
       for (const mode of ["detail", "overview"]) {
         for (const i of [1, 0] as const) {
@@ -198,7 +198,9 @@ export async function tempoTest(
           const source = released.board.decks[leader];
           check(
             released.board.tempo_master === leader &&
-              released.board.decks.every((d) => d.starts === 1 && d.playing),
+              released.board.decks
+                .slice(0, 4)
+                .every((d) => d.starts === 1 && d.playing),
             "changed master or started twice",
           );
           const error = Math.abs(
@@ -215,9 +217,9 @@ export async function tempoTest(
                 mode +
                 " follower drag",
             );
-          const beats = released.board.decks.map(
-            (d) => ((d.pos - d.marks.grid) * d.marks.bpm) / 2880000,
-          );
+          const beats = released.board.decks
+            .slice(0, 4)
+            .map((d) => ((d.pos - d.marks.grid) * d.marks.bpm) / 2880000);
           const phase = Math.max(
             ...beats.map((b) =>
               Math.abs(b - beats[leader] - Math.round(b - beats[leader])),

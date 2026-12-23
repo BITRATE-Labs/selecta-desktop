@@ -99,7 +99,7 @@ export function SharingPanel({
           {detail && <small data-hint={device}>{detail}</small>}
           {device && (
             <select
-              aria-label={"Friend status for " + label}
+              aria-label={"Saved device status for " + label}
               value={friend ? (friend.trusted ? "trusted" : "friend") : "none"}
               onChange={(e) => {
                 const status = e.target.value;
@@ -109,9 +109,9 @@ export function SharingPanel({
                 setFriends(next);
               }}
             >
-              <option value="none">Not a friend</option>
-              <option value="friend">Friend</option>
-              <option value="trusted">Trusted friend</option>
+              <option value="none">Unsaved</option>
+              <option value="friend">Saved device</option>
+              <option value="trusted">Trusted device</option>
             </select>
           )}
         </th>
@@ -200,11 +200,11 @@ export function SharingPanel({
               </tr>
             </thead>
             <tbody>
-              {row("Trusted friends", ["trusted", "friends", "room"])}
+              {row("Trusted devices", ["trusted", "friends", "room"])}
               {row(
-                "All friends",
+                "All saved devices",
                 ["friends", "room"],
-                "Includes trusted friends",
+                "Includes trusted devices",
               )}
               {row("All room DJs", ["room"], "Includes future rooms")}
             </tbody>
@@ -231,7 +231,7 @@ export function SharingPanel({
             <tbody>
               <tr>
                 <th colSpan={visible.length + 2}>
-                  Devices · Friend status applies across your library
+                  Saved devices · Applies across your library
                 </th>
               </tr>
               {!devices.size && (
@@ -261,7 +261,7 @@ export function SharingPanel({
         </p>
         <p>
           Default follows the first matching rule for the session, device,
-          trusted friends, all friends or room. Clearing Browse blocks access.
+          trusted devices, saved devices or room. Clearing Browse blocks access.
         </p>
         <p className="sharingNotice">
           DJ playback shares audio with the room. Add tracks uses matching files

@@ -15,6 +15,32 @@ export const loadFeatures = () =>
   send<Features>("features").then((f) => void (features = f), complain);
 
 // Testing builds only: overrides apply at the next start.
+export const featureOptions = () => features.list;
+const listeners = new Set<() => void>();
+export function subscribeFeatures(refresh: () => void) {
+  listeners.add(refresh);
+  return () => {
+    listeners.delete(refresh);
+  };
+}
+let saving = false;
+export const savingFeatures = () => saving;
+export async function setFeature(name: Flag, enabled: boolean) {
+  if (saving) return;
+  saving = true;
+  listeners.forEach((refresh) => refresh());
+  try {
+    await send("feature_set", { name, on: enabled });
+    features.list = features.list.map((f) =>
+      f.name === name ? { ...f, next: enabled } : f,
+    );
+  } catch (error) {
+    complain(error);
+  } finally {
+    saving = false;
+    listeners.forEach((refresh) => refresh());
+  }
+}
 export const developmentMenu = (): Record<
   string,
   { name: string; selected: boolean; run: () => void }[]
@@ -24,11 +50,7 @@ export const developmentMenu = (): Record<
         Development: features.list.map((f) => ({
           name: f.label + (f.next === on(f.name) ? "" : " · after restart"),
           selected: f.next,
-          run: () =>
-            void send("feature_set", { name: f.name, on: !f.next }).then(
-              () => void (f.next = !f.next),
-              complain,
-            ),
+          run: () => void setFeature(f.name, !f.next),
         })),
       }
     : {};

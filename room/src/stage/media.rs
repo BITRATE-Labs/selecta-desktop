@@ -5,6 +5,9 @@ use std::ops::Range;
 pub(super) const LOOKBACK: usize = 2;
 pub(super) const LEAD: usize = 4;
 pub(super) const DEPTH: usize = 6;
+// Preserve the four-deck relay's headroom (36 ms per page for four
+// quarter-second streams). Pace both browser and native clients alike.
+pub(super) const RELAY_PAGE_MS: u64 = 144 / DECKS as u64;
 
 pub(super) fn digest(b: &[u8]) -> Id {
     Id(Sha256::digest(b).into())

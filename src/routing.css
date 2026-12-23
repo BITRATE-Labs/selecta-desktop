@@ -486,3 +486,39 @@
   margin-top: 8px;
   width: 100%;
 }
+
+.computerCue {
+  display: grid;
+  gap: 8px;
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+  min-width: 0;
+}
+.computerCue > div,
+.computerCue label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.computerCue select {
+  width: 100%;
+  min-width: 0;
+}
+.computerCue input {
+  flex: 1;
+  min-width: 0;
+}
+.computerCue output {
+  width: 5ch;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.computerCue button {
+  min-width: 64px;
+}
+.computerCue button[aria-pressed="true"] {
+  background: #75e7db;
+  color: #071618;
+}

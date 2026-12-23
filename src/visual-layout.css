@@ -213,3 +213,17 @@
 .vlInspector .vlDuplicate {
   width: 100%;
 }
+.vlExchange {
+  display: grid;
+  gap: 0.6rem;
+  min-width: 0;
+  margin-bottom: 1rem;
+}
+.vlExchange select {
+  display: block;
+  width: 100%;
+}
+.vlExchange [role="alert"] {
+  color: var(--amber);
+  overflow-wrap: anywhere;
+}

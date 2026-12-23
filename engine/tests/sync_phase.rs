@@ -131,10 +131,12 @@ fn hand_set_loops_round_to_a_pad_length_and_never_slip() {
 
 #[test]
 fn hand_offsets_hold_while_touched_and_the_release_rule_is_explicit() {
-    // Nudge is a deliberate move with no release. It stays until the next
-    // Play, loop exit, seek, Sync press, master change or jog release.
+    // Nudge has no release. Keep the deliberate offset and matched tempo.
     let mut b = running();
+    let tempo = b.bpm(1);
     act(&mut b, 1, Op::Nudge, 0.04);
+    assert!(!b.decks[1].sync);
+    assert_eq!(b.bpm(1), tempo);
     b.advance(48_000);
     assert!((offset(&b) - offset(&b).round() - 0.04).abs() < 1e-6);
 

@@ -60,6 +60,10 @@ pub struct TrackInfo {
     pub key: String,
     pub bpm: f64,
     pub isrc: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub release_date: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub genre: String,
     pub seconds: f64,
 }
 

@@ -379,7 +379,6 @@ impl Pump {
         let mut heard = sent;
         // A late arrival needs several pages at once. Spreading that
         // initial burst keeps the uplink available for the room clock.
-        // One 250 ms page every 36 ms still covers four running decks.
         let pace = self.bulk && ws.get_ref().relayed();
         let mut send_after = sent;
         while !self.close.load(Ordering::Acquire) {
@@ -396,7 +395,7 @@ impl Pump {
                 }
                 let at = (Instant::now() + self.delay).max(send_after);
                 if pace && !m.is_empty() {
-                    send_after = at + Duration::from_millis(36);
+                    send_after = at + Duration::from_millis(media::RELAY_PAGE_MS);
                 }
                 buffer.push_back((at, m));
             }

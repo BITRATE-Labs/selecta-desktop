@@ -32,6 +32,15 @@ impl Membership {
 
 impl Clock {
     pub(super) fn deny(&self, cookie: Cookie, admission: Cookie, listener: bool) -> Option<Exit> {
+        if self.turn.timing.hosted
+            && !self
+                .participants
+                .values()
+                .any(|p| p.person.access != Access::Listener)
+            && (listener || self.owner_claim != Some(cookie))
+        {
+            return Some(Exit::Expired);
+        }
         if self.members.blocked.contains(&cookie) {
             Some(Exit::Removed)
         } else if !listener

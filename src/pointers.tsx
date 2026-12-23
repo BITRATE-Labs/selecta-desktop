@@ -55,7 +55,7 @@ const leave: Point = { target: 0, x: 0, y: 0, click: false };
 const interactive = "[data-midi],[data-point]";
 const root = "[data-point]";
 const privateControl =
-  /^(?:[abcd]\.cue|mix\.(?:blend|phones|mastercue|samplecue))$/;
+  /^(?:[abcdefgh]\.cue|mix\.(?:blend|phones|mastercue|samplecue))$/;
 function code(el: HTMLElement) {
   const token = el.dataset.point || el.dataset.midi;
   if (!token || privateControl.test(token)) return 0;
@@ -88,6 +88,7 @@ export function sharePointer() {
     busy = false,
     inside = false,
     ended = false,
+    settle = 0,
     timer = 0;
   let tap: Point | undefined, move: Point | undefined;
   function flush() {
@@ -113,6 +114,7 @@ export function sharePointer() {
   function hide() {
     if (!inside) return;
     inside = false;
+    window.clearTimeout(settle);
     move = leave;
     flush();
   }
@@ -138,10 +140,20 @@ export function sharePointer() {
       y: normalize((e.clientY - rect.top) / rect.height),
       click: e.type === "pointerdown",
     };
+    window.clearTimeout(settle);
     if (point.click) {
       tap = point;
       move = undefined;
-    } else move = point;
+    } else {
+      move = point;
+      // A busy control channel may drop the last sample in a burst. Reassert
+      // the resting position once, never a click or a periodic heartbeat.
+      settle = window.setTimeout(() => {
+        if (ended || !inside || move || tap) return;
+        move = point;
+        flush();
+      }, 120);
+    }
     flush();
   }
   window.addEventListener("pointermove", track, true);
@@ -150,6 +162,7 @@ export function sharePointer() {
   document.documentElement.addEventListener("pointerleave", hide);
   return () => {
     ended = true;
+    window.clearTimeout(settle);
     window.clearTimeout(timer);
     window.removeEventListener("pointermove", track, true);
     window.removeEventListener("pointerdown", track, true);

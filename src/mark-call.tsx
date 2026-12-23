@@ -30,8 +30,25 @@ type Props = {
   s: Snapshot;
   songs: (Song | undefined)[];
   disabled: boolean;
+  snapInTransport?: boolean;
 };
-function Align({ s, i, songs }: Props) {
+export function TransportSnap(props: Props) {
+  return (
+    <Align
+      key={props.s.view.board.decks.map((d) => d.rev + ":" + d.id).join("/")}
+      {...props}
+      snapOnly
+    />
+  );
+}
+function Align({
+  s,
+  i,
+  songs,
+  disabled,
+  snapInTransport,
+  snapOnly,
+}: Props & { snapOnly?: boolean }) {
   const publish = useContext(SetAlignment);
   const { tags } = useContext(MixContext);
   const anchor = useRef<HTMLButtonElement>(null);
@@ -200,39 +217,44 @@ function Align({ s, i, songs }: Props) {
   const reference = snapLeader(s.view.board.decks, master, i);
   return (
     <>
-      <button
-        ref={anchor}
-        className="alignButton"
-        aria-pressed={open}
-        data-id={"align-" + i}
-        onClick={() => void begin()}
-        {...hint(
-          "Align",
-          "Click two waveform cues. The second deck moves and plays or pauses to match the first, even if it’s master. Esc cancels.",
-        )}
-        aria-label={"Align cues on deck " + letter(i)}
-      >
-        <Icon name="alignCues" size={15} />
-      </button>
-      <button
-        className="alignButton smartSnapButton"
-        data-id={"smart-snap-" + i}
-        disabled={reference == null}
-        {...hint(
-          "Smart Snap",
-          master === i
-            ? reference == null
-              ? "Play exactly one other deck to move the master."
-              : "Move the master to match deck " + letter(reference) + "."
-            : master == null
-              ? "Choose a tempo master first."
-              : "Match this deck’s cues and play state to the tempo master.",
-        )}
-        aria-label={"Smart Snap on deck " + letter(i)}
-        onClick={() => void begin(true)}
-      >
-        <Icon name="smartSnap" size={20} />
-      </button>
+      {!snapOnly && (
+        <button
+          ref={anchor}
+          className="alignButton"
+          aria-pressed={open}
+          data-id={"align-" + i}
+          onClick={() => void begin()}
+          {...hint(
+            "Align",
+            "Click two waveform cues. The second deck moves and plays or pauses to match the first, even if it’s master. Esc cancels.",
+          )}
+          aria-label={"Align cues on deck " + letter(i)}
+        >
+          <Icon name="alignCues" size={15} />
+        </button>
+      )}
+      {!snapInTransport && (
+        <button
+          ref={snapOnly ? anchor : undefined}
+          className="alignButton smartSnapButton"
+          data-id={"smart-snap-" + i}
+          disabled={disabled || !s.room?.online || reference == null}
+          {...hint(
+            "Smart Snap",
+            master === i
+              ? reference == null
+                ? "Play exactly one other deck to move the master."
+                : "Move the master to match deck " + letter(reference) + "."
+              : master == null
+                ? "Choose a tempo master first."
+                : "Match this deck’s cues and play state to the tempo master.",
+          )}
+          aria-label={"Smart Snap on deck " + letter(i)}
+          onClick={() => void begin(true)}
+        >
+          <Icon name="smartSnap" size={20} />
+        </button>
+      )}
     </>
   );
 }
@@ -255,7 +277,7 @@ function MemoryButton({ i, s, disabled }: Props) {
       disabled={disabled}
       className={"memoryAdd" + (saved ? " saved" : "")}
       data-id={"memory-add" + i}
-      data-midi={"abcd"[i] + ".memory"}
+      data-midi={"abcdefgh"[i] + ".memory"}
       aria-label={"Save memory cue on deck " + letter(i)}
       {...hint(
         "Save memory cue",
@@ -298,7 +320,7 @@ export function MarkJumps(props: Props) {
             key={k}
             disabled={disabled || !p}
             aria-label={action + " on deck " + letter(i)}
-            data-midi={"abcd"[i] + (k ? ".next" : ".prev")}
+            data-midi={"abcdefgh"[i] + (k ? ".next" : ".prev")}
             data-id={(k ? "memory-next" : "memory-prev") + i}
             {...hint(
               action,
@@ -333,7 +355,7 @@ export function MarkJumps(props: Props) {
       <button
         disabled={disabled || (looping && size < 0.125 - 1e-6)}
         data-id={"loop-in" + i}
-        data-midi={"abcd"[i] + ".loopin"}
+        data-midi={"abcdefgh"[i] + ".loopin"}
         className="edgeLoop"
         aria-pressed={looping || pin != null}
         aria-label={looping ? "Halve loop" : "Loop in"}
@@ -368,7 +390,7 @@ export function MarkJumps(props: Props) {
             : pin == null)
         }
         data-id={"loop-out" + i}
-        data-midi={"abcd"[i] + ".loopout"}
+        data-midi={"abcdefgh"[i] + ".loopout"}
         className="edgeLoop"
         aria-pressed={looping}
         aria-label={looping ? "Double loop" : "Loop out"}

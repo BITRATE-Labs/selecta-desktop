@@ -1,3 +1,4 @@
+import { Findings, useFindings } from "./enrichment";
 import { createContext, useState } from "react";
 import type { Song } from "./api";
 import { Pop } from "./widgets";
@@ -59,10 +60,19 @@ function TrackForm({
   count: number;
   index: number;
 }) {
+  const finding = useFindings(original);
+  const baseGenre = finding?.fields.Genre?.value ?? original?.meta?.Genre ?? "";
+  const baseEnergy = finding?.fields.energy?.value ?? original?.energy ?? 0;
+  const modelTitle = finding?.fields.title?.value;
+  const modelArtist = finding?.fields.artist?.value;
   const [suggestion] = useState(() => cleanupMetadata(song));
   const [styles] = useState(() => suggestStyles(song));
-  const [title, setTitle] = useState(suggestion.title ?? song.title);
-  const [artist, setArtist] = useState(suggestion.artist ?? song.artist);
+  const [title, setTitle] = useState(
+    suggestion.title ?? (song.title || String(modelTitle ?? "")),
+  );
+  const [artist, setArtist] = useState(
+    suggestion.artist ?? (song.artist || String(modelArtist ?? "")),
+  );
   const [genre, setGenre] = useState(
     [song.meta?.Genre, ...styles].filter(Boolean).join("; "),
   );
@@ -92,9 +102,8 @@ function TrackForm({
       const patch: LocalTags = {};
       if (title.trim() !== original.title) patch.title = title.trim();
       if (artist.trim() !== original.artist) patch.artist = artist.trim();
-      if (genre.trim() !== (original.meta?.Genre ?? ""))
-        patch.genre = genre.trim();
-      if (energy) patch.energy = energy;
+      if (genre.trim() !== baseGenre) patch.genre = genre.trim();
+      if (energy && energy !== baseEnergy) patch.energy = energy;
       saved(
         saveTags(localStorage, original, reset ? undefined : patch, bindings),
       );
@@ -108,8 +117,8 @@ function TrackForm({
   const changed =
     song.title !== original?.title ||
     song.artist !== original?.artist ||
-    song.meta?.Genre !== original?.meta?.Genre ||
-    !!song.energy;
+    (song.meta?.Genre ?? "") !== baseGenre ||
+    (song.energy ?? 0) !== baseEnergy;
   return (
     <div className="tagReview">
       <div className="tagSource">
@@ -119,6 +128,9 @@ function TrackForm({
         <strong>{[song.artist, song.title].filter(Boolean).join(" / ")}</strong>
         {song.meta?.Genre}
       </div>
+      {finding && Object.keys(finding.fields).length > 0 && (
+        <Findings row={finding} />
+      )}
       {suggestion.reasons.length > 0 && (
         <span>{suggestion.reasons.join(" · ")}</span>
       )}
@@ -190,7 +202,7 @@ function TrackForm({
             disabled={!available}
             onClick={() => save(true)}
           >
-            Restore original
+            {finding ? "Clear manual edits" : "Restore original"}
           </button>
         )}
         <span className="grow" />

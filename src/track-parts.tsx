@@ -1,3 +1,4 @@
+import { useVisibleSides } from "./deck-count";
 import { on } from "./flags";
 import { useRef, useState } from "react";
 import {
@@ -8,7 +9,6 @@ import {
   issue,
   letter,
   mayUse,
-  sides,
   type Side,
   type Deck,
   type StemProgress,
@@ -104,6 +104,14 @@ export function StemCoverage({
           .join(", ") || "No prepared sections yet"
       }
     >
+      {compact &&
+        p.vocals?.map(([a, b]) => (
+          <span
+            className="vocalSection"
+            key={a}
+            style={geometry(a / 12, b / 12)}
+          />
+        ))}
       {spans.map(({ from, until }) => (
         <i key={from} style={geometry(from, until)} />
       ))}
@@ -118,7 +126,11 @@ export function StemCoverage({
 function Quality({ s, i }: { s: Snapshot; i: Side }) {
   const d = s.view.board.decks[i],
     state = s.stems?.decks[i];
-  if (!d.length || s.review || !on("stems")) return null;
+  if (!d.length || s.review) return null;
+  if (!on("stems"))
+    return "__TAURI_INTERNALS__" in window ? null : (
+      <small>Instant separation · Studio requires the desktop app.</small>
+    );
   if (!s.stems) return <small>Studio unavailable. Using Instant.</small>;
   const shared = !!s.room && s.room.role !== "solo";
   const p = state?.id === d.id && state.rev === d.rev ? state : null;
@@ -237,11 +249,14 @@ export function TrackParts({
   const b = s.view.board;
   const d = b.decks[i];
   const linked = (i ^ 2) as Side;
-  const [j, setTarget] = useState<Side>(linked);
+  const sides = useVisibleSides();
+  const [selected, setTarget] = useState<Side>(linked);
+  const j = sides.includes(selected) ? selected : ((i ^ 1) as Side);
   const other = b.decks[j];
   const pair = b.decks[linked];
-  const dual = s.pads.dual[i & 1];
+  const dual = i < 4 && s.pads.dual[i & 1];
   const bits = d.parts ?? 7;
+  const solo = (bit: number) => act(i, d, "parts", bits === bit ? 7 : bit);
   const direct = external(s.audio, i);
   const blocked = readOnly || direct;
   const busy = other.playing || other.jog?.touch || other.jog?.reverse;
@@ -287,12 +302,19 @@ export function TrackParts({
             disabled={blocked}
             key={bit}
             aria-label={name + " on deck " + letter(i)}
-            data-midi={"abcd"[i] + "." + icon.replace("song", "inst")}
+            data-midi={"abcdefgh"[i] + "." + icon.replace("song", "inst")}
             data-id={"part-" + i + "-" + bit}
-            data-hint={name}
+            data-hint={
+              name +
+              (bits === bit
+                ? " · Shift + click to restore all"
+                : " · Shift + click to solo")
+            }
             data-stem={bit}
             aria-pressed={!!(bits & bit)}
-            onClick={() => act(i, d, "toggle_part", bit)}
+            onClick={(e) =>
+              e.shiftKey ? solo(bit) : act(i, d, "toggle_part", bit)
+            }
           >
             <Icon name={icon} size={16} />
             <span>{bit === 4 ? "Inst" : name}</span>
@@ -317,7 +339,11 @@ export function TrackParts({
             (bits !== 7 || d.part_eq || dual ? " lit" : "")
           }
           data-id={"parts-" + i}
-          aria-label={"Track parts and dual control " + letter(i)}
+          aria-label={
+            (i < 4 && sides.includes(linked)
+              ? "Track parts and dual control "
+              : "Track parts ") + letter(i)
+          }
           data-hint="Move a part or link decks"
           aria-description={title}
           popoverTarget={name}
@@ -359,6 +385,28 @@ export function TrackParts({
           <Quality i={i} s={s} />
         </fieldset>
         <fieldset disabled={blocked}>
+          <div className="partStrip" role="group" aria-label="Solo a part">
+            {sources.map(({ name, bit }) => (
+              <button
+                key={bit}
+                type="button"
+                data-id={"solo-part-" + i + "-" + bit}
+                disabled={!d.length}
+                aria-label={bits === bit ? "Restore all parts" : "Solo " + name}
+                aria-pressed={bits === bit}
+                data-hint={
+                  bits === bit
+                    ? "Restore all parts"
+                    : "Play only " + name.toLowerCase()
+                }
+                onClick={() => solo(bit)}
+              >
+                {bits === bit
+                  ? "Restore all"
+                  : "Solo " + (bit === 4 ? "Inst" : name)}
+              </button>
+            ))}
+          </div>
           <div className="partEqRow">
             <button
               data-id={"part-eq-" + i}
@@ -423,24 +471,26 @@ export function TrackParts({
             </small>
           </div>
         </fieldset>
-        <button
-          className="dualKey"
-          data-id={"dual-" + i}
-          aria-pressed={dual}
-          disabled={
-            !!s.review ||
-            (!dual &&
-              (blocked ||
-                (!!pair.owner && !mayUse(pair, s)) ||
-                !pair.length ||
-                external(s.audio, linked)))
-          }
-          onClick={() => issue("dual", { side: i })}
-        >
-          <Icon name="link" size={15} />
-          Dual control · {(i & 1) + 1} + {(i & 1) + 3}
-          <strong>{dual ? "On" : "Off"}</strong>
-        </button>
+        {i < 4 && sides.includes(linked) && (
+          <button
+            className="dualKey"
+            data-id={"dual-" + i}
+            aria-pressed={dual}
+            disabled={
+              !!s.review ||
+              (!dual &&
+                (blocked ||
+                  (!!pair.owner && !mayUse(pair, s)) ||
+                  !pair.length ||
+                  external(s.audio, linked)))
+            }
+            onClick={() => issue("dual", { side: i })}
+          >
+            <Icon name="link" size={15} />
+            Dual control · {(i & 1) + 1} + {(i & 1) + 3}
+            <strong>{dual ? "On" : "Off"}</strong>
+          </button>
+        )}
         <small>
           {direct
             ? "Switch back to a computer input to use parts."

@@ -2,7 +2,7 @@
 
 Selecta can draw your decks as one video frame for a VRChat world's video player. OBS loads the frame as a **Browser Source** and streams it; the world shows the stream on its screens.
 
-Testing builds only for now (feature flag `stage`).
+Open **Visuals** to set up the feed.
 
 ## Run the switcher
 

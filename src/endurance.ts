@@ -5,7 +5,7 @@ import {
   blank,
   letter,
   send,
-  sides,
+  defaultSides as sides,
   type Side,
   type Snapshot,
 } from "./api";
@@ -165,12 +165,14 @@ export async function endurance(
   };
   for (const i of sides) if (owns(i)) await load(i, 0);
   await until("four originals ready", (s) =>
-    s.view.board.decks.every(
-      (d, i) =>
-        d.length &&
-        (!owns(i as Side) || d.id === idFor(i as Side, 0)) &&
-        !s.room?.group?.decks[i]?.waiting,
-    ),
+    s.view.board.decks
+      .slice(0, 4)
+      .every(
+        (d, i) =>
+          d.length &&
+          (!owns(i as Side) || d.id === idFor(i as Side, 0)) &&
+          !s.room?.group?.decks[i]?.waiting,
+      ),
   );
   await click("record");
   const recording = await until(
@@ -365,9 +367,9 @@ export async function endurance(
     await at(bar + 5);
     if (n)
       check(
-        last.view.board.decks.every(
-          (d) => d.playing && d.fader > 0 && d.starts === 1,
-        ),
+        last.view.board.decks
+          .slice(0, 4)
+          .every((d) => d.playing && d.fader > 0 && d.starts === 1),
         "four-way overlap failed at bar " + (bar + 5),
       );
     if (owns(partner)) await click("cue" + partner);

@@ -1,4 +1,4 @@
-import { bpm, send, sides } from "./api";
+import { bpm, send, defaultSides as sides } from "./api";
 import type { harness } from "./trial";
 
 export function measureRails() {
@@ -46,7 +46,9 @@ export async function measureFaders(
   const data = await lib();
   await click("demo");
   for (const i of [2, 3] as const) await loadRow(i, data.demos[i]);
-  await until("all ready", (s) => s.view.board.decks.every((d) => d.length));
+  await until("all ready", (s) =>
+    s.view.board.decks.slice(0, 4).every((d) => d.length),
+  );
   for (const i of sides) {
     await live(i, "fader", [1, 0.68, 0, 0.44][i]);
     await live(i, "pitch", [0, 1, -5.5, 2.4][i]);

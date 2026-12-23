@@ -10,6 +10,7 @@ use std::{
 
 /// Below this, a recording stops and saves while it still can.
 const STOP_BYTES: u64 = 64 << 20;
+const AUTO_RESERVE: u64 = 1 << 30;
 
 #[derive(Default, Serialize, Deserialize)]
 struct Saved {
@@ -109,8 +110,15 @@ struct Failure {
 
 pub(super) fn listed(dir: &Path) -> Result<ListedTake> {
     let manifest = dir.join("take.json");
-    if manifest.try_exists()? {
-        let info: Info = serde_json::from_slice(&fs::read(manifest)?)?;
+    let finished = manifest.try_exists()?;
+    if finished || (!dir.join("incomplete.json").is_file() && dir.join("checkpoint.json").is_file())
+    {
+        let info: Info = if finished {
+            serde_json::from_slice(&fs::read(manifest)?)?
+        } else {
+            let saved: Value = serde_json::from_slice(&fs::read(dir.join("checkpoint.json"))?)?;
+            serde_json::from_value(saved["info"].clone())?
+        };
         return Ok(ListedTake {
             frames: info.frames,
             wav: info.wav,
@@ -118,7 +126,7 @@ pub(super) fn listed(dir: &Path) -> Result<ListedTake> {
             actor: Some(info.actor),
             version: Some(info.version),
             room_frame: info.room_frame,
-            incomplete: None,
+            incomplete: (!finished).then(|| "Recovered through the last checkpoint".to_owned()),
         });
     }
     let failure: Failure = serde_json::from_slice(&fs::read(dir.join("incomplete.json"))?)?;
@@ -231,16 +239,55 @@ impl Desk {
             .folders(self.root.join("Takes"))
     }
     /// Before a recording: the folder exists and has room to start.
-    pub(super) fn check_take_folder(&self) -> Result<()> {
+    pub(super) fn check_take_folder(&self, automatic: bool) -> Result<()> {
         let folder = self.take_folder();
         fs::create_dir_all(&folder)
             .with_context(|| format!("Selecta can't save in {}", folder.display()))?;
         ensure!(
-            free_bytes(&folder).is_none_or(|f| f >= 2 * STOP_BYTES),
+            free_bytes(&folder).is_none_or(|f| f
+                >= if automatic {
+                    AUTO_RESERVE + STOP_BYTES
+                } else {
+                    2 * STOP_BYTES
+                }),
             "The recordings drive is full. Free some space or choose another folder in Recordings"
         );
         Ok(())
     }
+    // Read only the saved recording. Unlike opening Review, this never loads
+    // original tracks, replaces a session or takes over the output.
+    pub(super) fn recorded_passages(&self, v: &Value) -> Result<Value> {
+        let key = v["key"].as_str().context("Choose a recording")?;
+        let dir = self.take_dir(key)?;
+        if let Ok(s) = self.mode.lock().session() {
+            let live = s.live.lock();
+            if live
+                .recorder
+                .iter()
+                .chain(&live.armed)
+                .any(|r| r.root == dir)
+            {
+                return Ok(Value::Null);
+            }
+        }
+        // The recorder can still be flushing after it left the mixer.
+        if !dir.join("take.json").is_file() && v["recover"] != true {
+            return Ok(Value::Null);
+        }
+        let Ok(info) = listed(&dir) else {
+            return Ok(Value::Null);
+        };
+        if info.actor.is_none() {
+            return Ok(Value::Null);
+        }
+        let passages = if info.replay {
+            History::open(&dir)?.entries
+        } else {
+            vec![]
+        };
+        Ok(json!({"name":key, "info":info, "passages":passages}))
+    }
+
     /// Choose, reset or close: `{"action":"choose"|"default"|"dismiss"}`.
     pub(super) fn recordings(&self, v: &Value) -> Result<()> {
         let action = v["action"].as_str().unwrap_or_default();
@@ -268,6 +315,13 @@ impl Desk {
             }
             _ => bail!("Unknown recordings option"),
         };
+        let mode = self.mode.lock();
+        if let Ok(s) = mode.session() {
+            ensure!(
+                s.live.lock().recorder.is_none(),
+                "Recording started while choosing a folder"
+            );
+        }
         let mut saved = self.recordings.saved.lock();
         let next = saved.choosing(folder);
         let tmp = self.recordings.file.with_extension("tmp");
@@ -275,6 +329,9 @@ impl Desk {
         fs::rename(tmp, &self.recordings.file)?;
         *saved = next;
         drop(saved);
+        if let Ok(s) = mode.session() {
+            s.live.lock().armed = None;
+        }
         *self.recordings.free.lock() = None;
         Ok(())
     }
@@ -294,11 +351,28 @@ impl Desk {
             }
         };
         let failed = result["record"][3] == true;
-        let low = !result["record"].is_null() && free.is_some_and(|f| f < STOP_BYTES);
+        let (armed, automatic, active) = match &*self.mode.lock() {
+            Mode::Active(s) => {
+                let live = s.live.lock();
+                (
+                    live.armed.as_ref().map(|r| (r.replay, r.wav)),
+                    live.recorder.as_ref().is_some_and(|r| r.automatic),
+                    live.recorder
+                        .as_ref()
+                        .and_then(|r| r.root.file_name()?.to_str().map(str::to_owned)),
+                )
+            }
+            _ => (None, false, None),
+        };
+        let reserve = if automatic { AUTO_RESERVE } else { STOP_BYTES };
+        let low = !result["record"].is_null() && free.is_some_and(|f| f < reserve);
         if failed || low {
             self.stop_by_itself(low);
         }
         result["recordings"] = json!({
+            "armed": armed,
+            "automatic": automatic,
+            "active": active,
             "folder": folder,
             "custom": self.recordings.saved.lock().folder.is_some(),
             "free": free,
@@ -319,6 +393,7 @@ impl Desk {
         };
         let Some(rec) = rec else { return };
         let stopped = self.recordings.stopped.clone();
+        *stopped.lock() = Some("Saving interrupted recording…".into());
         // Closing waits for the writer to drain. Never on the snapshot.
         let _ = thread::Builder::new()
             .name("take-stop".into())
@@ -334,6 +409,58 @@ impl Desk {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn session_label_reads_mix_passages_only_after_close_without_entering_review() -> Result<()> {
+        let base = tempfile::tempdir_in(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .parent()
+                .unwrap()
+                .join("work"),
+        )?;
+        let desk = Desk::new(
+            base.path().join("Data"),
+            base.path().to_owned(),
+            "set-label".into(),
+        )?;
+        let key = "take-1000-aaaa";
+        let rec = Recorder::prepare_session(desk.take_dir(key)?, true, false, Actor::Solo, true)?;
+        let session = desk.mode.lock().session()?.live.clone();
+        let id = Id([3; 32]);
+        {
+            let mut live = session.lock();
+            let n = RATE as usize;
+            live.mix.clips[0] = Some(Arc::new(Clip::new(id, vec![[0.2; 2]; n])));
+            live.mix.board.decks[0] = Deck {
+                id,
+                length: n,
+                playing: true,
+                fader: 1.,
+                ..Default::default()
+            };
+            live.armed = Some(rec);
+            for _ in 0..10 {
+                live.render(&mut [Output::default(); BLOCK]);
+            }
+        }
+        assert_eq!(desk.snapshot(false)["recordings"]["active"], key);
+        let read = || {
+            desk.dispatch(json!({"cmd":"recordings","action":"passages","key":key,"recover":true}))
+        };
+        assert!(read()?.is_null());
+        assert_eq!(desk.finish()?.as_deref(), Some(key));
+        let result = read()?;
+        assert_eq!(result["name"], key);
+        assert_eq!(result["passages"][0]["id"], json!(id));
+        // The lab clock may have rendered a partial block before finish.
+        assert!(result["info"]["frames"].as_u64().unwrap() >= (10 * BLOCK) as u64);
+        assert_eq!(
+            result["passages"],
+            json!(History::open(&desk.take_dir(key)?)?.entries)
+        );
+        assert!(Arc::ptr_eq(&session, &desk.mode.lock().session()?.live));
+        assert!(desk.snapshot(false)["recordings"]["active"].is_null());
+        Ok(())
+    }
     #[test]
     fn selecting_a_new_drive_keeps_previous_takes_visible_after_restart() -> Result<()> {
         let old: Saved = serde_json::from_str(r#"{"folder":"first"}"#)?;

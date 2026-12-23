@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { masterFilters } from "../src/master-filters.ts";
+import { masterFilters, followMasterKey } from "../src/master-filters.ts";
 
 const loaded = { length: 5000, key_shift: 1 };
 const songs = [{ key: "8A" }, { key: "D minor" }];
@@ -38,4 +38,14 @@ test("unavailable key and tempo disable only the affected action", () => {
       key: "3A",
       tempo: "",
     });
+});
+
+test("master key follow keeps parallel pairs together in either direction", () => {
+  for (const key of ["4A", "7B"]) {
+    assert.equal(followMasterKey(key), "4A/7B");
+    assert.equal(followMasterKey(key, 1), "4A");
+    assert.equal(followMasterKey(key, 2), "7B");
+  }
+  assert.equal(followMasterKey("11A", 2), "2B");
+  assert.equal(followMasterKey("", 2), "");
 });

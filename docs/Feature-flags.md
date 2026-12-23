@@ -7,11 +7,11 @@ The only list is the table in [flags.rs](../src-tauri/src/flags.rs). The fronten
 | Flag | Release | Testing | When off |
 | --- | --- | --- | --- |
 | `flx` | on | on | No DDJ-FLX4, FLX6 or FLX10 profile: no auto-detection or port claim, no lights, jog screens or meter routing, no Check controls, jog calibration or MIDI ports picker. Generic MIDI Learn still works. |
-| `asio` | off | on | The Audio outputs driver picker is hidden. ASIO drivers are not listed, inspected or opened. WASAPI is unchanged. |
-| `steamvr` | off | on | View → Headset display is hidden and OpenVR is never started. |
+| `asio` | on | on | The Audio outputs driver picker is hidden. ASIO drivers are not listed, inspected or opened. WASAPI is unchanged. |
+| `steamvr` | on | on | View → Headset display is hidden and OpenVR is never started. |
 | `beatport_signin` | off | on | No sign-in, saved grant, account playlist sync, connection check, catalog search or downloads. The Catalog tab is hidden. Local purchases, playlists on disk, Rekordbox's cached Beatport playlists and file matching still work. |
 | `stems` | on | on | Studio stem preparation. The instant split is not a flag. |
-| `stage` | off | on | The Stage block in Audio outputs → OBS is hidden and the `stage` request is refused, so the local stage page ([Stage.md](Stage.md)) never listens. |
+| `stage` | on | on | The Stage block in Audio outputs → OBS is hidden and the `stage` request is refused, so the local stage page ([Stage.md](Stage.md)) never listens. |
 | `agent` | off | on | The Agent control block in Audio outputs → OBS is hidden and the `agent` request is refused, so the local agent API ([Agent-control.md](Agent-control.md)) never listens. |
 
 Off means unreachable and idle, not deleted. Settings saved by a testing build (`controller-ports.json`, a Beatport grant, ASIO output choices, headset placement) stay on disk untouched and come back when the flag does.
@@ -24,7 +24,7 @@ The Sign step refuses an app that reports itself as a testing build. A release p
 
 ## Trying the release configuration
 
-A testing build has a **Development** menu with a checkbox per flag. Choices are saved to `features.json` in the current profile and apply at the next start. A release build has no Development menu and ignores `features.json`; there is no environment variable or profile key that changes its flags.
+In testing builds, **Settings → Labs → Desktop features** and the **Development** menu share the same switches. Choices are saved to `features.json` in the current profile and apply at the next start. A release build has no Development menu and ignores `features.json`; there is no environment variable or profile key that changes its flags.
 
 ## Graduating a feature
 

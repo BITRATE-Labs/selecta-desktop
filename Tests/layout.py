@@ -109,7 +109,7 @@ def run(name):
     if name in ("four", "fx", "flx10", "flx10-plus"):
         subprocess.run(
             [
-                "target/release/replay-check.exe",
+                str(Path("target/release/replay-check.exe").resolve(strict=True)),
                 str(app / "Crate"),
                 str(take),
                 str(take / "replayed.json"),

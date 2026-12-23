@@ -36,6 +36,7 @@ export const MixContext = createContext({
   groups: [] as Group[],
   tags: activeTags([], []),
   ids: [] as string[],
+  playing: [] as string[],
   key: "",
   tempo: 0,
   artist: "",
@@ -81,6 +82,9 @@ export function MixProvider({
   });
   const ids = JSON.stringify(
     board.decks.filter((d) => d.length).map((d) => d.id),
+  );
+  const playing = JSON.stringify(
+    board.decks.filter((d) => d.length && d.playing).map((d) => d.id),
   );
   const master = board.tempo_master ?? board.decks.findIndex((d) => d.playing);
   const index = (
@@ -128,6 +132,7 @@ export function MixProvider({
     return {
       groups,
       ids: loaded,
+      playing: JSON.parse(playing) as string[],
       tags: display.tags,
       key,
       tempo,
@@ -135,7 +140,7 @@ export function MixProvider({
       genre,
       delays,
     };
-  }, [groups, ids, key, tempo, artist, genre, delays, display.tags]);
+  }, [groups, ids, playing, key, tempo, artist, genre, delays, display.tags]);
   function mark() {
     const group = capture(board.decks, songs);
     if (!group.length) return;

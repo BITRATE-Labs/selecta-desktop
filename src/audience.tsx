@@ -17,6 +17,7 @@ import {
   setSettings,
   useRoomFeed,
 } from "./public-rooms";
+import { useRoomShare, setRoomShare } from "./sharing";
 import { NameGate } from "./welcome";
 
 const reactionNames: Record<ReactionKind, string> = {
@@ -150,6 +151,7 @@ function HostSettings() {
   const feed = useRoomFeed();
   const s = feed.settings;
   // Follows the room until the owner edits it.
+  const sharing = useRoomShare();
   const [typed, retitle] = useState<string>();
   if (!s) return null;
   const owner = feed.access === "owner";
@@ -190,6 +192,22 @@ function HostSettings() {
             List publicly
           </label>
         </>
+      )}
+      {owner && "__TAURI_INTERNALS__" in window && (
+        <label
+          className="check"
+          data-hint="Admitted DJs can browse, preview and load local tracks until you leave. Private tracks and saved restrictions still apply."
+        >
+          <input
+            type="checkbox"
+            data-id="room-library"
+            checked={sharing}
+            onChange={(e) =>
+              void setRoomShare(e.target.checked).catch(complain)
+            }
+          />
+          Share my library with DJs in this room
+        </label>
       )}
       {owner && s.open_control != null && (
         <label className="check">
@@ -260,7 +278,7 @@ export function RoomAudience() {
   const listener = feed.access === "listener";
   const host = feed.access === "owner" || feed.access === "moderator";
   const reactions = !!feed.settings?.reactions;
-  // Listening needs no name. Asking to play and reacting do.
+  // Only the request to play needs a name here.
   const withName = (reason: string, then: () => void) =>
     feed.name ? then() : ask({ reason, then });
   const others = feed.count - feed.names.length;
@@ -277,26 +295,6 @@ export function RoomAudience() {
         </p>
       )}
       {host && <HostSettings />}
-      {reactions && (
-        <div className="reactionPicker" role="group" aria-label="React">
-          {(Object.keys(reactionKinds) as ReactionKind[]).map((kind) => (
-            <button
-              key={kind}
-              className="bare"
-              data-id={"react-" + kind}
-              aria-label={reactionNames[kind]}
-              onClick={() =>
-                withName(
-                  "Choose a name before you react.",
-                  () => void sendReaction(kind),
-                )
-              }
-            >
-              {reactionKinds[kind]}
-            </button>
-          ))}
-        </div>
-      )}
       {listener && feed.settings?.requests && (
         <div className="playAsk" aria-live="polite">
           {askText[feed.ask] && <span>{askText[feed.ask]}</span>}

@@ -41,6 +41,7 @@ impl Clock {
         }
     }
     pub(super) fn lead(&mut self, who: Actor, cmd: Lead) -> Result<()> {
+        ensure!(!self.turn.timing.hosted, "Selecta keeps time for this room");
         self.expire_handoff();
         ensure!(self.live(who), "Reconnect to the room first");
         let t = self.turn.timing;
@@ -314,6 +315,7 @@ impl Clock {
         self.journal = log;
         self.turn = Turn {
             timing: Leadership {
+                hosted: false,
                 leader: Some(state.leader),
                 generation: state.generation,
                 switched_at: Some(state.at),

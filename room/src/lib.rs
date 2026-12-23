@@ -67,9 +67,12 @@ impl Status {
     pub fn shared_control(&self) -> bool {
         self.group.as_ref().is_some_and(|g| {
             g.settings.open_control
-                && g.people
-                    .iter()
-                    .any(|p| p.role == self.role && p.access != stage::Access::Listener)
+                && g.people.iter().any(|p| {
+                    p.role == self.role
+                        && p.live
+                        && p.connected
+                        && p.access != stage::Access::Listener
+                })
         })
     }
 }
@@ -986,7 +989,7 @@ mod timing_tests {
         assert_eq!((first.rev, second.rev), (4, 5));
         number_selection(&mut first, &mut issued, &b).unwrap();
         assert_eq!(first.rev, 4);
-        assert_eq!(issued, [5, 0, 0, 0]);
+        assert_eq!(issued, [5, 0, 0, 0, 0, 0, 0, 0]);
         b.decks[0].rev = 10; // Deck returned after a handoff.
         let mut next = Change::new(0, Op::Select, 0.);
         number_selection(&mut next, &mut issued, &b).unwrap();

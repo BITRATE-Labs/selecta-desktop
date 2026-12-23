@@ -1,5 +1,5 @@
 // Real WebView controls, the live Rust engine and an isolated local library.
-import { HZ, sides, letter, cssSide, type Song } from "./api";
+import { HZ, defaultSides as sides, letter, cssSide, type Song } from "./api";
 import type { harness } from "./trial";
 import { displayKey } from "./music";
 function check(x: unknown, why: string): asserts x {
@@ -131,7 +131,7 @@ export async function collection(
     }
     notes.rows = rows;
     await until("all tracks ready", (s) =>
-      s.view.board.decks.every((d) => d.length),
+      s.view.board.decks.slice(0, 4).every((d) => d.length),
     );
     await click("viewPrefs");
     await click("options-Mixer");
@@ -334,7 +334,7 @@ export async function collection(
       await loadRow(i, data.demos[i], first);
     }
     const ready = await until("all decks", (s) =>
-      s.view.board.decks.every((d) => d.length),
+      s.view.board.decks.slice(0, 4).every((d) => d.length),
     );
     check(
       findAll(".timingLine time").every((t) => !t.textContent?.includes(".")),
@@ -629,15 +629,20 @@ export async function collection(
       () => document.querySelector('[data-id="playlist-name"]'),
       "playlist edit",
     );
-    input(find('[data-id="playlist-name"]'), "New doubles");
-    await click("save-list");
-    await wait(
-      async () =>
-        (await lib()).catalog?.playlists.some(
-          (l) => l.name === "New doubles" && l.ids[0] === song.id,
-        ),
-      "new playlist",
+    const newName = find<HTMLInputElement>('[data-id="playlist-name"]');
+    check(
+      document.activeElement === newName &&
+        newName.value.length > 0 &&
+        newName.selectionStart === 0 &&
+        newName.selectionEnd === newName.value.length,
+      "new playlist name should be ready to replace",
     );
+    input(newName, "New doubles");
+    await click("save-list");
+    await wait(async () => {
+      const top = (await lib()).catalog?.playlists[0];
+      return top?.name === "New doubles" && top.ids[0] === song.id;
+    }, "new playlist");
     await click("play0");
     await wait(
       () => find(first + row(song) + " .plays").textContent === "43",
@@ -671,6 +676,7 @@ export async function collection(
     check(!after.changed, "stale profile after refresh");
     check(
       after.catalog?.playlists.length === 2 &&
+        after.catalog.playlists[0].name === "New doubles" &&
         after.catalog.local[song.id].hidden.includes("hot-1"),
       "local data lost",
     );

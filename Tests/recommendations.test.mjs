@@ -92,3 +92,54 @@ test("learns new pairs from two distinct shared partners on one deck, without co
   assert.doesNotMatch(result.reasons.get("split"), /shared/);
   assert.doesNotMatch(result.reasons.get("x"), /shared/);
 });
+
+test("empty decks suggest openers from mix history and new music, even without Labs", () => {
+  const rows = [
+    song("plain"),
+    song("pair"),
+    song("marked"),
+    { ...song("missing"), unavailable: "missing" },
+    song("played"),
+    {
+      ...song("added"),
+      meta: { DateAdded: new Date().toLocaleDateString("sv-SE") },
+    },
+  ];
+  const result = recommend(
+    rows,
+    [],
+    "",
+    0,
+    "",
+    [[{ id: "marked", at: 1 }]],
+    (s) => s.key,
+    [],
+    new Map(),
+    new Set(["played"]),
+    "",
+    [["other", "pair"]],
+  );
+  assert.deepEqual(
+    result.rows.map((s) => s.id),
+    ["marked", "pair", "added", "plain"],
+  );
+  assert.match(result.reasons.get("marked"), /Marked mix/);
+  assert.match(result.reasons.get("added"), /Added/);
+  assert.equal(result.reasons.has("plain"), false);
+});
+
+test("unmarked libraries have stable opening picks and return to matching after load", () => {
+  const rows = ["a", "b", "c", "d"].map((id) => ({
+    ...song(id),
+    key: "",
+    marks: { bpm: 0 },
+  }));
+  const open = (input) =>
+    recommend(input, [], "", 0, "", [], (s) => s.key).rows;
+  assert.equal(open(rows).length, 4);
+  assert.deepEqual(open(rows), open([...rows].reverse()));
+  assert.deepEqual(
+    recommend(rows, ["master"], "4A", 174, "", [], (s) => s.key).rows,
+    [],
+  );
+});

@@ -412,6 +412,12 @@ dialog:has(.inRoom) {
   flex-wrap: nowrap;
   justify-content: flex-end;
 }
+.djDecks:has(span:nth-child(5)) {
+  display: grid;
+  grid-template-columns: repeat(4, 21px);
+  gap: 3px;
+  padding-block: 4px;
+}
 .deckToken,
 .djDecks span {
   height: 21px;
@@ -777,23 +783,17 @@ dialog:has(.invitePreview)::backdrop {
   min-width: 0;
   flex: 1;
 }
+.invitePreview a {
+  text-align: center;
+  color: inherit;
+}
+.invitePreview .openDesktop {
+  padding: 9px;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  text-decoration: none;
+  color: #78e7de;
+}
 .invitePreview button {
   justify-content: center;
-}
-.roomInvite .directInvite {
-  font-size: 1.2rem;
-  color: #bac8d7;
-}
-.roomInvite .directInvite[open] {
-  flex-basis: 100%;
-}
-.directInvite summary {
-  cursor: pointer;
-}
-.directInvite > div {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-  margin-top: 8px;
 }

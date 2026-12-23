@@ -164,24 +164,27 @@ impl Edit {
         lib: &Library,
         new_key: String,
     ) -> Result<String> {
-        let append = |native: &mut Vec<List>, name: String, ids: Vec<String>| -> Result<String> {
+        let prepend = |native: &mut Vec<List>, name: String, ids: Vec<String>| -> Result<String> {
             ensure!(
                 !native.iter().any(|p| p.key == new_key),
                 "List key changed. Preview again"
             );
             let name = validate_name(&name, None, native)?;
-            native.push(List {
-                key: new_key.clone(),
-                name,
-                folder: vec![],
-                ids,
-            });
+            native.insert(
+                0,
+                List {
+                    key: new_key.clone(),
+                    name,
+                    folder: vec![],
+                    ids,
+                },
+            );
             Ok(new_key)
         };
         match self {
             Self::Create { name, id, ids } => {
                 ensure!(id.is_none() || ids.is_empty(), "Supply id or ids");
-                append(native, name, validated(id.into_iter().chain(ids), lib)?)
+                prepend(native, name, validated(id.into_iter().chain(ids), lib)?)
             }
             Self::Duplicate { key, name } => {
                 let list = linked
@@ -191,7 +194,7 @@ impl Edit {
                     .context("Source list missing")?;
                 let ids = list.ids.iter().filter_map(|s| Id::try_from(s.clone()).ok());
                 let ids = validated(ids, lib)?;
-                append(native, name, ids)
+                prepend(native, name, ids)
             }
             Self::Reorder { key, anchor, after } => {
                 let from = locate(native, &key)?;
@@ -348,6 +351,32 @@ mod tests {
     use super::*;
     use selecta_engine::Entry;
     use serde_json::{Value, json};
+
+    #[test]
+    fn new_playlists_lead_without_changing_existing_order_after_reload() {
+        let lib = Library::default();
+        let mut lists = vec![];
+        let mut edit = |action: Value, key: &str| {
+            serde_json::from_value::<Edit>(action)
+                .unwrap()
+                .apply(&mut lists, &[], &lib, key.into())
+                .unwrap();
+        };
+        edit(json!({"action":"create","name":"A"}), "a");
+        edit(json!({"action":"create","name":"B"}), "b");
+        edit(
+            json!({"action":"reorder","key":"a","anchor":"b","after":false}),
+            "",
+        );
+        edit(json!({"action":"create","name":"C"}), "c");
+        edit(json!({"action":"duplicate","key":"a","name":"D"}), "d");
+        let saved = serde_json::to_vec(&lists).unwrap();
+        let restored: Vec<List> = serde_json::from_slice(&saved).unwrap();
+        assert_eq!(
+            restored.iter().map(|l| l.key.as_str()).collect::<Vec<_>>(),
+            ["d", "c", "a", "b"]
+        );
+    }
 
     #[test]
     fn reorder_moves_only_the_requested_playlist_and_checks_both_keys() {

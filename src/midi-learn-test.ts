@@ -136,7 +136,9 @@ export async function learnTest(
   }
   const pack = await h.lib();
   for (const i of [2, 3] as const) await h.loadRow(i, pack.practice![i - 2]);
-  await until("four decks", (s) => s.view.board.decks.every((d) => d.length));
+  await until("four decks", (s) =>
+    s.view.board.decks.slice(0, 4).every((d) => d.length),
+  );
   const startState = await snap();
   const stored = JSON.stringify((await read()).bindings);
   await start();

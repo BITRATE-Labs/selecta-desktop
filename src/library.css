@@ -231,7 +231,7 @@ button.bare.masterFilter:disabled {
 .quick button.masterFilter ~ button.masterFilter {
   margin-left: 6px;
 }
-.quick > select,
+.quick > .keyTrigger,
 .quick .bpmFilter {
   border-radius: 0 3px 3px 0;
 }
@@ -246,11 +246,15 @@ button.bare.masterFilter:disabled {
   flex: 1;
   gap: 0.5rem;
 }
+button.bare.masterFilter[aria-pressed="true"] {
+  background: #77e6db;
+  color: #071717;
+}
 button.masterFilter:enabled:hover {
   background: #21403e;
   border-color: #467069;
 }
-.quick select {
+.quick .keyTrigger {
   width: 82px;
 }
 .bpmFilter,
@@ -900,7 +904,7 @@ dialog.libraryMenu {
   }
 }
 @container shelf (max-width:545px) {
-  .quick > select,
+  .quick > .keyTrigger,
   .quick .bpmFilter {
     display: none;
   }
@@ -966,7 +970,7 @@ dialog.libraryMenu {
   .search,
   .filters button,
   .bpmFilter,
-  .quick select {
+  .quick .keyTrigger {
     height: 23px;
   }
   .sourceList button.bare,
@@ -1012,8 +1016,12 @@ dialog.libraryMenu {
   overflow-wrap: anywhere;
 }
 
+.collectionSetup .sourceTitle > .line {
+  flex: 0 0 auto;
+  margin: 0;
+}
 .collectionSetup .sourceStatus + .sourceStatus {
-  margin-top: 1rem;
+  margin-top: 0.5rem;
 }
 .collectionSetup .line {
   display: flex;
@@ -1328,4 +1336,103 @@ dialog:has(.duplicateTracks) {
 }
 .playlistMatches button[aria-pressed="true"] {
   color: var(--accent);
+}
+
+button.keyTrigger {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 3px;
+  padding: 0 5px;
+  background: #0c0f14;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.quick button.keyTrigger {
+  width: 96px;
+  font-size: 12px;
+}
+.paneKeyField {
+  display: grid;
+  gap: 4px;
+}
+div.keyPicker {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 10px;
+  width: min(368px, calc(100vw - 12px));
+  box-sizing: border-box;
+  max-height: calc(100dvh - 12px);
+  overflow: auto;
+  background: #141b24;
+  color: #e3ebf4;
+  border: 1px solid #465568;
+  border-radius: 9px;
+  box-shadow: 0 10px 34px #0009;
+}
+.keyPicker .keyModes,
+.keyPicker .keyGrid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+.keyPicker .keyActions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border-top: 1px solid #34404e;
+  padding-top: 8px;
+  margin-top: 10px;
+  color: #bac7d7;
+}
+div.keyPicker .keyActions button {
+  background: transparent;
+  border: none;
+  padding: 0 8px;
+  border-radius: 4px;
+}
+.keyPicker .keyModes {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin-bottom: 9px;
+}
+.keyPicker .keyOther {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+}
+div.keyPicker button {
+  height: 32px;
+  border-radius: 16px;
+  padding: 0 3px;
+  justify-content: center;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+div.keyPicker .keyModes button {
+  border-radius: 4px;
+  height: 27px;
+  background: transparent;
+  border-color: transparent;
+  color: #bac7d7;
+}
+div.keyPicker button[aria-pressed="true"],
+div.keyPicker button:hover {
+  background: #1b4142;
+  color: #8afff2;
+  border-color: #47bcb2;
+}
+div.keyPicker button:focus-visible {
+  outline: 2px solid #e2ffff;
+  outline-offset: 1px;
+}
+
+.collectionSetup {
+  max-height: 70dvh;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  padding-right: 0.5rem;
 }

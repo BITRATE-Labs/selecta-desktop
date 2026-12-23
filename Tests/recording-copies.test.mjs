@@ -31,3 +31,28 @@ test("keep edits, unverified matches, private and unavailable files distinct", (
     assert.equal(recordingCopies([a, { ...b, ...patch }]).rows.length, 2);
   }
 });
+
+test("one local Windows file can appear in several DJ collections without an ISRC", () => {
+  const a = {
+    ...row("traktor:track:1", ""),
+    path: "D:/Tracks/Stay.wav",
+    meta: {},
+    nativeRow: "traktor:track:1",
+  };
+  const b = {
+    ...a,
+    id: "itunes:track:9",
+    nativeRow: "itunes:track:9",
+    path: "d:\\Tracks\\Stay.wav",
+    title: "Stay",
+  };
+  assert.deepEqual(recordingCopies([a, b]), { rows: [a], others: [b] });
+  for (const patch of [
+    { privateList: true },
+    { privateTrack: true },
+    { unavailable: "Offline" },
+    { path: "D:/Other/Stay.wav" },
+  ]) {
+    assert.equal(recordingCopies([a, { ...b, ...patch }]).rows.length, 2);
+  }
+});

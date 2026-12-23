@@ -1,4 +1,5 @@
 import { parseLayout, type Zone } from "./stage-layout.ts";
+import { frameKey } from "./stage-frame.ts";
 import type { Music } from "./stage-music";
 
 export type Show = { revision: number; layout: unknown; fadeMs: number };
@@ -79,6 +80,10 @@ type Picture = {
 };
 const pictures = new WeakMap<HTMLVideoElement, Picture>();
 
+export function copiedFrame(video: HTMLVideoElement) {
+  return pictures.get(video)?.decoded;
+}
+
 export function clipFrame(video: HTMLVideoElement, paint: number) {
   const last = pictures.get(video);
   const held = last?.ctx.canvas;
@@ -86,8 +91,7 @@ export function clipFrame(video: HTMLVideoElement, paint: number) {
   if (last) last.paint = paint;
   const { videoWidth: w, videoHeight: h } = video;
   if (video.seeking || video.readyState < 2 || !w || !h) return held;
-  const decoded =
-    video.getVideoPlaybackQuality?.().totalVideoFrames || video.currentTime;
+  const decoded = frameKey(video);
   if (
     last &&
     last.decoded === decoded &&

@@ -10,82 +10,7 @@ use policy::*;
 use sha2::{Digest, Sha256};
 use std::time::{Duration, Instant};
 
-#[derive(Serialize, Deserialize)]
-struct Item {
-    key: String,
-    title: String,
-    #[serde(flatten)]
-    rights: Rights,
-}
-#[derive(Serialize, Deserialize)]
-struct Track {
-    id: Id,
-    title: String,
-    artist: String,
-    key: String,
-    marks: Marks,
-    tagged: bool,
-    #[serde(default)]
-    has_grid: bool,
-}
-#[derive(Serialize, Deserialize)]
-#[serde(tag = "op", rename_all = "snake_case")]
-enum Message {
-    Hello {
-        device: String,
-        challenge: String,
-    },
-    Proof {
-        signature: String,
-        device: String,
-    },
-    Index {
-        revision: u64,
-        offset: usize,
-        lists: Vec<Item>,
-        more: bool,
-    },
-    More {
-        revision: u64,
-        offset: usize,
-    },
-    Fetch {
-        revision: u64,
-        key: String,
-        offset: usize,
-    },
-    Page {
-        revision: u64,
-        key: String,
-        offset: usize,
-        tracks: Vec<Track>,
-        next: Option<usize>,
-    },
-    Listen {
-        id: Id,
-    },
-    Sound {
-        id: Id,
-        data: String,
-    },
-    Download {
-        id: Id,
-        offset: u64,
-    },
-    Bytes {
-        id: Id,
-        offset: u64,
-        data: String,
-        ext: String,
-        total: u64,
-    },
-    Add {
-        key: String,
-        ids: Vec<Id>,
-    },
-    Done,
-    Denied,
-}
+use selecta_desk::sharing::{Item, Message, Rights};
 #[derive(Default)]
 struct Peer {
     challenge: String,
@@ -101,6 +26,7 @@ struct Peer {
 #[derive(Default)]
 pub(super) struct Sharing {
     policy: Policy,
+    room_share: bool,
     identity: Option<identity::Identity>,
     room: u64,
     epoch: u64,
@@ -137,6 +63,15 @@ impl Sharing {
         }
         Ok(())
     }
+    fn enter_room(&mut self, room: u64) {
+        if self.room != room {
+            self.room = room;
+            self.room_share = false;
+            self.epoch += 1;
+            self.peers.clear();
+            self.policy = self.policy.persistent();
+        }
+    }
     fn invalidate(&mut self) {
         self.revision += 1;
         self.tracks.clear();
@@ -153,11 +88,18 @@ impl Sharing {
         }
     }
     fn rights(&self, who: Actor, scope: &str) -> Rights {
-        self.policy.rights(
-            scope,
-            who,
-            self.peers.get(&who).and_then(|p| p.device.as_deref()),
-        )
+        self.policy
+            .grant(
+                scope,
+                who,
+                self.peers.get(&who).and_then(|p| p.device.as_deref()),
+            )
+            .unwrap_or_else(|| Rights {
+                browse: self.room_share,
+                preview: self.room_share,
+                dj: self.room_share,
+                ..Default::default()
+            })
     }
     fn permitted(&self, desk: &Desk, who: Actor, id: Id, allow: fn(&Rights) -> bool) -> bool {
         catalogue::permitted(desk, id, |scope| {
@@ -233,6 +175,7 @@ impl Sharing {
         let send = |m| send_to(desk, room, who, m);
         let peer = self.peers.get_mut(&who).context("DJ left")?;
         match msg {
+            Message::Refresh => peer.sent = None,
             Message::Hello { device, challenge } => {
                 let signature = identity.sign(&challenge, &device, me, who)?;
                 send(Message::Proof {
@@ -431,6 +374,9 @@ impl Sharing {
 }
 impl Sharing {
     pub(super) fn request(&mut self, desk: &Arc<Desk>, v: &Value) -> Result<Value> {
+        if v["action"] == "voice" {
+            return desk.mode.lock().session()?.voice_request(v);
+        }
         self.open(desk)?;
         let op = v["action"].as_str().context("Choose a sharing action")?;
         let (room, me, people, messages, loads) = {
@@ -461,11 +407,14 @@ impl Sharing {
                 (0, Actor::Solo, vec![], vec![], vec![])
             }
         };
-        if self.room != room {
-            self.room = room;
-            self.epoch += 1;
-            self.peers.clear();
-            self.policy = self.policy.persistent();
+        self.enter_room(room);
+        if op == "room_share" {
+            ensure!(
+                room != 0 && v["room"] == room && me.shared(),
+                "Room changed"
+            );
+            self.room_share = field(v, "enabled")?;
+            self.invalidate();
         }
         let count = self.peers.len();
         self.peers
@@ -557,7 +506,7 @@ impl Sharing {
                 self.peers.get_mut(&role).unwrap().sent = Some(self.revision);
             }
         }
-        if !matches!(op, "poll" | "save" | "settings") {
+        if !matches!(op, "poll" | "save" | "settings" | "room_share") {
             ensure!(v["room"] == room, "Room changed");
             let who: Actor = field(v, "owner")?;
             let peer = self.peers.get_mut(&who).context("DJ disconnected")?;
@@ -611,8 +560,7 @@ impl Sharing {
         let transferring = self
             .last_transfer
             .is_some_and(|t| t.elapsed() < Duration::from_millis(400));
-        let mut result =
-            json!({"events":events,"room":room,"people":participants,"active":transferring});
+        let mut result = json!({"events":events,"room":room,"people":participants,"roomShare":self.room_share,"active":transferring});
         if op == "settings" {
             let mut lists = self
                 .lists

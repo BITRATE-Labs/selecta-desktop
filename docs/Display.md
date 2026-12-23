@@ -20,9 +20,9 @@ Press **Ctrl +** or **Ctrl -** to change text size by ten percentage points. The
 
 Under **View → Text size**, choose a preset or move the slider from 80% to 225%. Your choice stays with this copy of Selecta. New profiles follow Windows.
 
-Library rows and headings grow together. Deck names and times get more room where possible. Short channel labels, pad text and transport icons have size limits so the controls still fit. For a compact screen try a single library pane.<!-- testing --> For a controller-only session try **Fill window** below.<!-- /testing -->
+Library rows and headings grow together. Deck names and times get more room where possible. Short channel labels, pad text and transport icons have size limits so the controls still fit. For a compact screen try a single library pane. For a controller-only session try **Fill window** below.
 
-<!-- testing -->
+
 
 ## Read the mix in a headset
 
@@ -33,6 +33,4 @@ Library rows and headings grow together. Deck names and times get more room wher
 
 The panel draws directly from the mixer. It stays upright at a fixed place in your play area. It ignores grabbing, touching and pointing. No desktop capture, browser, SteamVR startup registration or game integration is required. Showing it requires a compatible running SteamVR environment and the included **OpenVR** folder. The overlay starts off each launch.
 
-This is a test build. The desktop preview and graphics path have software checks. The in-headset position, tracking, clarity, speed and compatibility with other overlays still need a headset test.
-
-<!-- /testing -->
+The desktop preview and graphics path have software checks. The in-headset position, tracking, clarity, speed and compatibility with other overlays still need a headset test.

@@ -1,6 +1,10 @@
 // Original 24-unit strokes for the desktop. Every icon-only control has a name.
 import { cuePaths } from "./cue-art";
 const paths = {
+  flask:
+    "M9 3h6M10 3v6L3.7 19.1Q2.7 21 5 21h14q2.3 0 1.3-1.9L14 9V3M7 14h10M10 17h.2M14 18h.2",
+  flaskCandidate:
+    "M9 3h6M10 3v6L3.7 19.1Q2.7 21 5 21h14q2.3 0 1.3-1.9L14 9V3M10.5 13a1.6 1.6 0 1 1 2.4 1.4q-.9.5-.9 1.3M12 18h.01",
   ...cuePaths,
   disc: "M21.5 12a9.5 9.5 0 1 1-19 0 9.5 9.5 0 1 1 19 0M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0M5.5 12a6.5 6.5 0 0 1 6.5-6.5M18.5 12a6.5 6.5 0 0 1-6.5 6.5",
   outbound: "M14 3h7v7M20 4l-10 10M11 5H4v15h15v-7",
@@ -48,6 +52,7 @@ const paths = {
   grid: "M2 6H22M2 18H22M5 3V21M10 3V21M15 3V21M20 3V21",
   jump: "M4 6L11 12L4 18M13 6L20 12L13 18",
   arrow: "M9 5L16 12L9 19",
+  addPlaying: "M3 4L13 10L3 16Z M17 11V21 M12 16H22",
   plus: "M4 12H20M12 4V20",
   addFlag: "M4 21V3H19L15 8L19 13H4M13 19H21M17 15V23",
   checkpoint: "M5 21V3M5 4H20L16 9L20 14H5Z",

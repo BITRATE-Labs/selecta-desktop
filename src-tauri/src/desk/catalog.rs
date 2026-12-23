@@ -33,6 +33,8 @@ pub(super) struct Catalog {
     // A subsequent explicit folder import makes it independent of the source.
     linked_only: BTreeSet<String>,
     pub source_paused: bool,
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    removed_sources: BTreeSet<rekordbox::Kind>,
     pub local: Local,
     pub(super) playlists: Vec<List>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -53,6 +55,7 @@ impl Default for Catalog {
             beatport: Default::default(),
             linked_only: BTreeSet::new(),
             source_paused: false,
+            removed_sources: Default::default(),
             local: HashMap::new(),
             playlists: vec![],
             additions: vec![],
@@ -69,7 +72,7 @@ impl Catalog {
     pub(super) fn jumps(&self) -> [[i16; 8]; 2] {
         [self.jumps, self.jumps2]
     }
-    fn sources(&self) -> impl Iterator<Item = &Linked> {
+    pub(super) fn sources(&self) -> impl Iterator<Item = &Linked> {
         self.linked
             .iter()
             .chain(self.collections.values().map(|c| &c.link))
@@ -263,7 +266,7 @@ impl Catalog {
         }
         Ok(())
     }
-    fn list(&mut self, v: &Value, lib: &Library, originals: Option<&[List]>) -> Result<()> {
+    fn list(&mut self, v: &Value, lib: &Library, originals: Option<&[List]>) -> Result<String> {
         use selecta_room::playlists::Edit;
         let edit: Edit = serde_json::from_value(v.clone())?;
         let merged = match &edit {
@@ -273,7 +276,7 @@ impl Catalog {
             }),
             _ => None,
         };
-        edit.apply(
+        let key = edit.apply(
             &mut self.playlists,
             merged.as_slice(),
             lib,
@@ -281,7 +284,7 @@ impl Catalog {
         )?;
         self.selecta_links
             .retain(|key, _| self.playlists.iter().any(|l| l.key == *key));
-        Ok(())
+        Ok(key)
     }
 }
 
@@ -431,6 +434,12 @@ impl Desk {
             return Ok(shared::suggestions(&clip, marks, basis, None));
         }
         let draft = self.lib.measure(&clip);
+        let key = self
+            .lib
+            .lookup(id)
+            .ok()
+            .filter(grids::needs_key)
+            .map(|_| tonality::estimate(&clip.data, &|| true));
         // The estimate belongs to the file. Two decks may use different
         // downbeats or phrase offsets on that very same edit.
         let (changed, basis) = {
@@ -450,8 +459,11 @@ impl Desk {
             let Some(e) = entries.get_mut(&id) else {
                 return Ok(Value::Null);
             };
+            let key_changed =
+                linked.is_none() && key.is_some_and(|value| grids::apply_key(e, value, local));
             (
-                shared::adopt(draft.as_deref(), d.marks, marks, e, local, linked.is_some()),
+                shared::adopt(draft.as_deref(), d.marks, marks, e, local, linked.is_some())
+                    || key_changed,
                 cue_basis(
                     marks,
                     e,
@@ -476,7 +488,7 @@ impl Desk {
         // can reuse the result. Manual imports still have the busy guard.
         let _automatic = matches!(
             v["method"].as_str(),
-            Some("connect" | "rebind" | "reopen" | "detected" | "refresh")
+            Some("connect" | "rebind" | "reopen" | "check" | "detected" | "refresh")
         )
         .then(|| self.native.automatic.lock());
         self.mode.lock().session()?;
@@ -652,18 +664,16 @@ impl Desk {
                 if v["action"] == "additions" {
                     return self.edit_additions(v);
                 }
-                if v["action"] == "duplicate"
-                    && v["key"].as_str().is_some_and(|k| {
-                        ["rk-list-", "serato-list-", "vdj-list-"]
-                            .iter()
-                            .any(|p| k.starts_with(p))
-                    })
+                if v["action"] == "duplicate" && v["epoch"].as_u64().is_some_and(|epoch| epoch > 0)
                 {
                     return self.copy_playlist(v);
                 }
-                self.data.lock().catalog.list(v, &self.lib, None)?;
+                let key = self.data.lock().catalog.list(v, &self.lib, None)?;
                 self.persist_library()?;
                 self.clear_previews();
+                if v["action"] == "create" {
+                    return Ok(json!({"created": key}));
+                }
             }
             "cues" => self.cue_action(v)?,
             "pads" => {

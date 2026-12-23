@@ -155,6 +155,16 @@ try {
 
   // Quantize: Layout → Decks → "Quantize button", then each deck's button.
   await click("[data-id=viewPrefs]");
+  for (const count of [2, 6, 8, 4]) {
+    await click("[data-id=deck-count-" + count + "]");
+    const counts =
+      await evaluate(`[".deckColumn > .deck", ".channel", ".stacked > div", ".playRing.play"]
+      .map(selector => document.querySelectorAll(selector).length)`);
+    check(
+      counts.every((n) => n === count),
+      "Deck count " + count + ": " + counts,
+    );
+  }
   await click("[data-id=pref-quantize]");
   await click("[data-id=viewPrefs]");
   await delay(300);

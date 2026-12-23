@@ -238,3 +238,19 @@ pub fn read(
     );
     Ok((index, bytes))
 }
+
+impl Default for Index {
+    fn default() -> Self {
+        Self {
+            schema: 1,
+            items: Default::default(),
+            analysis: Default::default(),
+            provider_grids: Default::default(),
+            lists: vec![],
+            outline: vec![],
+            folders: 0,
+            skipped_refs: 0,
+            smart: 0,
+        }
+    }
+}

@@ -28,7 +28,7 @@ pub(crate) fn shape(target: &str) -> Option<&'static str> {
     let (side, action) = target.split_once('.')?;
     let group = match side {
         "mix" => "mix",
-        "a" | "b" | "c" | "d" => "deck",
+        _ if super::deck_side(side).is_some_and(|i| i < 4 || action != "dual") => "deck",
         _ => return None,
     };
     let list = ACTIONS.get_or_init(|| {

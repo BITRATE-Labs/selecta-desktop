@@ -80,8 +80,9 @@ impl Clock {
                 return Ok(());
             }
             Msg::Pointer(point) => {
+                // Guests using the full desk can point before a deck is offered.
+                // Pointer packets never enter the action or ownership paths.
                 if p.person.live
-                    && (holds || !listener)
                     && p.person.connected
                     && p.person.build.network.minor >= pointers::MINOR
                 {
@@ -355,9 +356,7 @@ impl Clock {
             )
         {
             ensure!(
-                self.turn.timing.leader == Some(who)
-                    || self.shared_control(who)
-                    || self.board.decks.iter().any(|d| d.owner == Some(who)),
+                self.may_edit_mixer(who),
                 "Take a deck or ask the leader to adjust the shared mixer"
             )
         }
@@ -516,6 +515,13 @@ impl Clock {
             }
         }
         Ok(())
+    }
+    pub(super) fn may_edit_mixer(&self, who: Actor) -> bool {
+        self.live(who)
+            && self.access(who) != Access::Listener
+            && (self.turn.timing.leader == Some(who)
+                || self.settings.open_control
+                || self.board.decks.iter().any(|d| d.owner == Some(who)))
     }
     pub(super) fn shared_control(&self, who: Actor) -> bool {
         self.settings.open_control && self.live(who) && self.access(who) != Access::Listener

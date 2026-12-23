@@ -1,3 +1,4 @@
+import { useVisibleSides } from "./deck-count";
 import {
   openSharing,
   sharedContribute,
@@ -11,6 +12,7 @@ import { queueKey } from "./smart-load";
 import { confirmAdditions } from "./playlist-duplicates";
 import {
   memo,
+  useEffect,
   useLayoutEffect,
   type Ref,
   useRef,
@@ -19,7 +21,6 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import {
-  sides,
   songMap,
   letter,
   cssSide,
@@ -27,7 +28,7 @@ import {
   complain,
   type Song,
   type Library,
-  type Four,
+  type DeckSlots,
   type Side,
 } from "./api";
 import { browserMusic } from "./browser-music";
@@ -45,7 +46,7 @@ import { useSources, type WalkSources } from "./source-window";
 import { exactId, rowSource, selectedEpoch } from "./rekordbox";
 import { practiceLists } from "./demo-library";
 import { columnName, columns, type Column } from "./layout";
-import { links, providerNames, type Playlist } from "./music";
+import { links, playlistName, providerNames, type Playlist } from "./music";
 import { Icon, type Glyph } from "./icons";
 import { OpenSampler } from "./sample-editor";
 import { useContext } from "react";
@@ -297,8 +298,9 @@ export function TrackOptions({
   source: string;
   rename: (id: string) => void;
   put: (i: Side, t: Song) => void;
-  can: Four<boolean>;
+  can: DeckSlots<boolean>;
 }) {
+  const sides = useVisibleSides();
   const editSample = useContext(OpenSampler);
   const reviewTags = useContext(OpenTags);
   const openBeatport = useContext(OpenBeatport);
@@ -679,11 +681,31 @@ type EditList = {
   id?: string;
   epoch?: number;
 };
-export function ListEdit({ job, close }: { job: EditList; close: () => void }) {
+export function ListEdit({
+  job,
+  close,
+  created,
+  lists,
+}: {
+  job: EditList;
+  created?: (key: string) => void;
+  close: () => void;
+  lists?: Playlist[];
+}) {
   const { action, list, id } = job;
-  const [name, type] = useState(
-    action === "duplicate" ? (list?.name ?? "") + " copy" : (list?.name ?? ""),
-  );
+  const [name, type] = useState(() => {
+    if (action === "create") return playlistName(lists);
+    if (action === "duplicate") return (list?.name ?? "") + " copy";
+    return list?.name ?? "";
+  });
+  const field = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    // Pop opens the native dialog after mount. Focus after that step.
+    if (action === "create") {
+      field.current?.focus();
+      field.current?.select();
+    }
+  }, [action]);
   const [error, warn] = useState(""),
     [busy, wait] = useState(false);
   const remove = action === "delete",
@@ -696,16 +718,18 @@ export function ListEdit({ job, close }: { job: EditList; close: () => void }) {
   async function apply() {
     wait(true);
     try {
-      const result = await send<{ copied: number; skipped: number } | null>(
-        "playlist",
-        {
-          action,
-          epoch: job.epoch,
-          name,
-          key: list?.key ?? "",
-          id: id ? await exactId(id) : undefined,
-        },
-      );
+      const result = await send<{
+        copied: number;
+        skipped: number;
+        created?: string;
+      } | null>("playlist", {
+        action,
+        epoch: job.epoch,
+        name,
+        key: list?.key ?? "",
+        id: id ? await exactId(id) : undefined,
+      });
+      if (result?.created) created?.(result.created);
       if (result?.skipped)
         complain(
           result.copied.toLocaleString() +
@@ -724,7 +748,7 @@ export function ListEdit({ job, close }: { job: EditList; close: () => void }) {
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          void apply();
+          if (!busy && name.trim()) void apply();
         }}
       >
         {remove ? (
@@ -736,6 +760,7 @@ export function ListEdit({ job, close }: { job: EditList; close: () => void }) {
           <label>
             Playlist name
             <input
+              ref={field}
               autoFocus
               required
               data-id="playlist-name"

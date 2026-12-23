@@ -84,5 +84,5 @@ export function controlKey(side: number, op: string) {
     return "mix." + op;
   if (op === "beat_depth" || op === "sample_level")
     return "mix." + op.replace("_", "");
-  return "abcd"[side] + "." + (op === "reset_pitch" ? "pitch" : op);
+  return "abcdefgh"[side] + "." + (op === "reset_pitch" ? "pitch" : op);
 }

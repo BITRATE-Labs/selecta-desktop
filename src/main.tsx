@@ -1,3 +1,6 @@
+import { DeskAnalytics, analyticsConfigured } from "./analytics-ui";
+import { StartupRoom } from "./startup-room";
+import { VoiceDock } from "./voice";
 import { SharingHost, openSharing } from "./sharing";
 import {
   changeChoices,
@@ -15,7 +18,13 @@ import { RoomToast } from "./room-toast";
 import { deskInvite } from "./room-link";
 import { MixHistory, loadedPick, queueKey } from "./smart-load";
 import { useAutoMix } from "./use-auto-mix";
-import { deckOrder, deckPairs } from "./deck-order";
+import {
+  deckOrder,
+  deckPairs,
+  shortcutSide,
+  visibleDeckCount,
+} from "./deck-order";
+import { DeskProviders } from "./desk-providers";
 import { RoomPointers } from "./pointers";
 import { AgentFlashes } from "./agent-flash";
 import { useAnalysis } from "./auto-cues";
@@ -40,6 +49,7 @@ import {
   hasInputs,
   timeLabel,
   sides,
+  blank,
   cssSide,
   type Side,
   type Snapshot,
@@ -68,12 +78,15 @@ import { MusicFolders } from "./music-folders";
 import {
   LiveFlag,
   useRecordingFormat,
+  useAutoRecording,
+  useSessionLabels,
   RecordingSettings,
   minutesLeft,
   RecordStopped,
 } from "./recordings";
 import { Icon } from "./icons";
 import { RoomSetup, ConfirmShare } from "./session";
+import { ControlHeatmap } from "./control-heatmap";
 import { Usage } from "./usage";
 import { Diagnostics } from "./diagnostics";
 import { Updates, useUpdateCheck } from "./updates";
@@ -94,7 +107,6 @@ import { browserMusic } from "./browser-music";
 import { Mixer } from "./mixer";
 import {
   LayoutPanel,
-  DisplayPreset,
   presetNames,
   presets,
   presetDefaults,
@@ -141,6 +153,7 @@ import "./deck-tools.css";
 import { LearnDecks } from "./midi-learn";
 import "./midi-learn.css";
 import { Caption, ProfileControl } from "./caption";
+import { RoomFaces } from "./room-people";
 import { ReactionMenu, Reactions } from "./audience";
 import { roomSnapshot } from "./public-rooms";
 import { changeScale, waveLimit } from "./visible-audio";
@@ -160,6 +173,8 @@ type Panel =
   | "edit2"
   | "edit3"
   | "audio"
+  | "master"
+  | "phones"
   | "room"
   | "midi"
   | "mapping"
@@ -168,6 +183,7 @@ type Panel =
   | "help"
   | "text"
   | "headset"
+  | "heatmap"
   | "usage"
   | "diagnostics"
   | "updates"
@@ -178,9 +194,11 @@ type Panel =
 const Beatport = lazy(() =>
   import("./beatport-panel").then((m) => ({ default: m.Beatport })),
 );
-const pairOptions = deckPairs(sides);
+
 import { BufferHints } from "./buffer-hint-feed";
 import { MixProvider, MarkMix } from "./mix-context";
+import { useEnrichment } from "./enrichment";
+import { DropPreviewProvider } from "./drop-preview";
 import { SessionPlays, withAliases } from "./session-plays";
 import { TrackOptions, ListEdit } from "./library-parts";
 import { TagReview, OpenTags } from "./tag-review";
@@ -206,29 +224,44 @@ function App() {
       return new Map();
     }
   });
+  const enriched = useEnrichment(rawLibrary);
   const lib = useMemo(() => {
-    if (!tags.size) return rawLibrary;
+    if (!tags.size) return enriched;
     const edits = linkedTags(
       tags,
-      rawLibrary.catalog?.native_ids,
-      songMap(rawLibrary.songs),
+      enriched.catalog?.native_ids,
+      songMap(enriched.songs),
     );
     return {
-      ...rawLibrary,
-      songs: rawLibrary.songs.map((song) => applyTags(song, edits)),
+      ...enriched,
+      songs: enriched.songs.map((song) => applyTags(song, edits)),
     };
-  }, [rawLibrary, tags]);
+  }, [enriched, tags]);
   const [tagSelection, reviewTags] = useState<Song[]>([]);
   const [priorSetup] = useState(setupHistory);
   const [setupStep, stepSetup] = useState<1 | 2>(1);
   const returnSetup = useRef(false);
   const checkedSetup = useRef(false);
+  const [incomingRoom, setIncomingRoom] = useState("");
+  useEffect(() => {
+    function receive() {
+      const code = deskInvite(location.hash);
+      if (code) setIncomingRoom(code);
+    }
+    window.addEventListener("hashchange", receive);
+    return () => window.removeEventListener("hashchange", receive);
+  }, []);
   const [modal, show] = useState<Panel>(() =>
       deskInvite(location.hash) ? "room" : "",
     ),
     [notice, say] = useState(""),
     [crashed, crash] = useState(false),
     [meta, history] = useState<Review>();
+  useEffect(() => {
+    if (!incomingRoom || modal) return;
+    show("room");
+    setIncomingRoom("");
+  }, [incomingRoom, modal]);
   useEffect(() => {
     send<boolean>("log", { action: "crashed" }).then((last) => {
       crash(last);
@@ -241,6 +274,14 @@ function App() {
     show("beatport");
   }, []);
   const recording = useRecordingFormat();
+  const automatic = recording.automatic && !lib.qa;
+  useSessionLabels(lib.qa ? undefined : s, recording.performance);
+  useAutoRecording(
+    s,
+    automatic,
+    recording.format,
+    modal === "takes" || (modal === "room" && s?.room?.role === "solo"),
+  );
   const previousSpeakers = useRef(1);
   const [menu, menuOpen] = useState(false);
   const {
@@ -252,6 +293,20 @@ function App() {
     preset,
     selectPreset,
   } = useLayout(!!s?.review);
+  const shownCount = s
+    ? visibleDeckCount(
+        layout.deckCount,
+        s.view.board.decks.map(
+          (d, i) =>
+            d.id !== blank ||
+            !!s.checking?.[i] ||
+            (s.plan?.decks[i]?.id ?? blank) !== blank ||
+            external(s.audio, i as Side),
+        ),
+      )
+    : layout.deckCount;
+  const shown = useMemo(() => sides.slice(0, shownCount), [shownCount]);
+  const pairOptions = useMemo(() => deckPairs(shown), [shown]);
   const maximumZoom = waveLimit(
     Math.max(
       0,
@@ -272,10 +327,10 @@ function App() {
     preferences(undefined);
     setSettings("appearance");
   };
-  const [pairNo, pickPair] = useState(0);
+  const [pairKey, pickPair] = useState("0,1");
   const [sample, editSample] = useState<SampleStart>();
   const [jumpPage, editPage] = useState(0);
-  const pair = pairOptions[pairNo],
+  const pair = pairOptions.find((p) => p.join() === pairKey) ?? pairOptions[0],
     pairLabel = pair.map(letter).join(" + ");
   const openXml = useCallback(() => show("xml"), []);
   const openMusic = useCallback(() => show("music"), []);
@@ -292,7 +347,7 @@ function App() {
   const browser = useRef<BrowserApi>(null);
   const latest = useRef(s);
   const byId = songMap(lib.songs);
-  const autoMix = useAutoMix(s, lib);
+  const autoMix = useAutoMix(s, lib, shown);
   const analyzed = useAnalysis(s, byId);
   const { live: liveLoad, assisted, mute: muteLoad } = useChoices();
   const prepareLoad = liveLoad || assisted;
@@ -442,7 +497,7 @@ function App() {
         )
       )
         return;
-      const free = requested ?? firstFreeDeck(now);
+      const free = requested ?? firstFreeDeck(now, shown);
       const smart =
         free === undefined && gesture && now.deck_settings.smart_load;
       const board = now.view.board,
@@ -454,12 +509,9 @@ function App() {
               board,
               plan,
               (n) =>
+                shown.includes(n) &&
                 !now.checking?.[n] &&
                 !external(now.audio, n) &&
-                (!board.decks[n].owner ||
-                  board.decks[n].owner === now.room?.role) &&
-                (!plan.decks[n].owner ||
-                  plan.decks[n].owner === now.room?.role) &&
                 mayUse(board.decks[n], now) &&
                 mayUse(plan.decks[n], now),
               now.room.role === "solo" ||
@@ -494,6 +546,9 @@ function App() {
         !!smart,
         undefined,
         pending?.mute,
+        pending?.start === "beginning" &&
+          pending.leader == null &&
+          now.room?.role === "solo",
       )
         .then((id) => {
           if (pending && typeof id === "string") pending.id = id;
@@ -505,7 +560,7 @@ function App() {
         });
       return true;
     },
-    [openBeatport, mixHistory, dropped, prepareLoad],
+    [openBeatport, mixHistory, dropped, prepareLoad, shown],
   );
   const dropFiles = useExplorer(latest, put, canRequestLoad);
   const close = useCallback(() => {
@@ -597,7 +652,7 @@ function App() {
       (lib.qa &&
         !lib.qa.startsWith("auto-") &&
         !lib.qa.startsWith("beatport-") &&
-        lib.qa !== "libraries-restart")
+        !lib.qa.startsWith("libraries-"))
     )
       return;
     autoChecked.current = true;
@@ -627,12 +682,57 @@ function App() {
         if (lib.catalog?.collections?.[name]) {
           opened = true;
           await readLinked(name, "reopen").catch((e) => complain(String(e)));
+        } else if (hasProfile) {
+          const found = await readLinked(name, "detected").catch((e) =>
+            complain(String(e)),
+          );
+          if (found) opened = true;
         }
       }
       // A quick reopen can finish before the first generation poll.
       if (opened && request.current === before) await reload();
     })().finally(() => setOpeningSources(false));
   }, [lib, hasProfile, openNative, pausedSource, reload]);
+  useEffect(() => {
+    if (!hasProfile || lib.qa || openingSources) return;
+    let checking = false,
+      stopped = false;
+    const timer = window.setInterval(async () => {
+      if (checking) return;
+      checking = true;
+      try {
+        for (const key of providers) {
+          const state = latest.current;
+          if (
+            stopped ||
+            document.hidden ||
+            !state ||
+            state.importing.active ||
+            state.record ||
+            state.review ||
+            state.view.board.decks.some((d) => d.playing)
+          )
+            break;
+          const linked = lib.catalog?.collections?.[key];
+          if (!linked && key !== "usb" && key !== "engine") continue;
+          try {
+            if (await readLinked(key, linked ? "check" : "detected")) {
+              await reload();
+              break;
+            }
+          } catch {
+            // Keep the last good edition until an offline or busy source returns.
+          }
+        }
+      } finally {
+        checking = false;
+      }
+    }, 60000);
+    return () => {
+      stopped = true;
+      window.clearInterval(timer);
+    };
+  }, [hasProfile, lib.qa, lib.catalog?.collections, openingSources, reload]);
   useEffect(() => {
     if (!nativeSource || pausedSource || lib.qa) return;
     const id = window.setInterval(() => {
@@ -741,7 +841,7 @@ function App() {
     document.querySelectorAll<HTMLElement>("[data-signal]").forEach((el) => {
       values.set(el.dataset.signal!, Number(el.dataset.shown));
     });
-    for (const i of sides) {
+    for (const i of sides.slice(0, board.decks.length)) {
       const d = board.decks[i];
       for (const k of [
         "pitch",
@@ -927,14 +1027,16 @@ function App() {
         browser.current?.searchPane(+e.key - 1);
         return;
       }
+      const deckKey = /^[alskdjqoeuwicvbnzm]$/i.test(e.key);
+      const upper =
+        deckKey && e.ctrlKey && e.altKey && !e.getModifierState("AltGraph");
       if (
         !s ||
         s.review ||
         modal ||
         menu ||
-        e.altKey ||
         e.metaKey ||
-        e.ctrlKey ||
+        (!upper && (e.altKey || e.ctrlKey)) ||
         e.repeat ||
         document.querySelector("dialog[open],.menuList,.tempoMenu")
       )
@@ -959,10 +1061,8 @@ function App() {
         ))
           return;
       }
-      const i = ((e.shiftKey ? 2 : 0) +
-        Number(
-          ["l", "k", "j", "o", "u", "i", "b", "n", "m", "]"].includes(k),
-        )) as Side;
+      const i = shortcutSide(k, e.shiftKey, upper);
+      if (deckKey && !shown.includes(i)) return;
       const d = s.view.board.decks[i];
       const doIt = (op: string, v = 0) =>
         act(
@@ -1019,6 +1119,11 @@ function App() {
         case "2":
         case "3":
         case "4":
+        case "5":
+        case "6":
+        case "7":
+        case "8":
+          if (+k > shown.length) return;
           put((+k - 1) as Side, browser.current?.track());
           break;
         case "f":
@@ -1151,11 +1256,18 @@ function App() {
     );
   const { view, room, review, record: active } = s;
   const b = view.board;
+  const canBrowseTakes =
+    !active || (!!s.recordings?.automatic && !b.decks.some((d) => d.playing));
+  const browseTakes = () =>
+    run("Opening recordings", async () => {
+      if (active && s.recordings?.automatic) await send("disarm_recording");
+      show("takes");
+    });
   const live = !!room && room.role !== "solo" && !review;
   const session = live ? room.group : undefined;
-  const nDJs =
-    session?.people.filter((p) => p.live && p.access !== "listener").length ??
-    0;
+  const DJs =
+    session?.people.filter((p) => p.live && p.access !== "listener") ?? [];
+  const nDJs = DJs.length;
   const listener = live && !!listening(s);
   const roomLeader = session?.timing.leader;
   const attention = session?.ballot
@@ -1230,7 +1342,7 @@ function App() {
     return put(i, t, align === false ? "paused" : align ? "drop" : undefined);
   };
   const stacked = mode === "stack" && layout.detail;
-  const order = deckOrder(sides, layout.mirror, layout.flipRows);
+  const order = deckOrder(shown, layout.mirror, layout.flipRows);
   const deck = (i: Side) => (
     <Strip
       trackActions={(song, at) => showTrackMenu({ song, at })}
@@ -1287,10 +1399,21 @@ function App() {
                   prepareLoad && replace.align
                     ? armDrop(dropped.current, i, replace.song, now)
                     : undefined;
-                void load(i, replace.song, now, false, false, {
-                  before: replace.before,
-                  mute: mute || !!pending?.mute,
-                })
+                void load(
+                  i,
+                  replace.song,
+                  now,
+                  false,
+                  false,
+                  {
+                    before: replace.before,
+                    mute: mute || !!pending?.mute,
+                  },
+                  false,
+                  pending?.start === "beginning" &&
+                    pending.leader == null &&
+                    now.room?.role === "solo",
+                )
                   .then((id) => {
                     if (pending && typeof id === "string") pending.id = id;
                   })
@@ -1331,7 +1454,7 @@ function App() {
       <Beatport
         close={back}
         onLoad={modal === "beatport" ? loadFromBeatport : undefined}
-        nextDeck={firstFreeDeck(s)}
+        nextDeck={firstFreeDeck(s, shown)}
         inRoom={!!s.room?.group}
         initial={initial}
         reload={reload}
@@ -1346,7 +1469,7 @@ function App() {
   );
   const desk = (
     <OpenSampler.Provider value={review ? null : editSample}>
-      <DisplayPreset.Provider value={preset}>
+      <DeskProviders s={s} preset={preset} shown={shown}>
         <TextScale.Provider value={textSize.scale}>
           <MixProvider board={b} songs={songs} played={playedRows}>
             {!review &&
@@ -1381,6 +1504,7 @@ function App() {
             </OpenBeatport.Provider>
             {newList && (
               <ListEdit
+                lists={lib.catalog?.playlists}
                 job={{ action: "create", id: newList }}
                 close={() => setNewList(undefined)}
               />
@@ -1398,6 +1522,7 @@ function App() {
                 layout.mixer ? "" : "externalMixer",
                 stacked ? "stacking" : "",
               ].join(" ")}
+              data-decks={shownCount}
               style={style}
               onContextMenu={(event) => {
                 const target = event.target;
@@ -1454,9 +1579,9 @@ function App() {
                       },
                       {
                         name: "Open recording",
-                        run: () => show("takes"),
+                        run: browseTakes,
                         icon: "takes",
-                        unavailable: !!active,
+                        unavailable: !canBrowseTakes,
                       },
                       {
                         name: "Audio outputs",
@@ -1498,6 +1623,10 @@ function App() {
                         selected: v === mode,
                         run: () => selectView(v),
                       })),
+                      {
+                        name: "Control heatmap…",
+                        run: () => show("heatmap"),
+                      },
                       {
                         name: "Customize layout…",
                         run: () => preferences("Decks"),
@@ -1546,7 +1675,7 @@ function App() {
                         run: () =>
                           editSample({ id: browser.current?.track()?.id }),
                       },
-                      ...sides.map((i) => ({
+                      ...shown.map((i) => ({
                         name: "Load selection on " + letter(i),
                         key: String(i + 1),
                         unavailable: !can(i) || !layout.library,
@@ -1646,7 +1775,7 @@ function App() {
                         run: () => show("xml"),
                       },
                       {
-                        name: "Serato & VirtualDJ…",
+                        name: "Music libraries…",
                         id: "linked-libraries",
                         icon: "library",
                         unavailable: !!review,
@@ -1700,6 +1829,8 @@ function App() {
                       },
                       {
                         name: active ? "Stop recording" : "Record",
+                        hidden:
+                          automatic && (!active || !!s.recordings?.automatic),
                         icon: "rec",
                         unavailable: !!review,
                         run: capture,
@@ -1724,8 +1855,8 @@ function App() {
                       {
                         name: "Recordings",
                         icon: "takes",
-                        run: () => show("takes"),
-                        unavailable: !!active,
+                        run: browseTakes,
+                        unavailable: !canBrowseTakes,
                       },
                     ],
                     Help: [
@@ -1762,11 +1893,15 @@ function App() {
                         icon: "update",
                         run: () => show("updates"),
                       },
-                      {
-                        name: "Usage analytics…",
-                        icon: "shield",
-                        run: () => show("usage"),
-                      },
+                      ...(desktopSetup || analyticsConfigured
+                        ? [
+                            {
+                              name: "Usage analytics…",
+                              icon: "shield" as const,
+                              run: () => show("usage"),
+                            },
+                          ]
+                        : []),
                       {
                         name: "Privacy",
                         icon: "shield",
@@ -1806,12 +1941,21 @@ function App() {
                     <ReactionMenu />
                     <button
                       data-id="room"
+                      aria-description={
+                        room?.online && nDJs
+                          ? DJs.map((p) => roleName(p.role, session)).join(", ")
+                          : undefined
+                      }
                       className={
                         "bare room " + (live && room.online ? "online" : "")
                       }
                       onClick={() => show("room")}
                     >
-                      <Icon name={live ? "people" : "room"} size={18} />
+                      {room?.online && session && nDJs > 0 ? (
+                        <RoomFaces DJs={DJs} group={session} />
+                      ) : (
+                        <Icon name={live ? "people" : "room"} size={18} />
+                      )}
                       {!live ? (
                         "B2B"
                       ) : session ? (
@@ -1821,6 +1965,9 @@ function App() {
                             : listener
                               ? "Listening"
                               : nDJs + (nDJs === 1 ? " DJ" : " DJs")}
+                          {room.online &&
+                            session.settings?.listed === "Listed" &&
+                            " · Public"}
                         </span>
                       ) : (
                         roleName(room.role) + (room.online ? "" : " · waiting")
@@ -1836,35 +1983,67 @@ function App() {
                       >
                         <Icon name="clock" size={14} />
                         <span data-hint-clip>
-                          {roomLeader
-                            ? "Leader · " +
-                              (roomLeader === room.role
-                                ? "You"
-                                : roleName(roomLeader, session))
-                            : "Choose leader"}
+                          {session.timing.hosted
+                            ? "Hosted by Selecta"
+                            : roomLeader
+                              ? "Leader · " +
+                                (roomLeader === room.role
+                                  ? "You"
+                                  : roleName(roomLeader, session))
+                              : "Choose leader"}
                         </span>
                       </button>
                     )}
-                    <button
-                      data-id={active ? "capture" : "record"}
-                      disabled={!!busy}
-                      className={"captureButton " + (active ? "recording" : "")}
-                      onClick={capture}
-                      aria-description={
-                        active
-                          ? "Stop and save on this computer."
-                          : hasInputs(s.audio)
-                            ? "Record the stereo mix with external inputs."
-                            : recording.format === "both"
-                              ? "Save replay and stereo mix."
-                              : recording.format === "audio"
-                                ? "Save the stereo mix only."
-                                : "Save the replay only."
-                      }
-                    >
-                      <Icon name={active ? "stop" : "rec"} size={14} fill />{" "}
-                      {active ? "Stop " + clock(active[0]) : "Record"}
-                    </button>
+                    {browserMusic.selectaRecorder && (
+                      <browserMusic.selectaRecorder />
+                    )}
+                    {automatic && (!active || s.recordings?.automatic) ? (
+                      active && (
+                        <button
+                          className="captureButton sessionLabel"
+                          data-id="session-label"
+                          aria-label="Performance recording"
+                          aria-pressed={recording.performance}
+                          data-hint={
+                            recording.performance
+                              ? "Performance · Mark the whole recording as practice"
+                              : "Practice · Count the whole recording as a live set"
+                          }
+                          onClick={() =>
+                            recording.setPerformance(!recording.performance)
+                          }
+                        >
+                          <Icon name="takes" size={14} />
+                          <span>
+                            {recording.performance ? "Set" : "Practice"}
+                          </span>{" "}
+                          {clock(active[0])}
+                        </button>
+                      )
+                    ) : (
+                      <button
+                        data-id={active ? "capture" : "record"}
+                        disabled={!!busy}
+                        className={
+                          "captureButton " + (active ? "recording" : "")
+                        }
+                        onClick={capture}
+                        aria-description={
+                          active
+                            ? "Stop and save on this computer."
+                            : hasInputs(s.audio)
+                              ? "Record the stereo mix with external inputs."
+                              : recording.format === "both"
+                                ? "Save replay and stereo mix."
+                                : recording.format === "audio"
+                                  ? "Save the stereo mix only."
+                                  : "Save the replay only."
+                        }
+                      >
+                        <Icon name={active ? "stop" : "rec"} size={14} fill />{" "}
+                        {active ? "Stop " + clock(active[0]) : "Record"}
+                      </button>
+                    )}
                     {active && <LiveFlag disabled={active[3] || !!busy} />}
                     {active?.[2] && !recording.performance && (
                       <button
@@ -1906,8 +2085,8 @@ function App() {
                     className="bare"
                     aria-label="Recordings"
                     data-id="takes"
-                    disabled={!!active || !!busy}
-                    onClick={() => show("takes")}
+                    disabled={!canBrowseTakes || !!busy}
+                    onClick={browseTakes}
                   >
                     <Icon name="takes" size={18} />
                     <span>Recordings</span>
@@ -1997,6 +2176,13 @@ function App() {
                         key={i + "-" + b.decks[i].id}
                         className={cssSide(i)}
                         onDragOver={(e) => {
+                          if (!owned(s, i)) {
+                            e.currentTarget.classList.remove("dropWave");
+                            e.preventDefault();
+                            e.stopPropagation();
+                            e.dataTransfer.dropEffect = "none";
+                            return;
+                          }
                           if (
                             hasFiles(e.dataTransfer)
                               ? can(i)
@@ -2018,6 +2204,11 @@ function App() {
                         }}
                         onDrop={(e) => {
                           e.currentTarget.classList.remove("dropWave");
+                          if (!owned(s, i)) {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            return;
+                          }
                           if (hasFiles(e.dataTransfer)) {
                             e.preventDefault();
                             dropFiles(i, e.dataTransfer, can(i), !e.altKey);
@@ -2061,6 +2252,7 @@ function App() {
                     {order.filter((_, n) => n % 2 === 0).map(deck)}
                   </div>
                   <Mixer
+                    selectBus={show}
                     s={s}
                     layout={layout}
                     cue={cue}
@@ -2089,24 +2281,33 @@ function App() {
               ) : (
                 layout.library && (
                   <OpenBeatport.Provider value={openBeatport}>
-                    <Browser
-                      checking={
-                        openingSources ||
-                        (!lib.songs.length &&
-                          (readingLibrary || s.importing.active))
-                      }
-                      bridge={browser}
-                      lib={lib}
-                      layout={layout}
-                      ids={b.decks.map((d) => d.id).join("|")}
-                      allowed={sides.map((i) => +can(i)).join("")}
-                      put={put}
-                      xml={openXml}
-                      music={openMusic}
-                      shared={live}
-                      preview={!!room?.online && !!room.group?.prefetch}
-                      demo={loadExample}
-                    />
+                    <DropPreviewProvider
+                      shown={shown}
+                      snapshot={s}
+                      songs={analyzed}
+                      liveLoad={liveLoad && !autoMix.on}
+                    >
+                      <Browser
+                        checking={
+                          openingSources ||
+                          (!lib.songs.length &&
+                            (readingLibrary || s.importing.active))
+                        }
+                        bridge={browser}
+                        lib={lib}
+                        layout={layout}
+                        ids={b.decks.map((d) => d.id).join("|")}
+                        allowed={sides
+                          .map((i) => +(shown.includes(i) && can(i)))
+                          .join("")}
+                        put={put}
+                        xml={openXml}
+                        music={openMusic}
+                        shared={live}
+                        preview={!!room?.online && !!room.group?.prefetch}
+                        demo={loadExample}
+                      />
+                    </DropPreviewProvider>
                   </OpenBeatport.Provider>
                 )
               )}
@@ -2195,11 +2396,11 @@ function App() {
                   <div className="pair">
                     <select
                       aria-label="Decks to link"
-                      value={pairNo}
-                      onChange={(e) => pickPair(+e.target.value)}
+                      value={pair.join()}
+                      onChange={(e) => pickPair(e.target.value)}
                     >
-                      {pairOptions.map((p, n) => (
-                        <option key={n} value={n}>
+                      {pairOptions.map((p) => (
+                        <option key={p.join()} value={p.join()}>
                           {p.map(letter).join(" + ")}
                         </option>
                       ))}
@@ -2271,10 +2472,10 @@ function App() {
                       className="bare"
                       data-id="grid-progress"
                       data-hint="Stop background analysis"
-                      aria-description={s.grids.found + " tempos saved."}
+                      aria-description={s.grids.found + " tracks analyzed."}
                       onClick={() => issue("cancel_grids")}
                     >
-                      {s.grids.paused ? "Grid check paused" : "Finding tempos"}{" "}
+                      {s.grids.paused ? "Analysis paused" : "Analyzing tracks"}{" "}
                       {s.grids.done}/{s.grids.total}
                       <Icon name="close" size={12} />
                     </button>
@@ -2290,7 +2491,7 @@ function App() {
                 )}
                 {active?.[3] ? (
                   <b className="bad" role="alert">
-                    Recording incomplete · Stop to save
+                    Saving interrupted recording…
                   </b>
                 ) : active &&
                   (minutesLeft(s.recordings?.free, active[1], active[2]) ??
@@ -2511,9 +2712,7 @@ function App() {
               {s.recordings?.stopped && (
                 <RecordStopped text={s.recordings.stopped} />
               )}
-              {desktopSetup && (
-                <SharingHost active={!!session && !!room?.online} />
-              )}
+              <SharingHost active={!!session && !!room?.online} />
               {live && room.online && (
                 <RoomToast room={room} hidden={!!(busy || notice || crashed)} />
               )}
@@ -2598,6 +2797,7 @@ function App() {
               )}
               {modal === "linked-libraries" && (
                 <LinkedLibraries
+                  openRekordbox={() => show("xml")}
                   lib={lib}
                   progress={s.importing}
                   close={close}
@@ -2612,7 +2812,15 @@ function App() {
               {modal === "room" && room && (
                 <RoomSetup close={close} s={s} lib={lib} />
               )}
-              {modal === "audio" && <AudioSetup s={s} close={close} />}
+              {(modal === "audio" ||
+                modal === "master" ||
+                modal === "phones") && (
+                <AudioSetup
+                  initial={modal === "audio" ? "devices" : modal}
+                  s={s}
+                  close={close}
+                />
+              )}
               {modal === "midi" && (
                 <Learn s={s} close={close} choose={() => show("mapping")} />
               )}
@@ -2626,6 +2834,26 @@ function App() {
                 <Updates close={close} installed={!!hasProfile} />
               )}
               {modal === "diagnostics" && <Diagnostics close={close} />}
+              {desktopSetup && (
+                <StartupRoom
+                  s={s}
+                  lib={lib}
+                  blocked={
+                    !!modal || readingLibrary || !!deskInvite(location.hash)
+                  }
+                  ready={!readingLibrary && lib.generation != null}
+                />
+              )}
+              <VoiceDock s={s} />
+              <DeskAnalytics
+                snapshot={s}
+                layout={preset + "." + mode + "." + layout.transport}
+              />
+              <ControlHeatmap
+                context={preset + "." + mode + "." + layout.transport}
+                open={modal === "heatmap"}
+                close={close}
+              />
               {modal === "usage" && <Usage close={close} />}
               {modal === "vrdex" && <Vrdex close={close} />}
               {modal === "beatport" &&
@@ -2642,7 +2870,7 @@ function App() {
             {live && room?.group && <RoomPointers room={room} />}
           </MixProvider>
         </TextScale.Provider>
-      </DisplayPreset.Provider>
+      </DeskProviders>
     </OpenSampler.Provider>
   );
   return (

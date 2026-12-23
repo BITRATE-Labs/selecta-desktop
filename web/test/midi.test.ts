@@ -43,6 +43,78 @@ function pickupRig() {
     controller.accept({ target, value, bank: null, fine: false, down: true });
   return { controller, deck, snapshot, requests, send };
 }
+function jumpRig() {
+  const rig = pickupRig();
+  const deck = rig.snapshot.view.board.decks[0];
+  Object.assign(deck, { pos: 240000, length: 480000, marks: { bpm: 120 } });
+  const hold = (direction: string, down = true, now = 0) =>
+    rig.controller.accept(
+      {
+        target: "a.repeat" + direction,
+        value: 1,
+        bank: null,
+        fine: false,
+        down,
+      },
+      now,
+    );
+  const tick = (now: number) => rig.controller.observe(rig.snapshot, now);
+  return { ...rig, deck, hold, tick };
+}
+
+test("FLX10 held jump repeats on the desktop cadence without catching up late frames", () => {
+  const { hold, tick, requests } = jumpRig();
+  hold("right");
+  tick(214);
+  assert.equal(requests.length, 1);
+  tick(215);
+  tick(382);
+  assert.equal(requests.length, 2);
+  tick(600);
+  assert.equal(requests.length, 3);
+  tick(1100);
+  tick(1300);
+  assert.equal(requests.length, 3);
+  hold("left", true, 1400);
+  hold("right", false, 1410);
+  tick(1615);
+  hold("left", false, 1616);
+  tick(1830);
+  assert.deepEqual(
+    requests.map((r) => (r.change as { value: number }).value),
+    [4, 4, 4, -4, -4],
+  );
+});
+
+test("a lost FLX10 note-off cannot keep jumping for more than ten seconds", () => {
+  const { hold, tick, requests } = jumpRig();
+  hold("right");
+  for (let now = 215; now < 10000; now += 168) tick(now);
+  const count = requests.length;
+  assert.equal(count, 60);
+  tick(10127);
+  assert.equal(requests.length, count);
+});
+
+test("FLX10 repeats stop on release, track changes, room loss and boundaries", () => {
+  for (const stop of [
+    (r: ReturnType<typeof jumpRig>) => r.controller.release(),
+    (r: ReturnType<typeof jumpRig>) => r.controller.release(0),
+    (r: ReturnType<typeof jumpRig>) => r.deck.rev++,
+    (r: ReturnType<typeof jumpRig>) => (r.deck.id = "replacement"),
+    (r: ReturnType<typeof jumpRig>) => (r.deck.pos = 0),
+    (r: ReturnType<typeof jumpRig>) =>
+      (r.snapshot.room = { online: false } as Snapshot["room"]),
+    (r: ReturnType<typeof jumpRig>) => r.controller.rejected(r.requests[0]),
+  ]) {
+    const rig = jumpRig();
+    rig.hold("left");
+    stop(rig);
+    rig.tick(215);
+    assert.equal(rig.requests.length, 1);
+  }
+});
+
 test("software locks only apply to mapped controller targets before the first input", () => {
   assert.deepEqual(midiTargets(), []);
   assert.deepEqual(midiTargets("unknown"), []);
@@ -319,6 +391,22 @@ test("the shipped WASM maps all three controllers onto checked desk commands and
     const name = "DDJ-" + model;
     assert.equal(decode({ op: "detect", name }).model, model);
     assert.equal(decode({ op: "connect", name }).model, model);
+    if (model === "FLX10") {
+      for (const [note, target] of [
+        [112, "a.repeatleft"],
+        [113, "a.repeatright"],
+      ] as const) {
+        for (const down of [true, false]) {
+          const event = decode({
+            op: "input",
+            bytes: [down ? 0x90 : 0x80, note, down ? 127 : 70],
+            now: 0,
+          }).gesture!;
+          assert.equal(event.target, target);
+          assert.equal(event.down, down);
+        }
+      }
+    }
     const snapshot = ask({ cmd: "snapshot", navigation: true });
     const panel = control.observe(snapshot);
     assert.ok(decode({ op: "feedback", panel }).messages.length > 0);
@@ -440,5 +528,29 @@ test("FLX4 color changes bypass, restore and cycle without selecting Off", () =>
   assert.deepEqual(
     requests.map((r) => (r.change as { value: number }).value),
     [0, 2, 1],
+  );
+});
+test("extra MIDI channels can move faders without stealing the FLX master target", () => {
+  const { controller, snapshot, send, requests } = pickupRig();
+  const decks = snapshot.view.board.decks;
+  for (let i = 1; i < 8; i++) decks[i] = { ...decks[0], id: "track" + i };
+  send("h.fader", 0.25);
+  send("mix.beattarget", 4);
+  send("mix.beattarget", 6);
+  controller.observe(snapshot);
+  assert.deepEqual(snapshot.midi_positions?.["h.fader"], {
+    value: 0.25,
+    waiting: false,
+  });
+  assert.deepEqual(
+    requests.map(({ change }) => {
+      const { side, op, value } = change as Record<string, unknown>;
+      return [side, op, value];
+    }),
+    [
+      [7, "fader", 0.25],
+      [0, "beat_target", 8],
+      [0, "beat_target", 9],
+    ],
   );
 });

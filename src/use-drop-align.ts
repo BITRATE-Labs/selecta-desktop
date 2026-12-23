@@ -12,12 +12,23 @@ import {
   type Snapshot,
   type Song,
 } from "./api";
-import { dropLeader, choosePhrase, preparedPosition } from "./drop-align";
+import {
+  loadStart,
+  dropLeader,
+  choosePhrase,
+  preparedPosition,
+} from "./drop-align";
 import { startChoice, type StartChoice } from "./start-choice";
 import { savedMixes } from "./mix-context";
 import { rowSource } from "./rekordbox";
+import {
+  previewIntent,
+  previewMatch,
+  type PreviewIntent,
+} from "./drop-preview-plan";
 
 type Request = {
+  preview?: PreviewIntent;
   mute: boolean;
   groups: ReturnType<typeof savedMixes>;
   before: number;
@@ -25,6 +36,7 @@ type Request = {
   invite?: string;
   leader?: Side;
   choice: StartChoice;
+  start: StartChoice["start"];
   sources: { id: string; rev: number; starts: number; playing: boolean }[];
   expires: number;
   ready?: number;
@@ -71,7 +83,10 @@ export function useDropAlign(
           (liveLoadMode(getChoices(), targets(s), side) !==
             (r.mute ? "muted" : "current") ||
             !unchanged(r.leader) ||
-            dropLeader(board, side) !== r.leader)) ||
+            (r.preview
+              ? !unchanged(r.preview.side) ||
+                previewClock(s, r.preview.side) !== r.leader
+              : dropLeader(board, side) !== r.leader))) ||
         now > r.expires ||
         s.room.invite !== r.invite ||
         external(s.audio, side)
@@ -109,7 +124,7 @@ export function useDropAlign(
       const waiting = now - r.ready < 1200;
       const preparePaused = () => {
         cancel();
-        const value = preparedPosition(b, incoming, choice.start, HZ);
+        const value = preparedPosition(b, incoming, r.start, HZ);
         if (value != null && value >= 0 && value < b.length && value !== b.pos)
           void issue("control", { change: { ...target, op: "seek", value } });
       };
@@ -117,7 +132,7 @@ export function useDropAlign(
         if (
           waiting &&
           !incoming?.suggestions &&
-          ["one", "two", "drop"].includes(choice.start)
+          ["one", "two", "drop"].includes(r.start)
         )
           continue;
         preparePaused();
@@ -126,29 +141,41 @@ export function useDropAlign(
       const a = board.decks[r.leader],
         source = songs[r.leader];
       if (
+        !r.preview &&
         waiting &&
         (!incoming?.suggestions ||
           board.decks.some((d, i) => d.playing && !songs[i]?.suggestions))
       )
         continue;
-      const pair = choosePhrase(
-        board.decks,
-        songs,
-        side,
-        r.leader,
-        bpm(board, r.leader),
-        HZ,
-        r.groups,
-        choice.start,
-        unchanged,
-      );
+      const pair = r.preview
+        ? previewMatch(
+            r.preview,
+            board.decks[r.preview.side],
+            b,
+            bpm(board, r.leader),
+            HZ,
+            songs[r.preview.side],
+          )
+        : choosePhrase(
+            board.decks,
+            songs,
+            side,
+            r.leader,
+            bpm(board, r.leader),
+            HZ,
+            r.groups,
+            choice.start,
+            unchanged,
+          );
       if (!pair) {
         if (
+          !r.preview &&
           now - r.ready < 2000 &&
           (!incoming?.suggestions || !source?.suggestions)
         )
           continue;
-        preparePaused();
+        if (r.preview) cancel();
+        else preparePaused();
         complain(
           "Deck " + (side + 1) + " paused. No matching phrase in range.",
         );
@@ -189,6 +216,11 @@ export function useDropAlign(
   return requests;
 }
 
+function previewClock(s: Snapshot, side: Side) {
+  const ref = s.view.board.decks[side];
+  return ref.sync ? ref.leader : side;
+}
+
 export function armDrop(
   requests: Map<Side, Request>,
   side: Side,
@@ -196,19 +228,29 @@ export function armDrop(
   s: Snapshot,
 ) {
   requests.delete(side);
+  const preview = previewIntent(song);
   const mode = liveLoadMode(getChoices(), targets(s), side);
   const board = s.view.board,
     choice = startChoice(),
-    leader = choice.mode === "auto" ? dropLeader(board, side) : undefined;
+    start = loadStart(board, side, choice),
+    leader =
+      choice.mode === "auto"
+        ? preview
+          ? previewClock(s, preview.side)
+          : dropLeader(board, side)
+        : undefined;
   if (
     choice.mode === "classic" ||
-    (choice.mode === "auto" && mode === "paused") ||
-    (leader == null && choice.start === "cue") ||
+    (choice.mode === "auto" &&
+      mode === "paused" &&
+      (leader != null || start !== "beginning")) ||
+    (leader == null && start === "cue") ||
     (s.room?.group && (song.privateTrack || song.privateList))
   )
     return;
 
   const pending: Request = {
+    preview,
     mute: leader != null && mode === "muted",
     groups: savedMixes(),
     id: rowSource(song.id) ? "" : song.id,
@@ -216,6 +258,7 @@ export function armDrop(
     invite: s.room?.invite,
     leader,
     choice,
+    start,
     sources: board.decks.map(({ id, rev, starts, playing }) => ({
       id,
       rev,

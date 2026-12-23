@@ -54,6 +54,7 @@ enum Note {
 }
 
 pub struct Recorder {
+    pub automatic: bool,
     pub notes: RoomNotes,
     pub previews: HashMap<Id, Vec<[u8; 4]>>,
     pub origin: u64,
@@ -80,6 +81,10 @@ fn line(file: &mut BufWriter<File>, value: &impl Serialize) -> Result<()> {
     file.write_all(b"\n")?;
     Ok(())
 }
+fn flush_size(file: &mut BufWriter<File>) -> Result<u64> {
+    file.flush()?;
+    Ok(file.get_ref().metadata()?.len())
+}
 impl Recorder {
     pub fn start(root: PathBuf, replay: bool, wav: bool, actor: Actor, m: &Mixer) -> Result<Self> {
         let mut r = Self::prepare(root, replay, wav, actor)?;
@@ -87,6 +92,15 @@ impl Recorder {
         Ok(r)
     }
     pub fn prepare(root: PathBuf, replay: bool, wav: bool, actor: Actor) -> Result<Self> {
+        Self::prepare_session(root, replay, wav, actor, false)
+    }
+    pub fn prepare_session(
+        root: PathBuf,
+        replay: bool,
+        wav: bool,
+        actor: Actor,
+        automatic: bool,
+    ) -> Result<Self> {
         ensure!(replay || wav, "Choose replay or master WAV");
         fs::create_dir(&root)?;
         let (tx, rx) = bounded::<Note>(NOTES);
@@ -112,9 +126,9 @@ impl Recorder {
         } else {
             None
         };
-        let mut master = if wav {
-            Some(hound::WavWriter::new(
-                BufWriter::with_capacity(IO_BUFFER, File::create(root.join("master.wav"))?),
+        let open_master = |path: PathBuf| -> Result<_> {
+            Ok(hound::WavWriter::new(
+                BufWriter::with_capacity(IO_BUFFER, File::create(path)?),
                 hound::WavSpec {
                     channels: 2,
                     sample_rate: RATE,
@@ -122,14 +136,18 @@ impl Recorder {
                     sample_format: hound::SampleFormat::Float,
                 },
             )?)
-        } else {
-            None
         };
+        let mut master = wav
+            .then(|| open_master(root.join("master.wav")))
+            .transpose()?;
         let addresses = root.join("readers.jsonl");
+        let directory = root.clone();
         let worker = thread::Builder::new()
             .name("take-writer".into())
             .spawn(move || {
                 let mut frames = 0;
+                let mut part = 1;
+                let mut next_checkpoint = RATE as u64 * 2;
                 let mut readers = None;
                 while let Ok(p) = rx.recv() {
                     match p {
@@ -169,12 +187,48 @@ impl Recorder {
                                 }
                             }
                             if let Some(w) = &mut master {
+                                // Keep every RIFF header below its 32-bit byte limit.
+                                if u64::from(w.duration()) + batch.master.len() as u64
+                                    > (u32::MAX as u64 - 4096) / 8
+                                {
+                                    part += 1;
+                                    let next =
+                                        open_master(directory.join(format!("master-{part}.wav")))?;
+                                    std::mem::replace(w, next).finalize()?;
+                                }
                                 for s in &batch.master {
                                     w.write_sample(s[0])?;
                                     w.write_sample(s[1])?;
                                 }
                             }
                             frames += batch.frames as u64;
+                            if frames >= next_checkpoint {
+                                let mut bytes = [0; 4];
+                                if let Some((a, b, c)) = &mut files {
+                                    bytes = [flush_size(a)?, flush_size(b)?, flush_size(c)?, 0];
+                                }
+                                if let Some(file) = &mut readers {
+                                    bytes[3] = flush_size(file)?;
+                                }
+                                if let Some(w) = &mut master {
+                                    w.flush()?;
+                                }
+                                let snapshot = Checkpoint {
+                                    info: Info {
+                                        version: REPLAY_VERSION,
+                                        frames,
+                                        replay,
+                                        wav,
+                                        actor,
+                                        room_frame: None,
+                                    },
+                                    bytes,
+                                };
+                                let tmp = directory.join("checkpoint.tmp");
+                                fs::write(&tmp, serde_json::to_vec(&snapshot)?)?;
+                                fs::rename(tmp, directory.join("checkpoint.json"))?;
+                                next_checkpoint = frames + RATE as u64 * 2;
+                            }
                             batch.clear();
                             progress.store(frames, Ordering::Relaxed);
                             // The producer may have shut down while we drain.
@@ -193,6 +247,18 @@ impl Recorder {
                     b.flush()?;
                     c.flush()?
                 }
+                if automatic && frames == 0 && !directory.join("take.json").exists() {
+                    for name in [
+                        "master.wav",
+                        "moves.jsonl",
+                        "levels.jsonl",
+                        "display.jsonl",
+                        "readers.jsonl",
+                    ] {
+                        let _ = fs::remove_file(directory.join(name));
+                    }
+                    let _ = fs::remove_dir(&directory);
+                }
                 Ok(Info {
                     version: super::REPLAY_VERSION,
                     frames,
@@ -203,6 +269,7 @@ impl Recorder {
                 })
             })?;
         Ok(Self {
+            automatic,
             notes: RoomNotes::default(),
             previews: HashMap::new(),
             origin: 0,
@@ -463,10 +530,10 @@ impl Recorder {
                 serde_json::to_vec(&self.recovered)?,
             )?;
         }
-        fs::write(
-            self.root.join("take.json"),
-            serde_json::to_vec_pretty(&info)?,
-        )?;
+        let tmp = self.root.join("take.tmp");
+        fs::write(&tmp, serde_json::to_vec_pretty(&info)?)?;
+        fs::rename(tmp, self.root.join("take.json"))?;
+        let _ = fs::remove_file(self.root.join("checkpoint.json"));
         Ok(info)
     }
 }

@@ -1,0 +1,43 @@
+.webRecordings {
+  width: min(410px, 90vw);
+  max-height: 80vh;
+  padding: 20px;
+  border: 1px solid #435365;
+  border-radius: 8px;
+  background: #191f27;
+  color: #e1e8f1;
+  font-size: 14px;
+  white-space: normal;
+}
+.webRecordings[open] {
+  display: grid;
+  gap: 16px;
+}
+.webRecordings::backdrop {
+  background: #02080fcc;
+}
+.webRecordings header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.webRecordings audio,
+.webRecordings select {
+  width: 100%;
+}
+.webRecordings a {
+  color: var(--accent);
+}
+.webRecordings div {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.webRecordError {
+  position: fixed;
+  top: 48px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 200;
+  color: var(--red);
+}

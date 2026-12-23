@@ -1,6 +1,7 @@
 //! Ephemeral, directed metadata. Neither messages nor approvals enter the room journal.
 use super::*;
 use serde_json::Value;
+mod voice;
 
 pub(super) const MINOR: u16 = 12;
 pub(super) const MAX_BYTES: usize = 64 * 1024;
@@ -17,12 +18,17 @@ impl Person {
 
 #[derive(Default)]
 pub(crate) struct LibraryMail {
+    voice: VecDeque<(Actor, String)>,
     messages: VecDeque<(Actor, String)>,
     requests: VecDeque<(Actor, usize, Id)>,
 }
 
 impl LibraryMail {
     pub(super) fn receive(&mut self, from: Actor, body: String) {
+        if body.starts_with("{\"voice_v1\":") {
+            self.receive_voice(from, body);
+            return;
+        }
         if body.len() <= MAX_BYTES {
             if self.messages.len() >= MAX_MESSAGES {
                 self.messages.pop_front();

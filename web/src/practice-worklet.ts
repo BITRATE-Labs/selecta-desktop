@@ -191,13 +191,21 @@ class Practice extends AudioWorkletProcessor {
     try {
       if (this.clips.length) this.arrive(this.desk);
       const pcm = this.desk.render(left.length, currentTime * 1000);
-      this.net();
+      const [cueL, cueR] = outputs[1];
+      const [cleanL, cleanR] = outputs[2];
+      const cue = left.length * 2;
+      const clean = cue * 2;
       let sound = false;
       for (let i = 0; i < left.length; i++) {
         left[i] = pcm[2 * i];
         right[i] = pcm[2 * i + 1];
+        cueL[i] = pcm[cue + 2 * i];
+        cueR[i] = pcm[cue + 2 * i + 1];
+        cleanL[i] = pcm[clean + 2 * i];
+        cleanR[i] = pcm[clean + 2 * i + 1];
         sound ||= left[i] !== 0 || right[i] !== 0;
       }
+      this.net();
       // When the output starts and stops sounding (a room's join gap).
       if (sound !== this.sounding) {
         this.sounding = sound;

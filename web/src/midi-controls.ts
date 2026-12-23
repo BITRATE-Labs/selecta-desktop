@@ -95,13 +95,18 @@ export function midiTargets(model?: string) {
     two ? [] : ["mix.samplelevel"],
   );
 }
-const continuous = new Set(midiTargets("FLX10"));
+const continuous = new Set([
+  ...midiTargets("FLX10"),
+  ...Array.from("efgh").flatMap((side) =>
+    deckNames.map((name) => side + "." + name),
+  ),
+]);
 const near = (a: number, b: number) =>
   Math.abs(a - b) <= 1 / 127 + Number.EPSILON;
 function software(s: Snapshot, target: string) {
   const board = s.plan ?? s.view.board;
   const [side, name] = target.split(".");
-  const deck = board.decks["abcd".indexOf(side)];
+  const deck = board.decks["abcdefgh".indexOf(side)];
   switch (name) {
     case "trim":
     case "low":
@@ -147,9 +152,24 @@ export class Controller {
   private snapshot?: Snapshot;
   private catalog?: Catalog;
   private held = new Map<string, Request>();
+  private repeats = new Map<
+    number,
+    {
+      req: Request;
+      id: string;
+      rev: number;
+      beats: number;
+      next: number;
+      until: number;
+    }
+  >();
+  rejected(req: Request) {
+    for (const [side, repeat] of this.repeats)
+      if (repeat.req === req) this.repeats.delete(side);
+  }
   private navigation: NonNullable<Snapshot["navigation"]> = [];
-  private shift = [false, false, false, false];
-  private bendOnly = [false, false, false, false];
+  private shift = Array<boolean>(8).fill(false);
+  private bendOnly = Array<boolean>(8).fill(false);
   private lastFx = 1;
   private blocked = false;
   private pickup = pickupPreferences();
@@ -169,7 +189,7 @@ export class Controller {
     // A second gate on parked pitch would require two separate catches.
     if (
       target.endsWith(".pitch") &&
-      (s.plan ?? s.view.board).decks["abcd".indexOf(target[0])]?.held_bpm !=
+      (s.plan ?? s.view.board).decks["abcdefgh".indexOf(target[0])]?.held_bpm !=
         null
     )
       return false;
@@ -216,8 +236,33 @@ export class Controller {
     for (const [target, { value, waiting }] of this.positions)
       s.midi_positions[target] = { value, waiting };
   }
-  observe(s: Snapshot) {
+  observe(s: Snapshot, now = performance.now()) {
     this.snapshot = s;
+    // Match Desk::repeat_jumps. Drive repeats from fresh snapshots so a
+    // suspended tab cannot keep moving a deck or replay a backlog on resume.
+    for (const [side, repeat] of this.repeats) {
+      const deck = (s.plan ?? s.view.board).decks[side];
+      if (
+        s.review ||
+        s.room?.online === false ||
+        now >= repeat.until ||
+        now - repeat.next > 300 ||
+        !deck?.length ||
+        deck.id !== repeat.id ||
+        deck.rev !== repeat.rev
+      ) {
+        this.repeats.delete(side);
+        continue;
+      }
+      if (now < repeat.next) continue;
+      const end = deck.pos + (repeat.beats * 60 * 48000) / deck.marks.bpm;
+      if (!(end >= 0 && end < deck.length)) {
+        this.repeats.delete(side);
+        continue;
+      }
+      repeat.next = now + 168;
+      this.send(repeat.req);
+    }
     for (const [target, pos] of this.positions) {
       const expected = software(s, target);
       const inFlight =
@@ -240,8 +285,8 @@ export class Controller {
     this.telemetry(s);
     if (this.navigation.length)
       s.navigation = [...(s.navigation ?? []), ...this.navigation.splice(0)];
-    s.pads.shift = this.shift.slice() as typeof s.pads.shift;
-    s.pads.bend_only = this.bendOnly.slice() as typeof s.pads.bend_only;
+    s.pads.shift = this.shift.slice(0, s.view.board.decks.length);
+    s.pads.bend_only = this.bendOnly.slice(0, s.view.board.decks.length);
     const { board, phones, levels } = s.view;
     const jumps = this.catalog?.jumps,
       second = this.catalog?.jumps2;
@@ -262,22 +307,37 @@ export class Controller {
             0,
           ) ?? 0,
       ),
-      level: levels?.pre_fader ?? [levels?.a, levels?.b, levels?.c, levels?.d],
+      level:
+        levels?.pre_fader ??
+        [
+          levels?.a,
+          levels?.b,
+          levels?.c,
+          levels?.d,
+          levels?.e,
+          levels?.f,
+          levels?.g,
+          levels?.h,
+        ]
+          .slice(0, board.decks.length)
+          .map((x) => x ?? 0),
       modes: s.pads.banks.map((b) => modes.indexOf(b)),
       pages: s.pads.pages,
       flash: s.pads.flash,
-      shift: this.shift,
+      shift: s.pads.shift,
       quant: s.pads.quant,
       lead: board.tempo_master,
-      bend_only: this.bendOnly,
+      bend_only: s.pads.bend_only,
     };
   }
   release(side?: number) {
+    if (side === undefined) this.repeats.clear();
+    else this.repeats.delete(side);
     for (const key of this.positions.keys())
-      if (side === undefined || key.startsWith("abcd"[side] + "."))
+      if (side === undefined || key.startsWith("abcdefgh"[side] + "."))
         this.positions.delete(key);
     for (const [key, req] of this.held)
-      if (side === undefined || key.startsWith("abcd"[side] + ".")) {
+      if (side === undefined || key.startsWith("abcdefgh"[side] + ".")) {
         this.held.delete(key);
         this.send(req);
       }
@@ -288,11 +348,14 @@ export class Controller {
       this.blocked = false;
     } else this.shift[side] = false;
   }
-  accept({ target, value: x, bank, down, fine }: Gesture) {
+  accept(
+    { target, value: x, bank, down, fine }: Gesture,
+    now = performance.now(),
+  ) {
     const s = this.snapshot;
     if (!s || s.review) return;
     const [letter, name] = target.split(".");
-    const side = (letter === "mix" ? 0 : "abcd".indexOf(letter)) as Side;
+    const side = (letter === "mix" ? 0 : "abcdefgh".indexOf(letter)) as Side;
     const b = s.plan ?? s.view.board,
       d = b.decks[side];
     if (!d) return;
@@ -442,9 +505,25 @@ export class Controller {
           );
         return;
       case "repeatleft":
-      case "repeatright":
-        if (down) go("beat_jump", name === "repeatleft" ? -4 : 4);
-        return;
+      case "repeatright": {
+        const beats = name === "repeatleft" ? -4 : 4;
+        if (!down) {
+          if (this.repeats.get(side)?.beats === beats)
+            this.repeats.delete(side);
+          return;
+        }
+        if (!d.length || s.room?.online === false) return;
+        const req = request("beat_jump", beats);
+        this.repeats.set(side, {
+          req,
+          id: d.id,
+          rev: d.rev,
+          beats,
+          next: now + 215,
+          until: now + 10000,
+        });
+        return this.send(req);
+      }
       case "beatwheel":
         return go("beat_jump", x);
       case "return":
@@ -509,7 +588,10 @@ export class Controller {
       case "beattarget":
         this.blocked = x === 5;
         if (this.blocked) return go("beat_on", 0);
-        return go("beat_target", x === 6 ? b.decks.length + 1 : x);
+        return go(
+          "beat_target",
+          x === 6 ? b.decks.length + 1 : x === 4 ? b.decks.length : x,
+        );
     }
   }
 }

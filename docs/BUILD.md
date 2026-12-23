@@ -145,4 +145,4 @@ Without `ADMIN_TOKEN` the endpoint answers 404.
 
 ## Optional analytics
 
-Usage analytics is optional and off by default. To use your own PostHog Cloud project, open **Help → Usage analytics**, choose US or EU, enter its public project token, opt in and save. Sharing covers opening the app, opting in, creating or joining a room, receiving the clock, saving a recording and opening review. Events use a fresh random ID on each launch. They exclude music, paths, invitations, notes, controller data and DJ names. The receiver can see the network address. **Forget project** clears the local configuration when saved. Isolated tests never send analytics.
+Usage reporting is off by default. See [Usage analytics](Usage-analytics.md) for desktop and web configuration, consent, identity and verification.

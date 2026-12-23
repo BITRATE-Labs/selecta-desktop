@@ -1,0 +1,153 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readPreset, idleDesk, configureRoom } from "../src/startup-policy.ts";
+const preset = {
+  version: 1,
+  name: "Live",
+  dj: "Host",
+  requests: true,
+  reactions: false,
+  autoApprove: false,
+  openControl: false,
+  listed: true,
+};
+const desk = () => ({
+  room: { role: "solo" },
+  view: { board: { decks: [{ length: 0 }] } },
+  audio: { local: { mic: 0, input: [0] } },
+});
+test("startup requires explicit complete settings and strips unrelated fields", () => {
+  assert.deepEqual(readPreset({ ...preset, invite: "secret" }), preset);
+  for (const x of [
+    null,
+    {},
+    { ...preset, version: 2 },
+    { ...preset, dj: " " },
+    { ...preset, listed: 1 },
+    { ...preset, openControl: undefined },
+    { ...preset, requests: false, autoApprove: true },
+  ])
+    assert.equal(readPreset(x), null);
+});
+test("startup yields to paused, planned and pending loads, recording, review and live inputs", () => {
+  assert.ok(idleDesk(desk()));
+  for (const patch of [
+    { plan: { decks: [{ length: 99 }] } },
+    { view: { board: { decks: [{ length: 1 }] } } },
+    { checking: [true] },
+    { record: [0] },
+    { review: {} },
+    { audio: { local: { input: [1] } } },
+    { audio: { local: { mic: 1, input: [] } } },
+  ])
+    assert.equal(idleDesk({ ...desk(), ...patch }), false);
+});
+function fixture() {
+  const settings = {
+    listing: null,
+    listed: "Listener code off",
+    requests: true,
+    reactions: true,
+    open_control: true,
+    auto_approve: false,
+  };
+  const s = {
+    ...desk(),
+    room: {
+      role: "a",
+      online: true,
+      invite: "expected",
+      group: {
+        settings,
+        people: [{ role: "a", access: "owner", connected: true, live: true }],
+      },
+    },
+  };
+  const sent = [];
+  async function change(x) {
+    sent.push(x.action);
+    if (x.action === "settings")
+      Object.assign(settings, { requests: x.requests, reactions: x.reactions });
+    else if (x.action === "listing")
+      Object.assign(settings, { listing: x.name, listed: "Listed" });
+    else if (x.action === "listener_code")
+      settings.listed = "Listener code active";
+    else settings[x.action] = x.enabled;
+  }
+  return { settings, s, sent, change };
+}
+test("startup confirms access before either visibility choice", async () => {
+  for (const listed of [true, false]) {
+    const f = fixture();
+    await configureRoom(
+      { ...preset, listed },
+      "expected",
+      async () => f.s,
+      f.change,
+    );
+    assert.equal(f.sent.at(-1), listed ? "listing" : "listener_code");
+    assert.equal(f.settings.open_control, false);
+    assert.equal(f.settings.reactions, false);
+  }
+});
+test("startup refuses unsupported policies, missing owner, stale rooms and unacknowledged changes", async () => {
+  for (const tweak of [
+    (f) => delete f.settings.auto_approve,
+    (f) => (f.s.room.group.people = []),
+    (f) => (f.s.room.invite = "other"),
+    (f) => (f.change = async (x) => f.sent.push(x.action)),
+    (f) => (f.s.checking = [true]),
+  ]) {
+    const f = fixture();
+    tweak(f);
+    await assert.rejects(
+      configureRoom(
+        preset,
+        "expected",
+        async () => f.s,
+        f.change,
+        async () => {},
+      ),
+    );
+    assert.equal(f.sent.includes("listing"), false);
+  }
+});
+test("startup waits for the relay without publishing twice", async () => {
+  const f = fixture();
+  let waits = 0;
+  await configureRoom(
+    { ...preset, autoApprove: true },
+    "expected",
+    async () => f.s,
+    async (change, publish) => {
+      if (publish) {
+        assert.equal(f.settings.auto_approve, true);
+        assert.equal(f.settings.open_control, false);
+      }
+      await f.change(change);
+      if (publish) f.settings.listed = "";
+    },
+    async () => {
+      if (++waits === 3) f.settings.listed = "Listed";
+    },
+  );
+  assert.equal(waits, 3);
+  assert.equal(f.sent.filter((x) => x === "listing").length, 1);
+});
+test("an interruption while waiting for permissions prevents publication", async () => {
+  const f = fixture();
+  await assert.rejects(
+    configureRoom(
+      preset,
+      "expected",
+      async () => f.s,
+      async (x) => {
+        if (x.action !== "open_control") await f.change(x);
+      },
+      async () => {
+        f.s.room.online = false;
+      },
+    ),
+  );
+  assert.ok(!f.sent.includes("listing"));
+});

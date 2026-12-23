@@ -8,6 +8,7 @@ import {
   type Snapshot,
   letter,
 } from "./api";
+import { useVisibleSides } from "./deck-count";
 import { MidiPorts } from "./midi-ports";
 import { Icon } from "./icons";
 import { SendParts, partNames } from "./track-parts";
@@ -30,12 +31,13 @@ export const beatNames = [
 export const lengths = ["1/16", "1/8", "1/4", "1/2", "1", "2", "4", "8", "16"];
 
 export function BeatFx({ s }: { s: Snapshot }) {
+  const visible = useVisibleSides();
   const ref = useRef<HTMLDivElement>(null);
   const {
     decks,
     beat_fx: fx = {
       effect: 1,
-      target: 4,
+      target: decks.length,
       on: false,
       step: 4,
       depth: 0.5,
@@ -44,11 +46,11 @@ export function BeatFx({ s }: { s: Snapshot }) {
   } = s.view.board;
   const effect = beatNames[fx.effect],
     target =
-      fx.target === 4
+      fx.target === decks.length
         ? "Master"
-        : fx.target === 5
+        : fx.target === decks.length + 1
           ? "Sampler"
-          : fx.target === 6
+          : fx.target === decks.length + 2
             ? "Mic"
             : "Deck " + letter(fx.target);
   const change = (op: string, value = 0) =>
@@ -152,22 +154,23 @@ export function BeatFx({ s }: { s: Snapshot }) {
                 }
               >
                 {[
-                  "Deck 1",
-                  "Deck 2",
-                  "Deck 3",
-                  "Deck 4",
+                  ...decks.map((_, i) => "Deck " + letter(i)),
                   "Master",
                   "Sampler",
                   ...(s.audio.choice.microphone ||
                   s.audio.choice.asio?.mic != null ||
-                  fx.target === 6
+                  fx.target === decks.length + 2
                     ? ["Mic"]
                     : []),
-                ].map((n, i) => (
-                  <option key={n} value={i}>
-                    {n}
-                  </option>
-                ))}
+                ].map((n, i) =>
+                  i >= decks.length ||
+                  visible.some((side) => side === i) ||
+                  fx.target === i ? (
+                    <option key={n} value={i}>
+                      {n}
+                    </option>
+                  ) : null,
+                )}
               </select>
             </label>
           </div>

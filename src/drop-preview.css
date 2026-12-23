@@ -1,0 +1,126 @@
+.dropPreview {
+  flex: none;
+  background: #171e27;
+  border-bottom: 1px solid #303b49;
+  color: #c3d1e0;
+}
+.previewSlot:empty {
+  display: none;
+}
+.previewSlot,
+.dpClosed {
+  display: flex;
+  flex: none;
+  align-items: center;
+}
+@container shelf (max-width: 980px) {
+  .dpClosed button.bare > span:last-child {
+    display: none;
+  }
+}
+.dpClosed button.bare,
+.dropPreview :is(button, select) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 0;
+  height: 23px;
+  padding: 0 5px;
+  font-size: 1.1rem;
+  white-space: nowrap;
+}
+.dropPreview {
+  position: relative;
+  display: grid;
+  gap: 4px;
+  padding: 5px 8px;
+  max-height: max(78px, 56cqh);
+  overflow: auto;
+  font-size: 1.1rem;
+}
+.dropPreview [role="status"] {
+  padding: 4px 25px 4px 0;
+}
+.dropPreview [role="alert"] {
+  color: #ffac8c;
+}
+.dpClose {
+  position: absolute;
+  top: 5px;
+  right: 6px;
+}
+.dpTools,
+.dpActions,
+.dpTools label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.dpTools {
+  padding-right: 25px;
+}
+.dpTools input[type="range"] {
+  width: clamp(42px, 10cqw, 94px);
+  margin: 0;
+}
+.dpLine {
+  display: grid;
+  grid-template-columns:
+    minmax(65px, 17%) 21px minmax(70px, 115px) 21px minmax(64px, 1fr)
+    28px 28px;
+  align-items: center;
+  gap: 3px;
+}
+.dpTitle {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.dpTiming {
+  font-variant-numeric: tabular-nums;
+  color: #a7b5c5;
+}
+.dpActions select {
+  margin-left: auto;
+}
+.dpWave {
+  position: relative;
+  height: 28px;
+  overflow: hidden;
+  background: #090f17;
+}
+.dpWave canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.dpWave i {
+  position: absolute;
+  inset-block: 0;
+  width: 2px;
+  box-shadow: 0 0 2px #000;
+}
+.dpAnchor {
+  left: 25%;
+  background: var(--accent);
+}
+.dpHead {
+  background: white;
+}
+@container shelf (width < 450px) {
+  .dpLine {
+    grid-template-columns:
+      minmax(45px, 1fr) 21px minmax(66px, 106px)
+      21px 28px 28px;
+  }
+  .dpWave {
+    grid-column: 1/-1;
+    grid-row: 2;
+    height: 19px;
+  }
+  .dpTiming {
+    display: none;
+  }
+}

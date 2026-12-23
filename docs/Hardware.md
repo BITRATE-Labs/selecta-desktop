@@ -63,3 +63,15 @@ Copy **blank-press-log.csv** to **my-presses.csv** and fill in the trigger frame
 ~~~
 
 The script reads the frame counts and leaves the CSV untouched. It ignores hand-entered elapsed times. A pass requires at least 95 presses at or below 20 ms and no missing kicks. The worst observed delay applies only to captured attacks. A missing kick is listed separately. An incomplete log cannot establish a timing result.
+
+## DDJ-FLX10 headphone check
+
+Open Audio while offline. Turn down the physical master and headphones first. Leave the stream and recording off.
+
+1. If Windows offers four playback channels, choose that device as master and select channels 3 + 4 for headphones. A stereo endpoint alone cannot send an independent headphone mix.
+2. For ASIO, choose the DDJ-FLX10 driver and select **Inspect**. The FLX10 shortcut selects outputs 1 + 2 for master and 3 + 4 for cue. These assignments need a listening check. Leave mic and line inputs off. Select **Open ASIO outputs**.
+3. A new driver runs a silent startup check in another process first. If it fails, keep using the existing outputs. The check cannot verify the physical sockets or protect against a later driver crash.
+4. Play deck 1 on master. Close deck 2's channel fader, play it and press its headphone Cue button. Turn headphone Mix toward Cue, turn Master Cue off and slowly raise headphone Level. Only deck 2 should be in the headphones. The main speakers should still play only deck 1.
+5. Turn deck 2 Cue off, then enable Master Cue and turn Mix toward Master. Check the light and listen for deck 1. If either route is wrong, lower levels and disconnect the outputs before changing pairs.
+
+The automated four-channel test uses 44,100 Hz and 256 frames, with a separate signal on a closed channel. Physical headphone routing is unverified.

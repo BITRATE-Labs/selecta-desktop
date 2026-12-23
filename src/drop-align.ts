@@ -6,6 +6,16 @@ import { landmarks, preferEntry, smartSnap } from "./smart-snap.ts";
 import type { StartChoice } from "./start-choice.ts";
 
 type Start = StartChoice["start"];
+export function loadStart(
+  board: Board,
+  side: Side,
+  choice: StartChoice,
+): Start {
+  return choice.mode === "auto" &&
+    !board.decks.some((d, i) => i !== side && d.playing)
+    ? "beginning"
+    : choice.start;
+}
 export function dropLeader(board: Board, side: Side) {
   const master = board.tempo_master;
   if (master != null && master !== side && board.decks[master]?.playing)
@@ -40,11 +50,13 @@ export function preparedPosition(
   const drop = rows.find((p) => p.kind === "drop");
   if (!drop) return;
   if (start === "drop") return drop.at;
-  return phraseStart(
-    rows,
-    drop.at,
-    start === "two" ? 2 : 1,
-    (60 * hz) / d.marks.bpm,
+  return (
+    phraseStart(
+      rows,
+      drop.at,
+      start === "two" ? 2 : 1,
+      (60 * hz) / d.marks.bpm,
+    ) ?? 0
   );
 }
 
@@ -100,7 +112,9 @@ function bestMatch(
       tempo,
       hz,
     );
-    if (!pair || pair.targetAt < b.pos) return;
+    // A fresh load may be parked on or after the drop. Smart Snap already
+    // checked that the projected start fits in the track.
+    if (!pair) return;
     const saved = kind === "saved";
     // A full build is worth waiting for. Prefer a real drop on close calls,
     // then its next phrase, then an ordinary section boundary.
@@ -160,6 +174,28 @@ function bestMatch(
       p.kind === "drop" ? "drop" : second ? "second" : "phrase",
       preferred,
     );
+  }
+  // Short edits can run out of intro before the next full phrase.
+  // Count back from that boundary, keeping at least four bars of music
+  // available on the incoming track. Never guess a drop from an unnamed cue.
+  if (!best && target.at >= 16 * step) {
+    const index = marks.findIndex((p) => p.at > a.pos);
+    const next = marks[index];
+    if (
+      next &&
+      (next.kind === "drop" ||
+        (next.kind === "phrase" &&
+          !(
+            next.inferred && ["break", "outro"].includes(marks[index - 1]?.kind)
+          )))
+    ) {
+      for (
+        let at = next.at - 16 * beat;
+        at >= a.pos + 4 * beat;
+        at -= 16 * beat
+      )
+        consider(at, target.at, "phrase", preferred);
+    }
   }
   return best;
 }

@@ -137,25 +137,37 @@ impl Device {
     /// does; `witness` notes each second of mixer frames.
     pub fn render(&mut self, live: &mut Live, out: &mut [f32], witness: &mut Witness) {
         for frame in out.as_chunks_mut::<2>().0 {
-            while self.frac >= 1. {
-                if self.at == BLOCK {
-                    self.rate.follow(live.clock.is_some());
-                    let start = live.mix.frame;
-                    live.render(&mut self.block);
-                    self.at = 0;
-                    // The filter delay is constant; the block enters it here.
-                    witness.note(start, live.mix.frame, &self.block, self.frame);
-                }
-                let s = self.block[self.at];
-                self.rate.push([s.master, s.phones]);
-                self.at += 1;
-                self.frac -= 1.;
-            }
-            let [master, _] = self.rate.at(self.frac);
-            self.frac += self.base * live.clock.as_ref().map_or(1., RoomClock::ratio);
-            *frame = master.map(|x| x.clamp(-1., 1.));
-            self.frame += 1;
+            *frame = self.next_pair(live, witness)[0];
         }
+    }
+
+    /// Keep both local buses on the same room clock. Listener clients still
+    /// receive only the master through render().
+    pub fn render_dj(&mut self, live: &mut Live, out: &mut [Output], witness: &mut Witness) {
+        for frame in out {
+            [frame.master, frame.phones] = self.next_pair(live, witness);
+        }
+    }
+
+    fn next_pair(&mut self, live: &mut Live, witness: &mut Witness) -> [[f32; 2]; 2] {
+        while self.frac >= 1. {
+            if self.at == BLOCK {
+                self.rate.follow(live.clock.is_some());
+                let start = live.mix.frame;
+                live.render(&mut self.block);
+                self.at = 0;
+                // The filter delay is constant; the block enters it here.
+                witness.note(start, live.mix.frame, &self.block, self.frame);
+            }
+            let s = self.block[self.at];
+            self.rate.push([s.master, s.phones]);
+            self.at += 1;
+            self.frac -= 1.;
+        }
+        let [master, phones] = self.rate.at(self.frac);
+        self.frac += self.base * live.clock.as_ref().map_or(1., RoomClock::ratio);
+        self.frame += 1;
+        [master, phones].map(|pair| pair.map(|x| x.clamp(-1., 1.)))
     }
 }
 

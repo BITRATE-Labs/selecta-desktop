@@ -34,7 +34,7 @@ flowchart TD
 
 ### Point to a control
 
-Move across a deck, waveform or mixer control. A friend sees your name beside the pointer and a short ring when you press. The pointer follows the control on their layout, even when your windows differ in size. It fades when you stop. The library, dialogs and headphones stay private.
+On the desktop or in the browser app, move across a deck, waveform or mixer control. Guests can point before a DJ passes them a deck. This gives them no control over the mix. The radio page only shows DJ cursors. A friend sees your name beside the pointer and a short ring when you press. The pointer follows the control on their layout, even when your windows differ in size. It fades when you stop. The library, dialogs and headphones stay private.
 
 Open **B2B → Cursors** to hide the pointers and stop sharing yours. Selecta remembers this on your computer. Cursor movements never enter the mix or the recording. The clock can skip an update if the connection is busy.
 

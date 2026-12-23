@@ -539,11 +539,17 @@ impl MonitorEq {
     }
     /// Apply to the local device copy at mixer rate, after the master taps.
     pub fn speakers(&mut self, frames: &mut [Output], eq: &Tone) {
+        let mut filter = self.filter(eq);
+        for frame in frames {
+            frame.master = filter(frame.master);
+        }
+    }
+
+    pub(super) fn filter(&mut self, eq: &Tone) -> impl FnMut(Stereo) -> Stereo + '_ {
         self.prepare(eq);
         let gains = eq.gains();
-        for frame in frames {
-            frame.master = self.process(frame.master, gains, eq.graphic);
-        }
+        let graphic = eq.graphic;
+        move |pair| self.process(pair, gains, graphic)
     }
 }
 

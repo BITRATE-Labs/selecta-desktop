@@ -310,6 +310,7 @@ impl Desk {
         change.smart_before = (v["smart"] == true).then_some(before);
         change.replace_before = (v["replace"] == true).then_some(before);
         change.mute_on_load = v["muteOnLoad"] == true;
+        change.start_at_zero = v["startAtZero"] == true;
         change.marks = Some(row.marks);
         self.submit_control(s, change, approval)?;
         Ok(json!(row.id))

@@ -16,14 +16,21 @@ export default defineConfig(({ mode, command }) => {
   const dev = command === "serve";
   const loopback =
     env.VITE_SELECTA_LOOPBACK === "1" || dev ? " ws://127.0.0.1:*" : "";
+  const region = env.VITE_SELECTA_POSTHOG_REGION;
+  const analytics =
+    (region === "us" || region === "eu") &&
+    /^phc_[A-Za-z0-9_-]{12,146}$/.test(env.VITE_SELECTA_POSTHOG_TOKEN ?? "")
+      ? "https://" + region + ".i.posthog.com "
+      : "";
   const csp = [
     "default-src 'none'",
+    "media-src blob:",
     "script-src 'self' 'wasm-unsafe-eval'",
     // Vite's dev server injects styles and a hot-reload socket.
     dev ? "style-src 'self' 'unsafe-inline'" : "style-src 'self'",
     // The desktop UI inlines its small SVG and PNG assets.
     "img-src 'self' data:",
-    `connect-src 'self' ${sdk ? "https://upbeat-cormorant-912.convex.cloud " : ""}${relaySrc}${loopback}${dev ? " ws://localhost:*" : ""}`,
+    `connect-src 'self' https://friends.selecta.basicbit.net ${analytics}${sdk ? "https://upbeat-cormorant-912.convex.cloud " : ""}${relaySrc}${loopback}${dev ? " ws://localhost:*" : ""}`,
     "base-uri 'none'",
     "form-action 'none'",
   ].join("; ");
@@ -58,7 +65,7 @@ export default defineConfig(({ mode, command }) => {
         transformIndexHtml: (html) =>
           html
             .replace("%SELECTA_CSP%", csp)
-            .replaceAll("%WINDOWS_RELEASE%", "0.7.7"),
+            .replaceAll("%WINDOWS_RELEASE%", "0.7.9"),
         // Cloudflare Pages and Workers static assets read this file. A
         // header can also forbid framing, which a meta policy cannot.
         generateBundle() {
@@ -103,7 +110,7 @@ export default defineConfig(({ mode, command }) => {
               `  Content-Security-Policy: ${csp}; frame-ancestors 'none'`,
               "  X-Content-Type-Options: nosniff",
               "  Referrer-Policy: no-referrer",
-              "  Permissions-Policy: camera=(), microphone=(), geolocation=()",
+              "  Permissions-Policy: camera=(), microphone=(self), geolocation=()",
               "",
             ].join("\n"),
           });

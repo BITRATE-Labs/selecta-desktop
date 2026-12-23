@@ -80,6 +80,10 @@ export function useAnalysis(
     useDeckCard(1, decks?.[1], catalog, shared),
     useDeckCard(2, decks?.[2], catalog, shared),
     useDeckCard(3, decks?.[3], catalog, shared),
+    useDeckCard(4, decks?.[4], catalog, shared),
+    useDeckCard(5, decks?.[5], catalog, shared),
+    useDeckCard(6, decks?.[6], catalog, shared),
+    useDeckCard(7, decks?.[7], catalog, shared),
   ];
 }
 

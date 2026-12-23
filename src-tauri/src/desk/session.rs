@@ -5,7 +5,48 @@ use std::{
     net::Ipv4Addr,
     process::{Command, Stdio},
 };
+// On Windows the unnamed temporary file is deleted when the final handle
+// closes. The clock inherits that handle as its unused stdin, so a crash or
+// desktop restart cannot orphan an invite or lose track of a running clock.
+fn clock_marker(root: &std::path::Path) -> Result<std::fs::File> {
+    let dir = root.join("RoomClocks");
+    fs::create_dir_all(&dir)?;
+    Ok(tempfile::tempfile_in(dir)?)
+}
+pub(super) fn previous_clock(root: &std::path::Path) -> bool {
+    match fs::read_dir(root.join("RoomClocks")) {
+        Ok(mut entries) => entries.next().is_some(),
+        Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+    }
+}
+#[cfg(all(test, windows))]
+#[test]
+fn startup_clock_marker_survives_desktop_handle() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    assert!(!previous_clock(dir.path()));
+    let marker = clock_marker(dir.path())?;
+    let child = marker.try_clone()?;
+    drop(marker);
+    assert!(previous_clock(dir.path()));
+    drop(child);
+    assert!(!previous_clock(dir.path()));
+    Ok(())
+}
 impl Desk {
+    pub(super) fn startup_idle(&self, s: &Session) -> Result<()> {
+        ensure!(
+            !self.audio.armed()
+                && self.native.pending.lock().iter().all(Option::is_none)
+                && s.planned().decks.iter().all(|d| !d.ready()),
+            "The decks or inputs changed"
+        );
+        let live = s.live.lock();
+        ensure!(
+            live.recorder.is_none() && live.mix.board.decks.iter().all(|d| !d.ready()),
+            "The session changed"
+        );
+        Ok(())
+    }
     // A separate clock lets the creator leave their decks without stopping the room.
     pub(super) fn launch_clock(&self, ip: Option<Ipv4Addr>, playout: Playout) -> Result<String> {
         ensure!(
@@ -42,7 +83,11 @@ impl Desk {
             }
         }
         let mut child = cmd
-            .stdin(Stdio::null())
+            .stdin(if cfg!(windows) && ip.is_none() {
+                Stdio::from(clock_marker(&self.root)?)
+            } else {
+                Stdio::null()
+            })
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
@@ -149,6 +194,25 @@ impl Desk {
     pub(super) fn room_request(&self, cmd: &str, v: &Value) -> Result<()> {
         let mode = self.mode.lock();
         let s = mode.session()?;
+        if let Some(invite) = v.get("startupInvite") {
+            self.startup_idle(s)?;
+            let status = s.status.lock();
+            ensure!(status.online && invite == &status.invite, "Room changed");
+            if let Some(policy) = v.get("startupPolicy") {
+                let settings = &status.group.as_ref().context("Room changed")?.settings;
+                ensure!(
+                    settings.listing.is_none()
+                        && settings.listed == "Listener code off"
+                        && policy["openControl"] == settings.open_control
+                        && settings
+                            .auto_approve
+                            .is_some_and(|a| policy["autoApprove"] == a)
+                        && policy["requests"] == settings.requests
+                        && policy["reactions"] == settings.reactions,
+                    "Room permissions changed"
+                );
+            }
+        }
         selecta_desk::session::request(s, cmd, v, |id| self.data.lock().catalog.automatic(id))
     }
     pub(super) fn clear_previews(&self) {

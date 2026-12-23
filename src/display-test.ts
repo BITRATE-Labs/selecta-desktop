@@ -1,4 +1,4 @@
-import { send, sides } from "./api";
+import { send, defaultSides as sides } from "./api";
 import { measureRails } from "./fader-test";
 import { geometry } from "./workspace";
 import type { harness } from "./trial";
@@ -158,7 +158,9 @@ export async function displayTest(
   await click("demo");
   for (const i of [2, 3] as const) await h.loadRow(i, demo.demos[i]);
   await until("four exact tracks", (s) =>
-    s.view.board.decks.every((d, i) => d.length && d.id === demo.demos[i]),
+    s.view.board.decks
+      .slice(0, 4)
+      .every((d, i) => d.length && d.id === demo.demos[i]),
   );
   for (const i of sides) {
     await live(i, "seek", i < 2 ? 1040000 : 510000);
@@ -206,7 +208,10 @@ export async function displayTest(
   await click("text-done");
   const s = await h.snap();
   check(
-    !s.late && s.view.board.decks.every((d, i) => d.starts === Number(i !== 3)),
+    !s.late &&
+      s.view.board.decks
+        .slice(0, 4)
+        .every((d, i) => d.starts === Number(i < 3)),
     "transport changed",
   );
   notes.final = s.view.at;

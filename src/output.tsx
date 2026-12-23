@@ -1,5 +1,6 @@
+import { mayEditMixer } from "./room-control";
 import { useState } from "react";
-import { createPortal } from "react-dom";
+
 import {
   act,
   issue,
@@ -13,9 +14,8 @@ import { Icon } from "./icons";
 import { basePoints, Graphic, Spectrum } from "./sound-curve";
 import "./output.css";
 
-import { listening, monitoringCue } from "./api";
+import { monitoringCue } from "./api";
 
-export const outputId = "mix-output";
 export type Bus = "master" | "phones";
 const bands = ["low", "mid", "high"] as const;
 const flat: Tone = { low: 0, mid: 0, high: 0 };
@@ -266,28 +266,15 @@ function CompressorControls({
     </>
   );
 }
-export function OutputPanel({
-  s,
-  tab,
-  select,
-}: {
-  s: Snapshot;
-  tab: Bus;
-  select: (t: Bus) => void;
-}) {
+export function OutputPanel({ s, tab }: { s: Snapshot; tab: Bus }) {
   const { board, phones, levels } = s.view;
-  const [open, markOpen] = useState(false);
+
   const [confirm, ask] = useState(false);
   const m = board.output;
   const master = tab === "master";
   const cueActive = monitoringCue(s);
   const group = s.room?.group;
-  const blocked =
-    master &&
-    group &&
-    !(group.settings?.open_control && !listening(s)) &&
-    group.timing.leader !== s.room?.role &&
-    !board.decks.some((d) => d.owner === s.room?.role);
+  const blocked = master && !mayEditMixer(s);
   const disabled = !!s.review || !!blocked;
   const send = (op: string) => (value: number) =>
     slide(0, board.decks[0], op, value);
@@ -295,425 +282,372 @@ export function OutputPanel({
   const local = (i: number, value: number) =>
     issue("phones", { op: "eq", band: i, value }, "phone-tone-" + i);
   const legacy = master && (!m || m.legacy);
-  return createPortal(
+  return (
     <section
-      id={outputId}
-      aria-label="Sound"
+      role="tabpanel"
+      id={tab + "-panel"}
+      aria-labelledby={tab + "-tab"}
       className={"outputPanel" + (master && !legacy ? " fullBus" : "")}
-      popover="auto"
-      onToggle={(e) => {
-        markOpen(e.currentTarget.matches(":popover-open"));
-        ask(false);
-      }}
     >
-      {open && (
+      {legacy ? (
+        <p>This recording predates the master effects.</p>
+      ) : (
         <>
-          <header>
-            <div role="group" aria-label="Output">
-              <button
-                aria-pressed={master}
-                data-id="bus-master"
-                onClick={() => select("master")}
-              >
-                <Icon name="waves" size={16} />
-                Master
-              </button>
-              <button
-                aria-pressed={!master}
-                data-id="bus-phones"
-                onClick={() => {
-                  ask(false);
-                  select("phones");
-                }}
-              >
-                <Icon name="phones" size={16} />
-                Speakers &amp; headphones
-              </button>
-            </div>
-            <button
-              data-id="bus-close"
-              className="bare"
-              popoverTarget={outputId}
-              popoverTargetAction="hide"
-              aria-label="Close sound controls"
-            >
-              <Icon name="close" size={16} />
-            </button>
-          </header>
-          {legacy ? (
-            <p>This recording predates the master effects.</p>
-          ) : (
-            <>
-              <p>
-                {s.review
-                  ? "Settings from this recording."
-                  : master
-                    ? blocked
-                      ? "Take a deck to adjust the room mix."
-                      : group
-                        ? "Everyone hears these changes."
-                        : "Changes also apply to your master recording."
-                    : s.audio.separate
-                      ? "EQ affects your speakers and headphones. The master stays unchanged."
-                      : s.audio.choice.speaker_cue
-                        ? "Cue replaces the mix on your speakers. EQ stays local."
-                        : "EQ affects your speakers only. Choose a cue output in Audio."}
-              </p>
-              <fieldset disabled={disabled} className="soundStrip">
-                <div className="toneColumn">
-                  <Spectrum
-                    key={tab + String(cueActive)}
-                    dynamics={master && m?.multiband ? levels.bands : undefined}
-                    phones={!master && cueActive}
-                    speakers={!master && !cueActive}
+          <p>
+            {s.review
+              ? "Settings from this recording."
+              : master
+                ? blocked
+                  ? "Take a deck to adjust the room mix."
+                  : group
+                    ? "Everyone hears these changes."
+                    : "Changes also apply to your master recording."
+                : s.audio.separate
+                  ? "EQ affects your speakers and headphones. The master stays unchanged."
+                  : s.audio.choice.speaker_cue
+                    ? "Cue replaces the mix on your speakers. EQ stays local."
+                    : "EQ affects your speakers only. Choose a cue output in Audio."}
+          </p>
+          <fieldset disabled={disabled} className="soundStrip">
+            <div className="toneColumn">
+              <Spectrum
+                key={tab + String(cueActive)}
+                dynamics={master && m?.multiband ? levels.bands : undefined}
+                phones={!master && cueActive}
+                speakers={!master && !cueActive}
+              />
+              <div className="eqHeader">
+                <h3>Equalizer</h3>
+                <div
+                  className="busChoices"
+                  role="group"
+                  aria-label="Equalizer bands"
+                >
+                  {[3, 8].map((n) => (
+                    <button
+                      key={n}
+                      data-id={"eq-mode-" + n}
+                      aria-pressed={!!eq.graphic === (n === 8)}
+                      onClick={() =>
+                        master
+                          ? act(0, board.decks[0], "graphic", +(n === 8))
+                          : issue("phones", {
+                              op: "graphic",
+                              enabled: n === 8,
+                            })
+                      }
+                    >
+                      {n} bands
+                    </button>
+                  ))}
+                </div>
+              </div>
+              {eq.graphic ? (
+                <Graphic
+                  key={tab}
+                  points={eq.points ?? basePoints}
+                  disabled={disabled}
+                  set={(i, point) => {
+                    const d = board.decks[0];
+                    if (master)
+                      void issue(
+                        "control",
+                        {
+                          change: {
+                            op: "equalizer",
+                            side: 0,
+                            id: d.id,
+                            rev: d.rev,
+                            value: i,
+                            point,
+                          },
+                        },
+                        "master-point-" + i,
+                      );
+                    else
+                      void issue(
+                        "phones",
+                        { op: "equalizer", band: i, point },
+                        "phone-point-" + i,
+                      );
+                  }}
+                />
+              ) : (
+                bands.map((band, i) => (
+                  <Strip
+                    key={band}
+                    id={tab + "-" + band}
+                    label={["Lows", "Mids", "Highs"][i]}
+                    v={eq[band]}
+                    min={-12}
+                    max={12}
+                    home={0}
+                    set={master ? send("master_" + band) : (v) => local(i, v)}
                   />
+                ))
+              )}
+              {master && m && (
+                <div className="dynamicsRouting">
                   <div className="eqHeader">
-                    <h3>Equalizer</h3>
+                    <h3>Dynamics</h3>
                     <div
                       className="busChoices"
                       role="group"
-                      aria-label="Equalizer bands"
+                      aria-label="Dynamics routing"
                     >
-                      {[3, 8].map((n) => (
+                      {[false, true].map((split) => (
                         <button
-                          key={n}
-                          data-id={"eq-mode-" + n}
-                          aria-pressed={!!eq.graphic === (n === 8)}
+                          key={String(split)}
+                          data-id={split ? "bus-split" : "bus-full"}
+                          aria-pressed={!!m.multiband === split}
                           onClick={() =>
-                            master
-                              ? act(0, board.decks[0], "graphic", +(n === 8))
-                              : issue("phones", {
-                                  op: "graphic",
-                                  enabled: n === 8,
-                                })
+                            act(0, board.decks[0], "multiband", +split)
                           }
                         >
-                          {n} bands
+                          {split ? "3 bands" : "Full mix"}
                         </button>
                       ))}
                     </div>
                   </div>
-                  {eq.graphic ? (
-                    <Graphic
-                      key={tab}
-                      points={eq.points ?? basePoints}
-                      disabled={disabled}
-                      set={(i, point) => {
-                        const d = board.decks[0];
-                        if (master)
-                          void issue(
-                            "control",
-                            {
-                              change: {
-                                op: "equalizer",
-                                side: 0,
-                                id: d.id,
-                                rev: d.rev,
-                                value: i,
-                                point,
-                              },
-                            },
-                            "master-point-" + i,
-                          );
-                        else
-                          void issue(
-                            "phones",
-                            { op: "equalizer", band: i, point },
-                            "phone-point-" + i,
-                          );
-                      }}
-                    />
-                  ) : (
-                    bands.map((band, i) => (
-                      <Strip
-                        key={band}
-                        id={tab + "-" + band}
-                        label={["Lows", "Mids", "Highs"][i]}
-                        v={eq[band]}
-                        min={-12}
-                        max={12}
-                        home={0}
-                        set={
-                          master ? send("master_" + band) : (v) => local(i, v)
-                        }
-                      />
-                    ))
-                  )}
-                  {master && m && (
-                    <div className="dynamicsRouting">
-                      <div className="eqHeader">
-                        <h3>Dynamics</h3>
-                        <div
-                          className="busChoices"
-                          role="group"
-                          aria-label="Dynamics routing"
-                        >
-                          {[false, true].map((split) => (
-                            <button
-                              key={String(split)}
-                              data-id={split ? "bus-split" : "bus-full"}
-                              aria-pressed={!!m.multiband === split}
-                              onClick={() =>
-                                act(0, board.decks[0], "multiband", +split)
-                              }
-                            >
-                              {split ? "3 bands" : "Full mix"}
-                            </button>
-                          ))}
+                  {m.multiband && (
+                    <div className="splitReadings">
+                      <span>Band</span>
+                      <span>Lift</span>
+                      <span>Comp</span>
+                      <span>Limit</span>
+                      {["Lows", "Mids", "Highs"].map((band, i) => (
+                        <div key={band}>
+                          <b>{band}</b>
+                          {[0, 1, 2].map((n) => {
+                            const v = levels.bands?.[i]?.[n] ?? 0;
+                            return (
+                              <output
+                                key={n}
+                                className={v < 0.05 ? "" : n ? "cut" : "lift"}
+                              >
+                                {v < 0.05
+                                  ? "0"
+                                  : (n ? "−" : "+") + v.toFixed(1)}{" "}
+                                dB
+                              </output>
+                            );
+                          })}
                         </div>
-                      </div>
-                      {m.multiband && (
-                        <div className="splitReadings">
-                          <span>Band</span>
-                          <span>Lift</span>
-                          <span>Comp</span>
-                          <span>Limit</span>
-                          {["Lows", "Mids", "Highs"].map((band, i) => (
-                            <div key={band}>
-                              <b>{band}</b>
-                              {[0, 1, 2].map((n) => {
-                                const v = levels.bands?.[i]?.[n] ?? 0;
-                                return (
-                                  <output
-                                    key={n}
-                                    className={
-                                      v < 0.05 ? "" : n ? "cut" : "lift"
-                                    }
-                                  >
-                                    {v < 0.05
-                                      ? "0"
-                                      : (n ? "−" : "+") + v.toFixed(1)}{" "}
-                                    dB
-                                  </output>
-                                );
-                              })}
-                            </div>
-                          ))}
-                        </div>
-                      )}
+                      ))}
                     </div>
                   )}
                 </div>
-                {master && m && (
-                  <div className="dynamicsColumn">
-                    <div className="processingHead">
-                      <h3>Upward compression</h3>
-                      <button
-                        role="switch"
-                        aria-label="Upward compression"
-                        aria-checked={!!m.upward}
-                        data-id="bus-upward"
-                        onClick={() =>
-                          act(0, board.decks[0], "upward", +!m.upward)
-                        }
-                      >
-                        <i />
-                        {m.upward ? "On" : "Off"}
-                      </button>
-                    </div>
-                    {m.upward && (
-                      <>
-                        <div className="gainAmount lift">
-                          <span>Boost</span>
-                          <i>
-                            <i
-                              style={{
-                                transform:
-                                  "scaleX(" +
-                                  Math.min(1, (levels.boost ?? 0) / 12) +
-                                  ")",
-                              }}
-                            />
-                          </i>
-                          <output>+{(levels.boost ?? 0).toFixed(1)} dB</output>
-                        </div>
-                        <CompressorControls m={m} send={send} lift />
-                      </>
-                    )}
-                    <div className="processingHead">
-                      <h3>Compressor</h3>
-                      <button
-                        role="switch"
-                        aria-label="Compressor"
-                        aria-checked={m.compressor}
-                        data-id="bus-compressor"
-                        onClick={() =>
-                          act(0, board.decks[0], "compressor", +!m.compressor)
-                        }
-                      >
-                        <i />
-                        {m.compressor ? "On" : "Off"}
-                      </button>
-                    </div>
-                    {m.compressor && (
-                      <>
-                        <Amount
-                          label="Reduction"
-                          value={levels.compression ?? 0}
-                        />
-                        <CompressorControls m={m} send={send} />
-                      </>
-                    )}
-                    <div className="processingHead">
-                      <h3>Peak limiter</h3>
-                      <button
-                        data-id="bus-limiter"
-                        role="switch"
-                        aria-label="Peak limiter"
-                        aria-checked={m.limiter !== false}
-                        onClick={() => {
-                          if (m.limiter === false)
-                            void act(0, board.decks[0], "limiter", 1);
-                          else ask(true);
-                        }}
-                      >
-                        <i />
-                        {m.limiter === false ? "Off" : "On"}
-                      </button>
-                    </div>
-                    {confirm && m.limiter !== false && (
-                      <div
-                        className="confirmLimiter"
-                        role="alert"
-                        aria-label="Turn off peak limiter?"
-                      >
-                        <strong>
-                          Turn off peak limiting{group ? " for everyone" : ""}?
-                        </strong>
-                        <p>
-                          Peaks above 0 dBFS can distort at the speakers. The
-                          float WAV keeps those peaks. Headphone protection
-                          stays on.
-                        </p>
-                        <div>
-                          <button
-                            data-id="limiter-cancel"
-                            onClick={() => ask(false)}
-                          >
-                            Keep on
-                          </button>
-                          <button
-                            data-id="limiter-confirm"
-                            onClick={() => {
-                              ask(false);
-                              void act(0, board.decks[0], "limiter", 0);
-                            }}
-                          >
-                            Turn off limiter
-                          </button>
-                        </div>
-                      </div>
-                    )}
-                    {m.limiter === false ? (
-                      <p className="bypassNote">
-                        Limiter off · Peaks above 0 dBFS can clip.
-                      </p>
-                    ) : (
-                      <>
-                        <Amount
-                          label={m.multiband ? "Final limit" : "Reduction"}
-                          value={levels.limiting ?? 0}
-                        />
-                        <Strip
-                          label="Ceiling"
-                          id="bus-ceiling"
-                          min={-9}
-                          max={-0.5}
-                          home={-1.5}
-                          unit=" dBFS"
-                          v={m.ceiling}
-                          set={send("ceiling")}
-                        />
-                        <Strip
-                          label="Release"
-                          id="bus-recovery"
-                          min={20}
-                          max={800}
-                          inc={5}
-                          home={120}
-                          unit=" ms"
-                          v={m.recovery_ms}
-                          set={send("recovery")}
-                        />
-                      </>
-                    )}
-                    <div className="processingHead">
-                      <h3>Soft clip</h3>
-                      <button
-                        role="switch"
-                        aria-label="Soft clip"
-                        aria-checked={m.clip}
-                        data-id="bus-clip"
-                        onClick={() => act(0, board.decks[0], "clip", +!m.clip)}
-                      >
-                        <i />
-                        {m.clip ? "On" : "Off"}
-                      </button>
-                    </div>
-                    <Strip
-                      label="Headroom"
-                      id="bus-headroom"
-                      min={0}
-                      max={12}
-                      home={5}
-                      unit=" dB down"
-                      v={m.headroom}
-                      set={send("headroom")}
-                    />
-                    <div className="processingHead">
-                      <h3>Auto gain</h3>
-                      <button
-                        role="switch"
-                        aria-label="Auto gain"
-                        aria-checked={m.rider}
-                        data-id="bus-rider"
-                        onClick={() =>
-                          act(0, board.decks[0], "rider", +!m.rider)
-                        }
-                      >
-                        <i />
-                        {m.rider ? "On" : "Off"}
-                      </button>
-                    </div>
-                    {m.rider &&
-                      (m.limiter === false ? (
-                        <p className="bypassNote">
-                          Turn on Peak limiter to use Auto gain.
-                        </p>
-                      ) : (
-                        <>
-                          <AutoGainMeter
-                            reduction={levels.rider ?? 0}
-                            cap={m.rider_max}
-                          />
-                          <p className="bypassNote" data-id="rider-status">
-                            {riderStatus(levels, m.rider_max)}
-                          </p>
-                        </>
-                      ))}
-                  </div>
-                )}
-                <div className="outputReset">
-                  <span>Double-click a slider to reset it.</span>
+              )}
+            </div>
+            {master && m && (
+              <div className="dynamicsColumn">
+                <div className="processingHead">
+                  <h3>Upward compression</h3>
                   <button
-                    data-id="bus-reset"
-                    onClick={() => {
-                      ask(false);
-                      return master
-                        ? act(0, board.decks[0], "reset_output")
-                        : issue("phones", { op: "reset_eq" });
-                    }}
+                    role="switch"
+                    aria-label="Upward compression"
+                    aria-checked={!!m.upward}
+                    data-id="bus-upward"
+                    onClick={() => act(0, board.decks[0], "upward", +!m.upward)}
                   >
-                    <Icon name="reset" size={13} />
-                    {master ? "Reset master" : "Reset EQ"}
+                    <i />
+                    {m.upward ? "On" : "Off"}
                   </button>
                 </div>
-              </fieldset>
-            </>
-          )}
+                {m.upward && (
+                  <>
+                    <div className="gainAmount lift">
+                      <span>Boost</span>
+                      <i>
+                        <i
+                          style={{
+                            transform:
+                              "scaleX(" +
+                              Math.min(1, (levels.boost ?? 0) / 12) +
+                              ")",
+                          }}
+                        />
+                      </i>
+                      <output>+{(levels.boost ?? 0).toFixed(1)} dB</output>
+                    </div>
+                    <CompressorControls m={m} send={send} lift />
+                  </>
+                )}
+                <div className="processingHead">
+                  <h3>Compressor</h3>
+                  <button
+                    role="switch"
+                    aria-label="Compressor"
+                    aria-checked={m.compressor}
+                    data-id="bus-compressor"
+                    onClick={() =>
+                      act(0, board.decks[0], "compressor", +!m.compressor)
+                    }
+                  >
+                    <i />
+                    {m.compressor ? "On" : "Off"}
+                  </button>
+                </div>
+                {m.compressor && (
+                  <>
+                    <Amount label="Reduction" value={levels.compression ?? 0} />
+                    <CompressorControls m={m} send={send} />
+                  </>
+                )}
+                <div className="processingHead">
+                  <h3>Peak limiter</h3>
+                  <button
+                    data-id="bus-limiter"
+                    role="switch"
+                    aria-label="Peak limiter"
+                    aria-checked={m.limiter !== false}
+                    onClick={() => {
+                      if (m.limiter === false)
+                        void act(0, board.decks[0], "limiter", 1);
+                      else ask(true);
+                    }}
+                  >
+                    <i />
+                    {m.limiter === false ? "Off" : "On"}
+                  </button>
+                </div>
+                {confirm && m.limiter !== false && (
+                  <div
+                    className="confirmLimiter"
+                    role="alert"
+                    aria-label="Turn off peak limiter?"
+                  >
+                    <strong>
+                      Turn off peak limiting{group ? " for everyone" : ""}?
+                    </strong>
+                    <p>
+                      Peaks above 0 dBFS can distort at the speakers. The float
+                      WAV keeps those peaks. Headphone protection stays on.
+                    </p>
+                    <div>
+                      <button
+                        data-id="limiter-cancel"
+                        onClick={() => ask(false)}
+                      >
+                        Keep on
+                      </button>
+                      <button
+                        data-id="limiter-confirm"
+                        onClick={() => {
+                          ask(false);
+                          void act(0, board.decks[0], "limiter", 0);
+                        }}
+                      >
+                        Turn off limiter
+                      </button>
+                    </div>
+                  </div>
+                )}
+                {m.limiter === false ? (
+                  <p className="bypassNote">
+                    Limiter off · Peaks above 0 dBFS can clip.
+                  </p>
+                ) : (
+                  <>
+                    <Amount
+                      label={m.multiband ? "Final limit" : "Reduction"}
+                      value={levels.limiting ?? 0}
+                    />
+                    <Strip
+                      label="Ceiling"
+                      id="bus-ceiling"
+                      min={-9}
+                      max={-0.5}
+                      home={-1.5}
+                      unit=" dBFS"
+                      v={m.ceiling}
+                      set={send("ceiling")}
+                    />
+                    <Strip
+                      label="Release"
+                      id="bus-recovery"
+                      min={20}
+                      max={800}
+                      inc={5}
+                      home={120}
+                      unit=" ms"
+                      v={m.recovery_ms}
+                      set={send("recovery")}
+                    />
+                  </>
+                )}
+                <div className="processingHead">
+                  <h3>Soft clip</h3>
+                  <button
+                    role="switch"
+                    aria-label="Soft clip"
+                    aria-checked={m.clip}
+                    data-id="bus-clip"
+                    onClick={() => act(0, board.decks[0], "clip", +!m.clip)}
+                  >
+                    <i />
+                    {m.clip ? "On" : "Off"}
+                  </button>
+                </div>
+                <Strip
+                  label="Headroom"
+                  id="bus-headroom"
+                  min={0}
+                  max={12}
+                  home={5}
+                  unit=" dB down"
+                  v={m.headroom}
+                  set={send("headroom")}
+                />
+                <div className="processingHead">
+                  <h3>Auto gain</h3>
+                  <button
+                    role="switch"
+                    aria-label="Auto gain"
+                    aria-checked={m.rider}
+                    data-id="bus-rider"
+                    onClick={() => act(0, board.decks[0], "rider", +!m.rider)}
+                  >
+                    <i />
+                    {m.rider ? "On" : "Off"}
+                  </button>
+                </div>
+                {m.rider &&
+                  (m.limiter === false ? (
+                    <p className="bypassNote">
+                      Turn on Peak limiter to use Auto gain.
+                    </p>
+                  ) : (
+                    <>
+                      <AutoGainMeter
+                        reduction={levels.rider ?? 0}
+                        cap={m.rider_max}
+                      />
+                      <p className="bypassNote" data-id="rider-status">
+                        {riderStatus(levels, m.rider_max)}
+                      </p>
+                    </>
+                  ))}
+              </div>
+            )}
+            <div className="outputReset">
+              <span>Double-click a slider to reset it.</span>
+              <button
+                data-id="bus-reset"
+                onClick={() => {
+                  ask(false);
+                  return master
+                    ? act(0, board.decks[0], "reset_output")
+                    : issue("phones", { op: "reset_eq" });
+                }}
+              >
+                <Icon name="reset" size={13} />
+                {master ? "Reset master" : "Reset EQ"}
+              </button>
+            </div>
+          </fieldset>
         </>
       )}
-    </section>,
-    document.body,
+    </section>
   );
 }

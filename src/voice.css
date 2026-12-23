@@ -1,0 +1,44 @@
+.voicePanel {
+  display: grid;
+  gap: 8px;
+  border-top: 1px solid #33404e;
+  padding: 12px 0;
+}
+.voiceRow {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.voiceRow strong {
+  margin-right: auto;
+  overflow-wrap: anywhere;
+}
+.voiceRow select {
+  max-width: min(320px, 100%);
+}
+.voiceRow button {
+  touch-action: none;
+  user-select: none;
+}
+.voiceRow .voiceHot {
+  background: #942544;
+  color: white;
+  border-color: #ff7591;
+}
+.voiceDock {
+  position: fixed;
+  bottom: 36px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 30;
+  background: #17222d;
+  padding: 5px 8px;
+  border-radius: 6px;
+  border: 1px solid #40505d;
+  box-shadow: 0 5px 12px #0007;
+  font-size: 12px;
+}
+.voiceDock b {
+  color: #7defda;
+}

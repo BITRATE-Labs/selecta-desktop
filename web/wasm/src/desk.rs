@@ -27,6 +27,9 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::{cell::Cell, sync::Arc};
+mod pairs;
+mod sampler;
+mod sharing;
 
 pub const LATER: &str = "Not available in the browser yet";
 /// Why a tab never keeps a room's time (web/PARITY.md, Hosting).
@@ -46,9 +49,11 @@ impl Store for Saved {
 #[derive(Serialize, Deserialize)]
 #[serde(default)]
 struct Shelf {
+    samples: [Option<sampler::Pad>; 16],
     entries: Vec<Entry>,
     local: Local,
     playlists: Vec<selecta_room::playlists::List>,
+    links: Vec<pairs::Link>,
     jumps: [i16; 8],
     jumps2: [i16; 8],
     /// Tracks never sent to a room without asking, as on the desktop.
@@ -58,9 +63,11 @@ struct Shelf {
 impl Default for Shelf {
     fn default() -> Self {
         Self {
+            samples: Default::default(),
             entries: vec![],
             local: Local::new(),
             playlists: vec![],
+            links: vec![],
             jumps: JUMPS[0],
             jumps2: JUMPS[1],
             private: HashSet::new(),
@@ -86,6 +93,7 @@ struct Capture {
 }
 
 pub struct Desk {
+    sample_source: Option<Arc<Clip>>,
     core: Core,
     play_tx: crossbeam_channel::Sender<Id>,
     play_rx: crossbeam_channel::Receiver<Id>,
@@ -104,6 +112,7 @@ pub struct Desk {
     importing: Value,
     /// A clip arriving from the page, a slice per call between quanta.
     incoming: Option<Vec<Stereo>>,
+    separate: bool,
     speakers: Speakers,
     block: Vec<Output>,
     audio: Vec<f32>,
@@ -112,12 +121,15 @@ pub struct Desk {
     /// A room's output follows its clock, as the desktop's renderer does.
     output: Device,
     /// The attempt a join is waiting on, until the room welcomes this DJ.
+    sharing: sharing::BrowserCrates,
     joining: Option<u64>,
+    /// The direct-link preview can be dismissed even after admission.
+    preview_attempt: Option<u64>,
     /// Socket work of a room already left: its last frames and closes.
     outbox: VecDeque<Action>,
 }
 
-/// One stereo output and the browser's catalogue.
+/// Browser audio and catalogue.
 impl Platform for Desk {
     fn running(&self) -> bool {
         true
@@ -125,8 +137,8 @@ impl Platform for Desk {
     fn private(&self, id: Id) -> bool {
         self.shelf.lock().private.contains(&id)
     }
-    fn sample(&self, _: &Session, _: &mut Change) -> Result<()> {
-        bail!("Samples are not available in the browser yet")
+    fn sample(&self, s: &Session, m: &mut Change) -> Result<()> {
+        self.resolve_sample(s, m)
     }
     fn claim_grid(&self, id: Id) {
         self.grids.lock().claim(id);
@@ -225,10 +237,12 @@ impl Desk {
         session.live.lock().on_air = Some(play_tx.clone());
         let core = Core::new(lib, session, preferences, vec![], vec![], warning);
         let mut desk = Self {
+            sample_source: None,
             play_tx,
             play_rx,
             play_counts: HashMap::new(),
             recent: VecDeque::new(),
+            separate: false,
             speakers: Speakers::new(RATE, value.speakers),
             core,
             saved,
@@ -245,7 +259,9 @@ impl Desk {
             device: 0,
             capture: None,
             output: Device::new(RATE),
+            sharing: Default::default(),
             joining: None,
+            preview_attempt: None,
             outbox: VecDeque::new(),
         };
         desk.demos(demo_rows);
@@ -316,9 +332,51 @@ impl Desk {
         let core = &self.core;
         Ok(match cmd {
             "snapshot" => self.snapshot(v["navigation"] == true),
+            "stop_previews" => {
+                self.session(|s| s.live.lock().audition = None)?;
+                Value::Null
+            }
+            "cue_listen" => {
+                let preview: take::CuePreview = field(v, "preview")?;
+                ensure!(
+                    preview.separate == self.separate,
+                    "Check the preview output again"
+                );
+                let mode = core.mode.lock();
+                let session = mode.session()?;
+                ensure!(
+                    session.status.lock().role == Actor::Solo,
+                    "Leave the room to preview auto cues"
+                );
+                session.live.lock().listen_to_cue(preview)?;
+                Value::Null
+            }
+            "cue_stop" => {
+                let token = field(v, "token")?;
+                self.session(|s| s.live.lock().stop_cue_preview(token))?;
+                Value::Null
+            }
+            "sample_open" | "sample_wave" | "sample_edit" | "sample_listen" | "sample_stop"
+            | "sample_cached" => self.sample_command(cmd, v)?,
             "library" => self.collection(),
+            "link" => {
+                self.link(Core::pair(v)?)?;
+                Value::Null
+            }
+            "recall" => {
+                self.recall(field(v, "n")?, Core::pair(v)?)?;
+                Value::Null
+            }
+            "dual" => {
+                self.dual(field(v, "side")?)?;
+                Value::Null
+            }
             "control" => {
                 core.control(self, field(v, "change")?)?;
+                Value::Null
+            }
+            "cue_route" => {
+                self.separate = field(v, "separate")?;
                 Value::Null
             }
             "phones" => {
@@ -364,14 +422,18 @@ impl Desk {
             }
             "playlist" => {
                 let edit: selecta_room::playlists::Edit = serde_json::from_value(v.clone())?;
-                edit.apply(
+                let key = edit.apply(
                     &mut self.shelf.lock().playlists,
                     &[],
                     &core.lib,
                     format!("mine-{:016x}", rand::random::<u64>()),
                 )?;
                 self.changed();
-                Value::Null
+                if v["action"] == "create" {
+                    json!({"created": key})
+                } else {
+                    Value::Null
+                }
             }
             "pads" => {
                 let mut shelf = self.shelf.lock();
@@ -456,7 +518,7 @@ impl Desk {
                 core.warn(field(v, "text")?);
                 Value::Null
             }
-            "wanted" => json!(self.session(Session::wanted)?),
+            "wanted" => json!(self.sample_wanted()?),
             // A check run's per-second digests so far (see `capture`).
             "proofs" => json!(
                 self.capture
@@ -466,6 +528,7 @@ impl Desk {
             ),
             "refuse" => {
                 let (id, why) = (field::<Id>(v, "id")?, field::<String>(v, "error")?);
+                self.restore_samples(id, None);
                 self.session(|s| s.refuse(id, why))?;
                 Value::Null
             }
@@ -473,9 +536,12 @@ impl Desk {
                 self.join(v)?;
                 Value::Null
             }
-            "admitted" => self.admitted()?,
+            "admitted" => self.admitted(field(v, "attempt")?)?,
             "cancel_room" => {
-                if self.joining.is_some() && self.joining == field(v, "attempt").ok() {
+                let attempt = Some(field(v, "attempt")?);
+                if self.joining == attempt
+                    || (v["preview"] == true && self.preview_attempt == attempt)
+                {
                     self.leave();
                 }
                 Value::Null
@@ -505,6 +571,7 @@ impl Desk {
                 self.session(|s| session::request(s, cmd, v, |id| shelf.automatic(id)))??;
                 Value::Null
             }
+            "sharing" => self.sharing.request(self.core.mode.lock().session()?, v)?,
             "pointer" => {
                 if let Ok(point) = field(v, "point") {
                     self.session(|s| s.pointer(point))?;
@@ -588,11 +655,12 @@ impl Desk {
         self.core.enter(&mut mode, s);
         drop(mode);
         self.joining = Some(field(v, "attempt").unwrap_or(1));
+        self.preview_attempt = self.joining.filter(|_| v["preview"] == true);
         Ok(())
     }
 
-    fn admitted(&mut self) -> Result<Value> {
-        ensure!(self.joining.is_some(), "Cancelled");
+    fn admitted(&mut self, attempt: u64) -> Result<Value> {
+        ensure!(self.joining == Some(attempt), "Cancelled");
         match self.session(session::admitted)? {
             Ok(true) => {
                 self.joining = None;
@@ -622,6 +690,7 @@ impl Desk {
         solo.live.lock().on_air = Some(self.play_tx.clone());
         self.core.enter(&mut mode, solo);
         self.joining = None;
+        self.preview_attempt = None;
     }
 
     fn clear_previews(&self) {
@@ -786,6 +855,12 @@ impl Desk {
         let core = &self.core;
         let (mut r, _) = core.view();
         r["pads"] = json!(*core.pads.lock());
+        if self
+            .session(|s| s.status.lock().role == Actor::Solo)
+            .unwrap_or(false)
+        {
+            r["samples"] = self.sample_labels();
+        }
         r["importing"] = self.importing.clone();
         if let Some(progress) = self.grids.lock().status() {
             r["grids"] = progress;
@@ -806,7 +881,7 @@ impl Desk {
             "detail": "Browser output · 48 kHz",
             "running": true,
             "error": "",
-            "separate": false,
+            "separate": self.separate,
             "choice": {"main": "Browser output", "phones": "", "pair": 0},
             "local": {"mic": 0, "mic_low": 0., "mic_high": 0., "mic_level": 0., "booth": 0.,
                 "speakers": speakers, "input": [0, 0, 0, 0], "line": [false, false, false, false]},
@@ -828,7 +903,7 @@ impl Desk {
             "songs": core.lib.list(),
             "demos": core.demo_ids,
             "practice": [],
-            "links": [],
+            "links": shelf.links,
             "root": "",
             "qa": "",
             "generation": self.generation,
@@ -881,6 +956,7 @@ impl Desk {
         let lib = &self.core.lib;
         lib.release();
         lib.measured(id, serde_json::from_slice(analysis)?);
+        self.restore_samples(id, Some(&clip));
         lib.remember(Arc::new(clip));
         self.pump(None);
         Ok(())
@@ -921,11 +997,11 @@ impl Desk {
         None
     }
 
-    /// Interleaved stereo for the speakers, 48 kHz.
+    /// Three stereo blocks at 48 kHz: speakers, private cue, clean master.
     pub fn render(&mut self, frames: usize, now: f64) -> &[f32] {
         self.pump(Some(now));
         self.block.resize(frames, Output::default());
-        self.audio.resize(frames * 2, 0.);
+        self.audio.resize(frames * 6, 0.);
         let start = {
             let mode = self.core.mode.lock();
             match mode.session() {
@@ -937,11 +1013,10 @@ impl Desk {
                         Some(c) => &mut c.witness,
                         None => &mut scratch,
                     };
-                    self.output.render(&mut live, &mut self.audio, witness);
+                    self.output.render_dj(&mut live, &mut self.block, witness);
                     drop(live);
-                    for out in self.audio.as_chunks_mut::<2>().0 {
-                        *out = self.speakers.output(*out);
-                    }
+                    drop(mode);
+                    self.route_audio();
                     self.device += frames as u64;
                     return &self.audio;
                 }
@@ -963,17 +1038,21 @@ impl Desk {
             c.witness.note(start, end, &self.block, self.device);
             c.master.extend(self.block.iter().flat_map(|o| o.master));
         }
-        for (out, o) in self
-            .audio
-            .as_chunks_mut::<2>()
-            .0
-            .iter_mut()
-            .zip(&self.block)
-        {
-            *out = self.speakers.output(o.master);
-        }
+        self.route_audio();
         self.device += frames as u64;
         &self.audio
+    }
+
+    fn route_audio(&mut self) {
+        let len = self.block.len() * 2;
+        let (speakers, rest) = self.audio.split_at_mut(len);
+        let (phones, clean) = rest.split_at_mut(len);
+        for (i, o) in self.block.iter().enumerate() {
+            let at = 2 * i;
+            speakers[at..at + 2].copy_from_slice(&self.speakers.output(o.master));
+            phones[at..at + 2].copy_from_slice(&o.phones);
+            clean[at..at + 2].copy_from_slice(&o.master);
+        }
     }
 
     /// Start recording events and the master for a check run.
@@ -1001,6 +1080,48 @@ impl Desk {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn private_cue_isolated_from_speakers_and_clean_master() {
+        let mut desk = Desk::open(b"", b"", b"", b"[]").unwrap();
+        assert_eq!(desk.render(2, 0.).len(), 12);
+        desk.speakers = Speakers::new(RATE, 0.);
+        desk.block[0].master = [0.5, -0.5];
+        desk.block[1].phones = [-0.25, 0.25];
+        desk.route_audio();
+        assert_eq!(&desk.audio[..4], &[0.; 4]);
+        assert_eq!(&desk.audio[4..8], &[0., 0., -0.25, 0.25]);
+        assert_eq!(&desk.audio[8..], &[0.5, -0.5, 0., 0.]);
+    }
+
+    #[test]
+    fn guest_preview_can_close_or_rejoin_during_playback() {
+        let mut desk = Desk::open(b"", b"", b"", b"[]").unwrap();
+        let invite = format!("listen/{}/{}", "ab".repeat(32), "cd".repeat(32));
+        let join = |attempt, name: &str| json!({"cmd":"join","invite":invite,"attempt":attempt,"name":name,"preview":true});
+        let cancel = |attempt| json!({"cmd":"cancel_room","attempt":attempt,"preview":true});
+        desk.request(join(1, "Guest")).unwrap();
+        desk.request(cancel(1)).unwrap();
+        desk.request(join(2, "Guest")).unwrap();
+        desk.request(cancel(1)).unwrap();
+        assert_eq!(desk.joining, Some(2));
+        {
+            let mode = desk.core.mode.lock();
+            let s = mode.session().unwrap();
+            s.status.lock().role = Actor::Dj(1);
+            s.live.lock().mix.board.decks[0].playing = true;
+        }
+        assert!(desk.request(json!({"cmd":"admitted","attempt":1})).is_err());
+        assert_eq!(
+            desk.request(json!({"cmd":"admitted","attempt":2})).unwrap(),
+            true
+        );
+        assert!(desk.request(json!({"cmd":"offline"})).is_err());
+        desk.request(cancel(2)).unwrap();
+        desk.request(join(3, "Named")).unwrap();
+        desk.request(cancel(2)).unwrap();
+        assert_eq!(desk.joining, Some(3));
+    }
 
     /// The browser's crate is the desktop's crate: same rows, same IDs,
     /// and the samples a deck decodes from the generated files.
