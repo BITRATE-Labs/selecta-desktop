@@ -1,11 +1,11 @@
 name: Windows offline mixer
 on:
   push:
-    paths-ignore: ['**.md', 'Design/**']
+  workflow_dispatch:
   pull_request:
 concurrency:
   group: check-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 permissions:
   contents: read
 jobs:
@@ -47,3 +47,81 @@ jobs:
           ./Scripts/pair.ps1
           ./Scripts/rehearse.ps1 -Mode room -Bars 48 -Speed 8
           cargo run --locked --offline --release --bin room-check -- $crate
+      - name: Save the tested website
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v6
+        with:
+          name: selecta-web-${{ github.run_id }}
+          path: web/dist/
+          if-no-files-found: error
+          retention-days: 3
+          overwrite: true
+
+  deploy:
+    name: Publish Selecta web
+    needs: check
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: selecta-web
+      url: https://selecta.basicbit.net
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/download-artifact@v6
+        with:
+          name: selecta-web-${{ github.run_id }}
+          path: web/dist
+      - name: Prepare Wrangler and check the artifact
+        run: |
+          for file in index.html practice.html listener.wasm _headers; do
+            test -s "web/dist/$file"
+          done
+          npm install --prefix "$RUNNER_TEMP/cf" --ignore-scripts --no-audit --no-fund wrangler@4.176.0
+      - name: Check that main still points to this commit
+        id: head
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          head=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          if [[ "$head" == "$GITHUB_SHA" ]]; then
+            echo 'current=true' >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Skipping stale build. Current main is $head."
+          fi
+      - name: Deploy static assets to selecta-web
+        if: steps.head.outputs.current == 'true'
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          : "${CLOUDFLARE_ACCOUNT_ID:?Missing selecta-web account ID}"
+          : "${CLOUDFLARE_API_TOKEN:?Missing selecta-web token}"
+          "$RUNNER_TEMP/cf/node_modules/.bin/wrangler" deploy --config web/wrangler.jsonc
+      - name: Verify both pages and the listener on the live domain
+        if: steps.head.outputs.current == 'true'
+        run: |
+          for file in index.html practice.html listener.wasm; do
+            route="$file"
+            case "$file" in
+              index.html) route='' ;;
+              practice.html) route=practice ;;
+            esac
+            for attempt in {1..10}; do
+              if curl -fsS --max-time 12 "https://selecta.basicbit.net/$route" -o "$RUNNER_TEMP/$file" &&
+                 cmp -s "web/dist/$file" "$RUNNER_TEMP/$file"; then
+                break
+              fi
+              if [[ "$attempt" == 10 ]]; then
+                echo "::error::Live $file does not match the tested artifact"
+                exit 1
+              fi
+              sleep 5
+            done
+          done
