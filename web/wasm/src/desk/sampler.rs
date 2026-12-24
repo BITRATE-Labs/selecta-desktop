@@ -255,6 +255,15 @@ mod tests {
         assert!(block[512..].iter().all(|x| *x == 0.));
         desk.request(json!({"cmd":"cue_stop","token":123}))?;
         assert!(desk.session(|s| s.live.lock().audition.is_none())?);
+        desk.request(
+            json!({"cmd":"cue_listen","preview":{"side":0,"id":id,"rev":rev,
+            "at":1000,"bpm":174.0,"token":124,"separate":true,"from_cursor":true}}),
+        )?;
+        desk.render(128, 0.);
+        assert_eq!(
+            desk.request(json!({"cmd":"cue_stop","token":124}))?,
+            json!(1128)
+        );
         Ok(())
     }
 

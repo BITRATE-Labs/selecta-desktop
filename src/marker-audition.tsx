@@ -5,7 +5,7 @@ import { Icon } from "./icons";
 let nextPreview = 0;
 
 function stopPreview(token: number) {
-  return send("cue_stop", { token }).catch(() => {
+  return send<number | null>("cue_stop", { token }).catch(() => {
     /* Replacing the session already stops its local editor. */
   });
 }
@@ -15,6 +15,7 @@ export function useMarkerAudition(
   snapshot: Snapshot,
   bpm: number,
   move: (at: number) => void,
+  cursor: number,
 ) {
   const {
     audio,
@@ -29,9 +30,18 @@ export function useMarkerAudition(
     !hasInputs(audio) &&
     !board.sampler?.mask &&
     board.decks.every((d) => !d.playing && !d.jog?.frames);
-  const available = audio.running && (separate || idle);
+  const solo = !snapshot.room || snapshot.room.role === "solo";
+  const available = solo && audio.running && (separate || idle);
   const request = useRef(0);
-  const [selected, select] = useState<{ token: number; frame: number }>();
+  const [selected, select] = useState<{
+    token: number;
+    frame: number;
+    fromCursor: boolean;
+  }>();
+  const activePreview =
+    selected && selected.token === playing ? selected : undefined;
+  const position = activePreview?.fromCursor ? snapshot.audition : undefined;
+  const control = useRef<HTMLButtonElement>(null);
   const [starting, pending] = useState(false);
   const [error, warn] = useState("");
   useEffect(
@@ -43,11 +53,19 @@ export function useMarkerAudition(
     [id, rev, side],
   );
 
-  async function listen(frame: number, active: boolean) {
+  async function listen(frame: number, active: boolean, fromCursor = false) {
     if (starting) return;
     warn("");
     if (active) {
-      await stopPreview(request.current);
+      const token = request.current;
+      pending(true);
+      const at = await stopPreview(token);
+      if (token === request.current) {
+        request.current = 0;
+        select(undefined);
+        if (fromCursor && at != null) move(at);
+      }
+      pending(false);
       return;
     }
     move(frame);
@@ -56,12 +74,21 @@ export function useMarkerAudition(
     request.current = token;
     try {
       await send("cue_listen", {
-        preview: { side, id, rev, at: frame, bpm, token, separate },
+        preview: {
+          side,
+          id,
+          rev,
+          at: frame,
+          bpm,
+          token,
+          separate,
+          from_cursor: fromCursor,
+        },
       });
       // Closing the list while the command is in flight must leave it
       // silent. An old stop never interrupts another click.
       if (token !== request.current) await stopPreview(token);
-      else select({ token, frame });
+      else select({ token, frame, fromCursor });
     } catch (e) {
       if (token === request.current) warn(String(e));
     } finally {
@@ -69,8 +96,53 @@ export function useMarkerAudition(
     }
   }
 
+  // The dialog opens focused on its Close button. Never let Space activate
+  // that button or a live deck, but keep typing and form controls native.
+  useEffect(() => {
+    const dialog = control.current?.closest("dialog");
+    if (!dialog) return;
+    function key(event: KeyboardEvent) {
+      const target = event.target;
+      if (
+        (event.code !== "Space" && event.key !== " ") ||
+        event.altKey ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.shiftKey ||
+        event.isComposing ||
+        event.defaultPrevented ||
+        !(target instanceof HTMLElement) ||
+        target.closest("dialog") !== dialog ||
+        target.isContentEditable ||
+        target.closest("input, textarea, select, [role=textbox]")
+      )
+        return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (!event.repeat) control.current?.click();
+    }
+    dialog.addEventListener("keydown", key);
+    return () => dialog.removeEventListener("keydown", key);
+  }, []);
+
+  const previewButton = (
+    <button
+      type="button"
+      data-id="editor-preview"
+      ref={control}
+      aria-keyshortcuts="Space"
+      aria-pressed={!!activePreview}
+      data-hint="Play or pause from the cursor · Space"
+      aria-busy={starting}
+      disabled={!available && !activePreview}
+      onClick={() => void listen(cursor, !!activePreview, true)}
+    >
+      <Icon name={activePreview ? "pause" : "play"} />
+      {activePreview ? "Pause" : "Preview"}
+    </button>
+  );
   function listenButton(frame: number, name: string) {
-    const active = selected?.frame === frame && selected.token === playing;
+    const active = activePreview?.frame === frame && !activePreview.fromCursor;
     const label = name + " at " + clock(frame, true);
     return (
       <button
@@ -95,16 +167,25 @@ export function useMarkerAudition(
       ) : (
         <span>
           <Icon name={separate ? "phones" : "speaker"} />
-          {!audio.running
-            ? "Open an audio output to listen"
-            : separate
-              ? "Headphones"
-              : idle
-                ? "Stereo output"
-                : "Use separate headphones to listen during a mix"}
+          {!solo
+            ? "Preview is available in solo mode"
+            : !audio.running
+              ? "Open an audio output to listen"
+              : separate
+                ? "Headphones"
+                : idle
+                  ? "Stereo output"
+                  : "Use separate headphones to listen during a mix"}
         </span>
       )}
     </span>
   );
-  return { listenButton, route };
+  function cancel() {
+    const token = request.current;
+    if (!token) return;
+    request.current = 0;
+    select(undefined);
+    void stopPreview(token);
+  }
+  return { listenButton, route, previewButton, position, cancel };
 }

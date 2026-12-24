@@ -8,9 +8,11 @@ export function scaleTempo(bpm: number, factor: 0.5 | 2) {
 export const atFrame = (frame: number, length: number) =>
   Math.max(0, Math.min(length - 1, Math.round(frame)));
 
-// Bar 1 starts at the earliest downbeat that rounds to an in-track frame.
+// Match the engine's 8 ms allowance at the file edge only (48 kHz).
+// Never let the tolerance swallow a pickup or move later grid lines.
+export const openingSlack = (beat: number) => Math.min(384, beat / 20);
 export function barsBeforeReference(grid: number, beat: number) {
-  return Math.floor((grid + 0.5) / (4 * beat));
+  return Math.floor((grid + openingSlack(beat)) / (4 * beat));
 }
 
 // Match the ruler, including beats that land between two audio frames.
@@ -156,7 +158,7 @@ export function nearestBeat(
 ) {
   // On a tie, keep the earlier beat so the lead-in stays intact.
   const n = Math.ceil((at - grid) / beat - 0.5);
-  const first = Math.ceil(-grid / beat);
+  const first = Math.ceil((-grid - openingSlack(beat)) / beat);
   const last = Math.floor((length - 1 - grid) / beat);
   return atFrame(grid + Math.max(first, Math.min(last, n)) * beat, length);
 }

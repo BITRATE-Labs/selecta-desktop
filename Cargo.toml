@@ -5,7 +5,7 @@ members = ["engine", "room", "desk", "src-tauri", "web/wasm"]
 default-members = ["engine", "room", "desk"]
 
 [workspace.package]
-version = "0.7.11"
+version = "0.7.12"
 edition = "2024"
 
 [workspace.dependencies]

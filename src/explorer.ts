@@ -19,6 +19,7 @@ export const hasFiles = (data: DataTransfer) => data.types.includes("Files");
 
 export type PlaylistReview = {
   ticket: string;
+  package?: { files: number; analysis: number; offline: number };
   tracks?: {
     title: string;
     artist: string;

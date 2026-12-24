@@ -178,8 +178,7 @@ impl Desk {
         let s = mode.session()?;
         if cmd == "cue_stop" {
             let request = field(v, "token")?;
-            s.live.lock().stop_cue_preview(request);
-            return Ok(Value::Null);
+            return Ok(json!(s.live.lock().stop_cue_preview(request)));
         }
         let request: CuePreview = field(v, "preview")?;
         ensure!(

@@ -131,7 +131,6 @@ import {
   alternateJumps,
 } from "./music";
 import { JumpSetup } from "./pads";
-import { CueList } from "./cue-editor";
 import { Edit } from "./track-editor";
 import { browse } from "./rekordbox";
 import { providers } from "./music";
@@ -177,11 +176,7 @@ type Panel =
   | "music"
   | "jumps"
   | `cues${Side}`
-  | `markers${Side}`
-  | "edit0"
-  | "edit1"
-  | "edit2"
-  | "edit3"
+  | `edit${Side}`
   | "audio"
   | "master"
   | "phones"
@@ -262,7 +257,6 @@ function App() {
     window.addEventListener("hashchange", receive);
     return () => window.removeEventListener("hashchange", receive);
   }, []);
-  const [markerAt, setMarkerAt] = useState(0);
   const [modal, show] = useState<Panel>(() =>
       deskInvite(location.hash) ? "room" : "",
     ),
@@ -1483,11 +1477,13 @@ function App() {
         editPage(page);
         show("jumps");
       }}
-      cues={() =>
-        songs[i]?.remote
-          ? complain("Cue points are stored with your own copy of the track")
-          : show(("cues" + i) as Panel)
-      }
+      cues={() => {
+        if (songs[i]?.remote)
+          return complain(
+            "Cue points are stored with your own copy of the track",
+          );
+        show(("cues" + i) as Panel);
+      }}
       edit={() => show(("edit" + i) as Panel)}
       cue={cue}
       layout={layout}
@@ -2890,34 +2886,19 @@ function App() {
                   close={() => editSample(undefined)}
                 />
               )}
-              {modal.startsWith("edit") && songs[focus] && (
-                <Edit
-                  key={b.decks[focus].id + ":" + b.decks[focus].rev}
-                  d={b.decks[focus]}
-                  i={focus}
-                  song={songs[focus]!}
-                  close={close}
-                  updated={reload}
-                  openMarkers={(at) => {
-                    setMarkerAt(at);
-                    show(`markers${focus}`);
-                  }}
-                  phrases={layout.phrases}
-                />
-              )}
-              {(modal.startsWith("cues") || modal.startsWith("markers")) &&
+              {(modal.startsWith("edit") || modal.startsWith("cues")) &&
                 songs[focus] && (
-                  <CueList
-                    onChanged={reload}
-                    markerAt={
-                      modal.startsWith("markers") ? markerAt : undefined
+                  <Edit
+                    key={
+                      modal + ":" + b.decks[focus].id + ":" + b.decks[focus].rev
                     }
-                    snapshot={s}
-                    key={b.decks[focus].id + ":" + b.decks[focus].rev}
-                    i={focus}
-                    song={songs[focus]!}
                     d={b.decks[focus]}
+                    i={focus}
+                    snapshot={s}
+                    song={songs[focus]!}
                     close={close}
+                    updated={reload}
+                    initialTab={modal.startsWith("edit") ? "grid" : "saved"}
                     phrases={layout.phrases}
                   />
                 )}

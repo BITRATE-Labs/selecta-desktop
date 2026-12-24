@@ -250,6 +250,27 @@ export function Strip({
     act(i, d, op, v, quant && ["play", "pause"].includes(op));
   const phase = phaseAt(d.pos, d.marks.grid, d.marks.bpm);
   const held = d.holding;
+  const ejectBlocked =
+    !mine ||
+    !!s.checking?.[i] ||
+    held ||
+    !!d.jog?.touch ||
+    !!d.jog?.frames ||
+    !!pending;
+  const [ejectTarget, askEject] = useState<string>();
+  const ejectKey =
+    !empty &&
+    room?.role === "solo" &&
+    !s.review &&
+    !replacement &&
+    !ejectBlocked &&
+    d.playing &&
+    !s.deck_settings.live_eject
+      ? i + ":" + d.id + ":" + d.rev
+      : undefined;
+  useEffect(() => {
+    askEject(undefined);
+  }, [ejectKey]);
   const stopCue = () => go("cue_off");
   const noWave = stacked || !layout.detail;
   const showGridReview = pendingGrid && !reviews.deferred(d.id, pendingGrid);
@@ -328,6 +349,53 @@ export function Strip({
       }}
     >
       <div className="deckBody">
+        {ejectTarget && ejectTarget === ejectKey && (
+          <div
+            className="liveReplace liveEject"
+            role="group"
+            aria-label={"Eject deck " + name}
+            onBlur={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget))
+                askEject(undefined);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                e.stopPropagation();
+                askEject(undefined);
+              }
+            }}
+          >
+            <strong>{song?.title ?? "Deck " + name}</strong>
+            <div>
+              <button
+                autoFocus
+                data-id={"cancel-eject-" + i}
+                onClick={() => askEject(undefined)}
+              >
+                Cancel
+              </button>
+              <button
+                className="primary"
+                data-id={"confirm-eject-" + i}
+                onClick={() => {
+                  askEject(undefined);
+                  void issue("control", {
+                    change: {
+                      op: "unload",
+                      side: i,
+                      id: d.id,
+                      rev: d.rev,
+                      replace_before: d.rev,
+                      value: 1,
+                    },
+                  });
+                }}
+              >
+                Stop &amp; eject {name}
+              </button>
+            </div>
+          </div>
+        )}
         {replacement && !locked && (
           <div
             className="liveReplace"
@@ -540,24 +608,21 @@ export function Strip({
             <button
               className="gridEdit bare eject"
               data-id={"eject" + i}
-              disabled={
-                !mine ||
-                !!s.checking?.[i] ||
-                held ||
-                !!d.jog?.touch ||
-                !!d.jog?.frames ||
-                !!pending ||
-                (d.playing && !s.deck_settings.live_eject)
-              }
+              disabled={ejectBlocked}
               aria-label={"Eject deck " + name}
               {...hint(
                 "Eject track",
-                d.playing && !s.deck_settings.live_eject
-                  ? "Pause first. Change protection in Layout, Decks."
+                ejectKey
+                  ? "Confirm before stopping this track."
                   : "Clear deck " + name + " and keep the mixer settings.",
               )}
               onClick={() =>
-                go("unload", d.playing && s.deck_settings.live_eject ? 1 : 0)
+                ejectKey
+                  ? askEject(ejectKey)
+                  : go(
+                      "unload",
+                      d.playing && s.deck_settings.live_eject ? 1 : 0,
+                    )
               }
             >
               <Icon name="eject" size={17} />
@@ -579,31 +644,20 @@ export function Strip({
             d.part_eq ||
             d.parts != null) && <TrackParts s={s} i={i} readOnly={readOnly} />}
           <button
-            className="gridEdit bare"
-            data-id={"points" + i}
-            data-agent={"deck." + (i + 1) + ".cues"}
-            disabled={readOnly}
-            onClick={cues}
-            data-hint="Memory cues and loops"
-            aria-label={"Cues and loops " + name}
-          >
-            <Icon name="mark" size={17} />
-          </button>
-          <button
             className="gridEdit bare gridLabel"
-            aria-label={"Grid and cues " + name}
+            aria-label={"Grid, cues and loops on deck " + name}
             data-review={pendingGrid ? true : undefined}
             data-hint={
               pendingGrid
                 ? "Compare grids · Selecta: " + pendingGrid.detail
-                : "Grid & cues"
+                : "Edit beatgrid, cues, loops and phrase markers"
             }
             disabled={readOnly || !!song?.remote}
             data-id={"edit" + i}
             data-agent={"deck." + (i + 1) + ".grid"}
             onClick={edit}
           >
-            Grid
+            <Icon name="mark" size={15} /> Grid
           </button>
         </div>
         <div

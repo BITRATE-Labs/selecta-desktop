@@ -431,14 +431,6 @@ main:has(
   align-items: center;
   position: relative;
 }
-.sourceList .playlistItem.dropping {
-  box-shadow: inset 0 0 0 2px var(--accent);
-  background: #194441;
-}
-.sourceList .playlistItem.dropping button {
-  background: transparent;
-  color: var(--accent);
-}
 .sourceList .listHeading {
   padding: 0 7px 0 9px;
   min-height: 22px;
@@ -623,6 +615,22 @@ main:has(
 }
 .sourceList .playlistItem.chosen {
   background: #24403f;
+}
+.sourceList .playlistItem.dropping {
+  background: #235956;
+}
+.sourceList .playlistItem.dropping > button.bare {
+  background: transparent;
+  color: #ebfffc;
+}
+.sourceList .playlistItem.dropping::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  border: 2px solid var(--accent);
+  border-left-width: 5px;
 }
 .songHead button[data-id="sort-title"],
 .song .trackCell {

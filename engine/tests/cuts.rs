@@ -190,6 +190,7 @@ fn auto_cue_preview_stays_private_and_expires_with_its_deck() {
         id: clip.id,
         rev: 17,
         at: 96_240,
+        from_cursor: false,
         bpm: 120.,
         token: 1,
         separate: true,
@@ -207,6 +208,25 @@ fn auto_cue_preview_stays_private_and_expires_with_its_deck() {
         assert!(live.listen_to_cue(wrong).is_err());
         assert!(live.audition.is_none());
     }
+    let cursor = CuePreview {
+        from_cursor: true,
+        ..p
+    };
+    live.listen_to_cue(cursor).unwrap();
+    assert_eq!(live.audition.as_ref().unwrap().position(), Some(p.at));
+    let mut block = [Output::default(); 512];
+    live.render(&mut block);
+    assert!(block.iter().all(|frame| frame.master == [0.; 2]));
+    assert_eq!(live.stop_cue_preview(999), None);
+    let paused = live.stop_cue_preview(p.token).unwrap();
+    assert_eq!(paused, p.at + 512);
+    live.listen_to_cue(CuePreview {
+        at: paused,
+        ..cursor
+    })
+    .unwrap();
+    assert_eq!(live.stop_cue_preview(p.token), Some(paused));
+    assert_eq!(live.mix.board.decks[2].pos, 100.);
     live.listen_to_cue(p).unwrap();
     let a = live.audition.as_ref().unwrap();
     assert_eq!(a.position(), Some(240));

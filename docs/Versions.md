@@ -2,6 +2,13 @@
 
 Open **Help → Version and updates**. The app number tells you which fixes you have. The room number tells you whether you can play together. The 0.6.0 installer and 0.6.1 previews require a one-time manual upgrade. Every Windows build checks the public [GitHub releases](https://github.com/BITRATE-Labs/selecta-desktop/releases) and accepts only a release signed with the key built into it.
 
+## What's new in 0.7.12
+
+- Take a playlist to another Windows PC with optional audio and analysis. Import the package privately from the playlist sidebar.
+- Open one editor for the beatgrid, cues, loops and phrase markers. Press Space to preview from the cursor, pause and resume.
+- Keep the opening bar when the grid starts a few milliseconds early. Short fills in a sustained drop are less likely to split it.
+- Confirm live eject on the deck. Stem buttons stay in place and selected playlists highlight during a drag.
+
 ## What's new in 0.7.11
 
 - Edit phrase markers alongside the beatgrid, halve or double the tempo, and apply a suggested grid straight from the deck.

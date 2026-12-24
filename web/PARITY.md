@@ -156,7 +156,8 @@ Every command the desktop UI can send, and what the practice page does with it. 
 | `soundcloud_connect` | later | SoundCloud account connection uses the desktop sign-in callback. |
 | `soundcloud_playlists` | later | The desktop reads SoundCloud playlist metadata for private import. |
 | `playlist_pick` | later | The single-playlist file picker uses the desktop library index. |
-| `playlist_accept` | later | Importing one reviewed XML, M3U or SoundCloud playlist is desktop-only. |
+| `playlist_accept` | later | Importing one reviewed XML, M3U, SoundCloud or Selecta playlist is desktop-only. |
+| `playlist_export` | later | Packaging a local playlist with optional audio and analysis requires desktop file access. |
 | `prepare_local` | later | Reading ahead on hover is not in the browser yet: a track is read when you load it. |
 | `previews` | desk | Previews of your next or hovered track for the room, off with Library → previews, as on the desktop. |
 | `privacy` | desk | Private tracks: never previewed to a room, and loading one asks first. Saved in IndexedDB. |

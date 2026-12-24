@@ -33,6 +33,7 @@ import {
   barBeat,
   cursorFrame,
   barsBeforeReference,
+  openingSlack,
   stepBeat,
   visibleRange,
 } from "./editor-time";
@@ -209,7 +210,9 @@ function Plot({
       ctx.fillStyle = "#04091388";
       ctx.fillRect(0, h / 2, w, 1);
       const priorBars = barsBeforeReference(grid, beat);
-      const first = Math.ceil((start - grid - 0.5) / beat);
+      const first = Math.ceil(
+        (start - grid - (start === 0 ? openingSlack(beat) : 0.5)) / beat,
+      );
       const last = Math.floor((start + span - grid) / beat);
       const firstGroup = phrases ? (bar_offset ?? 0) * 4 : 0;
       const from = overview
@@ -217,7 +220,9 @@ function Plot({
         : first;
       ctx.font = "600 " + Math.min(inset - 2, text * 11) + "px Segoe UI";
       for (let n = from; n <= last; n += overview ? 16 : 1) {
-        const x = Math.round(((grid + n * beat - start) / span) * w);
+        const x = Math.round(
+          ((Math.max(0, grid + n * beat) - start) / span) * w,
+        );
         const level = phrases
           ? division(n, bar_offset, phrase_offset)
           : (Math.min(4, division(n)) as 1 | 4);
@@ -291,8 +296,10 @@ export function EditorWave({
   anatomy,
   selectMarker,
   selectedMarker,
+  previewAt,
 }: Pick<EditorProps, "i" | "d" | "song" | "phrases"> & {
   anatomy?: PhraseMarker[];
+  previewAt?: number | null;
   selectedMarker?: number;
   selectMarker?: (at: number) => void;
   marks: Marks;
@@ -471,6 +478,14 @@ export function EditorWave({
           if (e.currentTarget.hasPointerCapture(e.pointerId)) place(e);
         }}
       >
+        {previewAt != null &&
+          previewAt >= start &&
+          previewAt < start + span && (
+            <span
+              className="editorPreviewNeedle"
+              style={{ left: x(previewAt) }}
+            />
+          )}
         <Plot
           range={range}
           raw={raw}

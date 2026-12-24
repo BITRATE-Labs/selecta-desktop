@@ -84,7 +84,7 @@ export function DeckDefaults({ settings }: { settings: DeckSettings }) {
           the marker to jump.
         </p>
         <label>
-          Allow eject during playback
+          Skip confirmation when ejecting a playing track
           <input
             data-id="live-eject"
             type="checkbox"
@@ -92,10 +92,7 @@ export function DeckDefaults({ settings }: { settings: DeckSettings }) {
             onChange={(e) => change("live_eject", e.currentTarget.checked)}
           />
         </label>
-        <p>
-          Solo mode only. Loading another track still requires pausing the deck
-          first.
-        </p>
+        <p>Solo mode only. Paused tracks always eject immediately.</p>
       </details>
     </div>
   );

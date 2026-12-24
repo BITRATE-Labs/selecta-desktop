@@ -5,13 +5,11 @@ import {
   HZ,
   type PhraseMarker,
   type PhraseOverride,
-  type Side,
-  type Snapshot,
   type Song,
 } from "./api";
 import { kinds, movePhrase, reviseMarker } from "./anatomy-edits";
 import { Icon } from "./icons";
-import { useMarkerAudition } from "./marker-audition";
+import type { useMarkerAudition } from "./marker-audition";
 
 type Kind = PhraseMarker["kind"];
 const sources = {
@@ -28,8 +26,7 @@ const options = kinds.map((k) => (
 ));
 
 export function AnatomyEditor({
-  side,
-  snapshot,
+  listenButton,
   readOnly,
   loading,
   primary,
@@ -49,8 +46,7 @@ export function AnatomyEditor({
   kept,
   save,
 }: {
-  side: Side;
-  snapshot: Snapshot;
+  listenButton: ReturnType<typeof useMarkerAudition>["listenButton"];
   readOnly: boolean;
   loading: boolean;
   primary?: number | null;
@@ -71,12 +67,6 @@ export function AnatomyEditor({
   save: (at: number, name: string) => void;
 }) {
   const [kind, setKind] = useState<Kind>("phrase");
-  const { listenButton, route } = useMarkerAudition(
-    side,
-    snapshot,
-    deck.marks.bpm,
-    move,
-  );
   const beat = deck.marks.bpm > 0 ? (60 * HZ) / deck.marks.bpm : 0;
   const occupied = rows.some(
     (row) => row.at <= at && at <= (row.bass_at ?? row.at),
@@ -158,7 +148,6 @@ export function AnatomyEditor({
         </div>
       )}
       <div className="cueListenRoute">
-        {route}
         {notice && <span role="status">{notice}</span>}
         {readOnly ? (
           <span>Shared markers are read-only</span>

@@ -32,9 +32,6 @@
   background: #1e303d;
   color: var(--ink);
 }
-.editorCues:has(.cueTabs) .editorEntries {
-  margin-top: calc(-1 * var(--space));
-}
 .gridDraft {
   background: #0e2026;
   color: #d8f3ed;

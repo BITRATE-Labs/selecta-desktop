@@ -892,6 +892,11 @@
   }
 }
 
+.quickParts .restoreParts:disabled {
+  color: #8493a6;
+  background: transparent;
+  opacity: 0.45;
+}
 .quickParts .restoreParts {
   color: var(--accent, #75e5d8);
   background: #233343;

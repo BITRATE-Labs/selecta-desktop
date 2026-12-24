@@ -661,6 +661,7 @@ export async function collection(
     await until("paused", (s) => !s.view.board.decks[0].playing);
     await tag("PlayCounts");
     await seek(6 * HZ);
+    await click("edit0");
     await click("points0");
     input(find('input[aria-label="Cue name"]'), "My cut");
     choose('select[aria-label="Save as"]', "0");
@@ -704,6 +705,7 @@ export async function collection(
       "separate metadata",
     );
     await loaded(song.id);
+    await click("edit0");
     await click("points0");
     await wait(
       () => find(".cueList").textContent?.includes("New point"),
@@ -727,6 +729,7 @@ export async function collection(
     find(".deck.a .bankKeys button:nth-child(2) span").textContent === "+",
     "hidden pad",
   );
+  await click("edit0");
   await click("points0");
   await click("go-hot-0");
   await until(
@@ -734,6 +737,7 @@ export async function collection(
     (s) => s.view.board.decks[0].pos === (refresh ? 4 : 2) * HZ,
   );
   if (refresh) {
+    await click("edit0");
     await click("points0");
     await click("visibility-hot-1");
     await wait(() => !document.querySelector(".mutedCue"), "restored");

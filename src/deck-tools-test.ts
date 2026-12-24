@@ -93,11 +93,15 @@ export async function deckTools(
     );
   }
   const resetParts = (side: number) =>
-    document.querySelector('[data-id="restore-parts-' + side + '"]');
+    document.querySelector('[data-id="restore-parts-' + side + '"]:enabled');
+  const drumsX = () =>
+    document.querySelector('[data-id="part-0-1"]')!.getBoundingClientRect().x;
+  const initialX = drumsX();
   check(!resetParts(0) && !resetParts(1), "unnecessary stem reset");
   await click("part-0-1");
   await until("drums off", (s) => s.view.board.decks[0].parts === 6);
   await wait(() => !!resetParts(0), "show restore after first mute");
+  check(drumsX() === initialX, "restore must not move the stem buttons");
   await click("part-0-4");
   await until("two parts muted", (s) => s.view.board.decks[0].parts === 2);
   check(!resetParts(1), "unrelated deck must not show restore");

@@ -137,7 +137,10 @@ export function links(catalog: Catalog | undefined) {
 export type Catalog = {
   additions?: import("./playlist-additions").Additions[];
   beatport?: import("./beatport").Shelf;
-  playlist_references?: Record<string, { title?: string; artist?: string }>;
+  playlist_references?: Record<
+    string,
+    { title?: string; artist?: string; key?: string; bpm?: string }
+  >;
   private_lists?: string[];
   selecta_links?: Record<string, unknown>;
   private_tracks?: string[];
@@ -194,24 +197,42 @@ export function decorate(lib: Library): Library {
   }
   const songs: Song[] = [...lib.songs];
   // References are playlist rows only. Never turn one into a local audio ID.
-  const displayed = new Set<string>();
+  const displayed = new Set(songs.map((s) => s.id));
+  const labels = lib.catalog?.playlist_references;
   for (const list of lib.catalog?.playlists ?? []) {
     for (const id of list.ids) {
-      if (!id.startsWith("ref:") || displayed.has(id)) continue;
+      if (displayed.has(id)) continue;
+      const label = labels?.[id];
+      if (!id.startsWith("ref:")) {
+        if (label && /^[0-9a-f]{64}$/.test(id)) {
+          displayed.add(id);
+          songs.push({
+            id,
+            path: "",
+            title: label.title || "Missing recording",
+            artist: label.artist || "",
+            key: label.key || "",
+            tagged: !!Number(label.bpm),
+            marks: { bpm: Number(label.bpm) || 120, grid: 0, cue: 0, drop: 0 },
+            unavailable:
+              "Add this recording to your music folders or import a package with audio.",
+          });
+        }
+        continue;
+      }
       const match = /^ref:(beatport|soundcloud):([1-9]\d{0,18})$/.exec(id);
       if (!match) continue;
       displayed.add(id);
       const [, service, number] = match;
       const provider = service === "beatport" ? "Beatport" : "SoundCloud";
-      const label = lib.catalog?.playlist_references?.[id];
       songs.push({
         id,
         path: "",
         title: label?.title || provider + " #" + number,
         artist: label?.artist || provider,
-        key: "",
-        tagged: false,
-        marks: { bpm: 120, grid: 0, cue: 0, drop: 0 },
+        key: label?.key || "",
+        tagged: !!Number(label?.bpm),
+        marks: { bpm: Number(label?.bpm) || 120, grid: 0, cue: 0, drop: 0 },
         meta:
           service === "beatport"
             ? { BeatportID: number }

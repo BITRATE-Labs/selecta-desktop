@@ -340,6 +340,18 @@ fn live_load_rechecks_the_target_and_resolves_the_file_before_muting() -> Result
     wait(&|| current().rev > d.rev && current().ready());
     assert!(!current().playing);
     assert_eq!(current().fader, 0.);
+
+    let loaded = current();
+    desk.control(Change::new(0, Op::Play, 0.).on(&loaded))?;
+    wait(&|| current().playing);
+    let mut eject = Change::new(0, Op::Unload, 1.).on(&loaded);
+    assert!(desk.control(eject).is_err());
+    eject.replace_before = Some(d.rev);
+    assert!(desk.control(eject).is_err());
+    assert!(current().playing);
+    eject.replace_before = Some(loaded.rev);
+    desk.control(eject)?;
+    wait(&|| current().id == Id::default());
     Ok(())
 }
 
@@ -946,5 +958,84 @@ fn link_reference_respects_each_playlists_privacy_and_exact_row() -> Result<()> 
     assert_eq!(existing(local)?, local);
     assert_eq!(desk.lib.list().len(), 1);
     assert_eq!(desk.data.lock().catalog.playlists[1].ids, [id, id]);
+    Ok(())
+}
+
+#[test]
+fn portable_playlist_round_trip_uses_exact_files_and_preserves_private_edits() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let src = Desk::new(
+        root.path().join("Home"),
+        root.path().to_owned(),
+        "package-home".into(),
+    )?;
+    let dest = Desk::new(
+        root.path().join("Away"),
+        root.path().to_owned(),
+        "package-away".into(),
+    )?;
+    let path = root.path().join("Source.wav");
+    original(&path);
+    let mut entry = scan(&path)?;
+    let id = entry.id;
+    entry.marks.grid = 1_234.;
+    entry.marks.bpm = 174.;
+    entry.has_grid = true;
+    entry.tagged = true;
+    entry.title = "Carry me".into();
+    src.lib.entries.write().insert(id, entry);
+    let ids = vec![
+        id.to_string(),
+        "ref:soundcloud:45".into(),
+        id.to_string(),
+        "ref:beatport:33".into(),
+    ];
+    src.data.lock().catalog.playlists.push(List {
+        key: "mine-1".into(),
+        name: "Travel".into(),
+        folder: vec![],
+        ids: ids.clone(),
+    });
+    let small = root.path().join("List.selecta");
+    let full = root.path().join("Full.selecta");
+    src.export_package("mine-1", false, false, &small)?;
+    let report = src.export_package("mine-1", true, true, &full)?;
+    assert_eq!(report["files"], 1);
+    assert_eq!(report["references"], 2);
+    let import = |v: &Value| dest.accept_playlist(&json!({"ticket":v["ticket"],"index":0}));
+    let preview = dest.preview_playlist(small.clone())?;
+    assert_eq!(preview["package"]["offline"], 2);
+    assert!(dest.lib.list().is_empty());
+    let saved = import(&preview)?;
+    assert_eq!(
+        dest.data.lock().catalog.playlist_references[&id.to_string()]["title"],
+        "Carry me"
+    );
+    let preview = dest.preview_playlist(full.clone())?;
+    assert_eq!(preview["package"]["files"], 1);
+    assert_eq!(preview["lists"][0]["local"], 2);
+    assert!(dest.lib.list().is_empty());
+    let added = import(&preview)?;
+    assert_eq!(added["key"], saved["key"]);
+    let copy = dest.lib.lookup(id)?;
+    assert!(copy.path.starts_with(&dest.root));
+    assert_eq!(scan(&copy.path)?.id, id);
+    assert_eq!(copy.marks.grid, 1234.);
+    assert_eq!(copy.marks.bpm, 174.);
+    dest.lib.entries.write().get_mut(&id).unwrap().marks.grid = 2345.;
+    assert!(import(&dest.preview_playlist(full.clone())?)?["existing"] == true);
+    assert_eq!(dest.lib.lookup(id)?.marks.grid, 2345.);
+    assert_eq!(dest.lib.lookup(id)?.path, copy.path);
+    assert_eq!(dest.lib.list().len(), 1);
+    {
+        let data = dest.data.lock();
+        assert_eq!(data.catalog.playlists.len(), 1);
+        assert_eq!(data.catalog.playlists[0].ids, ids);
+        assert!(data.catalog.protected(id));
+    }
+    let stale = dest.preview_playlist(full.clone())?;
+    fs::copy(small, full)?;
+    assert!(import(&stale).is_err());
+    assert_eq!(dest.data.lock().catalog.playlists.len(), 1);
     Ok(())
 }

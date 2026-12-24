@@ -3521,7 +3521,7 @@ checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 
 [[package]]
 name = "selecta-desk"
-version = "0.7.11"
+version = "0.7.12"
 dependencies = [
  "anyhow",
  "parking_lot",
@@ -3534,7 +3534,7 @@ dependencies = [
 
 [[package]]
 name = "selecta-desktop"
-version = "0.7.11"
+version = "0.7.12"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -3578,7 +3578,7 @@ dependencies = [
 
 [[package]]
 name = "selecta-engine"
-version = "0.7.11"
+version = "0.7.12"
 dependencies = [
  "anyhow",
  "crossbeam-channel",
@@ -3595,7 +3595,7 @@ dependencies = [
 
 [[package]]
 name = "selecta-room"
-version = "0.7.11"
+version = "0.7.12"
 dependencies = [
  "anyhow",
  "chacha20poly1305",
@@ -3618,7 +3618,7 @@ dependencies = [
 
 [[package]]
 name = "selecta-web"
-version = "0.7.11"
+version = "0.7.12"
 dependencies = [
  "anyhow",
  "crossbeam-channel",

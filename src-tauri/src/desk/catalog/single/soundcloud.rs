@@ -149,6 +149,7 @@ fn read_set(
     );
     Ok((
         Review {
+            package: None,
             ticket: format!("{:032x}", rand::random::<u128>()),
             lists: vec![List {
                 key: String::new(),

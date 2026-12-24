@@ -79,6 +79,25 @@ impl Default for Marks {
     }
 }
 impl Marks {
+    /// A grid may lead the first available sample by up to 8 ms. Keep
+    /// that virtual beat for counting, clipping only its playable position.
+    pub(crate) const OPENING_SLACK: f64 = 0.008 * HZ;
+
+    /// On grids without a chosen phrase origin, the first stored downbeat
+    /// can be bar two because bar one fell just before the file. Rewind one
+    /// bar modulo the 16-bar phrase without moving any later grid lines.
+    pub fn for_phrase_analysis(mut self) -> Self {
+        let opening = self.grid - 4. * beat(self.bpm);
+        if self.bar_offset == 0
+            && self.phrase_offset == 0
+            && (-Self::OPENING_SLACK..0.).contains(&opening)
+        {
+            self.bar_offset = 3;
+            self.phrase_offset = 3;
+        }
+        self
+    }
+
     pub fn validate(&self, len: usize) -> Result<()> {
         ensure!(
             self.bar_offset < 4 && self.phrase_offset < 4,
@@ -95,7 +114,12 @@ impl Marks {
     }
     pub fn snap(&self, frame: f64) -> f64 {
         let b = beat(self.bpm);
-        self.grid + ((frame - self.grid) / b).round() * b
+        let at = self.grid + ((frame - self.grid) / b).round() * b;
+        if (-Self::OPENING_SLACK..0.).contains(&at) {
+            0.
+        } else {
+            at
+        }
     }
 }
 

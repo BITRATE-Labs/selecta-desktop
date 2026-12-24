@@ -353,8 +353,7 @@ impl Desk {
             }
             "cue_stop" => {
                 let token = field(v, "token")?;
-                self.session(|s| s.live.lock().stop_cue_preview(token))?;
-                Value::Null
+                json!(self.session(|s| s.live.lock().stop_cue_preview(token))?)
             }
             "sample_open" | "sample_wave" | "sample_edit" | "sample_listen" | "sample_stop"
             | "sample_cached" => self.sample_command(cmd, v)?,

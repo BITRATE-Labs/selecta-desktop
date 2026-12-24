@@ -597,10 +597,10 @@ impl Core {
             ensure!(!host.checking(m.side), "Wait for this selection to finish");
             // Permission is for this explicit eject only. Loads, doubles,
             // MIDI and other peers still cannot replace a playing track.
-            if !self.preferences.get().live_eject {
+            let current = s.planned().decks[m.side];
+            if !self.preferences.get().live_eject && m.replace_before != Some(current.rev) {
                 m.value = 0.;
             }
-            let current = s.planned().decks[m.side];
             ensure!(
                 !current.playing || m.value == 1.,
                 "Pause this deck before ejecting"

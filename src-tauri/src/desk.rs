@@ -1045,6 +1045,7 @@ impl Desk {
                 return self.add_files(paths);
             }
             "soundcloud_playlists" => return self.soundcloud_lists(&v),
+            "playlist_export" => return self.export_playlist(&v),
             "playlist_pick" => {
                 ensure!(
                     self.qa.is_empty(),
@@ -1053,7 +1054,7 @@ impl Desk {
                 self.mode.lock().session()?;
                 let Some(path) = rfd::FileDialog::new()
                     .set_title("Import a playlist")
-                    .add_filter("Rekordbox XML or M3U", &["xml", "m3u", "m3u8"])
+                    .add_filter("Playlists", &["selecta", "xml", "m3u", "m3u8"])
                     .pick_file()
                 else {
                     return Ok(Value::Null);

@@ -312,6 +312,7 @@ export async function tempoTest(
       const d = s.view.board.decks[1];
       return d.length && d.sync && d.leader === 0 && d.lock && d.assign === 0;
     });
+    await click("edit0");
     await click("points0");
     await wait(
       () => document.querySelector('[data-id="phrase-markers"]'),
@@ -492,6 +493,7 @@ export async function tempoTest(
     "phrase changes",
     (s) => s.view.board.decks[0].marks.phrase_offset === 3,
   );
+  await click("edit0");
   await click("points0");
   await click("phrase-markers");
   const beat = (60 * 48000) / d.marks.bpm;
@@ -577,6 +579,7 @@ export async function tempoTest(
   );
   await close();
   await until("window close silences preview", (s) => s.audition == null);
+  await click("edit2");
   await click("points2");
   await click("phrase-markers");
   const original = await checkCue(128);
@@ -644,6 +647,7 @@ export async function tempoTest(
     "record should start immediately",
   );
   // The two recording formats must exclude headphone-only previews.
+  await click("edit0");
   await click("points0");
   await click("phrase-markers");
   const recordingBass = await checkCue(128, true);

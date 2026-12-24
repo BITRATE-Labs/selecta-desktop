@@ -1,5 +1,6 @@
 //! A file picker and Explorer drops share a read-only review. Only resolve
 //! indexed paths. Never open a path or URL supplied by the playlist itself.
+mod portable;
 mod soundcloud;
 use super::*;
 use folders::lookup_key;
@@ -10,6 +11,7 @@ pub(in crate::desk) struct Review {
     ticket: String,
     lists: Vec<List>,
     labels: Labels,
+    package: Option<(PathBuf, playlist_package::Manifest)>,
 }
 fn resolve(
     loc: &str,
@@ -131,12 +133,19 @@ fn read(file: &Path, index: &HashMap<String, String>) -> Result<Review> {
     Ok(Review {
         ticket: format!("{:032x}", rand::random::<u128>()),
         lists,
+        package: None,
         labels,
     })
 }
 impl Desk {
     pub(in crate::desk) fn preview_playlist(&self, file: PathBuf) -> Result<Value> {
         self.mode.lock().session()?;
+        if file
+            .extension()
+            .is_some_and(|s| s.eq_ignore_ascii_case("selecta"))
+        {
+            return self.preview_package(file);
+        }
         let mut index = HashMap::new();
         let inactive = self.data.lock().catalog.inactive_edits();
         for entry in self.lib.entries.read().values() {
@@ -160,7 +169,7 @@ impl Desk {
         *self.playlist_review.lock() = Some(review);
         result
     }
-    pub(in crate::desk) fn accept_playlist(&self, v: &Value) -> Result<Value> {
+    pub(in crate::desk) fn accept_playlist(self: &Arc<Self>, v: &Value) -> Result<Value> {
         self.mode.lock().session()?;
         self.import_job(true, || {
             let review = self
@@ -182,6 +191,9 @@ impl Desk {
                 !name.is_empty() && name.len() <= 256 && !name.chars().any(char::is_control),
                 "Invalid playlist name"
             );
+            if let Some((path, manifest)) = review.package {
+                return self.import_package(path, manifest, list, review.labels);
+            }
             let serialize = self.files.lock();
             let mut data = self.data.lock();
             let c = &mut data.catalog;

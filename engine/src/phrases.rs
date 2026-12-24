@@ -254,13 +254,13 @@ pub fn resolve_with_review(
     let step = 64. * beat;
     let origin =
         marks.grid + (4. * marks.bar_offset as f64 + 16. * marks.phrase_offset as f64) * beat;
-    // Independent rounding of grid and boundary frames can put beat zero
-    // just before the track and a prediction one frame outside the slack.
-    let mut next = (origin + 0.5).rem_euclid(step) - 0.5;
+    // Keep a slightly negative first phrase in the count. Only its output
+    // position is clipped so the following phrases retain the grid phase.
+    let mut next = (origin + Marks::OPENING_SLACK).rem_euclid(step) - Marks::OPENING_SLACK;
     let mut rows: Vec<PhraseMarker> = Vec::new();
     let fill = |rows: &mut Vec<PhraseMarker>, next: &mut f64, end: f64| {
         while *next < end {
-            let at = next.round() as u64;
+            let at = next.round().max(0.) as u64;
             if at < length && !removed.iter().any(|x| x.abs_diff(at) <= radius) {
                 rows.push(PhraseMarker {
                     at,
@@ -331,6 +331,67 @@ mod tests {
         let (ungridded, _) =
             resolve_with_review(&Marks::default(), false, LENGTH, &[], &[], &[edit]);
         assert_eq!(ungridded, [manual(0, Kind::Drop)]);
+    }
+
+    #[test]
+    fn lights_out_counts_the_truncated_opening_bar_before_the_first_drop() {
+        // 5X, Lights Out (Original Mix). The saved reference is 0.831 ms
+        // short of one bar. Only the opening beat is outside the file.
+        let marks = Marks {
+            grid: 66_167.,
+            bpm: 174.,
+            ..Marks::default()
+        };
+        let step = beat(marks.bpm);
+        let frame = |n: f64| (marks.grid + (n - 4.) * step).round() as u64;
+        let first = drop_at(frame(128.));
+        let rows = resolve(&marks.for_phrase_analysis(), LENGTH, &[first], &[], &[]);
+        assert_eq!(rows[0].at, 0);
+        assert_eq!(rows[1].at, frame(64.));
+        assert_eq!(rows[2].at, first.at);
+        assert_eq!(rows[2].kind, Kind::Drop);
+        assert_eq!(marks.snap(0.), 0.);
+        assert_eq!(marks.snap(marks.grid), marks.grid);
+        // An explicitly chosen phrase origin still starts on bar two.
+        assert_eq!(resolve(&marks, LENGTH, &[], &[], &[])[0].at, 66_167);
+    }
+
+    #[test]
+    fn opening_slack_is_bounded_and_does_not_move_pickups_or_manual_offsets() {
+        let marks = Marks {
+            grid: 4. * B as f64 - 384.,
+            ..Marks::default()
+        };
+        assert_eq!(marks.snap(0.), 0.);
+        assert_eq!(
+            resolve(&marks.for_phrase_analysis(), LENGTH, &[], &[], &[])[0].at,
+            0
+        );
+        for grid in [marks.grid - 1., 4. * B as f64, 240., 8. * B as f64 - 20.] {
+            let other = Marks { grid, ..marks };
+            assert_eq!(other.for_phrase_analysis(), other);
+        }
+        assert_eq!(
+            Marks {
+                grid: marks.grid - 1.,
+                ..marks
+            }
+            .snap(0.),
+            -385.
+        );
+        assert_eq!(
+            Marks {
+                grid: 240.,
+                ..marks
+            }
+            .snap(0.),
+            240.
+        );
+        let offset = Marks {
+            phrase_offset: 1,
+            ..marks
+        };
+        assert_eq!(offset.for_phrase_analysis(), offset);
     }
 
     #[test]

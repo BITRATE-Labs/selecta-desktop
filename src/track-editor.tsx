@@ -1,3 +1,5 @@
+import { CueList } from "./cue-editor";
+import { useMarkerAudition } from "./marker-audition";
 import { GridPhrases } from "./grid-phrases";
 import {
   type MarkerDraft,
@@ -8,7 +10,14 @@ import {
 import { gridReview, reviews } from "./grid-review";
 import { useState, useEffect } from "react";
 import { keyHint } from "./music";
-import { clock, HZ, send, type Marks, type PhraseMarker } from "./api";
+import {
+  clock,
+  HZ,
+  send,
+  type Marks,
+  type PhraseMarker,
+  type Snapshot,
+} from "./api";
 import { Icon } from "./icons";
 import {
   scaleTempo,
@@ -47,15 +56,53 @@ const groups = [
 
 const seconds = (at: number) => (at / HZ).toFixed(6);
 
-export function Edit({
+type TrackEditorProps = EditorProps & {
+  updated: () => void;
+  initialTab: "grid" | "saved" | "anatomy";
+  snapshot: Snapshot;
+};
+
+export function Edit(props: TrackEditorProps) {
+  // Rebase drafts only after an explicit Save & open. The dialog stays open.
+  const [page, reset] = useState<{
+    tab: TrackEditorProps["initialTab"];
+    at?: number;
+    revision: number;
+  }>({ tab: props.initialTab, revision: 0 });
+  return (
+    <EditorWindow
+      title="Grid & cues"
+      i={props.i}
+      song={props.song}
+      close={props.close}
+    >
+      <EditorWorkspace
+        {...props}
+        key={page.revision}
+        initialTab={page.tab}
+        initialAt={page.at}
+        afterSave={(at, tab) => reset({ at, tab, revision: page.revision + 1 })}
+      />
+    </EditorWindow>
+  );
+}
+
+function EditorWorkspace({
   i,
   song,
   d,
   close,
   updated,
-  openMarkers,
+  initialTab,
+  initialAt,
+  snapshot,
+  afterSave,
   phrases,
-}: EditorProps & { updated: () => void; openMarkers: (at: number) => void }) {
+}: TrackEditorProps & {
+  initialAt?: number;
+  afterSave: (at: number, tab: "saved" | "anatomy") => void;
+}) {
+  const [tab, switchTab] = useState(initialTab);
   const [initial] = useState(() => ({
     title: song.title,
     artist: song.artist,
@@ -83,7 +130,25 @@ export function Edit({
   const pending = history.at(-1);
   const [busy, saving] = useState(false);
   const [error, warn] = useState("");
-  const cursor = useCursor(d);
+  const location = useCursor(d, initialAt);
+  const audition = useMarkerAudition(
+    i,
+    snapshot,
+    d.marks.bpm,
+    location.move,
+    location.at,
+  );
+  const cursor = {
+    ...location,
+    move: (at: number, center?: number) => {
+      audition.cancel();
+      location.move(at, center);
+    },
+    follow: () => {
+      audition.cancel();
+      location.follow();
+    },
+  };
   const bpm = Number(fields.bpm);
   const validTempo = bpm >= 30 && bpm <= 360;
   // A precision field is a formatted projection. Preserve the exact original
@@ -260,7 +325,7 @@ export function Edit({
     });
     warn("");
   }
-  async function save(thenMarkers = false) {
+  async function save(next?: "saved" | "anatomy") {
     const at = cursor.at;
     if (busy || awaiting) return;
     if (!validTempo) {
@@ -299,450 +364,495 @@ export function Edit({
         marks.phrase_offset !== (d.marks.phrase_offset ?? 0)
       )
         reviews.clear(song.id);
-      updated();
-      if (thenMarkers) openMarkers(at);
+      await updated();
+      if (next) afterSave(at, next);
       else close();
     } catch (e) {
       warn(String(e));
       saving(false);
     }
   }
+  const dirty = fields !== initial || !!beforePreview || !!pending;
+  const grid = tab === "grid";
   return (
-    <EditorWindow title="Grid & cues" i={i} song={song} close={close}>
-      <form
-        className="editorGrid"
-        noValidate
-        onSubmit={(e) => {
-          e.preventDefault();
-          void save();
-        }}
-      >
-        <EditorWave
+    <div className="editorWorkspace">
+      <EditorWave
+        i={i}
+        d={d}
+        song={grid ? shown : song}
+        marks={grid ? marks : d.marks}
+        cursor={cursor}
+        previewAt={audition.position}
+        selectMarker={grid ? select : undefined}
+        selectedMarker={grid ? selection : undefined}
+        anatomy={tab === "anatomy" ? song.phrases : undefined}
+        phrases={phrases || !!difference?.includes("-beat groups")}
+      />
+      <div className="cueTabs" role="group" aria-label="Track editor">
+        <button
+          type="button"
+          className="bare"
+          data-id="editor-grid"
+          aria-pressed={grid}
+          onClick={() => switchTab("grid")}
+        >
+          Beatgrid
+        </button>
+        {(["saved", "anatomy"] as const).map((key) => (
+          <button
+            type="button"
+            className="bare"
+            key={key}
+            data-id={key === "saved" ? "points" + i : "phrase-markers"}
+            data-agent={
+              "deck." + (i + 1) + (key === "saved" ? ".cues" : ".phrases")
+            }
+            disabled={busy || awaiting}
+            aria-pressed={tab === key}
+            onClick={() => (dirty ? void save(key) : switchTab(key))}
+          >
+            {dirty ? "Save & open " : ""}
+            {key === "saved"
+              ? dirty
+                ? "cues"
+                : "Cues & loops"
+              : dirty
+                ? "markers"
+                : "Phrase markers"}
+          </button>
+        ))}
+        <div className="editorAudition">
+          {audition.route}
+          {audition.previewButton}
+        </div>
+      </div>
+      {!grid ? (
+        <CueList
           i={i}
           d={d}
-          song={shown}
-          marks={marks}
+          song={song}
+          close={close}
           cursor={cursor}
-          selectMarker={select}
-          selectedMarker={selection}
-          phrases={phrases || !!difference?.includes("-beat groups")}
+          editing={tab === "anatomy"}
+          listenButton={audition.listenButton}
+          onChanged={updated}
         />
-        {!exact &&
-          shown.phrases &&
-          !song.phraseReadOnly &&
-          !("roomGrid" in song) && (
-            <GridPhrases
-              rows={shown.phrases}
-              edits={selected}
-              anchor={movedAnchor}
-              primary={movedPrimary}
-              at={cursor.at}
-              beat={beat}
-              length={d.length}
-              move={cursor.move}
-              selection={selection}
-              select={select}
-              busy={busy}
-              change={(next) => {
-                setHistory([...history.slice(-29), next]);
-                setResnap(false);
-                warn("");
-              }}
-              undo={
-                pending
-                  ? () => {
-                      setHistory(history.slice(0, -1));
-                      select(undefined);
-                      setResnap(false);
-                    }
-                  : undefined
-              }
-            />
-          )}
-        {awaiting &&
-          (result?.error ? (
-            <div role="alert" className="bad">
-              {result.error}
-            </div>
-          ) : (
-            <small role="status">Updating phrase markers…</small>
-          ))}
-        {offer && (
-          <div
-            className="gridMarkerChoice"
-            role="group"
-            aria-label="Confirmed phrase markers"
-          >
-            <strong>
-              {draftMarkers.count}{" "}
-              {draftMarkers.count === 1 ? "marker" : "markers"}{" "}
-              {applySnap ? "snapped to the new grid" : "off the new grid"}
-            </strong>
-            <button
-              type="button"
-              disabled={busy}
-              aria-pressed={!applySnap}
-              onClick={() => setResnap(false)}
-            >
-              Keep audio positions
-            </button>
-            <button
-              type="button"
-              disabled={busy || draftMarkers.blocked}
-              aria-pressed={applySnap}
-              onClick={() => setResnap(true)}
-            >
-              Snap to new grid
-            </button>
-            {draftMarkers.blocked && (
-              <small>
-                Snapping would overlap markers or move a bass hit past the end.
-              </small>
+      ) : (
+        <form
+          className="editorGrid"
+          noValidate
+          onSubmit={(e) => {
+            e.preventDefault();
+            void save();
+          }}
+        >
+          {!exact &&
+            shown.phrases &&
+            !song.phraseReadOnly &&
+            !("roomGrid" in song) && (
+              <GridPhrases
+                rows={shown.phrases}
+                edits={selected}
+                anchor={movedAnchor}
+                primary={movedPrimary}
+                at={cursor.at}
+                beat={beat}
+                length={d.length}
+                move={cursor.move}
+                selection={selection}
+                select={select}
+                busy={busy}
+                change={(next) => {
+                  setHistory([...history.slice(-29), next]);
+                  setResnap(false);
+                  warn("");
+                }}
+                undo={
+                  pending
+                    ? () => {
+                        setHistory(history.slice(0, -1));
+                        select(undefined);
+                        setResnap(false);
+                      }
+                    : undefined
+                }
+              />
             )}
-          </div>
-        )}
-        {draft && !exact && (
-          <div
-            className="gridDraft"
-            data-difference={difference ? true : undefined}
-          >
-            <span className="phraseDiamond" aria-hidden="true" />
-            <strong>
-              {beforePreview ? "Previewing Selecta grid" : "Selecta grid"}
-            </strong>
-            {difference ? (
-              <span>
-                {fields === initial && imported ? imported.detail : difference}
-              </span>
+          {awaiting &&
+            (result?.error ? (
+              <div role="alert" className="bad">
+                {result.error}
+              </div>
             ) : (
-              <>
-                <span>{draft.bpm} BPM</span>
-                <span>Downbeat reference {clock(draft.grid, true)}</span>
-              </>
-            )}
-            {imported &&
-              fields === initial &&
-              !pending &&
-              !reviews.kept(song.id, imported) && (
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => {
-                    reviews.keep(song.id, imported);
-                    close();
-                  }}
-                >
-                  {d.has_grid || song.onGrid
-                    ? "Keep imported grid"
-                    : "Keep BPM"}
-                </button>
-              )}
-            {!draft.recommended && <small>Check the grid by ear</small>}
-            <button
-              type="button"
-              data-id="grid-preview"
-              disabled={busy}
-              onClick={() => {
-                setResnap(false);
-                const source = beforePreview ?? {
-                  ...draft,
-                  bpm: String(draft.bpm),
-                  grid: seconds(draft.grid),
-                };
-                update({
-                  ...fields,
-                  bpm: source.bpm,
-                  grid: source.grid,
-                  bar_offset: source.bar_offset,
-                  phrase_offset: source.phrase_offset,
-                });
-                setShift(undefined);
-                backup(beforePreview ? undefined : fields);
-                warn("");
-              }}
+              <small role="status">Updating phrase markers…</small>
+            ))}
+          {offer && (
+            <div
+              className="gridMarkerChoice"
+              role="group"
+              aria-label="Confirmed phrase markers"
             >
-              {beforePreview ? "Undo preview" : "Preview grid & markers"}
-            </button>
-          </div>
-        )}
-        <div className="editorControls" hidden={exact}>
-          <div className="editorTargets">
-            {positions.map(({ id, name, icon }) => {
-              const at = cursor.at;
-              return (
-                <div className={"editorTarget " + id} key={id}>
+              <strong>
+                {draftMarkers.count}{" "}
+                {draftMarkers.count === 1 ? "marker" : "markers"}{" "}
+                {applySnap ? "snapped to the new grid" : "off the new grid"}
+              </strong>
+              <button
+                type="button"
+                disabled={busy}
+                aria-pressed={!applySnap}
+                onClick={() => setResnap(false)}
+              >
+                Keep audio positions
+              </button>
+              <button
+                type="button"
+                disabled={busy || draftMarkers.blocked}
+                aria-pressed={applySnap}
+                onClick={() => setResnap(true)}
+              >
+                Snap to new grid
+              </button>
+              {draftMarkers.blocked && (
+                <small>
+                  Snapping would overlap markers or move a bass hit past the
+                  end.
+                </small>
+              )}
+            </div>
+          )}
+          {draft && !exact && (
+            <div
+              className="gridDraft"
+              data-difference={difference ? true : undefined}
+            >
+              <span className="phraseDiamond" aria-hidden="true" />
+              <strong>
+                {beforePreview ? "Previewing Selecta grid" : "Selecta grid"}
+              </strong>
+              {difference ? (
+                <span>
+                  {fields === initial && imported
+                    ? imported.detail
+                    : difference}
+                </span>
+              ) : (
+                <>
+                  <span>{draft.bpm} BPM</span>
+                  <span>Downbeat reference {clock(draft.grid, true)}</span>
+                </>
+              )}
+              {imported &&
+                fields === initial &&
+                !pending &&
+                !reviews.kept(song.id, imported) && (
                   <button
                     type="button"
-                    className="bare editorFind"
-                    data-id={"find-" + id}
-                    onClick={() => cursor.move(marks[id])}
-                  >
-                    <Icon name={icon} size={17} />
-                    <strong>{name}</strong>
-                    <time>{clock(marks[id], true)}</time>
-                  </button>
-                  {id === "grid" && (
-                    <div
-                      className="gridNudges"
-                      role="group"
-                      aria-label="Move beatgrid"
-                    >
-                      {([-1, 1] as const).map((dir) => {
-                        const way = dir < 0 ? "earlier" : "later";
-                        return (
-                          <button
-                            key={dir}
-                            type="button"
-                            data-id={"grid-" + way}
-                            disabled={
-                              busy || !validTempo || !validFrame("grid")
-                            }
-                            aria-label={"Move grid 5 ms " + way}
-                            data-hint={
-                              "Move grid " + way + " · Hold Shift for 1 ms"
-                            }
-                            onClick={(e) => nudge(dir * (e.shiftKey ? 1 : 5))}
-                          >
-                            {dir < 0 ? "−" : "+"}5 ms
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-                  <button
-                    type="button"
-                    data-id={"pin-" + id}
-                    data-hint={
-                      id === "grid"
-                        ? "Choose any downbeat. The grid extends in both directions."
-                        : undefined
-                    }
-                    aria-label={"Set " + name.toLowerCase() + " here"}
+                    disabled={busy}
                     onClick={() => {
-                      change(id, seconds(at));
-                      cursor.move(at);
+                      reviews.keep(song.id, imported);
+                      close();
                     }}
                   >
-                    Set here
+                    {d.has_grid || song.onGrid
+                      ? "Keep imported grid"
+                      : "Keep BPM"}
                   </button>
-                </div>
-              );
-            })}
-          </div>
-          <div className="editorTempo">
-            <div className="tempoScale">
-              <label htmlFor="editor-tempo">Tempo</label>
-              <input
-                id="editor-tempo"
-                name="bpm"
-                type="number"
-                step="any"
-                min="30"
-                max="360"
-                required
-                aria-label="Tempo in BPM"
-                value={fields.bpm}
-                onChange={(e) => change("bpm", e.target.value)}
-              />
-              <span>BPM</span>
-              {([0.5, 2] as const).map((factor) => {
-                const next = scaleTempo(bpm, factor);
+                )}
+              {!draft.recommended && <small>Check the grid by ear</small>}
+              <button
+                type="button"
+                data-id="grid-preview"
+                disabled={busy}
+                onClick={() => {
+                  setResnap(false);
+                  const source = beforePreview ?? {
+                    ...draft,
+                    bpm: String(draft.bpm),
+                    grid: seconds(draft.grid),
+                  };
+                  update({
+                    ...fields,
+                    bpm: source.bpm,
+                    grid: source.grid,
+                    bar_offset: source.bar_offset,
+                    phrase_offset: source.phrase_offset,
+                  });
+                  setShift(undefined);
+                  backup(beforePreview ? undefined : fields);
+                  warn("");
+                }}
+              >
+                {beforePreview ? "Undo preview" : "Preview grid & markers"}
+              </button>
+            </div>
+          )}
+          <div className="editorControls" hidden={exact}>
+            <div className="editorTargets">
+              {positions.map(({ id, name, icon }) => {
+                const at = cursor.at;
                 return (
-                  <button
-                    key={factor}
-                    type="button"
-                    aria-label={factor === 2 ? "Double BPM" : "Halve BPM"}
-                    data-hint={
-                      next === undefined
-                        ? "Tempo must stay between 30 and 360 BPM"
-                        : next + " BPM"
-                    }
-                    disabled={busy || next === undefined}
-                    onClick={() => change("bpm", String(next))}
-                  >
-                    {factor === 2 ? "×2" : "½"}
-                  </button>
+                  <div className={"editorTarget " + id} key={id}>
+                    <button
+                      type="button"
+                      className="bare editorFind"
+                      data-id={"find-" + id}
+                      onClick={() => cursor.move(marks[id])}
+                    >
+                      <Icon name={icon} size={17} />
+                      <strong>{name}</strong>
+                      <time>{clock(marks[id], true)}</time>
+                    </button>
+                    {id === "grid" && (
+                      <div
+                        className="gridNudges"
+                        role="group"
+                        aria-label="Move beatgrid"
+                      >
+                        {([-1, 1] as const).map((dir) => {
+                          const way = dir < 0 ? "earlier" : "later";
+                          return (
+                            <button
+                              key={dir}
+                              type="button"
+                              data-id={"grid-" + way}
+                              disabled={
+                                busy || !validTempo || !validFrame("grid")
+                              }
+                              aria-label={"Move grid 5 ms " + way}
+                              data-hint={
+                                "Move grid " + way + " · Hold Shift for 1 ms"
+                              }
+                              onClick={(e) => nudge(dir * (e.shiftKey ? 1 : 5))}
+                            >
+                              {dir < 0 ? "−" : "+"}5 ms
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                    <button
+                      type="button"
+                      data-id={"pin-" + id}
+                      data-hint={
+                        id === "grid"
+                          ? "Choose any downbeat. The grid extends in both directions."
+                          : undefined
+                      }
+                      aria-label={"Set " + name.toLowerCase() + " here"}
+                      onClick={() => {
+                        change(id, seconds(at));
+                        cursor.move(at);
+                      }}
+                    >
+                      Set here
+                    </button>
+                  </div>
                 );
               })}
             </div>
-            <fieldset
-              className="downbeatTools"
-              disabled={busy || !validTempo || !validFrame("grid")}
-            >
-              <legend>Downbeat</legend>
-              <button
-                type="button"
-                aria-label="Shift downbeats one beat earlier"
-                onClick={() => relabel({ by: -1 })}
-              >
-                −1 beat
-              </button>
-              <button
-                type="button"
-                aria-label="Shift downbeats one beat later"
-                onClick={() => relabel({ by: 1 })}
-              >
-                +1 beat
-              </button>
-              <button
-                type="button"
-                data-hint="Make the nearest beat the start of a bar without changing beat timing"
-                onClick={() => relabel({ at: cursor.at })}
-              >
-                Make this beat 1
-              </button>
-            </fieldset>
-            {/* Offsets are kept while phrase lineup is off. */}
-            {(phrases ? groups : []).map(({ id, label, unit, anchor }) => (
-              <div key={id} className={"editorOffset " + id}>
-                <strong>{label}</strong>
-                <div
-                  role="group"
-                  aria-label={label + " · " + unit + " after " + anchor}
-                >
-                  {[0, 1, 2, 3].map((n) => {
-                    const title =
-                      label +
-                      " · " +
-                      (n
-                        ? n +
-                          " " +
-                          (n === 1 ? unit.slice(0, -1) : unit) +
-                          " after "
-                        : "start at ") +
-                      anchor;
-                    return (
-                      <button
-                        type="button"
-                        key={n}
-                        name={id}
-                        value={n}
-                        data-id={id + "-" + n}
-                        aria-label={title}
-                        aria-pressed={n === fields[id]}
-                        onClick={() => change(id, n)}
-                      >
-                        {n ? "+" + n : "0"}
-                      </button>
-                    );
-                  })}
-                </div>
-                <span>{unit}</span>
-              </div>
-            ))}
-          </div>
-        </div>
-        {!exact && (
-          <div className="gridShift" role="status">
-            {delta == null && markers?.length ? (
-              <span>Detected markers will update when you save.</span>
-            ) : shift ? (
-              <>
-                Grid {Math.abs(shift.ms)} ms{" "}
-                {shift.ms < 0 ? "earlier" : "later"}.
-                {shift.wraps !== 0
-                  ? " Using the nearest in-track downbeat to keep phrases aligned."
-                  : " Hold Shift for 1 ms steps."}
-              </>
-            ) : (
-              <span>Hold Shift for 1 ms grid adjustments.</span>
-            )}
-          </div>
-        )}
-        <div className="editorPrecision" hidden={!exact} id="editor-fields">
-          <div>
-            {(["title", "artist", "key"] as const).map((id) => (
-              <label key={id}>
-                {id[0].toUpperCase() + id.slice(1)}
+            <div className="editorTempo">
+              <div className="tempoScale">
+                <label htmlFor="editor-tempo">Tempo</label>
                 <input
-                  name={id}
-                  {...(id === "key" ? keyHint(fields.key) : {})}
-                  value={fields[id]}
-                  required={id === "title"}
-                  maxLength={180}
-                  onChange={(e) => change(id, e.target.value)}
-                />
-              </label>
-            ))}
-          </div>
-          <div>
-            {positions.map(({ id, name }) => (
-              <label key={id}>
-                {name} · seconds
-                <input
-                  name={id}
+                  id="editor-tempo"
+                  name="bpm"
                   type="number"
-                  min="0"
-                  max={(d.length - 1) / HZ}
                   step="any"
+                  min="30"
+                  max="360"
                   required
-                  value={fields[id]}
-                  onChange={(e) => change(id, e.target.value)}
+                  aria-label="Tempo in BPM"
+                  value={fields.bpm}
+                  onChange={(e) => change("bpm", e.target.value)}
                 />
-              </label>
-            ))}
+                <span>BPM</span>
+                {([0.5, 2] as const).map((factor) => {
+                  const next = scaleTempo(bpm, factor);
+                  return (
+                    <button
+                      key={factor}
+                      type="button"
+                      aria-label={factor === 2 ? "Double BPM" : "Halve BPM"}
+                      data-hint={
+                        next === undefined
+                          ? "Tempo must stay between 30 and 360 BPM"
+                          : next + " BPM"
+                      }
+                      disabled={busy || next === undefined}
+                      onClick={() => change("bpm", String(next))}
+                    >
+                      {factor === 2 ? "×2" : "½"}
+                    </button>
+                  );
+                })}
+              </div>
+              <fieldset
+                className="downbeatTools"
+                disabled={busy || !validTempo || !validFrame("grid")}
+              >
+                <legend>Downbeat</legend>
+                <button
+                  type="button"
+                  aria-label="Shift downbeats one beat earlier"
+                  onClick={() => relabel({ by: -1 })}
+                >
+                  −1 beat
+                </button>
+                <button
+                  type="button"
+                  aria-label="Shift downbeats one beat later"
+                  onClick={() => relabel({ by: 1 })}
+                >
+                  +1 beat
+                </button>
+                <button
+                  type="button"
+                  data-hint="Make the nearest beat the start of a bar without changing beat timing"
+                  onClick={() => relabel({ at: cursor.at })}
+                >
+                  Make this beat 1
+                </button>
+              </fieldset>
+              {/* Offsets are kept while phrase lineup is off. */}
+              {(phrases ? groups : []).map(({ id, label, unit, anchor }) => (
+                <div key={id} className={"editorOffset " + id}>
+                  <strong>{label}</strong>
+                  <div
+                    role="group"
+                    aria-label={label + " · " + unit + " after " + anchor}
+                  >
+                    {[0, 1, 2, 3].map((n) => {
+                      const title =
+                        label +
+                        " · " +
+                        (n
+                          ? n +
+                            " " +
+                            (n === 1 ? unit.slice(0, -1) : unit) +
+                            " after "
+                          : "start at ") +
+                        anchor;
+                      return (
+                        <button
+                          type="button"
+                          key={n}
+                          name={id}
+                          value={n}
+                          data-id={id + "-" + n}
+                          aria-label={title}
+                          aria-pressed={n === fields[id]}
+                          onClick={() => change(id, n)}
+                        >
+                          {n ? "+" + n : "0"}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <span>{unit}</span>
+                </div>
+              ))}
+            </div>
           </div>
-          <small>SHA-256 · {song.id}</small>
-        </div>
-        {error && (
-          <div role="alert" className="bad">
-            {error}
+          {!exact && (
+            <div className="gridShift" role="status">
+              {delta == null && markers?.length ? (
+                <span>Detected markers will update when you save.</span>
+              ) : shift ? (
+                <>
+                  Grid {Math.abs(shift.ms)} ms{" "}
+                  {shift.ms < 0 ? "earlier" : "later"}.
+                  {shift.wraps !== 0
+                    ? " Using the nearest in-track downbeat to keep phrases aligned."
+                    : " Hold Shift for 1 ms steps."}
+                </>
+              ) : (
+                <span>Hold Shift for 1 ms grid adjustments.</span>
+              )}
+            </div>
+          )}
+          <div className="editorPrecision" hidden={!exact} id="editor-fields">
+            <div>
+              {(["title", "artist", "key"] as const).map((id) => (
+                <label key={id}>
+                  {id[0].toUpperCase() + id.slice(1)}
+                  <input
+                    name={id}
+                    {...(id === "key" ? keyHint(fields.key) : {})}
+                    value={fields[id]}
+                    required={id === "title"}
+                    maxLength={180}
+                    onChange={(e) => change(id, e.target.value)}
+                  />
+                </label>
+              ))}
+            </div>
+            <div>
+              {positions.map(({ id, name }) => (
+                <label key={id}>
+                  {name} · seconds
+                  <input
+                    name={id}
+                    type="number"
+                    min="0"
+                    max={(d.length - 1) / HZ}
+                    step="any"
+                    required
+                    value={fields[id]}
+                    onChange={(e) => change(id, e.target.value)}
+                  />
+                </label>
+              ))}
+            </div>
+            <small>SHA-256 · {song.id}</small>
           </div>
-        )}
-        <div className="editorActions">
-          <button
-            type="button"
-            className="bare"
-            data-id="editor-fields"
-            aria-controls="editor-fields"
-            aria-expanded={exact}
-            onClick={() => expand(!exact)}
-          >
-            <Icon name={exact ? "back" : "settings"} />
-            {exact ? "Back to grid" : "Track & exact times"}
-          </button>
-          <button
-            type="button"
-            disabled={busy || awaiting}
-            onClick={() =>
-              fields === initial && !beforePreview && !pending
-                ? openMarkers(cursor.at)
-                : void save(true)
-            }
-          >
-            {fields === initial && !beforePreview && !pending
-              ? "All markers & cues"
-              : "Save & open marker list"}
-          </button>
-          <span className="grow" />
-          <button
-            type="button"
-            className="bare"
-            disabled={(fields === initial && !pending) || busy}
-            onClick={() => {
-              setResnap(false);
-              setHistory([]);
-              select(undefined);
-              update(initial);
-              setShift(undefined);
-              backup(undefined);
-              warn("");
-              cursor.follow();
-            }}
-          >
-            <Icon name="reset" />
-            Reset
-          </button>
-          <button
-            className="primary"
-            data-id="saveEdit"
-            disabled={busy || awaiting}
-            data-hint="Audio files stay untouched"
-          >
-            Save grid & cues
-          </button>
-        </div>
-      </form>
-    </EditorWindow>
+          {error && (
+            <div role="alert" className="bad">
+              {error}
+            </div>
+          )}
+          <div className="editorActions">
+            <button
+              type="button"
+              className="bare"
+              data-id="editor-fields"
+              aria-controls="editor-fields"
+              aria-expanded={exact}
+              onClick={() => expand(!exact)}
+            >
+              <Icon name={exact ? "back" : "settings"} />
+              {exact ? "Back to grid" : "Track & exact times"}
+            </button>
+            <span className="grow" />
+            <button
+              type="button"
+              className="bare"
+              disabled={(fields === initial && !pending) || busy}
+              onClick={() => {
+                setResnap(false);
+                setHistory([]);
+                select(undefined);
+                update(initial);
+                setShift(undefined);
+                backup(undefined);
+                warn("");
+                cursor.follow();
+              }}
+            >
+              <Icon name="reset" />
+              Reset
+            </button>
+            <button
+              className="primary"
+              data-id="saveEdit"
+              disabled={busy || awaiting}
+              data-hint="Audio files stay untouched"
+            >
+              Save grid & cues
+            </button>
+          </div>
+        </form>
+      )}
+    </div>
   );
 }

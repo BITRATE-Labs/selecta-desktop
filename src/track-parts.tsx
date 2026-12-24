@@ -332,19 +332,17 @@ export function TrackParts({
             <span>{bit === 4 ? "Inst" : name}</span>
           </button>
         ))}
-        {bits !== 7 && d.length > 0 && !direct && (
-          <button
-            type="button"
-            className="restoreParts"
-            data-id={"restore-parts-" + i}
-            aria-label={"Restore all parts on deck " + letter(i)}
-            data-hint="Restore all parts"
-            disabled={blocked}
-            onClick={() => act(i, d, "parts", 7)}
-          >
-            <Icon name="reset" size={15} />
-          </button>
-        )}
+        <button
+          type="button"
+          className="restoreParts"
+          data-id={"restore-parts-" + i}
+          aria-label={"Restore all parts on deck " + letter(i)}
+          data-hint="Restore all parts"
+          disabled={blocked || bits === 7 || !d.length}
+          onClick={() => act(i, d, "parts", 7)}
+        >
+          <Icon name="reset" size={15} />
+        </button>
         <button
           className={
             "partKey gridEdit bare" +

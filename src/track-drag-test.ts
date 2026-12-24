@@ -163,7 +163,20 @@ export async function checkLinkedDrag(
         .length === 1,
     "second pane",
   );
-  start(title()).drop(list()[2], 0.2);
+  const activeDrag = start(title());
+  const selected = get(tree);
+  const target = selected.closest(".playlistItem.chosen");
+  check(
+    target && activeDrag.over(selected),
+    "selected playlist accepts a track",
+  );
+  check(
+    getComputedStyle(target, "::before").borderLeftStyle === "solid",
+    "selected playlist has a visible drop outline",
+  );
+  selected.dispatchEvent(new DragEvent("dragleave", { bubbles: true }));
+  check(!target.classList.contains("dropping"), "drop highlight cleared");
+  activeDrag.drop(list()[2], 0.2);
   await click("skip-duplicates");
   check(list().length === 4, "skip added a duplicate");
   start(title()).drop(list()[2], 0.2);

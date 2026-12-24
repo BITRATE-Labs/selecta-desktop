@@ -624,6 +624,8 @@ pub struct CuePreview {
     pub id: Id,
     pub rev: u64,
     pub at: u32,
+    #[serde(default)]
+    pub from_cursor: bool,
     pub bpm: f64,
     pub token: u64,
     pub separate: bool,
@@ -835,6 +837,23 @@ impl Live {
             .filter(|c| c.id == p.id && c.data.len() == d.length)
             .context("Wait for the local track to load")?
             .clone();
+        // Cursor playback reads the loaded clip directly. It has no pre-roll
+        // or sampler duration limit and cannot change the deck transport.
+        if p.from_cursor {
+            self.audition = Some(Audition {
+                kind: ListenSource::Cue(p),
+                source: clip,
+                cut: SampleCut {
+                    source: p.id,
+                    start: p.at,
+                    end: u32::try_from(d.length).context("Track is too long to preview")?,
+                },
+                at: p.at,
+                headphones: p.separate,
+                stopped: false,
+            });
+            return Ok(());
+        }
         // One bar before, three after. Include an audible bar even when
         // bass enters eight beats after the selected phrase.
         let bar = (beat(p.bpm) * 4.).round() as u32;
@@ -851,15 +870,11 @@ impl Live {
         self.audition = Some(a);
         Ok(())
     }
-    pub fn stop_cue_preview(&mut self, token: u64) {
-        if self
-            .audition
-            .as_ref()
-            .and_then(Audition::cue)
-            .is_some_and(|p| p.token == token)
-        {
-            self.audition = None;
+    pub fn stop_cue_preview(&mut self, token: u64) -> Option<u32> {
+        if self.audition.as_ref()?.cue()?.token != token {
+            return None;
         }
+        self.audition.take()?.position()
     }
     /// Commit controls due at a render boundary, including a stop at the
     /// exclusive end of a finite take. This never advances the sample clock.

@@ -431,6 +431,7 @@ export async function setPass(
     "record with prepared detail",
     (s) => !!s.view.board.decks[0].detail,
   );
+  await click("edit0");
   await click("points0");
   const field = await wait(
     () => document.querySelector<HTMLInputElement>(".editorAdd input"),
@@ -468,12 +469,11 @@ export async function setPass(
     (s) => s.view.board.decks[0].playing,
   );
   check(!playing.deck_settings.live_eject, "default eject policy");
-  await wait(
-    () => element("eject0").matches(":disabled"),
-    "default live protection",
-  );
-  await send("deck_setting", { setting: "live_eject", on: true });
   await click("eject0");
+  await click("cancel-eject-0");
+  check((await snap()).view.board.decks[0].playing, "cancel keeps playing");
+  await click("eject0");
+  await click("confirm-eject-0");
   const after = await until(
     "eject during playback",
     (s) => !s.view.board.decks[0].length,
@@ -484,5 +484,5 @@ export async function setPass(
   );
   await send("deck_setting", { setting: "live_eject", on: false });
   notes.eject =
-    "Live protection on by default, explicit opt-in cleared only deck 1";
+    "Cancel kept playback running, confirmation cleared only deck 1";
 }

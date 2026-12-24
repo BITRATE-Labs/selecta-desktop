@@ -57,7 +57,7 @@ export function PlaylistSource({
           disabled={!!busy}
           onClick={() => void load("Choosing a file…", () => pick())}
         >
-          Choose XML, M3U or M3U8 file
+          Choose a Selecta, XML, M3U or M3U8 file
         </button>
         <strong>SoundCloud</strong>
         <p>
@@ -200,6 +200,17 @@ export function PlaylistImport({
             <span className="bad"> · {list.missing} unresolved</span>
           )}
         </div>
+        {review.package && (
+          <p>
+            {review.package.files} bundled files · {review.package.analysis}{" "}
+            tracks with analysis.
+            {review.package.offline > 0 &&
+              " " +
+                review.package.offline +
+                " tracks need local audio. Add the same files to your library to reconnect them."}{" "}
+            Existing edits on this computer take priority.
+          </p>
+        )}
         {review.tracks && (
           <ol className="soundcloudTracks" aria-label="Tracks in playlist">
             {review.tracks.map((track, i) => (
@@ -224,7 +235,7 @@ export function PlaylistImport({
             Check the file paths and add missing music folders to Selecta, then
             reopen this file. Unsupported links also count as unresolved.
           </p>
-        ) : !list.local && !list.references ? (
+        ) : !list.local && !list.references && !review.package?.offline ? (
           <p>This playlist is empty.</p>
         ) : (
           <p>
@@ -249,7 +260,7 @@ export function PlaylistImport({
               !!error ||
               !!list.missing ||
               !list.name.trim() ||
-              !(list.local + list.references)
+              !(list.local + list.references + (review.package?.offline ?? 0))
             }
             onClick={() => void apply()}
           >

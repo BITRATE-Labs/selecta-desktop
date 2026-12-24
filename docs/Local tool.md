@@ -2,6 +2,14 @@
 
 Run **SelectaTool.exe** beside **Selecta.exe**. It reads the local library and recordings. It has no live transport commands or network listener. A local agent can use the same commands you run in PowerShell.
 
+## Take a playlist to another computer
+
+Right-click a playlist and choose **Export playlist**. Leave **Include audio files** and **Include analysis** on for an offline set. Turn off audio if both computers have the same recordings. Turn off both for just the ordered track list and its metadata. Provider links stay as links. Check the export summary for missing files before you leave.
+
+On the other computer, drop the .selecta file onto Playlists or use **Import playlist**. Check the counts and choose **Import privately**. Selecta copies bundled recordings into its local data folder and keeps existing edits. A repeated track appears in the same positions but uses one audio file. To reconnect missing tracks, add the exact recordings to your music library and import the package again to apply any included analysis.
+
+A package is a ZIP archive containing playlist.json and any selected local recordings. Anyone with the package can read it. Transfer it privately.
+
 ## Import one playlist in the desktop app
 
 Click **Import playlist** beside **Playlists**, or drop one Rekordbox XML, M3U or M3U8 file onto the playlist sidebar. For an XML export with several playlists, choose one by its folder and name. Check the local and reference counts, then click **Import privately**. The new playlist opens in file order, including repeated entries.

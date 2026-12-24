@@ -422,7 +422,21 @@ fn phrases(
         }
         let pre = energy(i.saturating_sub(2), i);
         let after = energy(i, i + 2);
-        let kind = if anchor == 0 || i < 2 {
+        // A short fill can look like a break followed by another drop.
+        // Compare the surrounding groove outside that two-bar window.
+        // A sustained change still gets its own boundary, even off phase.
+        let same_groove = i >= 5 && i + 5 <= bars && {
+            let before_fill = energy(i - 5, i - 2);
+            let after_fill = energy(i + 2, i + 5);
+            before_fill.min(after_fill) > 1.1 && (before_fill - after_fill).abs() < 0.24
+        };
+        // A tonal change alone should not restart the phrase halfway through.
+        if same_groove && !predicted {
+            continue;
+        }
+        let kind = if same_groove {
+            Kind::Change
+        } else if anchor == 0 || i < 2 {
             Kind::Intro
         } else if after - pre > 0.36 && after > 1.1 {
             Kind::Drop
@@ -489,9 +503,9 @@ pub fn cues_for_grid(
     let (data, _) = envelope(peaks, stride, frames)?;
     let step = beat(marks.bpm);
     let bar = 4. * step;
-    // A saved position may be rounded to the nearest frame.
-    let bars = ((marks.grid + 0.5) / bar).floor() as usize;
-    let origin = (marks.grid - bars as f64 * bar).max(0.);
+    // Aggregate the partial first beat too, without shifting later pulses.
+    let bars = ((marks.grid + crate::Marks::OPENING_SLACK) / bar).floor() as usize;
+    let origin = marks.grid - bars as f64 * bar;
     let phase = pin_phase.then_some(
         (bars + usize::from(marks.bar_offset) + 4 * usize::from(marks.phrase_offset)) % 16,
     );

@@ -5,6 +5,7 @@ mod external;
 mod folders;
 pub(super) mod grids;
 mod group;
+pub(super) mod playlist_package;
 pub(crate) mod rekordbox;
 pub(super) mod single;
 #[cfg(test)]

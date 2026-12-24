@@ -8,6 +8,21 @@ import {
   movePhrase,
 } from "../src/anatomy-edits.ts";
 
+test("a clipped downbeat still starts bar one and accepts cues at zero", () => {
+  const beat = (48000 * 60) / 174;
+  const grid = 66167;
+  assert.equal(barBeat(0, grid, beat), "1.1");
+  assert.equal(barBeat(grid, grid, beat), "2.1");
+  assert.equal(cursorFrame(12, grid, beat, 9732414, false), 0);
+  assert.equal(cursorFrame(12, grid, beat, 9732414, true), 12);
+  assert.equal(cursorFrame(0, beat * 4 - 384, beat, 9732414, false), 0);
+  assert.equal(
+    cursorFrame(0, beat * 4 - 385, beat, 9732414, false),
+    Math.round(beat - 385),
+  );
+  assert.equal(barBeat(0, beat * 4 - 385, beat), "");
+});
+
 test("a distant beat becomes one without adopting the cursor's timing error", () => {
   const beat = (48000 * 60) / 174;
   const grid = 49632;

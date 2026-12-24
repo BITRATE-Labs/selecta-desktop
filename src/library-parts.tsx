@@ -51,6 +51,7 @@ import { Icon, type Glyph } from "./icons";
 import { OpenSampler } from "./sample-editor";
 import { useContext } from "react";
 import { stagePlaylist, type PlaylistReview } from "./explorer";
+import { PlaylistExport } from "./playlist-export";
 import { PlaylistImport, PlaylistSource } from "./playlist-import";
 import { providerReference } from "./deck-drop";
 import { info } from "./beatport";
@@ -968,6 +969,7 @@ export const SourceTree = memo(function SourceTree({
 }: SourceProps) {
   const [review, showReview] = useState<PlaylistReview | "source" | null>(null);
   const [allAt, setAllAt] = useState<Point>();
+  const [exportList, setExportList] = useState<Playlist>();
   const [menu, menuAt] = useState<{ list: Playlist; at: Point }>();
   const openBeatport = useContext(OpenBeatport);
   const [find, searchLists] = useState<string | null>(null);
@@ -1240,7 +1242,7 @@ export const SourceTree = memo(function SourceTree({
       onDropCapture={(e) => {
         if (browserMusic.selectaFiles) return;
         const files = Array.from(e.dataTransfer.files);
-        if (!files.some((f) => /\.(xml|m3u8?)$/i.test(f.name))) return;
+        if (!files.some((f) => /\.(selecta|xml|m3u8?)$/i.test(f.name))) return;
         e.preventDefault();
         e.stopPropagation();
         delete document.body.dataset.dropFiles;
@@ -1326,6 +1328,24 @@ export const SourceTree = memo(function SourceTree({
           </button>
         </div>
       </div>
+      {exportList && (
+        <PlaylistExport
+          list={exportList}
+          copy={
+            exportList.originIds && exportList.ids.some((id) => rowSource(id))
+              ? () => {
+                  setExportList(undefined);
+                  edit({
+                    action: "duplicate",
+                    list: exportList,
+                    epoch: selectedEpoch(lib, exportList.key),
+                  });
+                }
+              : undefined
+          }
+          close={() => setExportList(undefined)}
+        />
+      )}
       {review === "source" ? (
         <PlaylistSource close={() => showReview(null)} preview={showReview} />
       ) : (
@@ -1389,6 +1409,20 @@ export const SourceTree = memo(function SourceTree({
         >
           <div className="trackOptions">
             <strong>{menu.list.name}</strong>
+            {!browserMusic.selectaFiles && (
+              <button
+                className="bare"
+                data-id="export-playlist"
+                disabled={!menu.list.ids.length}
+                onClick={() => {
+                  menuAt(undefined);
+                  setExportList(menu.list);
+                }}
+              >
+                <Icon name="export" size={14} />
+                Export playlist…
+              </button>
+            )}
             {!browserMusic.selectaFiles &&
               !lib.catalog?.private_lists?.includes(menu.list.key) && (
                 <button

@@ -225,6 +225,7 @@ export async function automaticLibrary(
     await until("stopped", (s) => !s.view.board.decks[0].playing);
     await live(0, "seek", 6 * 48000);
     await until("cue frame", (s) => s.view.board.decks[0].pos === 6 * 48000);
+    await click("edit0");
     await click("points0");
     input(
       document.querySelector<HTMLInputElement>('input[aria-label="Cue name"]')!,
@@ -255,6 +256,7 @@ export async function automaticLibrary(
     );
     await close();
   } else {
+    await click("edit0");
     await click("points0");
     await wait(
       () => find(".cueList")?.textContent?.includes("Next phrase"),

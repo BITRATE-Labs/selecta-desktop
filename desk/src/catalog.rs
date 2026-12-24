@@ -384,7 +384,11 @@ pub fn analysis(
     inputs: PhraseInputs,
 ) -> Value {
     let anchor = inputs.anchor.filter(|at| *at < clip.frames() as u64);
-    let scoring = anchor.map_or(marks, |at| anchored_grid(marks, at));
+    let scoring = match anchor {
+        Some(at) => anchored_grid(marks, at),
+        None if basis == CueBasis::Grid => marks.for_phrase_analysis(),
+        None => marks,
+    };
     let cues = if anchor.is_some() || basis != CueBasis::Detected {
         rhythm::cues_for_grid(
             &clip.peaks,
@@ -739,6 +743,22 @@ pub fn admit(entries: &mut HashMap<Id, Entry>, entry: Entry) -> bool {
 #[cfg(test)]
 mod phrase_tests {
     use super::*;
+
+    #[test]
+    fn opening_memory_cue_uses_the_partial_first_downbeat() {
+        let mut deck = Deck {
+            length: 9_732_414,
+            marks: Marks {
+                bpm: 174.,
+                grid: 66_167.,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert_eq!(nearest_memory_beat(&deck), 0);
+        deck.marks.grid -= 500.;
+        assert!(nearest_memory_beat(&deck) > 15_000);
+    }
 
     #[test]
     fn untouched_and_reset_notes_remain_distinct_across_reopen() {

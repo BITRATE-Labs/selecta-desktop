@@ -237,3 +237,55 @@ fn a_grid_alone_can_never_create_a_phrase_in_silence() {
         assert!(cues.is_empty());
     }
 }
+
+#[test]
+fn short_fills_inside_a_drop_do_not_start_another_drop_or_half_phrase() {
+    const BAR: usize = 400;
+    let mut bins = signal(160., 0., 112, 0, 0);
+    for bar in [32, 48] {
+        bins.copy_within(16 * BAR..32 * BAR, bar * BAR);
+    }
+    // A change of hats at the half-phrase and a two-bar fill before bar 32.
+    for band in &mut bins[24 * BAR..30 * BAR] {
+        band[3] = 235;
+    }
+    bins.copy_within(0..2 * BAR, 30 * BAR);
+    let measured = run(&bins);
+    let bar = (BAR * STEP) as f64;
+    let drops: Vec<_> = measured
+        .cues
+        .iter()
+        .filter(|c| c.kind == Kind::Drop)
+        .map(|c| (c.at as f64 / bar).round() as usize)
+        .collect();
+    assert_eq!(drops, [16, 80], "{measured:?}");
+    assert!(
+        measured.cues.iter().all(|c| !near(c.at, 24. * bar)),
+        "{measured:?}"
+    );
+    let marks = measured.grid_for(Marks::default());
+    let rows = selecta_engine::phrases::resolve(
+        &marks,
+        (bins.len() * STEP) as u64,
+        &measured.cues,
+        &[],
+        &[],
+    );
+    let boundaries: Vec<_> = rows
+        .iter()
+        .map(|p| (p.at as f64 / bar).round() as usize)
+        .filter(|&b| (16..=64).contains(&b))
+        .collect();
+    assert_eq!(boundaries, [16, 32, 48, 64]);
+
+    // A real eight-bar breakdown still needs the second drop.
+    bins.copy_within(0..8 * BAR, 24 * BAR);
+    let second = run(&bins);
+    assert!(
+        second
+            .cues
+            .iter()
+            .any(|c| c.kind == Kind::Drop && near(c.at, 32. * bar)),
+        "{second:?}"
+    );
+}

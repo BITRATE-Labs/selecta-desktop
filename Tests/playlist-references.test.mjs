@@ -74,3 +74,29 @@ test("Explorer requests playlist review only for a playlist drop, preserving nat
   assert.equal(posts[0][1], files);
   assert.ok(!posts[1][0].playlist);
 });
+
+test("an offline package row reconnects only to its exact local recording", () => {
+  const id = "c".repeat(64);
+  const catalog = {
+    local: {},
+    playlists: [{ key: "mine", ids: [id, id] }],
+    private_lists: ["mine"],
+    playlist_references: {
+      [id]: { title: "Away", artist: "DJ", key: "4A", bpm: "174" },
+    },
+  };
+  const offline = decorate({ catalog, songs: [] }).songs;
+  assert.equal(offline.length, 1);
+  assert.equal(offline[0].title, "Away");
+  assert.equal(offline[0].marks.bpm, 174);
+  assert.ok(offline[0].unavailable);
+  const local = {
+    ...offline[0],
+    path: "Music/Away.wav",
+    unavailable: undefined,
+  };
+  const found = decorate({ catalog, songs: [local] }).songs;
+  assert.equal(found.length, 1);
+  assert.equal(found[0].path, local.path);
+  assert.equal(found[0].privateList, true);
+});
