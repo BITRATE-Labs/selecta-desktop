@@ -1,49 +1,18 @@
-import { useMemo, useSyncExternalStore } from "react";
+import { useMemo } from "react";
 import { HZ, type Deck, type Song } from "./api";
-import { anatomy } from "./anatomy";
-import { editsFor, subscribeEdits } from "./anatomy-edits";
+import { trackOverrides } from "./anatomy-edits";
 
 export function useAnatomy(
   song: Song | undefined,
-  deck: Deck,
+  deck: Pick<Deck, "id" | "marks" | "length" | "has_grid">,
   enabled: boolean,
 ) {
-  const {
-    id,
-    length,
-    has_grid,
-    marks: { bpm, grid, cue, drop, bar_offset, phrase_offset },
-  } = deck;
-  const edits = useSyncExternalStore(subscribeEdits, () =>
-    editsFor(enabled && length ? song?.id || id : ""),
+  const { drop, bpm } = deck.marks;
+  return useMemo(
+    () => ({
+      rows: enabled ? (song?.phrases ?? []) : [],
+      edits: enabled ? trackOverrides(song, drop, (60 * HZ) / bpm) : [],
+    }),
+    [enabled, song, drop, bpm],
   );
-  const rows = useMemo(() => {
-    if (!enabled || !length) return [];
-    return anatomy(
-      song,
-      {
-        id,
-        length,
-        has_grid,
-        marks: { bpm, grid, cue, drop, bar_offset, phrase_offset },
-      },
-      HZ,
-    );
-    // anatomy reads the current edits from the same store.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    enabled,
-    song,
-    id,
-    length,
-    has_grid,
-    bpm,
-    grid,
-    cue,
-    drop,
-    bar_offset,
-    phrase_offset,
-    edits,
-  ]);
-  return { rows, edits };
 }

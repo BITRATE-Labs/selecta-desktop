@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { clock, HZ, send, type Snapshot } from "./api";
+import { clock, send, type PhraseOverride, type Snapshot } from "./api";
 import { Icon } from "./icons";
 import { CueStyle } from "./cue-style";
 import {
@@ -8,11 +8,15 @@ import {
   useCursor,
   type EditorProps,
 } from "./editor-wave";
-import { Suggestions } from "./auto-cues";
-import { nearestBeat } from "./editor-time";
+import "./phrase-markers.css";
 import { AnatomyEditor } from "./anatomy-editor";
 import { useAnatomy } from "./use-anatomy";
 
+type PhraseState = {
+  phrase_anchor: number | null;
+  phrases: PhraseOverride[];
+  primary_drop: number | null;
+};
 type Change = { remove: string } | { rename: string; text: string };
 
 export function CueList({
@@ -21,19 +25,27 @@ export function CueList({
   song,
   close,
   snapshot,
+  markerAt,
+  onChanged,
   phrases,
-}: EditorProps & { snapshot: Snapshot }) {
-  const cursor = useCursor(d);
+}: EditorProps & {
+  snapshot: Snapshot;
+  markerAt?: number;
+  onChanged?: () => void;
+}) {
+  const cursor = useCursor(d, markerAt);
   const [name, enter] = useState("");
   const [slot, pick] = useState("");
   const [change, edit] = useState<Change>();
   const [error, warn] = useState("");
+  const [notice, notify] = useState("");
+  const [history, remember] = useState<PhraseState[]>([]);
   const [pending, submitting] = useState(false);
-  const [snap, toggle] = useState(false);
-  const [tab, switchList] = useState<"saved" | "auto" | "anatomy">("saved");
+  const [tab, switchList] = useState<"saved" | "anatomy">(
+    markerAt != null ? "anatomy" : "saved",
+  );
   const editing = tab === "anatomy";
   const { rows, edits } = useAnatomy(song, d, editing);
-  const suggestions = song.suggestions ?? [];
   const mine = song.mine?.cues ?? [],
     source = song.source?.cues ?? [];
   const hidden = song.mine?.hidden ?? [];
@@ -41,13 +53,12 @@ export function CueList({
     ...mine.map((c) => ({ c, imported: false })),
     ...source.map((c) => ({ c, imported: true })),
   ].sort((a, b) => a.c.at - b.c.at);
-  const at = snap
-    ? nearestBeat(cursor.at, d.marks.grid, (HZ * 60) / d.marks.bpm, d.length)
-    : cursor.at;
+  const at = cursor.at;
 
   async function apply(action: string, key = "", options = {}) {
-    if (pending) return;
+    if (pending) return false;
     warn("");
+    notify("");
     submitting(true);
     try {
       await send("cues", {
@@ -60,19 +71,38 @@ export function CueList({
       });
       if (action === "go") {
         close();
-        return;
+        return true;
       }
       if (action === "store") {
         enter("");
         pick("");
       }
       edit(undefined);
+      if (action === "phrases" || action === "store") await onChanged?.();
+      return true;
     } catch (e) {
       warn(String(e));
+      return false;
     } finally {
       submitting(false);
     }
   }
+
+  const destination = (
+    <select
+      aria-label="Save as"
+      value={slot}
+      onChange={(e) => pick(e.target.value)}
+    >
+      <option value="">Memory cue</option>
+      {Array.from({ length: 16 }, (_, n) => (
+        <option key={n} value={n} disabled={mine.some((p) => p.slot === n)}>
+          Pad {n + 1}
+          {source.some((p) => p.slot === n) ? " · linked" : ""}
+        </option>
+      ))}
+    </select>
+  );
 
   return (
     <EditorWindow title="Cues and loops" i={i} song={song} close={close}>
@@ -83,8 +113,6 @@ export function CueList({
           song={song}
           marks={d.marks}
           cursor={cursor}
-          snap={snap}
-          toggle={() => toggle(!snap)}
           phrases={phrases}
           anatomy={editing ? rows : undefined}
         />
@@ -93,7 +121,7 @@ export function CueList({
             className="editorAdd"
             onSubmit={(e) => {
               e.preventDefault();
-              const follow = cursor.following && !snap;
+              const follow = cursor.following;
               void apply("store", "", {
                 name,
                 slot: slot === "" ? null : Number(slot),
@@ -109,23 +137,7 @@ export function CueList({
               value={name}
               onChange={(e) => enter(e.target.value)}
             />
-            <select
-              aria-label="Save as"
-              value={slot}
-              onChange={(e) => pick(e.target.value)}
-            >
-              <option value="">Memory cue</option>
-              {Array.from({ length: 16 }, (_, n) => (
-                <option
-                  key={n}
-                  value={n}
-                  disabled={mine.some((p) => p.slot === n)}
-                >
-                  Pad {n + 1}
-                  {source.some((p) => p.slot === n) ? " · linked" : ""}
-                </option>
-              ))}
-            </select>
+            {destination}
             <button className="primary" data-id="store-cue" disabled={pending}>
               <Icon name="plus" />
               Save here
@@ -146,67 +158,95 @@ export function CueList({
           >
             Saved cues
           </button>
-          {suggestions.length > 0 && (
-            <button
-              type="button"
-              className="bare"
-              data-id="auto-cues"
-              aria-pressed={tab === "auto"}
-              onClick={() => switchList("auto")}
-            >
-              <span className="autoDiamond" aria-hidden="true" />
-              Auto cues
-            </button>
-          )}
           <button
             type="button"
             className="bare"
+            data-id="phrase-markers"
             aria-pressed={editing}
             onClick={() => switchList("anatomy")}
           >
-            Anatomy
+            Phrase markers
           </button>
         </div>
-        {editing &&
-        (d.has_grid === false ||
-          song.has_grid === false ||
-          !(d.marks.bpm > 0)) ? (
-          <div className="editorEmpty">
-            Set a beatgrid before marking phrases.
-          </div>
-        ) : editing ? (
+        {editing ? (
           <AnatomyEditor
             key={song.id}
-            id={song.id}
+            side={i}
+            snapshot={snapshot}
+            readOnly={"roomGrid" in song || !!song.phraseReadOnly}
+            loading={song.phrases === undefined}
+            primary={song.primary_drop}
+            chosen={song.mine?.primary_drop}
+            review={song.phrase_review}
             deck={d}
             rows={rows}
             edits={edits}
             move={cursor.move}
             at={at}
-          />
-        ) : tab === "auto" && suggestions.length ? (
-          <Suggestions
-            side={i}
-            snapshot={snapshot}
-            points={suggestions}
-            bpm={
-              !song.onGrid && song.analysis ? song.analysis.bpm : d.marks.bpm
-            }
-            onGrid={!!song.onGrid}
-            at={cursor.at}
-            move={(at) => cursor.move(at)}
-            saved={cues
-              .filter(
+            cursorAt={cursor.at}
+            busy={pending}
+            canUndo={!!history.length}
+            write={async (next, primary = song.mine?.primary_drop ?? null) => {
+              const anchor = song.mine?.phrase_anchor ?? null;
+              const anchored = edits.find((e) => e.replacement?.at === anchor);
+              const keep = next?.some((e) => e.replacement?.at === anchor);
+              const moved =
+                anchored &&
+                next?.find(
+                  (e) =>
+                    e.original === anchored.original &&
+                    e.replacement &&
+                    !edits.includes(e),
+                );
+              const state = next
+                ? {
+                    phrases: next,
+                    primary_drop: primary,
+                    phrase_anchor: keep
+                      ? anchor
+                      : (moved?.replacement?.at ?? null),
+                  }
+                : history.at(-1);
+              if (state && (await apply("phrases", "", state))) {
+                remember(
+                  next
+                    ? [
+                        ...history.slice(-29),
+                        {
+                          phrases: edits,
+                          phrase_anchor: anchor,
+                          primary_drop: song.mine?.primary_drop ?? null,
+                        },
+                      ]
+                    : history.slice(0, -1),
+                );
+              }
+            }}
+            destination={destination}
+            kept={(frame) =>
+              slot === "" &&
+              cues.some(
                 ({ c, imported }) =>
+                  c.at === frame &&
                   c.slot == null &&
                   c.end == null &&
                   !(imported && hidden.includes(c.key)),
               )
-              .map(({ c }) => c.at)}
-            busy={pending}
-            save={(at, name) =>
-              void apply("store", "", { at, name, slot: null })
             }
+            save={async (at, name) => {
+              const pad = slot === "" ? null : Number(slot);
+              // Exact section names are imported as phrase hints. A copied cue must stay independent.
+              if (
+                await apply("store", "", { at, name: name + " cue", slot: pad })
+              ) {
+                notify(
+                  (pad == null ? "Memory cue" : "Pad " + (pad + 1)) +
+                    " saved at " +
+                    clock(at, true),
+                );
+              }
+            }}
+            notice={notice}
           />
         ) : (
           <div className="editorEntries" key="saved">
@@ -265,7 +305,9 @@ export function CueList({
                     hot={isHot}
                     loop={c.end != null}
                     busy={pending}
-                    apply={(style) => apply("style", c.key, { style })}
+                    apply={async (style) => {
+                      await apply("style", c.key, { style });
+                    }}
                   />
                   <button
                     type="button"

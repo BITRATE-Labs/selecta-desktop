@@ -115,14 +115,17 @@ fn eight_distinct_decks_play_on_one_room_clock() -> Result<()> {
 #[test]
 fn cue_maps_belong_to_the_selection_even_when_audio_is_cached() -> Result<()> {
     let mut c = room();
-    select(&mut c, OWNER, 0, 41)?;
+    let key = select(&mut c, OWNER, 0, 41)?;
     select(&mut c, FRIEND, 1, 41)?;
+    publish(&mut c, key, 0..12)?;
     let publish = |rev| Manage::DeckCues {
         side: 1,
         id: Id([41; 32]),
         rev,
         points: DeckCues {
             grid_origin: Some(GridOrigin::Provider),
+            phrases: None,
+            primary_drop: None,
             saved: vec![(100, Some(1), None)],
             auto: vec![(200, CueKind::Drop, Some(220))],
         },
@@ -130,6 +133,11 @@ fn cue_maps_belong_to_the_selection_even_when_audio_is_cached() -> Result<()> {
     let rev = c.board.decks[1].rev;
     assert!(c.manage(OWNER, publish(rev)).is_err());
     assert!(c.manage(FRIEND, publish(rev + 1)).is_err());
+    let mut invalid = publish(rev);
+    if let Manage::DeckCues { points, .. } = &mut invalid {
+        points.auto[0].2 = Some(48 * PAGE);
+    }
+    assert!(c.manage(FRIEND, invalid).is_err());
     c.manage(FRIEND, publish(rev))?;
     assert!(c.loading(0).unwrap().deck_cues.is_none());
     let report = c.loading(1).unwrap();
@@ -651,4 +659,92 @@ fn library_channel_excludes_listeners_legacy_and_spoofed_senders() {
         assert!(c.command(OWNER, send()).is_err());
         c.participants.get_mut(&actor).unwrap().person.build = Build::default();
     }
+}
+
+#[test]
+fn phrase_snapshots_use_the_verified_track_bounds_and_keep_explicit_silence() -> Result<()> {
+    let mut c = room();
+    let key = select(&mut c, FRIEND, 1, 41)?;
+    publish(&mut c, key, 0..12)?;
+    let rev = c.board.decks[1].rev;
+    let send = |phrases: serde_json::Value| Manage::DeckCues {
+        side: 1,
+        id: Id([41; 32]),
+        rev,
+        points: serde_json::from_value(serde_json::json!({
+            "saved": [], "auto": [], "phrases": phrases,
+        }))
+        .unwrap(),
+    };
+    let marker = |at: usize, bass: usize| serde_json::json!({"at":at, "kind":"drop", "origin":"manual", "bass_at":bass});
+    let valid = serde_json::json!([marker(0, 6), marker(1, 7)]);
+    let mut update = send(valid.clone());
+    if let Manage::DeckCues { points, .. } = &mut update {
+        points.primary_drop = Some(2);
+    }
+    assert!(c.manage(FRIEND, update.clone()).is_err());
+    if let Manage::DeckCues { points, .. } = &mut update {
+        points.primary_drop = Some(0);
+    }
+    c.manage(FRIEND, update)?;
+    let before = serde_json::to_value(c.loading(1))?;
+    assert_eq!(before["deck_cues"]["phrases"], valid);
+    assert_eq!(before["cue_rev"], rev);
+    assert_eq!(before["deck_cues"]["primary_drop"], 0);
+    for invalid in [
+        serde_json::json!([marker(0, 48 * PAGE)]),
+        serde_json::json!([marker(48 * PAGE, 48 * PAGE + 1)]),
+        serde_json::json!([marker(10, 9)]),
+        serde_json::json!([marker(10, 11), marker(0, 2)]),
+        serde_json::json!([{"at":0,"kind":"hype","origin":"manual","bass_at":5}]),
+        serde_json::json!(vec![marker(0, 1); 1025]),
+    ] {
+        assert!(c.manage(FRIEND, send(invalid)).is_err());
+    }
+    assert_eq!(
+        serde_json::to_value(c.loading(1))?["deck_cues"],
+        before["deck_cues"]
+    );
+    c.manage(FRIEND, send(serde_json::json!([])))?;
+    assert_eq!(
+        serde_json::to_value(c.loading(1))?["deck_cues"]["phrases"],
+        serde_json::json!([])
+    );
+    Ok(())
+}
+
+#[test]
+fn downgrade_preserves_late_manual_markers_and_delayed_drops() -> Result<()> {
+    let mut rows: Vec<_> = (0..140)
+        .map(|at| PhraseMarker {
+            at,
+            kind: PhraseKind::Phrase,
+            origin: Origin::Estimated,
+            bass_at: None,
+        })
+        .collect();
+    rows[138].kind = PhraseKind::Build;
+    rows[138].origin = Origin::Manual;
+    rows[139].kind = PhraseKind::Drop;
+    rows[139].origin = Origin::Detected;
+    rows[139].bass_at = Some(141);
+    let mut points = DeckCues {
+        phrases: Some(rows),
+        primary_drop: Some(139),
+        ..Default::default()
+    };
+    points.downgrade();
+    assert_eq!(points.auto.len(), 128);
+    assert_eq!(
+        points.auto[126..],
+        [
+            (138, CueKind::Change, None),
+            (139, CueKind::Drop, Some(141))
+        ]
+    );
+    let wire = serde_json::to_value(&points)?;
+    assert!(wire.get("phrases").is_none() && wire.get("primary_drop").is_none());
+    let legacy: DeckCues = serde_json::from_value(wire)?;
+    assert_eq!(legacy.auto, points.auto);
+    Ok(())
 }

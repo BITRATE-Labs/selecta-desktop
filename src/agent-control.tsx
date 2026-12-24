@@ -80,11 +80,12 @@ export function AgentControl() {
       <ol>
         <li>
           <strong>Watch</strong> lets agents on this computer read the decks and
-          the library.
+          the library, saved scene names and visible controls.
         </li>
         <li>
-          <strong>Play</strong> also lets them load tracks and move controls.
-          You can turn off the flashes for this view.
+          <strong>Play</strong> also lets them load tracks, move controls,
+          switch visuals and use supported buttons. You can turn off the flashes
+          for this view.
         </li>
       </ol>
       <div className="obsHead">

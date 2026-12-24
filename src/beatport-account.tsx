@@ -541,3 +541,51 @@ export function Downloads({
     </section>
   );
 }
+
+export function BeatportAcquire({
+  id,
+  activity,
+  busy,
+  work,
+  download,
+  ready,
+  warn,
+}: {
+  id: string;
+  activity: Activity;
+  busy: boolean;
+  work: Work;
+  download: (ids: string[]) => void;
+  ready: () => Promise<void>;
+  warn: (message: string) => void;
+}) {
+  return activity.account.signed ? (
+    <button
+      className="primary"
+      data-id="bp-download"
+      disabled={
+        busy ||
+        activity.task.cancelling ||
+        activity.task.current === id ||
+        activity.waiting.includes(id)
+      }
+      onClick={() => download([id])}
+    >
+      <Icon name="update" />
+      {activity.task.current === id
+        ? "Downloading…"
+        : activity.waiting.includes(id)
+          ? "Queued"
+          : "Download track"}
+    </button>
+  ) : (
+    <BeatportSignIn
+      inline
+      account={activity.account}
+      busy={busy}
+      work={work}
+      update={ready}
+      warn={warn}
+    />
+  );
+}

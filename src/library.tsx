@@ -1,3 +1,4 @@
+import { createPortal } from "react-dom";
 import { reviews } from "./grid-review";
 import {
   memo,
@@ -64,6 +65,8 @@ import {
   discoverySources,
   scopedSongs,
   historyFilter,
+  keyMode,
+  type KeyMode as RankingMode,
   requiresDeck,
   type HistoryFilter,
 } from "./discovery";
@@ -113,6 +116,7 @@ type Shelf = {
   discover?: boolean;
   setFilter?: HistoryFilter;
   recommendationScope?: string;
+  rankingMode?: RankingMode;
   genre: string;
   energy: number;
   quality: AudioQuality;
@@ -190,6 +194,7 @@ function read(): State {
       d.localOnly = p.localOnly === true;
       d.gridReview = p.gridReview === true;
       d.discover = p.discover === true;
+      d.rankingMode = keyMode(p.rankingMode);
       d.recommendationScope =
         typeof p.recommendationScope === "string" ? p.recommendationScope : "";
       if (typeof d.genre !== "string") d.genre = "";
@@ -317,7 +322,6 @@ const keysIn = (songs: Song[], camelot: boolean) =>
 type PanelProps = {
   checking: boolean;
   locked: boolean;
-  splitter?: ReactNode;
   practiceControls?: ReactNode;
   preview: boolean;
   local: boolean;
@@ -357,7 +361,6 @@ type PaneApi = {
 const WindowPane = memo(function WindowPane({
   checking,
   locked,
-  splitter,
   practiceControls,
   lib,
   pane: savedPane,
@@ -423,6 +426,7 @@ const WindowPane = memo(function WindowPane({
         sort: {
           by:
             source === "recommended" ||
+            source.startsWith("mine-") ||
             catalog.byList.has(source) ||
             room.sources.has(source)
               ? "order"
@@ -517,6 +521,7 @@ const WindowPane = memo(function WindowPane({
     rows: sourceRows,
     reasons,
     badges,
+    dropMatches,
   } = useMemo(
     () =>
       source === "recommended"
@@ -533,12 +538,19 @@ const WindowPane = memo(function WindowPane({
             played,
             mix.genre,
             recorded.pairs,
-            { discover, history: recorded, filter: setFilter },
+            {
+              discover,
+              keyMode: p.rankingMode,
+              history: recorded,
+              filter: setFilter,
+              drops: mix.drops,
+            },
           )
         : {
             rows: remote?.tracks ?? catalog.pick(source),
             reasons: undefined,
             badges: undefined,
+            dropMatches: undefined,
           },
     [
       catalog,
@@ -550,6 +562,7 @@ const WindowPane = memo(function WindowPane({
       scope,
       missingScope,
       setFilter,
+      p.rankingMode,
       discover,
     ],
   );
@@ -802,6 +815,7 @@ const WindowPane = memo(function WindowPane({
           aria-expanded={!p.sideHidden}
           aria-controls={"sources-" + number}
           data-id={"toggle-playlists-" + number}
+          data-agent={"library." + (number + 1) + ".toggle-playlists"}
           aria-label={
             (p.sideHidden ? "Show" : "Hide") +
             " playlists in pane " +
@@ -850,9 +864,9 @@ const WindowPane = memo(function WindowPane({
             >
               <Icon name="close" size={13} />
             </button>
-          ) : active ? (
-            <kbd>F</kbd>
-          ) : null}
+          ) : (
+            <kbd aria-hidden={!active}>F</kbd>
+          )}
         </div>
         <button
           className={"bare filtersButton " + (enabled ? "chosen" : "")}
@@ -863,6 +877,7 @@ const WindowPane = memo(function WindowPane({
           aria-expanded={showOptions}
           popoverTarget={filterId}
           data-id={"filters-" + number}
+          data-agent={"library." + (number + 1) + ".filters"}
         >
           <Icon name="filter" size={15} /> <span>Filters</span>
         </button>
@@ -870,6 +885,7 @@ const WindowPane = memo(function WindowPane({
           className="bare clearFilters"
           aria-label="Clear filters"
           data-id={"clear-filters-" + number}
+          data-agent={"library." + (number + 1) + ".clear-filters"}
           data-hint="Clear filters and keep search"
           disabled={!enabled && p.pct === "6"}
           onClick={clearFilters}
@@ -945,13 +961,17 @@ const WindowPane = memo(function WindowPane({
           )}
           {rows.length}
         </span>
-        {dropPreview && active && !remote && (
+        {dropPreview && !remote && (
           <span className="previewSlot" ref={setPreviewSlot} />
         )}
-        {splitter}
       </div>
-      {dropPreview && active && !remote && previewSlot && (
-        <DropPreview song={rows[index]} put={put} slot={previewSlot} />
+      {dropPreview && !remote && previewSlot && (
+        <DropPreview
+          active={active}
+          song={rows[index]}
+          put={put}
+          slot={previewSlot}
+        />
       )}
       <div
         id={filterId}
@@ -1130,6 +1150,15 @@ const WindowPane = memo(function WindowPane({
       {source === "recommended" && (
         <DiscoveryBar
           showModes={showModes}
+          mode={p.rankingMode ?? "normal"}
+          setMode={(value) =>
+            update({
+              rankingMode: value,
+              sort: { by: "order", desc: false },
+              selected: "",
+              occurrence: undefined,
+            })
+          }
           filter={setFilter}
           hasDeck={mix.ids.length > 0}
           setFilter={(value) =>
@@ -1228,6 +1257,7 @@ const WindowPane = memo(function WindowPane({
           pane={number}
           reasons={showModes ? undefined : reasons}
           badges={badges}
+          dropMatches={dropMatches}
           source={source}
           sizes={p.sizes}
           resize={locked ? undefined : (sizes) => update({ sizes })}
@@ -1441,6 +1471,7 @@ type Props = {
   checking: boolean;
   preview: boolean;
   bridge: Ref<BrowserApi>;
+  layoutSlot: HTMLElement | null;
   lib: Library;
   layout: Layout;
   ids: string;
@@ -1459,6 +1490,7 @@ export const Browser = memo(function Browser({
   checking,
   preview,
   bridge,
+  layoutSlot,
   lib,
   layout,
   ids,
@@ -1754,6 +1786,30 @@ export const Browser = memo(function Browser({
   };
   return (
     <section className="crate" aria-label="Library">
+      {layoutSlot &&
+        createPortal(
+          <div className="browserTools">
+            <div className="paneCounts" role="group" aria-label="Visible panes">
+              {splits.map((n) => (
+                <button
+                  key={n}
+                  data-id={"panes-" + n}
+                  aria-pressed={mode === n}
+                  aria-label={splitNames[n]}
+                  data-hint={splitNames[n] + " · Shift-click to arrange panes"}
+                  onClick={(e) => {
+                    if (e.shiftKey && (count > 1 || n !== "one"))
+                      arrangePanes({ to: n, picks: [] });
+                    else resize(n);
+                  }}
+                >
+                  <Icon name={n} size={17} />
+                </button>
+              ))}
+            </div>
+          </div>,
+          layoutSlot,
+        )}
       <div
         className="paneGrid"
         ref={grid}
@@ -1781,36 +1837,6 @@ export const Browser = memo(function Browser({
           <WindowPane
             checking={checking}
             locked={layout.locked}
-            splitter={
-              n === (wide ? 1 : 0) ? (
-                <div className="browserTools">
-                  <div
-                    className="paneCounts"
-                    role="group"
-                    aria-label="Visible panes"
-                  >
-                    {splits.map((n) => (
-                      <button
-                        key={n}
-                        data-id={"panes-" + n}
-                        aria-pressed={mode === n}
-                        aria-label={splitNames[n]}
-                        data-hint={
-                          splitNames[n] + " · Shift-click to arrange panes"
-                        }
-                        onClick={(e) => {
-                          if (e.shiftKey && (count > 1 || n !== "one"))
-                            arrangePanes({ to: n, picks: [] });
-                          else resize(n);
-                        }}
-                      >
-                        <Icon name={n} size={17} />
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              ) : null
-            }
             practiceControls={
               !shared ? (
                 <>

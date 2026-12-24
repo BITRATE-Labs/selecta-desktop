@@ -18,9 +18,9 @@
   display: flex;
   align-items: center;
 }
-.browserTools {
-  margin-left: auto;
-  padding-left: 5px;
+.libraryLayoutSlot {
+  display: flex;
+  align-items: center;
   flex: none;
 }
 .sourceList .sourceItem .sourceBranch {
@@ -78,7 +78,7 @@
   gap: 1px;
   background: #0f1218;
 }
-.filters .paneCounts button {
+footer .paneCounts button {
   padding: 1px 5px;
   height: 22px;
   border: none;
@@ -91,7 +91,7 @@
   font-size: 1.15rem;
   font-weight: 600;
 }
-.filters .paneCounts button[aria-pressed="true"] {
+footer .paneCounts button[aria-pressed="true"] {
   color: #081816;
   background: var(--accent);
 }
@@ -286,6 +286,9 @@ button.masterFilter:enabled:hover {
 .search:focus-within,
 .bpmFilter:focus-within {
   border-color: var(--accent);
+}
+.search kbd[aria-hidden="true"] {
+  visibility: hidden;
 }
 .search kbd {
   margin-right: 3px;
@@ -869,38 +872,28 @@ dialog.libraryMenu {
   accent-color: var(--accent);
 }
 @container browser (max-height:250px) {
-  .browserTools button {
-    min-height: 19px;
-  }
   .filters {
     height: 32px;
     padding-block: 3px;
   }
 }
-@container shelf (max-width:640px) {
-  .filters:has(.browserTools) {
-    gap: 4px;
-  }
-  .filters .browserTools .paneCounts button {
-    min-width: 0;
-    padding: 1px 4px;
-  }
+footer .paneCounts {
+  padding: 1px;
 }
-@container shelf (max-width:410px) {
-  .filters .browserTools {
-    padding: 0;
-  }
-  .filters .browserTools .paneCounts button {
-    min-width: 0;
-    padding: 1px;
-  }
-  .filters .browserTools .paneCounts button svg {
-    width: 16px;
-  }
+footer .paneCounts button {
+  height: 21px;
+  min-height: 0;
+  display: grid;
+  place-items: center;
 }
-@container shelf (max-width:320px) {
-  .browserTools {
-    display: none;
+footer .paneCounts button svg {
+  width: 16px;
+  height: 16px;
+}
+@media (max-width: 1400px) {
+  footer .paneCounts button {
+    min-width: 21px;
+    padding: 1px 2px;
   }
 }
 @container shelf (max-width:545px) {
@@ -1308,11 +1301,47 @@ dialog:has(.duplicateTracks) {
   overflow-wrap: anywhere;
 }
 
-.trackOptions .playlistPicker > summary {
-  font-size: 1.2rem;
+.trackOptions .playlistPicker > button {
+  width: 100%;
+}
+.playlistPicker > button svg:last-child {
+  margin-left: auto;
+}
+.playlistPicker > button[aria-expanded="true"] {
+  background: #283945;
   color: var(--accent);
-  padding: 6px;
-  cursor: pointer;
+}
+.playlistSide {
+  position: fixed;
+  z-index: 1;
+  width: min(286px, 94vw);
+  max-height: calc(100vh - 12px);
+  overflow: auto;
+  padding: 8px;
+  background: #1a212b;
+  border: 1px solid #465565;
+  border-radius: 6px;
+  box-shadow: 0 8px 24px #0008;
+}
+.libraryMenu .trackOptions button.bare[data-load] {
+  color: var(--color);
+}
+.trackOptions button[data-load] b {
+  background: var(--color);
+  color: #071017;
+  border-radius: 3px;
+  min-width: 18px;
+  text-align: center;
+}
+.libraryMenu [data-id="private-track"] svg,
+.libraryMenu [data-id="private-list"] svg,
+.song .trackCell .trackPrivacy svg {
+  color: #ffda57;
+}
+.libraryMenu
+  :is([data-id="remove-from-list"], [data-id="remove-addition"])
+  svg {
+  color: #ff8088;
 }
 .playlistPicker input {
   width: 100%;
@@ -1463,4 +1492,100 @@ div.keyPicker button:focus-visible {
     :is(.quick, .rowCount, kbd) {
     display: none;
   }
+}
+
+.playlistReview {
+  width: min(26rem, 74vw);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+.soundcloudTracks {
+  margin: 0;
+  padding-left: 2.5em;
+  max-height: min(16rem, 32vh);
+  overflow: auto;
+}
+.soundcloudTracks li {
+  padding-block: 3px;
+  color: var(--muted);
+}
+.soundcloudTracks strong {
+  color: var(--ink);
+}
+.soundcloudTracks small {
+  color: #ffca9d;
+}
+.soundCloudPlayer {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.soundCloudPlayer iframe {
+  width: 100%;
+  height: 166px;
+  border: 0;
+}
+.soundCloudPlayer iframe.setPlayer {
+  height: clamp(210px, 36vh, 340px);
+}
+.playlistReview label {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.playlistReview select {
+  width: 100%;
+  min-width: 0;
+}
+.playlistReview p {
+  margin: 0;
+  color: #bdc9d9;
+  line-height: 1.45;
+}
+.song .referenceBadge {
+  display: inline-block;
+  vertical-align: middle;
+  line-height: 1.3;
+  padding-inline: 4px;
+  margin-right: 6px;
+  color: #ffca9d;
+  background: #48372d;
+  border-radius: 3px;
+  font-size: 0.86em;
+}
+.playlistReview.linkRecording {
+  width: min(34rem, 75vw);
+  grid-template-columns: minmax(0, 1fr);
+}
+.referenceMatches {
+  display: grid;
+  gap: 4px;
+  max-height: min(12rem, 25vh);
+  overflow: auto;
+}
+.referenceMatches button {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 12px;
+  text-align: left;
+  align-items: center;
+  padding: 6px 10px;
+}
+.referenceMatches strong,
+.referenceMatches small {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.referenceMatches small {
+  color: var(--muted);
+  direction: rtl;
+  text-align: left;
+  unicode-bidi: plaintext;
+}
+.referenceMatches button > span:last-child {
+  color: var(--accent);
 }

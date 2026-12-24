@@ -59,7 +59,7 @@ impl BeatFx {
     pub fn valid(&self) -> bool {
         (self.effect as usize) < NAMES.len()
             && self.target <= crate::MIC
-            && self.parts <= crate::parts::ALL
+            && crate::parts::valid(self.parts)
             && (self.step as usize) < BEATS.len()
             && (0.0..=1.).contains(&self.depth)
     }
@@ -89,7 +89,7 @@ impl BeatFx {
         match op {
             Op::FxParts => {
                 ensure!(
-                    x.fract() == 0. && (0.0..=7.).contains(&x),
+                    x == f64::from(x as u8) && crate::parts::valid(x as u8),
                     "Invalid FX parts"
                 );
                 if self.parts != x as u8 {

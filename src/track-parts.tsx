@@ -5,6 +5,7 @@ import {
   act,
   blank,
   clock,
+  cssSide,
   external,
   issue,
   letter,
@@ -22,12 +23,33 @@ const sources = [
   { bit: 2, name: "Vocal", icon: "vocal" },
   { bit: 4, name: "Instruments", icon: "song" },
 ] as const;
+const studioSources = [
+  sources[0],
+  sources[1],
+  { bit: 8, name: "Bass", icon: "bass" },
+  { bit: 16, name: "Other", icon: "song" },
+] as const;
+function supportsBass(s: Snapshot) {
+  const group = s.room?.group;
+  return (
+    !group ||
+    (group.network.minor >= 15 &&
+      group.people.every((p) => !p.connected || p.build.network.minor >= 15))
+  );
+}
+function studioHere(d: Deck) {
+  const page = Math.floor(d.pos / stemFrames);
+  return !!d.detail && page >= d.detail.from && page < d.detail.until;
+}
+function activePart(mask: number, bit: number) {
+  return !!((mask & 4 ? mask | 24 : mask) & bit);
+}
 export function partNames(mask: number) {
   return mask === 7
     ? "All parts"
     : mask === 0
       ? "None"
-      : sources
+      : (mask > 7 ? studioSources : sources)
           .filter((p) => mask & p.bit)
           .map((p) => p.name)
           .join(" + ");
@@ -36,6 +58,10 @@ export function partNames(mask: number) {
 export function SendParts({ s }: { s: Snapshot }) {
   const b = s.view.board;
   const mask = b.beat_fx?.parts ?? 7;
+  const buttons =
+    mask > 7 || (supportsBass(s) && b.decks.some(studioHere))
+      ? studioSources
+      : sources;
   return (
     <div className="sendParts">
       <div>
@@ -43,12 +69,12 @@ export function SendParts({ s }: { s: Snapshot }) {
         <small>Shift + click to solo</small>
       </div>
       <div className="partStrip">
-        {sources.map(({ name, bit, icon }) => (
+        {buttons.map(({ name, bit, icon }) => (
           <button
             key={bit}
             type="button"
             data-id={"sendpart-" + bit}
-            aria-pressed={!!(mask & bit)}
+            aria-pressed={activePart(mask, bit)}
             onClick={(e) =>
               act(
                 0,
@@ -159,26 +185,6 @@ function Quality({ s, i }: { s: Snapshot; i: Side }) {
       data-id={"stem-quality-" + i}
       aria-label="Stem quality"
     >
-      <div>
-        <label>Separation</label>
-        <button
-          type="button"
-          data-id={"stem-quick-" + i}
-          aria-pressed={!p?.enabled || (!working && !spans.length)}
-          onClick={() => send("quick")}
-        >
-          Instant
-        </button>
-        <button
-          type="button"
-          data-id={"stem-studio-" + i}
-          disabled={!s.stems.available && !spans.length}
-          aria-pressed={!!(p?.enabled && (working || spans.length))}
-          onClick={() => send(working || spans.length ? "studio" : "prepare")}
-        >
-          Studio
-        </button>
-      </div>
       {(!done || p?.error) && (
         <div>
           <small>
@@ -256,6 +262,8 @@ export function TrackParts({
   const pair = b.decks[linked];
   const dual = i < 4 && s.pads.dual[i & 1];
   const bits = d.parts ?? 7;
+  const studio = studioHere(d) && supportsBass(s);
+  const buttons = studio || bits > 7 ? studioSources : sources;
   const solo = (bit: number) => act(i, d, "parts", bits === bit ? 7 : bit);
   const direct = external(s.audio, i);
   const blocked = readOnly || direct;
@@ -296,13 +304,17 @@ export function TrackParts({
         role="group"
         aria-label={"Deck " + letter(i) + " parts"}
       >
-        {sources.map(({ name, bit, icon }) => (
+        {buttons.map(({ name, bit, icon }) => (
           <button
             type="button"
             disabled={blocked}
             key={bit}
             aria-label={name + " on deck " + letter(i)}
-            data-midi={"abcdefgh"[i] + "." + icon.replace("song", "inst")}
+            data-midi={
+              bit > 4
+                ? undefined
+                : "abcdefgh"[i] + "." + icon.replace("song", "inst")
+            }
             data-id={"part-" + i + "-" + bit}
             data-hint={
               name +
@@ -311,7 +323,7 @@ export function TrackParts({
                 : " · Shift + click to solo")
             }
             data-stem={bit}
-            aria-pressed={!!(bits & bit)}
+            aria-pressed={activePart(bits, bit)}
             onClick={(e) =>
               e.shiftKey ? solo(bit) : act(i, d, "toggle_part", bit)
             }
@@ -351,7 +363,13 @@ export function TrackParts({
             const r = e.currentTarget.getBoundingClientRect();
             if (ref.current) {
               ref.current.style.left =
-                Math.min(innerWidth - 342, Math.max(8, r.right - 208)) + "px";
+                Math.max(
+                  8,
+                  Math.min(
+                    innerWidth - (buttons === studioSources ? 418 : 342),
+                    r.right - 208,
+                  ),
+                ) + "px";
               ref.current.style.top =
                 Math.max(8, Math.min(innerHeight - 465, r.bottom + 6)) + "px";
             }
@@ -383,10 +401,16 @@ export function TrackParts({
         {/* Every desktop prepares its own copy, even on another DJ's deck. */}
         <fieldset disabled={direct || !!s.checking?.[i]}>
           <Quality i={i} s={s} />
+          {bits > 7 && !studio && (
+            <small>
+              Instant groups bass with Other. Separate bass returns in Studio
+              sections.
+            </small>
+          )}
         </fieldset>
         <fieldset disabled={blocked}>
           <div className="partStrip" role="group" aria-label="Solo a part">
-            {sources.map(({ name, bit }) => (
+            {buttons.map(({ name, bit }) => (
               <button
                 key={bit}
                 type="button"
@@ -423,29 +447,37 @@ export function TrackParts({
             </span>
           </div>
           <div className="partRoute">
-            <label className="partDestination">
-              Move a part to
-              <select
+            <div className="partDestination">
+              <span>Move a part to</span>
+              <div
+                className="partDecks"
+                role="radiogroup"
                 aria-label="Destination deck"
                 data-id={"move-target-" + i}
-                value={j}
-                onChange={(e) => setTarget(+e.target.value as Side)}
               >
                 {sides
                   .filter((k) => k !== i)
                   .map((k) => (
-                    <option key={k} value={k}>
-                      Deck {letter(k)}
-                    </option>
+                    <label className={cssSide(k)} key={k}>
+                      <input
+                        type="radio"
+                        name={"move-target-" + i}
+                        value={k}
+                        checked={j === k}
+                        aria-label={"Deck " + letter(k)}
+                        onChange={() => setTarget(k)}
+                      />
+                      <span>{letter(k)}</span>
+                    </label>
                   ))}
-              </select>
-            </label>
+              </div>
+            </div>
             <div className="partStrip movePart">
-              {sources.map(({ name, bit }) => (
+              {buttons.map(({ name, bit }) => (
                 <button
                   key={bit}
                   data-id={"move-" + i + "-" + bit}
-                  disabled={!!noMove || !(bits & bit)}
+                  disabled={!!noMove || !activePart(bits, bit)}
                   onClick={() => move(bit)}
                 >
                   {bit === 4 ? "Inst" : name}

@@ -1,7 +1,14 @@
-import { anatomy, phraseStart, type Phrase } from "./anatomy.ts";
+import { isDrop } from "./drop-timing.ts";
+import { anatomy, phraseStart } from "./anatomy.ts";
 import type { Group } from "./mix-marks";
-import type { Deck, Song, Side, Board } from "./api";
-import { landmarks, preferEntry, smartSnap } from "./smart-snap.ts";
+import type { Deck, Song, Side, Board, PhraseMarker } from "./api";
+import {
+  busy,
+  compatibleClock,
+  landmarks,
+  preferEntry,
+  smartSnap,
+} from "./smart-snap.ts";
 
 import type { StartChoice } from "./start-choice.ts";
 
@@ -10,9 +17,9 @@ export function loadStart(
   board: Board,
   side: Side,
   choice: StartChoice,
+  firstAtZero = true,
 ): Start {
-  return choice.mode === "auto" &&
-    !board.decks.some((d, i) => i !== side && d.playing)
+  return firstAtZero && !board.decks.some((d, i) => i !== side && d.playing)
     ? "beginning"
     : choice.start;
 }
@@ -21,19 +28,16 @@ export function dropLeader(board: Board, side: Side) {
   if (master != null && master !== side && board.decks[master]?.playing)
     return master;
   const playing = board.decks.flatMap((d, i) =>
-    i !== side && d.playing && d.length ? [i as Side] : [],
+    i !== side && d.playing && d.length && !d.sync && !busy(d)
+      ? [i as Side]
+      : [],
   );
-  return playing.length === 1 ? playing[0] : undefined;
+  return playing.find((i) => board.decks[i].fader !== 0) ?? playing[0];
 }
-function busy(d: Deck) {
-  return (
-    d.holding ||
-    d.loop_out > d.loop_in ||
-    d.jog?.touch ||
-    d.jog?.frames ||
-    d.jog?.reverse ||
-    d.has_grid === false
-  );
+
+function primaryDrop(song: Song | undefined, rows: PhraseMarker[]) {
+  const selected = song?.primary_drop;
+  return rows.find((p) => isDrop(p) && p.at === selected) ?? rows.find(isDrop);
 }
 
 export function preparedPosition(
@@ -47,7 +51,7 @@ export function preparedPosition(
   if (start === "beginning") return 0;
   if (start === "memory")
     return landmarks(d, song, false).find((p) => p.key != null)?.at;
-  const drop = rows.find((p) => p.kind === "drop");
+  const drop = primaryDrop(song, rows);
   if (!drop) return;
   if (start === "drop") return drop.at;
   return (
@@ -77,7 +81,7 @@ function bestMatch(
   hz: number,
   groups: Group[],
   start: Start,
-  rows: Phrase[],
+  rows: PhraseMarker[],
 ) {
   if (
     !a.playing ||
@@ -99,6 +103,7 @@ function bestMatch(
     target: number,
     kind: "saved" | "drop" | "second" | "phrase",
     preferred: number,
+    estimated = false,
   ) {
     const ahead = (at - a.pos) / beat;
     if (ahead < 4 || at >= a.length || target <= 0 || target >= b.length)
@@ -121,6 +126,7 @@ function bestMatch(
     const cost = saved
       ? ahead
       : Math.abs(preferred - ahead) +
+        (estimated ? 2 : 0) +
         (start === "drop" || kind === "drop" ? 0 : kind === "second" ? 12 : 40);
     const earlier =
       best && !saved
@@ -149,17 +155,28 @@ function bestMatch(
         consider(from[0].at, to[0].at, "saved", 0);
     }
   if (best) return best;
-  const target = rows.find((p) => p.kind === "drop" && p.at > 0);
-  if (!target) return;
+  const target = primaryDrop(incoming, rows);
+  if (!target) {
+    const incomingCues = landmarks(b, incoming, true).filter(
+      (p) => p.key && p.label,
+    );
+    for (const from of landmarks(a, source, true)) {
+      if (!from.key || !from.label) continue;
+      for (const to of incomingCues)
+        if (from.label === to.label)
+          consider(from.at, to.at, "phrase", Math.min(64, to.at / step));
+    }
+    return best;
+  }
   const position = preparedPosition(b, incoming, start, hz, rows);
   const preferred = Math.max(0, (target.at - (position ?? 0)) / step);
   const marks = anatomy(source, a, hz);
   for (const [i, p] of marks.entries()) {
-    if (p.kind !== "drop" && p.kind !== "phrase") continue;
+    if (!isDrop(p) && p.kind !== "phrase") continue;
     const second = marks[i - 1]?.kind === "drop";
     if (
       p.kind === "phrase" &&
-      p.inferred &&
+      p.origin === "estimated" &&
       ["break", "outro"].includes(marks[i - 1]?.kind)
     )
       continue;
@@ -173,6 +190,7 @@ function bestMatch(
       target.at,
       p.kind === "drop" ? "drop" : second ? "second" : "phrase",
       preferred,
+      p.origin === "estimated",
     );
   }
   // Short edits can run out of intro before the next full phrase.
@@ -183,10 +201,11 @@ function bestMatch(
     const next = marks[index];
     if (
       next &&
-      (next.kind === "drop" ||
+      (isDrop(next) ||
         (next.kind === "phrase" &&
           !(
-            next.inferred && ["break", "outro"].includes(marks[index - 1]?.kind)
+            next.origin === "estimated" &&
+            ["break", "outro"].includes(marks[index - 1]?.kind)
           )))
     ) {
       for (
@@ -235,27 +254,14 @@ export function choosePhrase(
   start: Start,
   eligible: (i: Side) => boolean = () => true,
 ) {
-  const master = decks[leader],
-    b = decks[side];
-  const phase = (d: Deck) => ((d.pos - d.marks.grid) * d.marks.bpm) / (60 * hz);
+  const b = decks[side];
   const rows = anatomy(songs[side], b, hz);
   const origin = preparedPosition(b, songs[side], start, hz, rows) ?? 0;
   let best: (Match & { side: Side }) | undefined;
   for (const [n, d] of decks.entries()) {
     const i = n as Side;
     if (side === i || !d.playing || !eligible(i)) continue;
-    if (i !== leader) {
-      const clock = d.sync ? decks[d.leader] : d;
-      if (!clock) continue;
-      const rate =
-        clock.held_bpm ?? clock.marks.bpm * (1 + (clock.pitch ?? 0) / 100);
-      const delta = phase(d) - phase(master);
-      if (!(
-        Math.abs(rate - tempo) < 0.01 &&
-        Math.abs(delta - Math.round(delta)) <= 0.05
-      ))
-        continue;
-    }
+    if (!compatibleClock(decks, i, leader, tempo, hz)) continue;
     const match = bestMatch(
       d,
       b,

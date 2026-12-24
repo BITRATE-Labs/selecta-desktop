@@ -1,4 +1,4 @@
-import { dropPairs } from "./drop-timing.ts";
+import { dropPairs, isDrop } from "./drop-timing.ts";
 import type { Deck, Song, Side } from "./api";
 
 export function snapLeader(
@@ -6,12 +6,98 @@ export function snapLeader(
   master: Side | null | undefined,
   side: Side,
 ) {
-  if (master !== side) return master ?? undefined;
+  if (master != null && master !== side) return master;
   const other = decks.flatMap((d, n) =>
     n !== side && d.length && d.playing ? [n as Side] : [],
   );
-  return other.length === 1 ? other[0] : undefined;
+  return master == null || other.length === 1 ? other[0] : undefined;
 }
+export function busy(d: Deck) {
+  return (
+    d.holding ||
+    d.loop_out > d.loop_in ||
+    d.jog?.touch ||
+    d.jog?.frames ||
+    d.jog?.reverse ||
+    d.has_grid === false
+  );
+}
+
+function effectiveBpm(decks: Deck[], i: Side) {
+  const clock = decks[decks[i].sync ? decks[i].leader : i];
+  return clock
+    ? (clock.held_bpm ?? clock.marks.bpm * (1 + (clock.pitch ?? 0) / 100))
+    : NaN;
+}
+
+export function compatibleClock(
+  decks: Deck[],
+  i: Side,
+  leader: Side,
+  tempo: number,
+  hz: number,
+) {
+  if (i === leader) return true;
+  const phase = (d: Deck) => ((d.pos - d.marks.grid) * d.marks.bpm) / (60 * hz);
+  const delta = phase(decks[i]) - phase(decks[leader]);
+  return (
+    Math.abs(effectiveBpm(decks, i) - tempo) < 0.01 &&
+    Math.abs(delta - Math.round(delta)) <= 0.05
+  );
+}
+
+export function snapOrigin(d: Deck) {
+  return !d.playing && d.starts === 0 && d.pos === d.marks.cue ? 0 : d.pos;
+}
+
+export function snapAcrossDecks(
+  decks: Deck[],
+  master: Side | null | undefined,
+  side: Side,
+  points: (i: Side) => Point[],
+  hz: number,
+  click?: { at: number; tolerance: number },
+) {
+  const d = decks[side];
+  if (!d?.length || busy(d)) return;
+  const follower = click ? d : { ...d, pos: snapOrigin(d) };
+  const targets = points(side);
+  const clock =
+    master != null && master !== side && decks[master]?.playing
+      ? master
+      : undefined;
+  const rolling = decks.some(
+    (ref, i) => i !== side && ref.playing && ref.length,
+  );
+  let best:
+    (NonNullable<ReturnType<typeof smartSnap>> & { side: Side }) | undefined;
+  for (const [n, ref] of decks.entries()) {
+    const i = n as Side;
+    if (i === side || !ref.length || busy(ref)) continue;
+    if (!ref.playing && (rolling || click || d.playing || i !== master))
+      continue;
+    if (
+      clock != null &&
+      !compatibleClock(decks, i, clock, effectiveBpm(decks, clock), hz)
+    )
+      continue;
+    const pair = smartSnap(
+      [points(i), targets],
+      ref,
+      follower,
+      effectiveBpm(decks, i),
+      effectiveBpm(decks, side),
+      hz,
+      click,
+    );
+    if (!pair) continue;
+    const cost =
+      pair.cost + (ref.fader === 0 ? 16 : 0) + (i === master ? 0 : 0.25);
+    if (!best || cost < best.cost) best = { ...pair, side: i, cost };
+  }
+  return best;
+}
+
 export type Point = {
   at: number;
   name: string;
@@ -21,6 +107,7 @@ export type Point = {
   label?: string;
   mixes?: number[];
   delay?: number;
+  estimated?: boolean;
 };
 
 export function landmarks(
@@ -45,13 +132,18 @@ export function landmarks(
     }
   }
   if (auto)
-    for (const p of song?.suggestions ?? []) {
-      add({ at: p.at, name: "Auto · " + p.kind, role: p.kind });
-      if (p.bass_at != null)
-        add({ at: p.bass_at, name: "Auto · bass", role: "bass" });
+    for (const p of song?.phrases ?? []) {
+      if (p.kind === "drop" && !isDrop(p)) continue;
+      add({
+        at: p.at,
+        name: p.kind,
+        role: p.kind,
+        estimated: p.origin === "estimated",
+      });
+      if (p.kind === "drop" && p.bass_at != null)
+        add({ at: p.bass_at, name: "Bass", role: "bass" });
     }
   add({ at: d.marks.cue, name: "Start cue" });
-  if (d.marks.drop > 0) add({ at: d.marks.drop, name: "Drop", role: "drop" });
   const hidden = new Set(song?.mine?.hidden);
   const pads = new Set(song?.mine?.cues.map((c) => c.slot));
   for (const cue of [
@@ -66,9 +158,6 @@ export function landmarks(
       key: cue.key,
       slot: cue.slot ?? undefined,
       label: cue.name?.trim().toLowerCase(),
-      role: cue.name
-        ?.toLowerCase()
-        .match(/\b(drop|intro|break|bass|outro)\b/)?.[1],
       name:
         cue.name ||
         (cue.slot != null
@@ -174,7 +263,7 @@ export function smartSnap(
       const bonus = named
         ? 6
         : role
-          ? a.role === "change"
+          ? a.role === "phrase"
             ? 2
             : manual
               ? 5
@@ -191,7 +280,9 @@ export function smartSnap(
       const cost =
         Math.abs(lead - follow) +
         (lead + follow) * 0.2 +
-        rush -
+        rush +
+        3 *
+          (Number(!!a.estimated && !a.key) + Number(!!b.estimated && !b.key)) -
         bonus -
         4.5 * manual -
         (marked ? 4 : 0) -
@@ -209,9 +300,7 @@ export function smartSnap(
             : named
               ? "Matching cue names"
               : role
-                ? "Matching " +
-                  (a.role === "change" ? "phrase" : a.role) +
-                  " cues"
+                ? "Matching " + a.role + " cues"
                 : slot
                   ? "Matching hot cue slots"
                   : saved

@@ -745,9 +745,6 @@ button.bare.roomBack {
   min-height: inherit;
   padding: 0;
 }
-.song[data-private] .trackCell svg {
-  color: var(--amber);
-}
 
 .wave .seeking {
   position: absolute;

@@ -1,4 +1,5 @@
 //! Local, portable library access. No network, audio or live control surface.
+mod ingest;
 mod moments;
 
 use anyhow::{Context, Result, bail, ensure};
@@ -219,6 +220,29 @@ impl Book {
         ))
     }
 
+    fn save(&self) -> Result<()> {
+        let tmp = self
+            .root
+            .join(format!("playlist-{:016x}.tmp", rand::random::<u64>()));
+        let mut file = fs::File::create_new(&tmp)?;
+        let save = (|| -> Result<()> {
+            // Whole-library edits emit millions of small JSON tokens.
+            // Flush the buffer before syncing and replacing the file.
+            {
+                let mut out = BufWriter::with_capacity(128 * 1024, &mut file);
+                serde_json::to_writer_pretty(&mut out, &self.data)?;
+                out.flush()?;
+            }
+            file.sync_all()?;
+            drop(file);
+            fs::rename(&tmp, self.root.join("collection.json"))?;
+            Ok(())
+        })();
+        if save.is_err() {
+            let _ = fs::remove_file(&tmp);
+        }
+        save
+    }
     fn edit(mut self, edit: Edit, token: Option<&str>) -> Result<Value> {
         let (mut native, linked) = self.lists()?;
         // The confirmation binds the exact edit and the playlist order the
@@ -240,27 +264,7 @@ impl Book {
             );
             if before != native {
                 self.data["catalog"]["playlists"] = json!(native);
-                let tmp = self
-                    .root
-                    .join(format!("playlist-{:016x}.tmp", rand::random::<u64>()));
-                let mut file = fs::File::create_new(&tmp)?;
-                let save = (|| -> Result<()> {
-                    // Whole-library edits emit millions of small JSON tokens.
-                    // Flush the buffer before syncing and replacing the file.
-                    {
-                        let mut out = BufWriter::with_capacity(128 * 1024, &mut file);
-                        serde_json::to_writer_pretty(&mut out, &self.data)?;
-                        out.flush()?;
-                    }
-                    file.sync_all()?;
-                    drop(file);
-                    fs::rename(&tmp, self.root.join("collection.json"))?;
-                    Ok(())
-                })();
-                if save.is_err() {
-                    let _ = fs::remove_file(&tmp);
-                }
-                save?;
+                self.save()?;
             }
         }
         Ok(
@@ -323,7 +327,7 @@ fn run() -> Result<()> {
     let mut output = if matches!(command, "help" | "--help" | "-h") {
         json!({"read":["version","tracks [text]","playlists","history","overlaps TAKE","moves TAKE","inspect TAKE FRAME"],
         "preview":"playlist ACTION ...","apply":"playlist --apply PREVIEW ACTION ...",
-        "actions":["create NAME [ID ...]","copy KEY NAME","rename KEY NAME","delete KEY","add KEY ID","remove KEY ID","move KEY FROM TO","replace KEY [ID ...]","json (stdin)"],
+        "actions":["create NAME [ID ...]","copy KEY NAME","rename KEY NAME","delete KEY","add KEY ID","remove KEY ID","move KEY FROM TO","replace KEY [ID ...]","json (stdin)","ingest (stdin, private local playlist)"],
         "notes":"Run beside Selecta.exe. Close the app to apply a playlist edit. Positions start at 1. Times are frames, ends exclusive. See docs/Local tool.md."})
     } else if command == "version" && rest.is_empty() {
         json!({"build":selecta_room::version::Build::default()})
@@ -332,7 +336,12 @@ fn run() -> Result<()> {
             [flag, token, more @ ..] if flag == "--apply" => (Some(token.as_str()), more),
             _ => (None, rest),
         };
-        let edit = parse_edit(parts)?;
+        let ingest = parts == ["ingest"];
+        let request = if ingest {
+            Some(serde_json::from_reader::<_, Value>(io::stdin().lock())?)
+        } else {
+            None
+        };
         let _writer = if token.is_some() {
             let root = selecta_room::version::data_dir(&app);
             fs::create_dir_all(&root)?;
@@ -340,7 +349,12 @@ fn run() -> Result<()> {
         } else {
             None
         };
-        Book::open(app)?.edit(edit, token)?
+        let book = Book::open(app.clone())?;
+        if let Some(request) = request {
+            book.ingest(app, request, token)?
+        } else {
+            book.edit(parse_edit(parts)?, token)?
+        }
     } else {
         let book = Book::open(app)?;
         match (command, rest) {

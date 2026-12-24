@@ -155,7 +155,6 @@ function wave(
     grid: d.grid,
     color,
     cue: d.cue,
-    drop: 0,
     markers: false,
     longBars: false,
     barOffset: 0,

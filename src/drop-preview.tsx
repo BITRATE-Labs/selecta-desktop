@@ -18,23 +18,28 @@ import {
   mayUse,
   send,
   sides,
-  type AutoCue,
+  type PhraseMarker,
   type Deck,
   type Side,
   type Snapshot,
   type Song,
 } from "./api";
-import { anatomy, type Phrase } from "./anatomy";
+import { useAnatomy } from "./use-anatomy";
 import { useChoices, targets } from "./control-choices";
 import { liveLoadMode } from "./pickup-rules";
 import { Icon } from "./icons";
 import { LabMark } from "./labs";
 import { resolveRow, rowSource } from "./rekordbox";
 import type { Sound } from "./sample-grid";
-import { envelope } from "./wave-envelope";
+import { Fader } from "./widgets";
+import { Painter, type Lane } from "./wave-painter";
+import { wavePoints, waveSections, sectionHint } from "./wave-markers";
+import { MixContext } from "./mix-context";
+import { activeTags } from "./mix-marks";
 import {
   initialPoint,
   previewMatch,
+  savedPreviews,
   previewTrack,
   shiftPoint,
 } from "./drop-preview-plan";
@@ -56,7 +61,11 @@ export function DropPreviewProvider({
   return <Context.Provider value={live}>{children}</Context.Provider>;
 }
 type Props = { song?: Song; put: (i: Side | undefined, song: Song) => void };
-type Clip = Sound & { suggestions?: AutoCue[]; has_grid?: boolean };
+type Clip = Sound & {
+  phrases?: PhraseMarker[];
+  primary_drop?: number | null;
+  has_grid?: boolean;
+};
 type Ready = { sound: Clip; song?: Song };
 type Row = { clip?: Ready; error?: string; key: string };
 
@@ -64,7 +73,14 @@ function useClip(id: string, candidate?: Song) {
   const [row, set] = useState<Row>();
   // Native list rows can be aliases for the same file. Resolve once after
   // scrolling settles, and never render a previous row under a new title.
-  const key = id + "/" + JSON.stringify(candidate?.marks);
+  const key =
+    id +
+    "/" +
+    JSON.stringify([
+      candidate?.marks,
+      candidate?.phrases,
+      candidate?.primary_drop,
+    ]);
   const latest = useRef(candidate);
   useLayoutEffect(() => {
     latest.current = candidate;
@@ -89,7 +105,11 @@ function useClip(id: string, candidate?: Song) {
             ...song,
             id: sound.id,
             marks: sound.marks,
-            suggestions: sound.suggestions ?? song?.suggestions,
+            phrases: sound.phrases ?? song.phrases,
+            primary_drop:
+              sound.primary_drop === undefined
+                ? song.primary_drop
+                : sound.primary_drop,
             has_grid: sound.has_grid ?? song?.has_grid,
           },
         },
@@ -114,9 +134,13 @@ export function DropPreview({
   song,
   put,
   slot,
-}: Props & { slot: HTMLElement }) {
+  active,
+}: Props & { slot: HTMLElement; active: boolean }) {
   const live = useContext(Context);
   const [open, setOpen] = useState(false);
+  // Keep the trigger mounted through pointer-down activation. Only the active
+  // pane may keep a private audition running.
+  if (open && !active) setOpen(false);
   useEffect(() => {
     if (!open) return;
     const escape = (e: KeyboardEvent) => {
@@ -148,63 +172,67 @@ export function DropPreview({
     : preferred == null
       ? "Load a reference track first."
       : "";
-  if (!open)
-    return createPortal(
-      <div className="dpClosed">
-        <button
-          className="bare"
-          aria-label="Drop Preview"
-          data-id="open-drop-preview"
-          aria-expanded={false}
-          data-hint={
-            reason || "Hear the selected track with a deck in headphones"
-          }
-          onClick={() => setOpen(true)}
-        >
-          <span className="previewIcon">
-            <Icon name="phones" size={16} />
-            <LabMark feature="dropPreview" />
-          </span>
-          <span>Drop Preview</span>
-        </button>
-      </div>,
-      slot,
-    );
   return (
-    <section
-      className="dropPreview"
-      aria-label="Drop Preview"
-      data-id="drop-preview"
-    >
-      <button
-        aria-label="Close Drop Preview"
-        className="bare dpClose"
-        data-hint="Return to normal monitoring · Esc"
-        onClick={() => setOpen(false)}
-      >
-        <Icon name="close" />
-      </button>
-      {reason || preferred == null ? (
-        <div role="status">
-          <LabMark feature="dropPreview" /> {reason}{" "}
-          {setup && (
-            <button className="primary" onClick={live.openAudio}>
-              Set up audio
-            </button>
-          )}
-        </div>
-      ) : (
-        <Preview
-          key={s.room.invite + "/" + local}
-          s={s}
-          live={live}
-          available={available}
-          preferred={preferred}
-          song={song}
-          put={put}
-        />
+    <>
+      {createPortal(
+        <div className="dpClosed">
+          <button
+            className="bare"
+            aria-label="Drop Preview"
+            data-id="open-drop-preview"
+            aria-expanded={open}
+            aria-pressed={open}
+            data-hint={
+              reason || "Hear the selected track with a deck in headphones"
+            }
+            onClick={() => setOpen(!open)}
+          >
+            <span className="previewIcon">
+              <Icon name="phones" size={16} />
+              <LabMark feature="dropPreview" />
+            </span>
+            <span>Drop Preview</span>
+          </button>
+        </div>,
+        slot,
       )}
-    </section>
+      {open && active && (
+        <section
+          className="dropPreview"
+          aria-label="Drop Preview"
+          data-id="drop-preview"
+        >
+          <button
+            aria-label="Close Drop Preview"
+            className="bare dpClose"
+            data-hint="Return to normal monitoring · Esc"
+            onClick={() => setOpen(false)}
+          >
+            <Icon name="close" />
+          </button>
+          {reason || preferred == null ? (
+            <div role="status">
+              <LabMark feature="dropPreview" /> {reason}{" "}
+              {setup && (
+                <button className="primary" onClick={live.openAudio}>
+                  Set up audio
+                </button>
+              )}
+            </div>
+          ) : (
+            <Preview
+              key={s.room.invite + "/" + local}
+              s={s}
+              live={live}
+              available={available}
+              preferred={preferred}
+              song={song}
+              put={put}
+            />
+          )}
+        </section>
+      )}
+    </>
   );
 }
 
@@ -299,18 +327,19 @@ function Preview({
             onChange={(e) => volume(Number(e.target.value))}
           />
         </label>
-        <label>
+        <div className="dpBlend">
           Blend
-          <input
-            aria-label="Reference and candidate blend"
-            type="range"
-            min="0"
-            max="1"
-            step="0.01"
-            value={blend}
-            onChange={(e) => cross(Number(e.target.value))}
+          <Fader
+            name="Reference and candidate blend"
+            signal=""
+            hint="Double-click to center"
+            min={-1}
+            zero={0}
+            units="cross"
+            v={blend * 2 - 1}
+            on={(value) => cross((value + 1) / 2)}
           />
-        </label>
+        </div>
       </div>
       {tracks && ref && a && b && song ? (
         ref.has_grid === false ||
@@ -382,10 +411,20 @@ function Pair({
 }: PairProps) {
   const b = candidate.sound;
   const refSong = live.songs[side];
-  const left = useMemo(() => anatomy(refSong, a, HZ), [refSong, a]);
-  const right = useMemo(
-    () => anatomy(candidate.song, { ...b, length: b.frames }, HZ),
-    [candidate, b],
+  const { groups, tags } = useContext(MixContext);
+  const previewTags = useMemo(
+    () => activeTags(groups, [a.id, b.id], tags),
+    [groups, tags, a.id, b.id],
+  );
+  const { rows: left } = useAnatomy(refSong, a, true);
+  const marked = useMemo(
+    () => savedPreviews(previewTags, a.id, b.id, a.length, b.frames),
+    [previewTags, a.id, b.id, a.length, b.frames],
+  );
+  const { rows: right } = useAnatomy(
+    candidate.song,
+    { id: b.id, marks: b.marks, length: b.frames, has_grid: b.has_grid },
+    true,
   );
   const [refDefault] = useState(() =>
     initialPoint(left, a.pos, (HZ * 60) / a.marks.bpm),
@@ -394,9 +433,13 @@ function Pair({
   useEffect(() => {
     if (anchor === undefined) pick(at);
   }, [anchor, pick, at]);
-  const [targetAt, choose] = useState(() =>
-    initialPoint(right, 0, (HZ * 60) / b.marks.bpm),
-  );
+  const [targetAt, choose] = useState(() => {
+    const primary = candidate.song?.primary_drop;
+    return (
+      right.find((row) => row.kind === "drop" && row.at === primary)?.at ??
+      initialPoint(right, 0, (HZ * 60) / b.marks.bpm)
+    );
+  });
   const { position, span, starting, error, reset } = usePreviewTransport(
     {
       speakerCue: !!s.audio.choice.speaker_cue,
@@ -486,7 +529,9 @@ function Pair({
         sound={source.sound}
         at={at}
         select={pick}
-        bpm={a.marks.bpm}
+        song={refSong}
+        marks={a.marks}
+        mixTags={previewTags.get(a.id)}
         offset={offset}
         view={view}
         name="Reference"
@@ -497,11 +542,40 @@ function Pair({
         sound={b}
         at={targetAt}
         select={choose}
-        bpm={b.marks.bpm}
+        song={candidate.song}
+        marks={b.marks}
+        mixTags={previewTags.get(b.id)}
         offset={offset}
         view={view}
         name="Candidate"
       />
+      {marked.length > 0 && (
+        <div className="dpMarks" role="group" aria-label="Marked arrangements">
+          Marked
+          {marked.map((m) => (
+            <button
+              type="button"
+              key={m.at + "/" + m.targetAt}
+              aria-pressed={m.at === at && m.targetAt === targetAt}
+              data-hint={
+                "Reference " +
+                clock(m.at, true) +
+                " · Candidate " +
+                clock(m.targetAt, true)
+              }
+              onClick={() => {
+                pick(m.at);
+                choose(m.targetAt);
+              }}
+            >
+              <span aria-hidden="true" style={{ color: m.color }}>
+                ◆
+              </span>
+              {clock(m.at)} × {clock(m.targetAt)}
+            </button>
+          ))}
+        </div>
+      )}
       <div className="dpActions">
         <button
           className="primary"
@@ -569,22 +643,35 @@ function Line({
   sound,
   at,
   select,
-  bpm,
+  song,
+  marks,
+  mixTags,
   offset,
   view,
   name,
 }: {
   title: string;
-  rows: Phrase[];
+  rows: PhraseMarker[];
   sound: Clip;
   at: number;
   select: (n: number) => void;
-  bpm: number;
+  song?: Song;
+  marks: Clip["marks"];
+  mixTags: Lane["mixTags"];
   offset: number;
   view: number;
   name: string;
 }) {
+  const { bpm, grid, cue, bar_offset = 0, phrase_offset = 0 } = marks;
   const step = (HZ * 60) / bpm;
+  const points = useMemo(
+    () => wavePoints(song?.mine, song?.source),
+    [song?.mine, song?.source],
+  );
+  const data = useMemo(
+    () => new Uint8Array(sound.overview.flat()),
+    [sound.overview],
+  );
   const before = shiftPoint(at, -1, rows),
     after = shiftPoint(at, 1, rows);
   const node = useRef<HTMLCanvasElement>(null);
@@ -592,39 +679,63 @@ function Line({
     span = 32 * step;
   useLayoutEffect(() => {
     const canvas = node.current!;
-    const data = new Uint8Array(sound.overview.flat());
-    const bins = data.length / 4 / sound.frames;
+    const painter = new Painter(canvas);
+    const sections = waveSections(rows, true, true);
     const draw = () => {
-      const w = (canvas.width = Math.max(
-        1,
-        Math.round(canvas.clientWidth * devicePixelRatio),
-      ));
-      const h = (canvas.height = Math.max(
-        1,
-        Math.round(canvas.clientHeight * devicePixelRatio),
-      ));
-      const ctx = canvas.getContext("2d")!;
-      for (let x = 0; x < w; x++) {
-        const p = envelope(
-          data,
-          (start + (x / w) * span) * bins,
-          (start + ((x + 1) / w) * span) * bins,
-        );
-        for (const [v, color] of [
-          [p.height, "#eff6ff"],
-          [p.mid, "#ff9144"],
-          [p.low, "#247cd8"],
-        ] as const) {
-          ctx.fillStyle = color;
-          ctx.fillRect(x, ((1 - v) * h) / 2, 1, h * v);
-        }
-      }
+      painter.setup(
+        {
+          fixed: true,
+          side: 0,
+          rev: 0,
+          id: sound.id,
+          length: sound.frames,
+          pos: start + span / 2,
+          span,
+          w: canvas.clientWidth,
+          h: canvas.clientHeight,
+          scale: devicePixelRatio,
+          text: 1,
+          beat: step,
+          grid,
+          cue,
+          barOffset: bar_offset,
+          phraseOffset: phrase_offset,
+          points,
+          sections,
+          mixTags,
+          markers: true,
+          ruler: true,
+          color: "#247cd8",
+          frequency: true,
+          fitQuiet: false,
+          overview: false,
+          longBars: false,
+          loop_in: 0,
+          loop_out: 0,
+        },
+        data,
+      );
+      painter.draw(undefined, 0);
     };
     const observer = new ResizeObserver(draw);
     observer.observe(canvas);
     draw();
     return () => observer.disconnect();
-  }, [sound, start, span]);
+  }, [
+    sound.id,
+    sound.frames,
+    data,
+    start,
+    span,
+    step,
+    grid,
+    cue,
+    bar_offset,
+    phrase_offset,
+    points,
+    rows,
+    mixTags,
+  ]);
   return (
     <div className="dpLine">
       <span className="dpTitle">{title}</span>
@@ -643,9 +754,9 @@ function Line({
         {!rows.some((r) => r.at === at) && (
           <option value={at}>{clock(at)}</option>
         )}
-        {rows.map((r) => (
-          <option key={r.at} value={r.at}>
-            {r.kind} {clock(r.at)}
+        {rows.map((r, index) => (
+          <option key={index} value={r.at}>
+            {sectionHint(r)} {clock(r.at)}
           </option>
         ))}
       </select>

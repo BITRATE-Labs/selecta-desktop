@@ -17,14 +17,17 @@ VIAddVersionKey /LANG=1033 "LegalCopyright" "Selecta contributors"
 !ifdef REHEARSAL
   InstallDir "${REHEARSAL}\Programs\Selecta"
   !define STARTENTRY "${REHEARSAL}\Selecta.lnk"
+  !define DESKTOPENTRY "${REHEARSAL}\Desktop-Selecta.lnk"
 !else
   InstallDir "$LOCALAPPDATA\Programs\Selecta"
   !define STARTENTRY "$SMPROGRAMS\Selecta.lnk"
+  !define DESKTOPENTRY "$DESKTOP\Selecta.lnk"
 !endif
 !include "MUI2.nsh"
 !include "WordFunc.nsh"
 !include "LogicLib.nsh"
 !include "FileFunc.nsh"
+!include "Win\COM.nsh"
 Var Previous
 Var Pending
 Var Staged
@@ -35,7 +38,15 @@ Var Backup
 !define MUI_WELCOMEPAGE_TEXT "Install Selecta ${RELEASE} for this Windows account.$\r$\n$\r$\nClose Selecta first. Setup keeps your library, mappings and recordings in their own folder. When updating, it also keeps the old program folder.$\r$\n$\r$\nThe app can read your local Rekordbox collection. Your original files stay untouched."
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_INSTFILES
-!define MUI_FINISHPAGE_TEXT "Open Selecta from Start. Tracks and playlists from your local Rekordbox library appear automatically. You can also add a music folder from the Library menu."
+!define MUI_FINISHPAGE_TEXT "You can open Selecta from the Start menu. Add music folders from the Library menu."
+!define MUI_FINISHPAGE_RUN "$INSTDIR\Selecta.exe"
+!define MUI_FINISHPAGE_RUN_TEXT "Launch Selecta"
+; Use the second optional action on the standard finish page.
+!define MUI_FINISHPAGE_SHOWREADME
+!define MUI_FINISHPAGE_SHOWREADME_TEXT "Create a desktop shortcut"
+!define MUI_FINISHPAGE_SHOWREADME_NOTCHECKED
+!define MUI_FINISHPAGE_SHOWREADME_FUNCTION CreateDesktopShortcut
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW FinishOptions
 !insertmacro MUI_PAGE_FINISH
 !define MUI_UNWELCOMEPAGE_TEXT "This removes Selecta from your Start menu and the program folder. Your local library, mappings and recordings will be kept."
 !insertmacro MUI_UNPAGE_WELCOME
@@ -43,6 +54,40 @@ Var Backup
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_UNPAGE_FINISH
 !insertmacro MUI_LANGUAGE "English"
+
+Function FinishOptions
+  IfFileExists "${DESKTOPENTRY}" 0 +2
+    ShowWindow $mui.FinishPage.ShowReadme ${SW_HIDE}
+FunctionEnd
+
+Function CreateDesktopShortcut
+  ; Never replace an existing link, even if it appeared after showing the page.
+  System::Call 'kernel32::CopyFileW(w "${STARTENTRY}", w "${DESKTOPENTRY}", i 1) i.r0'
+  StrCmp $0 0 0 +2
+    MessageBox MB_ICONEXCLAMATION|MB_OK "Windows couldn't create the desktop shortcut. You can open Selecta from the Start menu."
+FunctionEnd
+
+Function un.RemoveDesktopShortcut
+  IfFileExists "${DESKTOPENTRY}" 0 done
+  ; Leave unrelated or retargeted shortcuts alone.
+  !insertmacro ComHlpr_CreateInProcInstance ${CLSID_ShellLink} ${IID_IShellLink} r0 ""
+  ${If} $0 P<> 0
+    ${IUnknown::QueryInterface} $0 '("${IID_IPersistFile}",.r1)'
+    ${If} $1 P<> 0
+      ${IPersistFile::Load} $1 '("${DESKTOPENTRY}",0).r2'
+      ${If} $2 = 0
+        ${IShellLink::GetPath} $0 '(.r3,${NSIS_MAX_STRLEN},0,4).r2'
+        ${If} $2 = 0
+        ${AndIf} $3 == "$INSTDIR\Selecta.exe"
+          Delete "${DESKTOPENTRY}"
+        ${EndIf}
+      ${EndIf}
+      ${IUnknown::Release} $1 ""
+    ${EndIf}
+    ${IUnknown::Release} $0 ""
+  ${EndIf}
+  done:
+FunctionEnd
 
 Function .onInit
   SetShellVarContext current
@@ -275,6 +320,7 @@ Section "Uninstall"
     Abort "Close Selecta before uninstalling."
   !include "${REMOVE_FILES}"
   Delete "${STARTENTRY}"
+  Call un.RemoveDesktopShortcut
   !ifndef REHEARSAL
     ReadRegStr $0 HKCU "Software\Classes\selecta\shell\open\command" ""
     StrCmp $0 '"$INSTDIR\Selecta.exe" --invite "%1"' 0 +2

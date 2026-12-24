@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { filterTracks, letter, type Song, type Side } from "./api";
 import { displayKey, tempo } from "./music";
+import { providerReference } from "./deck-drop";
 import { Pop } from "./widgets";
 import { Icon } from "./icons";
 import "./quick-find.css";
@@ -31,6 +32,11 @@ export function QuickFind({
   );
   const current = rows[index];
   function choose(t: Song, side?: Side) {
+    if (t.unavailable && providerReference(t.id)) {
+      close();
+      load(t, side);
+      return;
+    }
     if (t.unavailable && !t.beatport) {
       note(t.unavailable);
       return;
@@ -114,7 +120,10 @@ export function QuickFind({
                 <small>{t.artist}</small>
               </span>
               {t.unavailable && (
-                <small>{t.beatport ? "Beatport" : "Missing file"}</small>
+                <small>
+                  {providerReference(t.id) ??
+                    (t.beatport ? "Beatport" : "Missing file")}
+                </small>
               )}
               <small>{displayKey(t.key, camelot)}</small>
               <small>{t.tagged ? tempo(t.marks.bpm) : ""}</small>
@@ -129,9 +138,11 @@ export function QuickFind({
             disabled={!current}
             onClick={() => current && choose(current)}
           >
-            {current?.unavailable && current.beatport
-              ? "Find on Beatport"
-              : "Load"}{" "}
+            {current?.unavailable && providerReference(current.id)
+              ? "Link audio"
+              : current?.unavailable && current.beatport
+                ? "Find on Beatport"
+                : "Load"}{" "}
             <kbd>Enter</kbd>
           </button>
           <span>Deck</span>

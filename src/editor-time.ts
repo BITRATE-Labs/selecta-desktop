@@ -1,3 +1,10 @@
+export function scaleTempo(bpm: number, factor: 0.5 | 2) {
+  const result = bpm * factor;
+  return bpm >= 30 && bpm <= 360 && result >= 30 && result <= 360
+    ? result
+    : undefined;
+}
+
 export const atFrame = (frame: number, length: number) =>
   Math.max(0, Math.min(length - 1, Math.round(frame)));
 
@@ -32,6 +39,7 @@ export function compareGrids(
   current: CueGrid & { bpm: number },
   detected: CueGrid & { bpm: number },
   hz: number,
+  includePhrases = true,
 ) {
   if (
     ![current.grid, detected.grid, current.bpm, detected.bpm, hz].every(
@@ -49,6 +57,8 @@ export function compareGrids(
     signed = true,
   ) => ({
     detail,
+    value,
+    unit,
     label:
       "Grid " +
       (signed ? (value < 0 ? "−" : "+") : "") +
@@ -77,6 +87,7 @@ export function compareGrids(
     return difference("Downbeats differ by 2 beats", 2, "beats", false);
   if (downbeat)
     return difference(`Downbeat 1 beat ${when(downbeat)}`, downbeat, "beat");
+  if (!includePhrases) return;
   const bars = whole / 4 + phaseBars(detected) - phaseBars(current);
   for (const period of [4, 16]) {
     const shift = nearest(bars, period);
@@ -143,7 +154,8 @@ export function nearestBeat(
   beat: number,
   length: number,
 ) {
-  const n = Math.round((at - grid) / beat);
+  // On a tie, keep the earlier beat so the lead-in stays intact.
+  const n = Math.ceil((at - grid) / beat - 0.5);
   const first = Math.ceil(-grid / beat);
   const last = Math.floor((length - 1 - grid) / beat);
   return atFrame(grid + Math.max(first, Math.min(last, n)) * beat, length);
@@ -172,4 +184,33 @@ export function visibleRange(
   const span = Math.max(1, Math.min(length, beat * beats));
   const start = Math.max(0, Math.min(length - span, center - span / 2));
   return { start, span };
+}
+
+// Relabel a nearby downbeat even when the selected beat is minutes away.
+// Only the whole-beat displacement matters, never the cursor's fine timing.
+export function downbeatShift(
+  origin: GridOrigin,
+  beat: number,
+  length: number,
+  target: { by: -1 | 1 } | { at: number },
+) {
+  if (!(beat > 0 && Number.isFinite(beat))) return null;
+  const n =
+    "by" in target
+      ? target.by
+      : Math.ceil((target.at - origin.grid) / beat - 0.5);
+  const steps = n - 4 * Math.floor((n + 2) / 4);
+  return shiftGrid(origin, Math.round(steps * beat), beat, length);
+}
+
+export function cursorFrame(
+  frame: number,
+  grid: number,
+  beat: number,
+  length: number,
+  free: boolean,
+) {
+  return free || !Number.isFinite(beat) || beat <= 0
+    ? atFrame(frame, length)
+    : nearestBeat(frame, grid, beat, length);
 }

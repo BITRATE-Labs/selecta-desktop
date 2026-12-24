@@ -1,6 +1,7 @@
 import { providers, providerNames } from "./music";
 import { AnalyticsPreferences } from "./analytics-ui";
-import { LoadOptions, PickupSettings } from "./pickup-settings";
+import { LiveLoadChoice, LoadOptions, PickupSettings } from "./pickup-settings";
+import { useChoices } from "./control-choices";
 import { useState, useEffect } from "react";
 import { issue, send, type Library, type Snapshot, type Midi } from "./api";
 import { callBP, type Activity } from "./beatport";
@@ -46,7 +47,12 @@ export function FirstRun({
   open: (tool: SetupTool) => void;
   finish: () => void;
 }) {
+  // Returning from a setup tool remounts this dialog on the equipment step.
+  const [customizing, customize] = useState(
+    () => step === 2 || setupHistory().seen,
+  );
   const [name, rename] = useState(savedName);
+  const { live } = useChoices();
   const [controller, device] = useState("Checking inputs…");
   const [signed, account] = useState<boolean>();
   useEffect(() => {
@@ -82,6 +88,26 @@ export function FirstRun({
       clearInterval(timer);
     };
   }, [step]);
+  if (!customizing)
+    return (
+      <Pop title="Welcome to Selecta" close={finish}>
+        <div className="firstRun setupWelcome">
+          <LiveLoadChoice />
+          <p>Your sessions are recorded on this computer by default.</p>
+          <div className="setupControls">
+            <button className="bare" onClick={finish}>
+              Skip setup
+            </button>
+            <button onClick={() => customize(true)}>Customize</button>
+            <button className="primary" onClick={finish}>
+              {live
+                ? "Use recommended settings"
+                : "Continue with Live load off"}
+            </button>
+          </div>
+        </div>
+      </Pop>
+    );
   const row = (
     tool: SetupTool,
     label: string,
@@ -102,7 +128,7 @@ export function FirstRun({
     .map((k) => providerNames[k]);
   return (
     <Pop
-      title={step === 1 ? "Welcome to Selecta" : "Check your setup"}
+      title={step === 1 ? "Customize Selecta" : "Check your setup"}
       close={finish}
       dismissOutside={false}
     >

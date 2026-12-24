@@ -1,5 +1,4 @@
-.autoDiamond,
-.editorStrip .editorPin.auto::before {
+.phraseDiamond {
   display: inline-block;
   box-sizing: border-box;
   width: 8px;
@@ -8,16 +7,6 @@
   transform: rotate(45deg);
   background: #0a2130;
   border: 1.6px solid #64ffcd;
-}
-.editorStrip .editorPin.auto::before {
-  top: 3px;
-  left: 0;
-  margin-left: -4px;
-  clip-path: none;
-}
-.editorStrip .editorPin.auto {
-  color: #64ffcd;
-  border-left-style: dotted;
 }
 .cueTabs,
 .gridDraft {
@@ -53,7 +42,6 @@
   border-radius: 4px;
 }
 .gridDraft strong,
-.autoList .editorShow,
 .gridDraft small {
   color: #84ead1;
 }
@@ -77,29 +65,29 @@
   font-size: 0.92em;
   padding-bottom: 0.42em;
 }
-.cueListenRoute span {
+.cueListenRoute :is(span, label) {
   display: flex;
   gap: 0.42em;
   align-items: center;
 }
-.autoList .cueListen {
+.phraseEntries .cueListen {
   min-width: 6.2em;
 }
-.autoList .cueKeep {
+.phraseEntries .cueKeep {
   min-width: 7.8em;
 }
-.autoList .cueListen[aria-pressed="true"] {
+.phraseEntries .cueListen[aria-pressed="true"] {
   color: #64ffcd;
   background: #0e2b2c;
 }
-.autoList .editorEntry[data-bass="true"] {
+.phraseEntries .editorEntry[data-bass="true"] {
   border-top: 0;
   padding-top: 0;
 }
-.autoList .editorEntry[data-bass="true"] .editorShow {
+.phraseEntries .editorEntry[data-bass="true"] .editorShow {
   position: relative;
 }
-.autoList .editorEntry[data-bass="true"] .editorShow::before {
+.phraseEntries .editorEntry[data-bass="true"] .editorShow::before {
   content: "";
   position: absolute;
   border-left: 1px solid #4d867f;
@@ -108,25 +96,12 @@
   bottom: calc(50% + 7px);
   pointer-events: none;
 }
-.autoList .editorEntry[data-bass="true"] .autoDiamond {
+.phraseEntries .phraseDiamond[data-confirmed="true"] {
   background: #64ffcd;
-}
-.autoList .editorName {
-  flex-direction: row;
-  align-items: baseline;
-  justify-content: flex-start;
-  gap: 0.7em;
-  flex-wrap: wrap;
-}
-.autoList .editorName small {
-  color: #b4c8dd;
 }
 @media (max-width: 800px) {
   .gridDraft {
     gap: 6px;
     font-size: 0.94em;
-  }
-  .autoList .editorEntry {
-    flex-wrap: wrap;
   }
 }

@@ -42,7 +42,7 @@ The top row of Beat Jump page 1 jumps back or forward one beat and four beats. T
 
 The first press on an empty hot cue stores the current position. Pressing a saved pad jumps to that position. A paused deck stays paused. Use the cue list for named marks, imported loops, hidden marks and changes. The deck clock uses whole seconds for mixing. The review cursor and exports still show precise times.
 
-The stacked waves use blue for lows, orange for mids and white for highs. A small deck accent identifies the lane. Cue sits above Play. The meter beside each channel shows the signal after trim and EQ, before the fader and crossfader. You can check a quiet deck while lining up the mix. The master meter and recording timeline still follow the output. The main output and headphone cue stay visible. Choose musical key names in Layout to see **Dm** in place of **7A**.
+The stacked waves use blue for lows, orange for mids and white for highs. A small deck accent identifies the lane. Smart Snap sits above Play by default. Change it under Layout → Play and Cue. The meter beside each channel shows the signal after trim and EQ, before the fader and crossfader. You can check a quiet deck while lining up the mix. The master meter and recording timeline still follow the output. The main output and headphone cue stay visible. Choose musical key names in Layout to see **Dm** in place of **7A**.
 
 ## Cut a sample
 
@@ -59,7 +59,9 @@ A B2B room starts with empty pads. The leader or a DJ with a deck can choose **S
 
 For an immediate split, tap **Drums**, **Vocal** or **Inst** on a deck. By default, the desktop app starts preparing a higher-quality **Studio** split as each track loads. To prepare only when you choose, clear **Settings → Library & storage → Prepare Studio stems**, then open the arrow beside the parts and choose **Prepare track**. You can do this with the deck paused. Seek to a section first if you need it sooner.
 
-The app starts near the playhead, in six-second sections. The strip below the deck overview and the times under **Separation** show which sections are ready on this computer. **Studio here** means the prepared split is in use. Elsewhere the deck uses **Instant**. Switching to Instant changes what you hear. **Pause** stops computation and **Resume** continues. Prepared sections stay in this copy’s Data folder for the exact edit, about 2.3 MB each. **Settings → Library & storage → Advanced → Studio stems cache** caps their total (4 GB unless you change it): when a new section would pass the cap, the sections used longest ago are removed first, never those of a track on a deck. **Clear cache** removes the rest. A removed section is prepared again when needed. A replay that used one plays its recorded master WAV, or asks you to prepare that track again.
+In Studio, **Bass** and **Other** replace **Inst**. If playback moves outside a prepared section, Instant puts the combined instruments on Other. A solo Bass deck goes quiet until Studio resumes. Prepare the full track before using a bass solo live. Old three-part files remain available for replay. Selecta prepares new four-part files for live use.
+
+The app starts near the playhead, in six-second sections. The strip below the deck overview and the times under **Separation** show which sections are ready on this computer. **Studio here** means the prepared split is in use. Elsewhere the deck uses **Instant**. Switching to Instant changes what you hear. **Pause** stops computation and **Resume** continues. Prepared sections stay in this copy’s Data folder for the exact edit, about 3.4 MiB each. **Settings → Library & storage → Advanced → Studio stems cache** caps their total (4 GB unless you change it): when a new section would pass the cap, the sections used longest ago are removed first, never those of a track on a deck. **Clear cache** removes the rest. A removed section is prepared again when needed. A replay that used one plays its recorded master WAV, or asks you to prepare that track again.
 
 The stacked waveform keeps a faint outline of the full track when you remove a part. Use the deck overview to see the original throughout. Listen before relying on a soloed part. Both methods estimate sounds from a finished mix.
 
@@ -67,7 +69,7 @@ Prepare tracks before a busy set. Studio accepts tracks up to 20 minutes and wai
 
 In a room, each desktop prepares its own stems from buffered audio, even on another DJ’s deck. **Waiting for audio** means the section hasn’t finished loading. The room clock switches a section to **Studio** only when everyone connected has matching stems and has Studio selected. **Ready locally** can still mean **Instant here**.
 
-If someone joins mid-set, the room uses **Instant** until the newcomer catches up. A browser listener or anyone choosing **Instant** keeps the room on Instant. Older clients must update to room version 2.11 to join.
+If someone joins mid-set, the room uses **Instant** until the newcomer catches up. A browser listener or anyone choosing **Instant** keeps the room on Instant. Separate Bass and Other controls require room protocol 2.15 on all connected clients.
 
 ## What does the fifth knob do?
 
@@ -107,3 +109,21 @@ Use local folders on their own or follow a [Rekordbox collection](Rekordbox.md).
 **DJ plays** combines the count in the latest collection with plays made locally since using Selecta. A local play counts on its first audible contribution to the master. Previewing privately, closing and reopening the channel or reviewing a recording adds no extra plays. The two systems count independently. A performance counted separately by both can appear twice in that total.
 
 The published [collection export](https://cdn.rekordbox.com/files/20260409151936/rekordbox7.214_manual_EN.pdf#page=246) and [XML fields](https://cdn.rekordbox.com/files/20200410160904/xml_format_list.pdf) describe XML. [Rekordbox setup](Rekordbox.md) covers automatic discovery and database limitations. The [key table](https://mixedinkey.com/camelot-wheel-/) defines the key conversion. The importer preserves tempo markers, using a straight grid for this version. The reader writes only to this app’s data folder and temporary working files.
+
+## Listening to SoundCloud links
+
+Paste a public set link in **Playlists → Import playlist** and choose **Browse in SoundCloud player**. Double-click an individual SoundCloud track to open its player. Press Play when you’re ready to listen. The player uses system audio, so desktop capture or a live speaker output may pick it up. Close the dialog before returning to the mix.
+
+To load a deck, choose a matching recording from your library or pick a local file. Check the version and artist before linking. This replaces just the selected row in the selected editable playlist. Sharing settings stay unchanged.
+
+## SoundCloud sign-in for local development
+
+In **Playlists → Import playlist**, choose **Connect with SoundCloud**. Use **My playlists** for your own sets or paste a public `https://soundcloud.com/artist/sets/name` link and choose **Review**. Selecta shows the running order and flags previews and blocked tracks. Choose **Import privately** to save the references. A missing page or track count mismatch stops the import so the list cannot silently lose tracks. Importing an identical private list opens the existing one.
+
+Selecta Desktop can read playlist metadata using your own [SoundCloud application registration](https://developers.soundcloud.com/docs/api/guide). Register the exact callback `http://127.0.0.1:41769/soundcloud`. Supply `SELECTA_SOUNDCLOUD_CLIENT_ID` and `SELECTA_SOUNDCLOUD_CLIENT_SECRET` to the local process through your secret manager. Keep both out of the source tree and installer.
+
+Choose **Connect with SoundCloud** to approve access in the system browser. Selecta checks the callback state and uses PKCE. The callback times out after three minutes. Only one Beatport or SoundCloud browser sign-in can use this port at a time. The native app keeps the access token in memory. Connect again after expiry or restart.
+
+For testing with an existing user grant, `SELECTA_SOUNDCLOUD_ACCESS_TOKEN` takes precedence over browser sign-in. Remove it from the launch environment and restart to switch accounts. An expired override must be replaced or removed. Never paste any credentials into a playlist URL.
+
+These settings are for an individual developer's machine. A distributed sign-in needs a server to hold the app secret. A playlist entry identifies a track. Importing it gives Selecta no audio file or rights to stream it into a deck.

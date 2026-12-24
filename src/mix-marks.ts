@@ -4,6 +4,8 @@ import { dateRange, localDay, matchesDate } from "./audio-filter.ts";
 import type { Song, Deck } from "./api";
 import {
   alternate,
+  matchDrops,
+  type DropMatch,
   novelty,
   pairingHistory,
   type Discovery,
@@ -167,6 +169,10 @@ export function recommend(
   discovery?: Discovery,
 ) {
   const badges = new Map<string, Badge>();
+  const dropMatches = new Map<string, DropMatch>();
+  const sources = discovery?.discover ? discovery.drops : undefined;
+  const match = sources && discovery && matchDrops(sources, discovery.history);
+  const hasDelays = (sources ?? delays).length > 0;
   const assess = discovery && novelty(discovery);
   const styles = new Set(genres(genre).map((t) => t.toLowerCase()));
   const reasons = new Map<string, string>();
@@ -231,7 +237,7 @@ export function recommend(
       (a, b) =>
         b.score - a.score || a.order - b.order || a.s.id.localeCompare(b.s.id),
     );
-    return { rows: picks.map((p) => p.s), reasons, badges };
+    return { rows: picks.map((p) => p.s), reasons, badges, dropMatches };
   }
   for (const g of groups) {
     const count = new Set(g.filter((p) => loaded.has(p.id)).map((p) => p.id))
@@ -258,11 +264,19 @@ export function recommend(
     .map((s) => {
       const delta =
         bpm > 0 && s.marks.bpm > 0 ? Math.abs(s.marks.bpm / bpm - 1) : 1;
-      const delayed =
-        delays.length > 0 &&
-        delta <= 0.06 &&
-        (dropPairs(s).some((p) => delays.includes(p.beats)) ||
-          previous.get(timingKey(s))?.some((n) => delays.includes(n)));
+      const offsets =
+        hasDelays && delta <= 0.06
+          ? s.phrases != null
+            ? dropPairs(s)
+            : !s.remote && !s.phraseReadOnly && !("roomGrid" in s)
+              ? previous.get(timingKey(s))
+              : undefined
+          : undefined;
+      const pairing = offsets && match?.(s.id, offsets);
+      if (pairing) dropMatches.set(s.id, pairing);
+      const delayed = match
+        ? !!pairing
+        : offsets?.some((p) => delays.includes(p.beats));
       const tempo =
         delta <= 0.06
           ? 32 - 200 * delta
@@ -274,7 +288,15 @@ export function recommend(
       const style = styles.size
         ? genres(s.meta?.Genre).find((t) => styles.has(t.toLowerCase()))
         : undefined;
-      const weight = keyWeight(key, wheel(s));
+      const candidate = wheel(s);
+      const relation = keyWeight(key, candidate);
+      const mode = discovery?.keyMode ?? "normal";
+      const paired = (relation === 40 || relation === 34) && mode !== "normal";
+      const weight = paired
+        ? mode === "paired" || candidate.endsWith(mode)
+          ? 40
+          : 34
+        : relation;
       const common = shared.get(s.id) ?? 0;
       const live = pairings?.live.get(s.id) ?? 0;
       const practiced = !live && pairings?.practice.has(s.id);
@@ -286,8 +308,8 @@ export function recommend(
         debut(s.id) && "No plays in saved performances",
         common > 0 && common + " shared mix partners",
         delayed && "Matching drop delay",
-        weight === 40 && "Same key",
-        weight === 34 && "Parallel key",
+        relation === 40 && "Same key",
+        relation === 34 && "Parallel key",
         weight === 30 && "Relative key",
         weight === 25 && "Adjacent key",
         tempo > 0 && s.marks.bpm + " BPM",
@@ -317,23 +339,23 @@ export function recommend(
       );
       const badge = matches.has(s.id)
         ? hint?.badge
-        : live
-          ? "livePair"
-          : practiced
-            ? "practicedPair"
-            : (hint?.badge ?? (debut(s.id) ? "debut" : undefined));
+        : pairing
+          ? "delayed"
+          : live
+            ? "livePair"
+            : practiced
+              ? "practicedPair"
+              : (hint?.badge ?? (debut(s.id) ? "debut" : undefined));
       if (badge) badges.set(s.id, badge);
       // New releases may launch an empty session. Once a tempo exists,
       // reserve the discovery slots for candidates that can mix at that speed.
+      const practiceOnly = pairing ? pairing.history === "practice" : practiced;
+      const untried = pairing
+        ? pairing.history === "new"
+        : !live && loaded.size && history?.livePairs?.size;
       const fresh =
         discovery?.discover && hint && (bpm <= 0 || delta <= 0.06)
-          ? fit +
-            hint.bonus +
-            (practiced
-              ? 28
-              : !live && loaded.size && history?.livePairs?.size
-                ? 8
-                : 0)
+          ? fit + hint.bonus + (practiceOnly ? 28 : untried ? 8 : 0)
           : 0;
       return { s, score, fresh };
     })
@@ -343,6 +365,7 @@ export function recommend(
     rows: discovery?.discover ? alternate(ranked) : ranked.map((x) => x.s),
     reasons,
     badges,
+    dropMatches,
   };
 }
 export function rank(...args: Parameters<typeof recommend>) {

@@ -45,9 +45,13 @@ export const metrics = () => {
     "Wave height or zoom controls cover the mix",
   );
   const tools = box(".browserTools"),
-    library = box(".crate");
-  if (tools.top < library.top - 1 || tools.bottom > library.bottom + 1)
-    clipped.push("Library tools outside the library");
+    bar = box("footer");
+  if (
+    tools.top < bar.top - 1 ||
+    tools.bottom > bar.bottom + 1 ||
+    tools.right > bar.right + 1
+  )
+    clipped.push("Library layout buttons outside the bottom bar");
   const rows = items(".songs").map((el) => {
     const h = el
       .querySelector<HTMLElement>(".songHead")!

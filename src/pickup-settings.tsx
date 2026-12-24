@@ -54,35 +54,65 @@ const modes = (
     <option value="catch">Catch</option>
   </>
 );
+export function LiveLoadChoice() {
+  const { live, mute } = useChoices();
+  return (
+    <div className="setupLiveLoad">
+      <button
+        type="button"
+        className="liveLoadToggle"
+        aria-label="Live load"
+        aria-pressed={live}
+        aria-describedby="live-load-description"
+        onClick={() => changeChoices({ live: !live })}
+      >
+        Live load <span aria-hidden="true">{live ? "On" : "Off"}</span>
+      </button>
+      <small id="live-load-description">
+        {!live
+          ? "Tracks load paused. Press Play when you’re ready."
+          : mute
+            ? "When another deck is playing, matched tracks start in sync with the fader down."
+            : "When another deck is playing, matched tracks start in sync at the current fader level."}
+      </small>
+    </div>
+  );
+}
+
 export function LoadOptions({ wizard = false }: { wizard?: boolean }) {
   const p = useChoices();
   const { mode, start } = startChoice(p);
   return (
     <>
+      {wizard && <LiveLoadChoice />}
       <div className="pickupSettings">
-        <label>
-          Track loading
-          <select
-            aria-label="Track loading"
-            value={mode}
-            onChange={(e) =>
-              chooseMode(e.currentTarget.value as StartChoice["mode"])
-            }
-          >
-            <option value="classic">Rekordbox-style</option>
-            <option value="assisted">Assisted</option>
-            <option value="auto">Automatic (Live load)</option>
-          </select>
-        </label>
-        <small>
-          {mode === "classic"
-            ? "Load paused at the usual cue."
-            : mode === "assisted"
-              ? "Prepare the start point and wait for Play."
-              : p.mute
-                ? "The first track waits at 0:00. Matched tracks start in sync with the fader down."
-                : "The first track waits at 0:00. Matched tracks start in sync at the current fader level."}
-        </small>
+        {(!wizard || !p.live) && (
+          <>
+            <label>
+              Track loading
+              <select
+                aria-label="Track loading"
+                value={mode}
+                onChange={(e) =>
+                  chooseMode(e.currentTarget.value as StartChoice["mode"])
+                }
+              >
+                <option value="classic">Rekordbox-style</option>
+                <option value="assisted">Assisted</option>
+                {!wizard && <option value="auto">Automatic (Live load)</option>}
+              </select>
+            </label>
+            <small>
+              {mode === "classic"
+                ? "Load paused at the usual cue."
+                : mode === "assisted"
+                  ? "Prepare the start point and wait for Play."
+                  : p.mute
+                    ? "Matched tracks start in sync with the fader down."
+                    : "Matched tracks start in sync at the current fader level."}
+            </small>
+          </>
+        )}
         {mode !== "classic" && (
           <label>
             {p.live ? "Preferred start" : "Start at"}
@@ -111,6 +141,16 @@ export function LoadOptions({ wizard = false }: { wizard?: boolean }) {
           </small>
         )}
       </div>
+      {!wizard && (
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={p.firstAtZero}
+            onChange={(e) => changeChoices({ firstAtZero: e.target.checked })}
+          />
+          Start at 0:00 when no other deck is playing
+        </label>
+      )}
       {p.live && (
         <label className="check">
           <input

@@ -312,6 +312,10 @@ footer .zoom button {
   color: #acb8c7;
   font-size: calc(clamp(11px, 6.7cqh, 13px) * var(--text-scale));
 }
+.trackInfo .originalBpm {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
 .trackInfo b {
   color: var(--color);
   font-weight: 650;
@@ -1170,38 +1174,86 @@ main:not(.values) .tempoRail .rail output {
   background: #422f18;
   box-shadow: inset 0 -2px #eeb65a;
 }
-.trackInfo {
-  container: trackTitle / inline-size;
+.deckWaves {
+  display: contents;
+}
+.gridReviewWaves {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 24px;
+  overflow: hidden;
+  isolation: isolate;
+}
+.gridReviewWaves:has(.detail) {
+  flex: auto;
+}
+.gridReviewWaves > .wave {
+  filter: blur(3px);
+  pointer-events: none;
 }
 .gridNotice {
+  position: absolute;
+  inset: 0;
   display: flex;
   align-items: center;
-  min-width: 0;
-  gap: 3px;
-}
-.deck .gridNotice button.bare {
-  display: block;
-  min-height: 0;
-  font: inherit;
-  line-height: 1.25;
-  color: #f7e2bd;
-  background: #3f3425;
-  padding: 0 4px;
+  justify-content: center;
+  gap: clamp(3px, 1cqw, 8px);
+  background: #070c13aa;
+  font-size: 1.2rem;
   white-space: nowrap;
-  flex: none;
 }
-.deck .gridNotice button.bare:first-child {
-  flex: 1 1 auto;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.gridNotice > span {
   color: #ffcf7d;
   font-weight: 650;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-.deck .gridNotice button:hover {
-  background: #624c2d;
+.deck .gridNotice button.bare {
+  min-height: 0;
+  height: min(100%, 30px);
+  padding: 0 clamp(4px, 1cqw, 10px);
+  font: inherit;
+  color: #f1f5fa;
+  border: 1px solid #586575;
+  background: #202935;
+  flex: none;
 }
-@container trackTitle (width < 175px) {
-  .deck .gridNotice button.bare:nth-child(2) {
-    display: none;
-  }
+.deck .gridNotice[data-choice="compare"] button[data-choice="compare"],
+.deck .gridNotice[data-choice="later"] button[data-choice="later"],
+.deck .gridNotice[data-choice="accept"] button[data-choice="accept"],
+.deck .gridNotice[data-choice="keep"] button[data-choice="keep"] {
+  background: #ffcf7d;
+  border-color: transparent;
+  color: #171009;
+  font-weight: 650;
+}
+.deck .gridNotice button.bare[data-choice="accept"] {
+  margin-inline-end: clamp(5px, 1.5cqw, 16px);
+  background: var(--accent);
+  color: #082425;
+  font-weight: 700;
+  border-color: transparent;
+}
+.deck .gridNotice[data-choice="accept"] button.bare[data-choice="accept"] {
+  box-shadow: inset 0 0 0 2px #fff9;
+}
+.deck .gridNotice button.bare:hover {
+  border-color: white;
+  filter: brightness(1.2);
+}
+
+.playheadGrip {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  width: 20px;
+  height: 13px;
+  touch-action: none;
+  cursor: ew-resize;
+}
+.playheadGrip:is(:hover, :focus-visible, :active) {
+  background: #73e6d759;
+  outline: 1px solid #73e6d7;
+  border-radius: 0 0 5px 5px;
 }

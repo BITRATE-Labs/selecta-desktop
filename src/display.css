@@ -81,9 +81,6 @@
 .sourceList .listHeading {
   overflow: hidden;
 }
-.browserTools {
-  min-height: 2.45rem;
-}
 .filters {
   min-height: max(27px, 2.55rem);
 }
@@ -409,8 +406,8 @@ footer {
     font-size: min(1.1rem, 3cqw, 17px);
     height: 90%;
   }
-  .mixer .cross .fxSelector select {
-    width: 7.3em;
+  .mixer .cross .fxSelector {
+    width: 9em;
     height: 1.7em;
   }
   .mixer .channel .pfl {

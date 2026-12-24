@@ -1,6 +1,5 @@
-import { useContext, useEffect, useRef, useSyncExternalStore } from "react";
+import { useContext, useEffect, useRef } from "react";
 import { HZ, send, type Deck, type Room, type Song, type Side } from "./api";
-import { editsFor, subscribeEdits } from "./anatomy-edits";
 import { predictionFrames } from "./buffer-hints";
 import { MixContext } from "./mix-context";
 import { useChoices } from "./control-choices";
@@ -25,7 +24,6 @@ export function BufferHints({
     length,
     marks: { cue, drop, grid, bpm, bar_offset, phrase_offset },
   } = deck;
-  const edits = useSyncExternalStore(subscribeEdits, () => editsFor(id));
   const progress = room?.group?.decks[side];
   const share =
     !!progress?.available_ranges?.length &&
@@ -35,7 +33,6 @@ export function BufferHints({
   const pending = progress?.id === id ? progress.pending_seek?.at : undefined;
   const chunk = pending == null ? undefined : Math.floor(pending / (6 * HZ));
   const last = useRef("");
-  const local = song?.remote ? undefined : song;
   const current = useRef(deck);
   useEffect(() => {
     current.current = deck;
@@ -43,7 +40,7 @@ export function BufferHints({
   useEffect(() => {
     const positions = predictionFrames(
       current.current,
-      local,
+      song,
       groups,
       ids,
       start,
@@ -69,7 +66,7 @@ export function BufferHints({
     rev,
     side,
     length,
-    local,
+    song,
     groups,
     ids,
     start,
@@ -77,7 +74,6 @@ export function BufferHints({
     share,
     room?.invite,
     room?.reconnects,
-    edits,
     cue,
     drop,
     grid,

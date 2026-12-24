@@ -81,8 +81,14 @@ impl Board {
             let transfer = m.op == Op::Split;
             let bit = m.value as u8;
             if transfer {
-                ensure!(matches!(m.value, 1. | 2. | 4.), "Pick one part to move");
-                ensure!(from.parts & bit != 0, "Turn on that part before moving it");
+                ensure!(
+                    matches!(m.value, 1. | 2. | 4. | 8. | 16.),
+                    "Pick one part to move"
+                );
+                ensure!(
+                    parts::overlaps(from.parts, bit),
+                    "Turn on that part before moving it"
+                );
             } else {
                 ensure!(m.value == 0., "Deck copies always open paused");
             }
@@ -133,8 +139,8 @@ impl Board {
             voice.pad_fx = 0;
             voice.key_pad = 0;
             if transfer {
-                voice.parts = bit;
-                self.decks[i].parts &= !bit;
+                voice.parts = parts::pack(parts::expand(from.parts) & parts::expand(bit));
+                self.decks[i].parts = parts::pack(parts::expand(from.parts) & !parts::expand(bit));
                 self.decks[i].owner = Some(who);
             } else {
                 voice.playing = false;

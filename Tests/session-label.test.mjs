@@ -1,6 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { labelSet, queueLabel, importLabels } from "../src/session-label.ts";
+import {
+  applyPendingLabel,
+  labelSet,
+  queueLabel,
+  importLabels,
+} from "../src/session-label.ts";
 import { readSets, saveSet } from "../src/set-history.ts";
 
 const hz = 48000;
@@ -85,4 +90,34 @@ test("audio-only session can be labeled without inventing play history", () => {
     "Performance",
   );
   assert.deepEqual(readSets(db)[0].tracks, []);
+});
+
+test("Performance remembers when it was armed and excludes practice and dead air", async () => {
+  const db = storage();
+  queueLabel(db, take.name, "Practice", 0);
+  queueLabel(db, take.name, "Performance", 100 * hz);
+  queueLabel(db, take.name, "Performance", 123 * hz);
+  await importLabels(db, undefined, async () => take);
+  const [s] = readSets(db);
+  assert.deepEqual([s.start, s.end], [100 * hz, 160 * hz]);
+  assert.deepEqual(s.pairs, []);
+});
+test("returning to practice closes the live portion", async () => {
+  const db = storage();
+  queueLabel(db, take.name, "Performance", 15 * hz);
+  queueLabel(db, take.name, "Practice", 115 * hz);
+  await importLabels(db, undefined, async () => take);
+  const [s] = readSets(db);
+  assert.deepEqual(
+    [s.mode, s.start, s.end],
+    ["Performance", 30 * hz, 115 * hz],
+  );
+});
+
+test("opening a just closed performance consumes its pending label before background indexing", async () => {
+  const db = storage();
+  queueLabel(db, take.name, "Performance", 90 * hz);
+  applyPendingLabel(db, take);
+  assert.equal(readSets(db)[0].start, 90 * hz);
+  await importLabels(db, undefined, async () => assert.fail("already labeled"));
 });

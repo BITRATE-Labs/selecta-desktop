@@ -136,9 +136,6 @@ dialog :is(.editorCues, .editorGrid) :is(input:not([type="checkbox"]), select) {
 .editorPin.first {
   color: var(--accent);
 }
-.editorPin.drop {
-  color: #df9bff;
-}
 .editorNeedle {
   color: white;
   width: 2px;
@@ -201,14 +198,12 @@ dialog :is(.editorCues, .editorGrid) :is(input:not([type="checkbox"]), select) {
 }
 .editorPin.hot::before,
 .editorPin.start::before,
-.editorPin.drop::before,
 .editorNeedle::after {
   top: auto;
   bottom: 0;
   transform: rotate(180deg);
 }
-.editorPin.first::before,
-.editorPin.drop::before {
+.editorPin.first::before {
   clip-path: polygon(0 0, 100% 0, 100% 55%, 50% 100%, 0 55%);
 }
 .editorNeedle::before,
@@ -347,6 +342,13 @@ dialog .editorTempo label:not(.check) {
   margin: 0;
   color: inherit;
   font-weight: 650;
+}
+.editorTempo > div.tempoScale {
+  grid-template-columns: auto minmax(5em, 1fr) auto auto auto;
+  gap: 5px;
+}
+.editorTempo .tempoScale button {
+  padding-inline: 0.55em;
 }
 .editorTempo input {
   text-align: center;
@@ -616,6 +618,15 @@ dialog .editorPrecision label:not(.check) {
   padding: 4px 0;
   border-top: 1px solid #344353;
 }
+.phraseRow .editorShow {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+.phraseRow[data-bass="true"] .editorShow {
+  margin-left: 16px;
+}
 .phraseRow strong {
   min-width: 3em;
   text-align: left;
@@ -630,13 +641,119 @@ dialog .editorPrecision label:not(.check) {
   color: #e2baff;
 }
 .editorStrip .sectionPin {
+  width: 0;
   color: #aee6f0;
   border-left: 2px solid currentColor;
+  pointer-events: auto;
+}
+.editorStrip .sectionPin::before {
+  content: "";
+  position: absolute;
+  width: 9px;
+  height: 9px;
+  box-sizing: border-box;
+  top: 4px;
+  left: -5.5px;
+  transform: rotate(45deg);
+  background: #0a2130;
+  border: 1.6px solid currentColor;
+}
+.editorStrip .sectionPin[data-origin="manual"]::before {
+  background: currentColor;
+}
+.editorStrip .sectionBass {
+  top: auto;
+  height: 10px;
+  width: 2px;
+  background: #64ffcd;
+  pointer-events: auto;
 }
 .sectionPin strong {
+  width: max-content;
+  margin-left: 7px;
+  pointer-events: none;
   display: block;
   padding: 2px 5px;
   font-size: 0.85em;
   white-space: nowrap;
   background: #08101aeb;
+}
+
+.editorTempo .downbeatTools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.downbeatTools legend {
+  float: left;
+  font-weight: 650;
+  padding: 0;
+  margin-right: auto;
+}
+
+.gridMarkerChoice {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 6px 10px;
+  background: #15272d;
+  border-radius: 4px;
+}
+.gridMarkerChoice strong {
+  margin-right: auto;
+}
+.gridMarkerChoice button[aria-pressed="true"] {
+  color: var(--accent);
+  border-color: currentColor;
+  background: #163838;
+}
+.gridMarkerChoice small {
+  flex-basis: 100%;
+  color: var(--amber);
+}
+.gridPhrases {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  min-width: 0;
+  border: 1px solid #344353;
+  border-radius: 4px;
+  padding: 6px 8px 8px;
+}
+.gridPhrases legend {
+  color: var(--accent);
+  padding: 0 5px;
+  font-weight: 600;
+}
+dialog .editorGrid .gridPhrases select,
+dialog
+  :is(.editorGrid, .editorCues)
+  :is(.phraseTools, .phraseRow, .cueListenRoute)
+  select {
+  width: auto;
+  max-width: 100%;
+}
+.gridPhrases button:last-child {
+  margin-left: auto;
+}
+.editorRail small {
+  color: #b9ccde;
+}
+.editorStrip .sectionPin[data-selected]::before {
+  background: currentColor;
+  box-shadow:
+    0 0 0 2px #101620,
+    0 0 0 4px white;
+}
+.editorGrid .sectionPin strong {
+  pointer-events: auto;
+  cursor: pointer;
 }

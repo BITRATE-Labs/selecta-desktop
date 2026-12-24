@@ -2,6 +2,7 @@ import type { Song } from "./api";
 export type LocalTags = {
   title?: string;
   artist?: string;
+  key?: string;
   genre?: string;
   energy?: number;
 };
@@ -16,12 +17,14 @@ function valid(value: unknown): value is LocalTags {
     typeof value === "object" &&
     !Array.isArray(value) &&
     Object.entries(value).every(([k, v]) =>
-      k === "energy"
-        ? Number.isInteger(v) && v >= 1 && v <= 5
-        : ["title", "artist", "genre"].includes(k) &&
-          typeof v === "string" &&
-          !!v.trim() &&
-          v.length <= 1024,
+      k === "key"
+        ? typeof v === "string" && /^(?:[1-9]|1[0-2])[AB]$/.test(v)
+        : k === "energy"
+          ? Number.isInteger(v) && v >= 1 && v <= 5
+          : ["title", "artist", "genre"].includes(k) &&
+            typeof v === "string" &&
+            !!v.trim() &&
+            v.length <= 1024,
     )
   );
 }
@@ -93,6 +96,7 @@ export function applyTags(
   return {
     ...song,
     title: edit.title ?? song.title,
+    key: edit.key ?? song.key,
     artist: edit.artist ?? song.artist,
     energy: edit.energy ?? song.energy,
     meta: edit.genre ? { ...song.meta, Genre: edit.genre } : song.meta,

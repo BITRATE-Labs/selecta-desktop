@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   previewMatch,
+  savedPreviews,
   previewTrack,
   previewIntent,
   initialPoint,
@@ -29,7 +30,10 @@ const choice = {
 };
 const candidate = { ...d(0, 125), id: "song", playing: false };
 const match = (ref, target = candidate) =>
-  previewMatch(choice, ref, target, 120, hz);
+  previewMatch(choice, ref, target, 120, hz, {
+    id: ref.id,
+    phrases: [{ at: 128 * 24000, kind: "phrase", origin: "estimated" }],
+  });
 
 test("a pinned audition keeps the chosen pair across tempo differences", () => {
   const pair = match(d(32));
@@ -79,4 +83,46 @@ test("prefer an upcoming drop or the next full phrase, with bounded manual jumps
   assert.equal(shiftPoint(63 * 24000, 1, rows), 64 * 24000);
   assert.equal(shiftPoint(64 * 24000, -1, rows), 0);
   assert.equal(shiftPoint(256 * 24000, 1, rows), undefined);
+});
+test("preview keeps a confirmed drop at zero and uses corrected reference positions", () => {
+  const rows = [
+    { at: 0, origin: "manual", kind: "drop" },
+    { at: 106 * 24000, origin: "manual", kind: "drop" },
+  ];
+  assert.equal(initialPoint(rows, 0, 24000), 0);
+  const advance = (phrases) =>
+    previewMatch(choice, d(65), candidate, 120, hz, { phrases });
+  assert.equal(advance(rows).at, 106 * 24000);
+  assert.equal(advance([]), undefined);
+});
+
+test("saved previews pair tags by mark and skip ambiguous or out-of-range points", () => {
+  const tags = new Map([
+    [
+      "ref",
+      [
+        { group: 1, at: 100, color: "purple" },
+        { group: 2, at: 100, color: "pink" },
+        { group: 3, at: 123 },
+        { group: 3, at: 456 },
+        { group: 4, at: 500 },
+        { group: 5, at: 222 },
+      ],
+    ],
+    [
+      "song",
+      [
+        { group: 2, at: 400 },
+        { group: 1, at: 350 },
+        { group: 3, at: 321 },
+        { group: 4, at: 200 },
+        { group: 5, at: 600 },
+      ],
+    ],
+  ]);
+  assert.deepEqual(savedPreviews(tags, "ref", "song", 500, 600), [
+    { at: 100, targetAt: 350, color: "purple" },
+    { at: 100, targetAt: 400, color: "pink" },
+  ]);
+  assert.deepEqual(savedPreviews(tags, "ref", "ref", 500, 600), []);
 });

@@ -9,7 +9,7 @@ use parking_lot::Mutex;
 use selecta_desk::{
     Core, JUMPS, Platform, Speakers,
     catalog::{self, Local},
-    edited, field,
+    field,
     grids::{Queue, missing},
     preferences::{Profile, Settings, Store},
     session,
@@ -403,15 +403,14 @@ impl Desk {
                 core.preferences.deck_setting(v)?;
                 Value::Null
             }
-            "edit" => {
-                let (id, marks) = core.regrid(v)?;
+            "edit" | "cues" if v["cmd"] == "edit" || v["action"] == "phrases" => {
+                let edit = core.regrid(v)?;
+                let id = edit.id;
                 {
                     let mut shelf = self.shelf.lock();
                     let mut entries = core.lib.entries.write();
                     let e = entries.get_mut(&id).context("Missing file")?;
-                    let before = e.clone();
-                    edited(e, marks, v);
-                    shelf.local.entry(id).or_default().remember(&before, e);
+                    edit.apply(e, shelf.local.entry(id).or_default(), v);
                 }
                 self.changed();
                 Value::from(true)
@@ -816,20 +815,43 @@ impl Desk {
         let rev: u64 = field(v, "rev")?;
         let side: usize = field(v, "side")?;
         ensure!(side < DECKS, "Choose a deck");
-        let (clip, marks) = {
+        let (clip, marks, shared) = {
             let mode = self.core.mode.lock();
-            let live = mode.session()?.live.lock();
+            let session = mode.session()?;
+            let shared = {
+                let status = session.status.lock();
+                if !catalog::supplies_phrases(&status, side, id) {
+                    return Ok(Value::Null);
+                }
+                status.role != Actor::Solo
+            };
+            let live = session.live.lock();
             let d = live.mix.board.decks[side];
             if d.id != id || d.rev != rev || !d.ready() {
                 return Ok(Value::Null);
             }
-            (live.mix.clips[side].clone(), d.marks)
+            (live.mix.clips[side].clone(), d.marks, shared)
         };
         let Some(clip) = clip.filter(|c| c.id == id && !c.data.is_empty()) else {
             return Ok(Value::Null);
         };
+        if let Some(request) = v.get("phrase_preview") {
+            let inputs =
+                catalog::PhraseInputs::new(self.shelf.lock().local.get(&id), std::iter::empty());
+            return catalog::preview_phrases(&clip, request, inputs);
+        }
         let draft = self.core.lib.measure(&clip);
-        let (changed, basis) = {
+        if shared {
+            let basis = if marks.bar_offset != 0 || marks.phrase_offset != 0 {
+                catalog::CueBasis::Phrases
+            } else {
+                catalog::CueBasis::Grid
+            };
+            let inputs =
+                catalog::PhraseInputs::new(self.shelf.lock().local.get(&id), std::iter::empty());
+            return Ok(catalog::analysis(&clip, marks, basis, draft, inputs));
+        }
+        let (changed, basis, inputs) = {
             let d = self.session(|s| s.planned().decks[side])?;
             if d.id != id || d.rev != rev {
                 return Ok(Value::Null);
@@ -843,12 +865,13 @@ impl Desk {
             (
                 catalog::adopt(draft.as_deref(), d.marks, marks, e, local, false),
                 catalog::cue_basis(marks, e, local, false),
+                catalog::PhraseInputs::new(local, std::iter::empty()),
             )
         };
         if changed {
             self.changed();
         }
-        Ok(catalog::suggestions(&clip, marks, basis, draft))
+        Ok(catalog::analysis(&clip, marks, basis, draft, inputs))
     }
 
     fn snapshot(&mut self, navigation: bool) -> Value {
@@ -1201,6 +1224,26 @@ mod tests {
         .unwrap();
         desk.request(json!({"cmd": "cues", "side": 0, "id": id, "rev": d.rev, "action": "memory"}))
             .unwrap();
+        let edits = json!([{"original":{"at":400,"kind":"drop"},
+            "replacement":{"at":0,"kind":"drop","origin":"manual","bass_at":300}}]);
+        let mut save = json!({"cmd":"cues","side":0,"id":id,"rev":d.rev + 1,
+            "action":"phrases","phrases":edits});
+        assert!(desk.request(save.clone()).is_err());
+        save["rev"] = json!(d.rev);
+        desk.request(save).unwrap();
+        let mut revised = d.marks;
+        revised.grid = 32.;
+        let mut update = json!({"cmd":"edit","side":0,"id":id,"rev":d.rev,
+            "marks":revised,"phrases":[{"original":{"at":d.length}}]});
+        assert!(desk.request(update.clone()).is_err());
+        assert_eq!(desk.core.lib.lookup(id).unwrap().marks, d.marks);
+        assert_eq!(
+            desk.session(|s| s.planned().decks[0].marks).unwrap(),
+            d.marks
+        );
+        update["phrases"] = edits;
+        update["phrases"][0]["replacement"]["at"] = json!(32);
+        desk.request(update.clone()).unwrap();
         let mut saved = None;
         while let Some((kind, bytes)) = desk.store() {
             if kind == 3 {
@@ -1211,6 +1254,11 @@ mod tests {
         let again = Desk::open(b"", b"", &saved, b"[]").unwrap();
         let lib = again.collection();
         assert_eq!(lib["songs"][0]["id"], json!(id));
+        assert_eq!(again.core.lib.lookup(id).unwrap().marks, revised);
+        assert_eq!(
+            lib["catalog"]["local"][id.to_string()]["phrases"],
+            update["phrases"]
+        );
         let cues = &lib["catalog"]["local"][id.to_string()]["cues"];
         assert_eq!(cues.as_array().unwrap().len(), 2);
         assert!(cues.as_array().unwrap().iter().any(|c| c["slot"] == 2));

@@ -12,7 +12,7 @@ import {
   type SourceTrack,
   type Activity,
 } from "./beatport";
-import { BeatportSignIn, type Work } from "./beatport-account";
+import { BeatportAcquire, type Work } from "./beatport-account";
 import { FilePreview } from "./beatport-preview";
 import {
   reviewWarning,
@@ -319,35 +319,9 @@ export function Recording({
                     ? "Check the local matches below"
                     : "No local file linked"}
                 </strong>
-                {activity.account.signed ? (
-                  <button
-                    className="primary"
-                    data-id="bp-download"
-                    disabled={
-                      busy ||
-                      activity.task.cancelling ||
-                      activity.task.current === id ||
-                      activity.waiting.includes(id)
-                    }
-                    onClick={() => download([id])}
-                  >
-                    <Icon name="update" />
-                    {activity.task.current === id
-                      ? "Downloading…"
-                      : activity.waiting.includes(id)
-                        ? "Queued"
-                        : "Download track"}
-                  </button>
-                ) : (
-                  <BeatportSignIn
-                    inline
-                    account={activity.account}
-                    busy={busy}
-                    work={work}
-                    update={ready}
-                    warn={warn}
-                  />
-                )}
+                <BeatportAcquire
+                  {...{ id, activity, busy, work, download, ready, warn }}
+                />
               </div>
             )}
           <h4>

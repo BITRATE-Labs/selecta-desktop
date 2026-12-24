@@ -5,6 +5,7 @@ mod convert;
 pub const MAX_FRAMES: usize = 90 * 60 * RATE as usize;
 mod edit_list;
 mod folders;
+mod mp3;
 mod padding;
 pub mod recording;
 use anyhow::{Result, anyhow, bail, ensure};
@@ -122,6 +123,7 @@ impl Entry {
 #[derive(Debug)]
 pub struct Clip {
     pub id: Id,
+    mp3_trim: Option<mp3::Trim>,
     pub data: Vec<Stereo>,
     /// Overview and close-up waveforms share a bounded set of measured bins.
     /// Bytes are peak, bass, body and treble with square-root compression.
@@ -131,7 +133,7 @@ pub struct Clip {
 }
 impl Clip {
     pub fn new(id: Id, data: Vec<Stereo>) -> Self {
-        Self::analyze(id, data, &|| true).expect("uninterrupted analysis")
+        Self::analyze(id, data, None, &|| true).expect("uninterrupted analysis")
     }
     /// A decoded clip with the peaks measured where it was decoded (the
     /// browser decodes in a Worker and hands both to the audio thread).
@@ -144,6 +146,7 @@ impl Clip {
             id,
             data,
             peaks,
+            mp3_trim: None,
             pages: None,
             detail: Default::default(),
         })
@@ -151,13 +154,19 @@ impl Clip {
     pub fn peak_stride(frames: usize) -> usize {
         frames.div_ceil(64000).max(120)
     }
-    fn analyze(id: Id, data: Vec<Stereo>, current: &dyn Fn() -> bool) -> Result<Self> {
+    fn analyze(
+        id: Id,
+        data: Vec<Stereo>,
+        mp3_trim: Option<mp3::Trim>,
+        current: &dyn Fn() -> bool,
+    ) -> Result<Self> {
         let stride = Self::peak_stride(data.len());
         let peaks = Self::bands(&data, stride, current)?;
         Ok(Self {
             id,
             data,
             peaks,
+            mp3_trim,
             pages: None,
             detail: Default::default(),
         })
@@ -521,7 +530,12 @@ pub fn decode_bytes(
         convert::Convert::bounded(MAX_FRAMES),
         current,
     )?;
-    Ok(Arc::new(Clip::analyze(entry.id, full.data, current)?))
+    Ok(Arc::new(Clip::analyze(
+        entry.id,
+        full.data,
+        full.mp3_trim,
+        current,
+    )?))
 }
 fn read_entry(
     path: &Path,
@@ -727,7 +741,12 @@ pub fn decode_bounded_while(
 ) -> Result<Arc<Clip>> {
     ensure!((1..=MAX_FRAMES).contains(&limit), "Invalid preload budget");
     let full = decode_into(entry, convert::Convert::bounded(limit), current)?;
-    Ok(Arc::new(Clip::analyze(entry.id, full.data, current)?))
+    Ok(Arc::new(Clip::analyze(
+        entry.id,
+        full.data,
+        full.mp3_trim,
+        current,
+    )?))
 }
 
 /// Check the hash, packet stream, duration and marks without retaining a copy
@@ -767,6 +786,7 @@ impl FileExcerpt {
         Ok(Self {
             clip: Arc::new(Clip {
                 id: cut.id(),
+                mp3_trim: None,
                 data: audio.data,
                 peaks: Vec::new(),
                 pages: None,
@@ -787,6 +807,7 @@ impl FileExcerpt {
 }
 
 struct Decoded {
+    mp3_trim: Option<mp3::Trim>,
     pub data: Vec<Stereo>,
     pub frames: usize,
 }
@@ -819,6 +840,8 @@ fn decode_probe(
     let mut format = probe.format;
     let track = audio_track(&*format)?;
     let track_id = track.id;
+    let is_mp3 = track.codec_params.codec == symphonia::core::codecs::CODEC_TYPE_MP3;
+    let mut mp3_trim = None;
     if track.codec_params.codec == CODEC_TYPE_OPUS {
         let params = track.codec_params.clone();
         return decode_opus(entry, format, track_id, &params, raw, current);
@@ -864,6 +887,9 @@ fn decode_probe(
         );
         if rate == 0 {
             rate = spec.rate;
+            if is_mp3 {
+                mp3_trim = mp3::Trim::new(packet.trim_start(), packet.block_dur(), rate);
+            }
             if edit && let Some(range) = edit_list::range(&entry.path, rate, usize::MAX) {
                 window = range;
             }
@@ -888,7 +914,8 @@ fn decode_probe(
         declared.is_none_or(|n| n == consumed),
         "Incomplete AIFF audio"
     );
-    let audio = raw.finish()?;
+    let mut audio = raw.finish()?;
+    audio.mp3_trim = mp3_trim;
     entry.marks.validate(audio.frames)?;
     ensure!(current(), "Selection changed");
     Ok(audio)
@@ -922,6 +949,7 @@ impl Clip {
         Ok(Self {
             id,
             data: vec![],
+            mp3_trim: None,
             peaks,
             detail: Default::default(),
             pages: Some(RoomPages {

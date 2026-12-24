@@ -61,9 +61,9 @@ pub struct Linked {
 }
 
 #[derive(Default)]
-struct Document {
-    songs: Vec<Exported>,
-    lists: Vec<(List, bool)>,
+pub(crate) struct Document {
+    pub(crate) songs: Vec<Exported>,
+    pub(crate) lists: Vec<(List, bool)>,
     outline: Vec<Folder>,
 }
 
@@ -121,7 +121,7 @@ fn point(m: &Fields) -> Option<Cue> {
     })
 }
 
-fn read_document(data: impl BufRead) -> Result<Document> {
+pub(crate) fn read_document(data: impl BufRead) -> Result<Document> {
     let mut r = Reader::from_reader(data);
     let mut buf = Vec::new();
     let mut elements = Vec::<Vec<u8>>::new();
@@ -259,7 +259,7 @@ fn read_document(data: impl BufRead) -> Result<Document> {
     Ok(doc)
 }
 
-fn local(uri: &str) -> Result<PathBuf> {
+pub(crate) fn local(uri: &str) -> Result<PathBuf> {
     let u = Url::parse(uri).context("Invalid file location")?;
     ensure!(
         u.scheme() == "file"

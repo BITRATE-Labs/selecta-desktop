@@ -29,21 +29,31 @@ export function useSessionLabels(
   const ready = !!s?.recordings && "__TAURI_INTERNALS__" in window;
   const active = s?.recordings?.active ?? undefined;
   const seen = useRef(new Set<string>());
+  const previous = useRef<{ name: string; performance: boolean }>(undefined);
+  const frame = s?.record?.[0];
   useEffect(() => {
     if (!ready || !active) return;
+    const continuing = previous.current?.name === active;
+    if (
+      continuing &&
+      (previous.current?.performance === performance || frame === undefined)
+    )
+      return;
+    previous.current = { name: active, performance };
     seen.current.add(active);
     try {
       queueLabel(
         localStorage,
         active,
         performance ? "Performance" : "Practice",
+        continuing ? frame : 0,
       );
     } catch {
       complain(
         "Couldn’t save the session label. You can set it in Recordings.",
       );
     }
-  }, [ready, active, performance]);
+  }, [ready, active, performance, frame]);
   useEffect(() => {
     if (!ready) return;
     // Let the writer finish. On relaunch we can also recover the most recent
@@ -223,6 +233,43 @@ export function useAutoRecording(
     else if (arm) void send("arm_recording", { replay, wav }).catch(complain);
   }, [arm, disarm, replay, wav, info?.folder, s?.room?.invite]);
 }
+export function RecordingMode({
+  performance,
+  setPerformance,
+  prefix = "record",
+}: Pick<
+  ReturnType<typeof useRecordingFormat>,
+  "performance" | "setPerformance"
+> & { prefix?: string }) {
+  return (
+    <div
+      className="recordModes"
+      role="group"
+      aria-label="Recording mode"
+      data-performance={performance}
+    >
+      {["Practice", "Performance"].map((name, i) => (
+        <button
+          type="button"
+          key={name}
+          data-id={prefix + "-" + name.toLowerCase()}
+          aria-label={name}
+          aria-pressed={performance === (i === 1)}
+          data-hint={
+            i === 1
+              ? "Performance · Count tracks toward your live set history."
+              : "Practice · Keep recording and saving Mark Mix without adding to live set history."
+          }
+          onClick={() => setPerformance(i === 1)}
+        >
+          <span>{name}</span>
+          <small aria-hidden="true">{i === 1 ? "Perf" : "Prac"}</small>
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export function RecordingSettings({
   format,
   change,
@@ -239,26 +286,10 @@ export function RecordingSettings({
   return (
     <Pop title="Recording settings" close={close}>
       <div className="capture">
-        <div
-          className="recordModes"
-          role="group"
-          aria-label="Recording controls"
-        >
-          <button
-            data-id="record-practice"
-            aria-pressed={!performance}
-            onClick={() => setPerformance(false)}
-          >
-            Practice
-          </button>
-          <button
-            data-id="record-performance"
-            aria-pressed={performance}
-            onClick={() => setPerformance(true)}
-          >
-            Performance
-          </button>
-        </div>
+        <RecordingMode
+          performance={performance}
+          setPerformance={setPerformance}
+        />
         <p>
           {performance
             ? "Performance replays count toward live history and teach Selecta your doubles. Make clips afterwards."

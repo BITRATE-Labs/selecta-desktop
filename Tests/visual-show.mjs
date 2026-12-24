@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { parseLayout } from "../src/stage-layout.ts";
 import {
+  agentScene,
   assign,
   applyEffects,
   autoCue,
@@ -103,3 +104,20 @@ assert.equal(stillOnCue(m, { ...m, beat: 63.35 }, 120), true);
 assert.equal(stillOnCue(m, { ...m, playing: false }, 90), false);
 assert.equal(stillOnCue(m, { ...m, beat: 64.3 }, 700), false);
 assert.equal(stillOnCue(m, { ...m, beat: 63.1 }, 2500), false);
+
+const request = { venue: "orbit", name: "show", action: "take" };
+const inventory = { layouts: { show: edited }, media: ["eclipse-v1.webm"] };
+assert.equal(agentScene(request, inventory).layout, edited);
+assert.throws(() => agentScene({ ...request, venue: "simple" }, inventory));
+assert.throws(() => agentScene({ ...request, name: "toString" }, inventory));
+assert.throws(() => agentScene({ ...request, action: "import" }, inventory));
+assert.throws(() => agentScene({ ...request, fadeMs: -1 }, inventory));
+assert.throws(() => agentScene(request, { ...inventory, media: [] }));
+assert.throws(() =>
+  agentScene(request, {
+    ...inventory,
+    layouts: {
+      show: { ...edited, zones: [{ ...edited.zones[0], content: "window" }] },
+    },
+  }),
+);

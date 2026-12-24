@@ -7,10 +7,16 @@ import { StemCoverage } from "./track-parts";
 import { usePartLayer } from "./stem-wave";
 import { AlignWave } from "./align-wave";
 import { Screen } from "./wave-screen";
-import { landmarks, smartSnap } from "./smart-snap";
-import { waveClick } from "./wave-markers";
+import { landmarks, snapAcrossDecks } from "./smart-snap";
+import {
+  waveStart,
+  playheadPercent,
+  waveClick,
+  wavePoints,
+  waveSections,
+  nearestSection,
+} from "./wave-markers";
 import { useAnatomy } from "./use-anatomy";
-import { phraseLabels } from "./anatomy-edits";
 import { invoke } from "@tauri-apps/api/core";
 import type { Bands } from "./wave-painter";
 import { current, listen } from "./motion";
@@ -31,7 +37,6 @@ import {
   type Loading,
   type Role,
   type Board,
-  bpm as deckBpm,
   type Deck,
   type Song,
   type StemProgress,
@@ -83,6 +88,7 @@ export function Wave({
   error,
   load,
   stacked = false,
+  playhead = 0.5,
 }: {
   board?: Board;
   songs?: (Song | undefined)[];
@@ -99,6 +105,7 @@ export function Wave({
   error?: string;
   load?: () => void;
   stacked?: boolean;
+  playhead?: number;
 }) {
   const node = useRef<HTMLDivElement>(null);
   const startPos = useRef(0);
@@ -112,7 +119,6 @@ export function Wave({
   const {
     grid,
     bpm,
-    drop,
     cue,
     bar_offset: barOffset = 0,
     phrase_offset: phraseOffset = 0,
@@ -122,40 +128,21 @@ export function Wave({
   const { rows } = useAnatomy(
     song,
     d,
-    stacked && !overview && !preparing && view.trackPhrases,
+    !preparing && (view.trackPhrases || view.autoCues),
   );
   const sections = useMemo(
-    () => (rows.length ? phraseLabels(rows) : undefined),
-    [rows],
+    () => waveSections(rows, view.autoCues, view.trackPhrases && !overview),
+    [rows, view.autoCues, view.trackPhrases, overview],
   );
-  const points = useMemo(() => {
-    const mine = song?.mine?.cues ?? [];
-    const hidden = new Set(song?.mine?.hidden);
-    const used = new Set(mine.flatMap((c) => (c.slot == null ? [] : [c.slot])));
-    const external = (song?.source?.cues ?? []).filter(
-      (c) => !hidden.has(c.key) && (c.slot == null || !used.has(c.slot)),
-    );
-    const saved = [...mine, ...external].map((c) => ({
-      at: c.at,
-      hot: c.slot != null,
-      art: song?.mine?.styles?.[c.key],
-    }));
-    const suggested = view.autoCues
-      ? (song?.suggestions ?? []).flatMap(({ at, bass_at }) =>
-          (bass_at == null ? [at] : [at, bass_at]).map((frame) => ({
-            at: frame,
-            hot: false,
-            auto: true,
-          })),
-        )
-      : [];
-    return [...saved, ...suggested].sort((a, b) => a.at - b.at);
-  }, [song?.mine, song?.source, song?.suggestions, view.autoCues]);
+  const points = useMemo(
+    () => wavePoints(song?.mine, song?.source),
+    [song?.mine, song?.source],
+  );
   const beat = (HZ * 60) / bpm,
     pos = drag ?? d.pos;
   const span = overview ? d.length : beat * view.zoom;
-  const layer = usePartLayer(d, peaks, span, stacked && !preparing);
-  const from = overview ? 0 : pos - span / 2;
+  const layer = usePartLayer(d, peaks, span, stacked && !preparing, playhead);
+  const from = overview ? 0 : waveStart(pos, span, playhead);
   const color =
     hues[
       [
@@ -249,11 +236,11 @@ export function Wave({
         scale,
         text,
         beat,
+        playhead,
         span,
         grid,
         color,
         cue,
-        drop,
         markers: view.markers,
         longBars: view.longBars,
         phrases: view.phrases,
@@ -267,6 +254,7 @@ export function Wave({
         frequency,
         fitQuiet,
         split: layer !== peaks,
+        loopPin: d.jog?.pin,
         loop_in: d.loop_in,
         loop_out: d.loop_out,
         overview,
@@ -284,11 +272,11 @@ export function Wave({
     scale,
     text,
     beat,
+    playhead,
     span,
     grid,
     color,
     cue,
-    drop,
     view.markers,
     view.longBars,
     view.phrases,
@@ -301,6 +289,7 @@ export function Wave({
     ruler,
     frequency,
     fitQuiet,
+    d.jog?.pin,
     d.loop_in,
     d.loop_out,
     overview,
@@ -310,7 +299,9 @@ export function Wave({
   const targetRaw = (e: PointerEvent<HTMLDivElement>) => {
     const box = e.currentTarget.getBoundingClientRect(),
       u = (e.clientX - box.x) / box.width;
-    const raw = overview ? u * d.length : startPos.current + (u - 0.5) * span;
+    const raw = overview
+      ? u * d.length
+      : waveStart(startPos.current, span, playhead) + u * span;
     return Math.max(0, Math.min(d.length - 1, Math.round(raw)));
   };
   const target = (e: PointerEvent<HTMLDivElement>) => {
@@ -329,55 +320,48 @@ export function Wave({
       d.loop_out <= d.loop_in &&
       !d.holding
     ) {
-      const candidates = board.decks.flatMap((ref, n) =>
-        n !== i &&
-        ref.length &&
-        ref.playing &&
-        !ref.holding &&
-        ref.loop_out <= ref.loop_in
-          ? [n as Side]
-          : [],
-      );
-      const leader =
-        candidates.find((n) => n === board.tempo_master) ??
-        (candidates.length === 1 ? candidates[0] : undefined);
-      if (leader != null) {
-        const ref = board.decks[leader];
+      const frame = current(),
+        time = now();
+      const decks = board.decks.map((ref, n) => {
+        if (n === i) return d;
+        if (!ref.playing) return ref;
         const pos = atScreen(
-          current(),
+          frame,
           {
-            side: leader,
+            side: n as Side,
             id: ref.id,
             rev: ref.rev,
             length: ref.length,
             pos: ref.pos,
             fixed: false,
           },
-          now(),
+          time,
         );
-        const snap = smartSnap(
-          [
-            landmarks(ref, songs[leader], true, tags.get(ref.id)),
-            landmarks(d, song, true, mixTags),
-          ],
-          { ...ref, pos },
-          d,
-          deckBpm(board, leader),
-          deckBpm(board, i),
-          HZ,
-          {
-            at: targetRaw(e),
-            tolerance: Math.min(beat, (8 * span) / box.width),
-          },
-        );
-        if (snap) return Math.round(snap.destination);
-      }
+        return { ...ref, pos };
+      });
+      const snap = snapAcrossDecks(
+        decks,
+        board.tempo_master,
+        i,
+        (side) =>
+          side === i
+            ? landmarks(d, song, true, mixTags)
+            : landmarks(
+                decks[side],
+                songs[side],
+                true,
+                tags.get(decks[side].id),
+              ),
+        HZ,
+        { at: targetRaw(e), tolerance: Math.min(beat, (8 * span) / box.width) },
+      );
+      if (snap) return Math.round(snap.destination);
     }
     return waveClick(
       {
         points,
         cue,
-        drop,
+        sections,
         markers: view.markers,
         overview,
         span,
@@ -385,7 +369,7 @@ export function Wave({
         w: box.width,
         h: box.height,
       },
-      overview ? 0 : startPos.current - span / 2,
+      overview ? 0 : waveStart(startPos.current, span, playhead),
       e.clientX - box.left,
       e.clientY - box.top,
       e.shiftKey,
@@ -416,7 +400,7 @@ export function Wave({
           ? "Read only"
           : ready
             ? overview
-              ? "Drag to scrub. Click to line up upcoming cues with the playing deck. Shift-click to seek freely. Right-click an auto cue to save it."
+              ? "Drag to scrub. Click to line up upcoming cues with the playing deck. Shift-click to seek freely. Right-click a phrase marker to save a memory cue."
               : "Scroll to zoom. Drag to scratch. Click a marker flag to seek."
             : load
               ? "Select a track to load"
@@ -430,20 +414,17 @@ export function Wave({
           !ready ||
           preparing ||
           song?.remote ||
-          !view.markers ||
           !view.autoCues
         )
           return;
         const box = e.currentTarget.getBoundingClientRect();
         const pointer = e.clientX - box.left;
-        const nearest = points
-          .filter((p) => "auto" in p && p.auto)
-          .map((p) => ({
-            at: p.at,
-            px: Math.abs((p.at / d.length) * box.width - pointer),
-          }))
-          .sort((a, b) => a.px - b.px)[0];
-        if (!nearest || nearest.px > 9) return;
+        const nearest = nearestSection(
+          { points, sections, markers: view.markers, cue, w: box.width },
+          (at) => (at * box.width) / d.length,
+          pointer,
+        );
+        if (!nearest) return;
         e.preventDefault();
         e.stopPropagation();
         void send("cues", {
@@ -481,14 +462,26 @@ export function Wave({
         if (preparing) move(target(e));
       }}
       onPointerMove={(e) => {
+        if (!active.current && ready && span) {
+          const box = e.currentTarget.getBoundingClientRect();
+          const nearest = nearestSection(
+            { points, sections, markers: view.markers, cue, w: box.width },
+            (at) => ((at - from) * box.width) / span,
+            e.clientX - box.left,
+          );
+          e.currentTarget.title = nearest
+            ? nearest.hint + " · " + clock(nearest.at, true)
+            : "";
+        }
         if (active.current?.pointer !== e.pointerId) return;
-        active.current.move(e.clientX, targetRaw(e));
+        active.current.move(e.clientX, overview ? targetRaw(e) : 0);
         if (preparing) move(target(e));
       }}
       onPointerUp={(e) => {
         if (active.current?.pointer !== e.pointerId) return;
         active.current.end(
           !readonly && ready ? () => clickTarget(e) : undefined,
+          e.clientX,
         );
         move(undefined);
       }}
@@ -584,11 +577,11 @@ export function Wave({
           <span
             ref={past}
             className="past"
-            style={{ width: overview ? "100%" : "50%" }}
+            style={{ width: overview ? "100%" : playhead * 100 + "%" }}
           />
           <span
             ref={needle}
-            style={{ left: overview ? 0 : "50%" }}
+            style={{ left: overview ? 0 : playhead * 100 + "%" }}
             className="needle"
           />
           {overview && <StemCoverage d={d} p={stems} compact />}
@@ -597,6 +590,7 @@ export function Wave({
               wave={{ side: i, id, rev, length, pos, fixed }}
               width={bounds[0]}
               overview={overview}
+              playhead={playhead}
               span={span}
             />
           )}
@@ -634,5 +628,88 @@ export function Wave({
         </span>
       )}
     </div>
+  );
+}
+
+export function PlayheadGrip({
+  value,
+  preview,
+  commit,
+}: {
+  value: number;
+  preview: (value?: number) => void;
+  commit: (value: number) => void;
+}) {
+  const drag = useRef<{
+    x: number;
+    width: number;
+    initial: number;
+    next: number;
+  } | null>(null);
+  return (
+    <div
+      className="playheadGrip"
+      role="slider"
+      tabIndex={0}
+      aria-label="Stacked waveform playhead position"
+      aria-valuenow={value}
+      aria-valuetext={value + "%"}
+      aria-valuemin={10}
+      aria-valuemax={90}
+      data-hint="Drag to move the playhead. Double-click to center."
+      style={{ left: value + "%" }}
+      onPointerDown={(e) => {
+        if (e.button !== 0 || drag.current) return;
+        e.stopPropagation();
+        const width = e.currentTarget.parentElement!.clientWidth;
+        drag.current = { x: e.clientX, width, initial: value, next: value };
+        e.currentTarget.setPointerCapture(e.pointerId);
+      }}
+      onPointerMove={(e) => {
+        const d = drag.current;
+        if (!d || !e.currentTarget.hasPointerCapture(e.pointerId)) return;
+        d.next = playheadPercent(
+          d.initial + (100 * (e.clientX - d.x)) / d.width,
+        );
+        preview(d.next);
+      }}
+      onPointerUp={(e) => {
+        const d = drag.current;
+        if (!d || !e.currentTarget.hasPointerCapture(e.pointerId)) return;
+        if (d.next !== d.initial) commit(d.next);
+        drag.current = null;
+        preview();
+      }}
+      onLostPointerCapture={() => {
+        drag.current = null;
+        preview();
+      }}
+      onDoubleClick={() => commit(50)}
+      onKeyDown={(e) => {
+        if (
+          ![
+            "ArrowLeft",
+            "ArrowRight",
+            "ArrowDown",
+            "ArrowUp",
+            "Home",
+            "End",
+          ].includes(e.key)
+        )
+          return;
+        e.preventDefault();
+        e.stopPropagation();
+        commit(
+          playheadPercent(
+            e.key === "Home"
+              ? 10
+              : e.key === "End"
+                ? 90
+                : value +
+                  (e.key === "ArrowLeft" || e.key === "ArrowDown" ? -1 : 1),
+          ),
+        );
+      }}
+    />
   );
 }

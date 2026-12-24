@@ -21,7 +21,15 @@ fn time(dst: &mut [u8], frames: f64) {
     dst[1] = (ms / 1000 % 60) as u8;
     dst[2..4].copy_from_slice(&((ms % 1000) as u16).to_le_bytes());
 }
-fn state(i: usize, b: &Board) -> Packet {
+// In HID media mode the screen reads byte 29 instead of MIDI CC 0x49.
+// E1's 1..24 codes already follow the same alternating major/minor cycle.
+fn screen_key(key: u8, semitones: i8) -> u8 {
+    if !(1..=24).contains(&key) {
+        return 0x80;
+    }
+    0x81 + (i16::from(key) - 1 + 2 * i16::from(semitones)).rem_euclid(24) as u8
+}
+fn state(i: usize, b: &Board, key: u8) -> Packet {
     let d = &b.decks[i];
     let mut p = packet(i, 0x27);
     p[2..5].copy_from_slice(&[0xb4, 0x88, 1]);
@@ -33,6 +41,7 @@ fn state(i: usize, b: &Board) -> Packet {
     p[32..35].fill(0xff);
     if d.ready() {
         p[19] = 7;
+        p[29] = screen_key(key, d.semitones());
         p[32..35].copy_from_slice(&[0xad, 5, 0]);
         time(&mut p[5..9], d.pos.clamp(0., d.length as f64));
         time(&mut p[9..13], d.length as f64);
@@ -66,7 +75,7 @@ fn thumbnail(bytes: &[u8]) -> Option<Vec<u8>> {
         .ok()?
         .resize_to_fill(240, 240, FilterType::Triangle)
         .into_rgb8();
-    for quality in [78, 55, 35] {
+    for quality in [78, 55, 35, 20, 10] {
         let mut jpeg = Vec::new();
         JpegEncoder::new_with_quality(&mut jpeg, quality)
             .encode_image(&rgb)
@@ -76,6 +85,39 @@ fn thumbnail(bytes: &[u8]) -> Option<Vec<u8>> {
         }
     }
     None
+}
+// Selecta packs square roots of sample peaks and band RMS. Decode those
+// before quantizing to 5-bit height. A limiter can pin the sample peak for
+// an entire drop, so let sustained energy carry most of the contour.
+fn wave_word(bins: &[[u8; 4]]) -> u16 {
+    let mut peak = 0f32;
+    let mut power = [0f32; 3];
+    for &[p, low, mid, high] in bins {
+        peak = peak.max((f32::from(p) / 255.).powi(2));
+        for (sum, v) in power.iter_mut().zip([low, mid, high]) {
+            *sum += (f32::from(v) / 255.).powi(4);
+        }
+    }
+    let [low, mid, high] = power.map(|v| (v / bins.len() as f32).sqrt());
+    let rms = (low * low + mid * mid + high * high).sqrt();
+    let height = (31. * (0.35 * peak + 0.65 * (1.5 * rms).min(1.))).round() as u16;
+    if height == 0 {
+        return 0;
+    }
+    // One RGB value per column. Match the desk's blue bass, orange mids
+    // and white highs. Keep hue independent of brightness and height.
+    let rgb = [
+        low + 7. * mid + 7. * high,
+        4. * low + 4. * mid + 7. * high,
+        7. * low + mid + 7. * high,
+    ];
+    let max = rgb.into_iter().fold(0f32, f32::max);
+    let [r, g, b] = if max > 0. {
+        rgb.map(|v| (v * 7. / max).round() as u16)
+    } else {
+        [7; 3]
+    };
+    (r << 13) | (g << 10) | (b << 7) | (height << 2)
 }
 fn encode(i: usize, length: usize, peaks: &[u8], jpeg: &[u8]) -> Vec<Packet> {
     let mut init = packet(i, 0x30);
@@ -109,13 +151,10 @@ fn encode(i: usize, length: usize, peaks: &[u8], jpeg: &[u8]) -> Vec<Packet> {
         p[6] = 19;
         p[10..14].copy_from_slice(&(start as u32).to_le_bytes());
         for j in 0..19.min(count - start) {
-            let offset = (start + j) * (peaks.len() / 4) / count * 4;
-            let [height, low, mid, high] = peaks[offset..offset + 4].try_into().unwrap_or([0u8; 4]);
-            let color = |v: u8| u16::from(v >> 5);
-            let v = (color(low) << 13)
-                | (color(mid) << 10)
-                | (color(high) << 7)
-                | (u16::from(height >> 3) << 2);
+            let bins = peaks.as_chunks::<4>().0;
+            let first = (start + j) * bins.len() / count;
+            let end = ((start + j + 1) * bins.len() / count).max(first + 1);
+            let v = wave_word(&bins[first..end]);
             p[14 + j * 2..16 + j * 2].copy_from_slice(&v.to_le_bytes());
         }
         out.push(p);
@@ -148,26 +187,36 @@ fn write(device: &HidDevice, p: &Packet) -> Result<()> {
 }
 #[derive(Default)]
 struct DeckUpload {
-    id: Option<Id>,
+    track: Option<(Id, u64)>,
+    key: u8,
     packets: Vec<Packet>,
     sent: usize,
     first_wave: usize,
     last_position: Option<usize>,
 }
 impl DeckUpload {
-    fn update(&mut self, i: usize, b: &Board, desk: &Desk) {
+    fn update(&mut self, i: usize, b: &Board, desk: &Desk, refresh: bool) {
         let d = &b.decks[i];
         let id = d.ready().then_some(d.id);
-        if self.id == id {
+        let track = id.map(|id| (id, d.rev));
+        if self.track == track {
+            // Analysis and manual key changes can arrive after the first load.
+            if refresh
+                && let Some(id) = id
+                && let Some(entries) = desk.lib.entries.try_read()
+            {
+                self.key = entries.get(&id).map_or(0, |e| feedback::key(&e.key));
+            }
             return;
         }
-        self.id = id;
+        self.track = track;
         self.sent = 0;
         let peaks = id
             .and_then(|key| desk.waveform(key).ok())
             .unwrap_or_default();
-        let art = id
-            .and_then(|key| desk.lib.lookup(key).ok())
+        let entry = id.and_then(|key| desk.lib.lookup(key).ok());
+        self.key = entry.as_ref().map_or(0, |e| feedback::key(&e.key));
+        let art = entry
             .and_then(|entry| embedded_cover(&entry.path))
             .and_then(|raw| thumbnail(&raw))
             .unwrap_or_default();
@@ -224,7 +273,8 @@ fn run(weak: &Weak<Desk>) -> Result<()> {
             break;
         }
         let now = Instant::now();
-        if now >= next {
+        let refresh = now >= next;
+        if refresh {
             let mut out = desk.midi.out.lock();
             if out.lights.model() != Model::Flx10 {
                 break;
@@ -243,8 +293,8 @@ fn run(weak: &Weak<Desk>) -> Result<()> {
             .map(|s| s.live.lock().mix.board)
             .unwrap_or_default();
         for (i, deck) in decks.iter_mut().enumerate() {
-            deck.update(i, &board, &desk);
-            write(&device, &state(i, &board))?;
+            deck.update(i, &board, &desk, refresh);
+            write(&device, &state(i, &board, deck.key))?;
             if let Some(window) = deck.scroll(board.decks[i].pos) {
                 write(&device, &window)?;
             }
@@ -295,6 +345,59 @@ pub(super) fn start(desk: &Arc<Desk>) {
 mod tests {
     use super::*;
     #[test]
+    fn limited_peaks_keep_dynamics_and_match_the_desk_palette() {
+        // Three similarly limited peaks, very different sustained energy.
+        let peaks = [
+            255, 60, 0, 0, 255, 160, 0, 0, 255, 0, 160, 0, 255, 0, 0, 160,
+        ];
+        let packets = encode(0, 1280, &peaks, &[]);
+        let words: [u16; 4] = std::array::from_fn(|i| {
+            u16::from_le_bytes(packets[4][14 + i * 2..16 + i * 2].try_into().unwrap())
+        });
+        let height = |n: u16| (n >> 2) & 31;
+        let rgb = |n: u16| [n >> 13, (n >> 10) & 7, (n >> 7) & 7];
+        assert!(height(words[0]) + 6 < height(words[1]), "{words:?}");
+        assert!(height(words[1]) < 31);
+        let [bass, mid, high] = [words[1], words[2], words[3]].map(rgb);
+        assert!(bass[2] > bass[0] && bass[2] > bass[1]);
+        assert!(mid[0] > mid[1] && mid[1] > mid[2]);
+        assert_eq!(high, [7; 3]);
+        assert_eq!(&encode(0, 320, &[0; 4], &[])[4][14..16], &[0, 0]);
+    }
+    #[test]
+    fn highly_detailed_cover_fits_the_jog_transfer() {
+        let mut seed = 919u32;
+        let rgb = image::RgbImage::from_fn(240, 240, |_, _| {
+            image::Rgb(std::array::from_fn(|_| {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                (seed >> 24) as u8
+            }))
+        });
+        let mut input = Vec::new();
+        image::DynamicImage::ImageRgb8(rgb)
+            .write_to(&mut Cursor::new(&mut input), image::ImageFormat::Png)
+            .unwrap();
+        let cover = thumbnail(&input).expect("valid cover should not vanish");
+        assert!(cover.len() <= 255 * 122 - 3);
+    }
+    #[test]
+    fn state_carries_key_and_transposition_only_for_loaded_decks() {
+        let mut b = Board::default();
+        for i in 0..4 {
+            let key = feedback::key("4A");
+            assert_eq!(state(i, &b, key)[29], 0x80);
+            b.decks[i].length = 48000;
+            assert_eq!(state(i, &b, key)[29], 0x92);
+            assert_eq!(state(i, &b, feedback::key("Fm"))[29], 0x92);
+            b.decks[i].key_shift = 1;
+            assert_eq!(state(i, &b, key)[29], 0x94);
+            assert_eq!(state(i, &b, feedback::key("1A"))[29], 0x82);
+            assert_eq!(state(i, &b, 0)[29], 0x80);
+            b.decks[i].key_shift = -1;
+            assert_eq!(state(i, &b, feedback::key("C"))[29], 0x97);
+        }
+    }
+    #[test]
     fn deck_packets_keep_waveform_phase_and_channel_order() {
         for i in 0..4 {
             let packets = encode(i, 48000, &[255, 255, 0, 0, 128, 0, 0, 255], &[]);
@@ -316,8 +419,8 @@ mod tests {
                         .map(u16::from_le_bytes),
                 );
             }
-            assert_eq!(&wave[..75], &[0xe07c; 75]);
-            assert_eq!(&wave[75..150], &[0x03c0; 75]);
+            assert_eq!(&wave[..75], &[0x33fc; 75]);
+            assert_eq!(&wave[75..150], &[0xffdc; 75]);
             assert_eq!(&wave[150..], &[0; 2]);
         }
     }
@@ -331,7 +434,7 @@ mod tests {
         assert!(d.scroll(0.).is_none());
         d.sent = d.packets.len();
         let p = d.scroll(74. * HZ / 150.).unwrap();
-        assert_eq!(&p[14..18], &[0x7c, 0xe0, 0xc0, 3]);
+        assert_eq!(&p[14..18], &[0xfc, 0x33, 0xdc, 0xff]);
         assert!(d.scroll(74. * HZ / 150.).is_none());
         assert_eq!(d.scroll(0.).unwrap()[10..14], [0; 4]);
     }
@@ -374,8 +477,8 @@ mod tests {
         let mut board = Board::default();
         board.decks[0].length = 48000 * 70;
         board.decks[0].pos = HZ * 59.999;
-        assert_eq!(state(0, &board)[5..9], [0, 59, 231, 3]);
+        assert_eq!(state(0, &board, 0)[5..9], [0, 59, 231, 3]);
         board.decks[0].pos = HZ * 60.;
-        assert_eq!(state(0, &board)[5..9], [1, 0, 0, 0]);
+        assert_eq!(state(0, &board, 0)[5..9], [1, 0, 0, 0]);
     }
 }

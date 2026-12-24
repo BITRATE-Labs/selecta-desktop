@@ -91,12 +91,12 @@ pub enum Edit {
     },
     RemoveAt {
         key: String,
-        id: Id,
+        id: String,
         index: usize,
     },
     RemoveRows {
         key: String,
-        rows: Vec<(usize, Id)>,
+        rows: Vec<(usize, String)>,
     },
     Move {
         key: String,
@@ -305,7 +305,7 @@ impl Edit {
                 let i = locate(native, &key)?;
                 let ids = &mut native[i].ids;
                 ensure!(
-                    ids.get(index) == Some(&id.to_string()),
+                    ids.get(index) == Some(&id),
                     "The playlist changed. Select the track again"
                 );
                 ids.remove(index);
@@ -317,7 +317,7 @@ impl Edit {
                 let mut remove = vec![false; ids.len()];
                 for (index, id) in rows {
                     ensure!(
-                        ids.get(index) == Some(&id.to_string()) && !remove[index],
+                        ids.get(index) == Some(&id) && !remove[index],
                         "The playlist changed. Select the tracks again"
                     );
                     remove[index] = true;

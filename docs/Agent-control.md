@@ -4,25 +4,37 @@ AI agents on this computer can operate Selecta: read the decks and the
 library, load tracks, and work the controls. Every change an agent makes goes
 through the same path as a mouse or MIDI change, so the usual rules apply (you
 can't load onto a playing deck, private tracks stay private in a room, and so
-on). When an agent changes a control, that control's outline flashes once on
+on). When an agent changes a mapped mixer or deck control, its outline flashes on
 the desk, so you always see what changed. You can still move anything
 yourself at any time. Agents never lock a control.
 
 ## Turning it on
 
-Testing builds only, behind the `agent` feature flag (on by default in
-testing builds, off in release builds; see [Feature-flags.md](Feature-flags.md)).
+Available in desktop builds. Access starts off each time Selecta opens.
 
 Open **Audio outputs → OBS → Agent control** and pick an access level:
 
 | Level | What an agent can do                                          |
 | ----- | ------------------------------------------------------------- |
 | Off   | Nothing. No port is open. This is the default at every start. |
-| Watch | Read state, controls, library, tracks and events, and wait.   |
-| Play  | Watch, plus load tracks and move controls.                    |
+| Watch | Read state, controls, library, visuals, buttons and events.   |
+| Play  | Watch, plus load tracks, move controls, switch visuals and activate supported buttons. |
 
-A third level, Play + edit library (cues, grids, playlists), is planned and
-not offered yet.
+The live control API cannot edit the library. For private playlists, use
+[SelectaTool playlist ingest](Local%20tool.md#add-files-and-provider-references-to-a-private-playlist)
+with the desktop closed for the write. It needs no live control permissions.
+
+On the same PC, use the local client from the repository. It reads the
+current profile address without displaying it. For example, if the inventory
+includes Prism and Full frame is at revision 10, run these commands.
+
+```powershell
+./Scripts/agent.ps1 visuals
+./Scripts/agent.ps1 preview prism
+./Scripts/agent.ps1 take prism -Revision 10
+./Scripts/agent.ps1 visuals
+./Scripts/agent.ps1 ui
+```
 
 **Copy agent address** copies `http://127.0.0.1:<port>/<token>/`. Give it to
 the agent. The port and token are kept in `agent-local.json` in the profile,
@@ -70,6 +82,43 @@ out-of-range values are clamped or refused, a note, and whether agents may
 use it.
 
     curl $A/controls
+
+### `GET $A/visuals` (Watch)
+
+Returns available media and saved layout names and sizes, the current preview,
+Program and revision for each output, Stage status and monitor position.
+Reading this leaves the visual workspace closed and does not start Stage.
+
+### `POST $A/scene` (Play)
+
+Use a saved layout name from the inventory. The venue is `simple` for Full
+frame or `orbit` for Orbit UVs. Preview prepares the draft without changing
+Program. Take publishes the named layout and persists Program. Both start
+local Stage if needed and stop automatic switching. They leave the editor
+closed if it was closed. Window capture requires a manual Take.
+Supply the revision from the last read to reject intervening changes.
+
+    curl "$A/visuals"
+    curl "$A/scene" -d '{"action":"preview","venue":"simple","name":"prism"}'
+    curl "$A/scene" -d '{"action":"take","venue":"simple","name":"prism","fadeMs":500}'
+    curl "$A/visuals"
+
+### `GET $A/ui` (Watch)
+
+Lists currently available button selectors with disabled and pressed states.
+A modal limits the list to the modal. New buttons opt in with a unique
+`data-agent` name. Selectors have no access to arbitrary page text or scripts.
+
+### `POST $A/click` (Play)
+
+Use one exact selector from the most recent UI read. Missing, ambiguous,
+hidden or disabled controls fail. A click acknowledges dispatch. Read back
+the relevant state to check its effect. Prefer a dedicated command when one
+exists. App commands run one at a time and time out after five seconds.
+Check state before retrying a timed-out request.
+
+    curl "$A/ui"
+    curl "$A/click" -d '{"selector":"visuals.open"}'
 
 ### `GET $A/library?q=&limit=` (Watch)
 

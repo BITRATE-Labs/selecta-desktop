@@ -668,3 +668,26 @@ fn listening_desk_can_point_without_owning_or_controlling_a_deck() -> Result<()>
     assert!(c.pointers.take(3840).is_none());
     Ok(())
 }
+
+#[test]
+fn split_bass_requires_compatible_peers_without_blocking_grouped_controls() -> Result<()> {
+    let mut c = setup(2);
+    c.participants
+        .get_mut(&DJ)
+        .unwrap()
+        .person
+        .build
+        .network
+        .minor = 14;
+    c.commit(OWNER, Change::new(0, Op::FxParts, 4.))?;
+    assert!(c.commit(OWNER, Change::new(0, Op::FxParts, 8.)).is_err());
+    c.participants
+        .get_mut(&DJ)
+        .unwrap()
+        .person
+        .build
+        .network
+        .minor = 15;
+    c.commit(OWNER, Change::new(0, Op::FxParts, 8.))?;
+    Ok(())
+}

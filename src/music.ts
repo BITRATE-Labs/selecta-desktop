@@ -92,6 +92,9 @@ export type Imported = {
   issue: string;
 };
 export type Notes = {
+  phrase_anchor?: number | null;
+  primary_drop?: number | null;
+  phrases?: import("./api").PhraseOverride[];
   styles?: Record<string, import("./cue-art").CueArt>;
   manual: boolean;
   pinned: string[];
@@ -134,7 +137,9 @@ export function links(catalog: Catalog | undefined) {
 export type Catalog = {
   additions?: import("./playlist-additions").Additions[];
   beatport?: import("./beatport").Shelf;
+  playlist_references?: Record<string, { title?: string; artist?: string }>;
   private_lists?: string[];
+  selecta_links?: Record<string, unknown>;
   private_tracks?: string[];
   previews_off?: boolean;
   source_paused?: boolean;
@@ -188,6 +193,33 @@ export function decorate(lib: Library): Library {
     }
   }
   const songs: Song[] = [...lib.songs];
+  // References are playlist rows only. Never turn one into a local audio ID.
+  const displayed = new Set<string>();
+  for (const list of lib.catalog?.playlists ?? []) {
+    for (const id of list.ids) {
+      if (!id.startsWith("ref:") || displayed.has(id)) continue;
+      const match = /^ref:(beatport|soundcloud):([1-9]\d{0,18})$/.exec(id);
+      if (!match) continue;
+      displayed.add(id);
+      const [, service, number] = match;
+      const provider = service === "beatport" ? "Beatport" : "SoundCloud";
+      const label = lib.catalog?.playlist_references?.[id];
+      songs.push({
+        id,
+        path: "",
+        title: label?.title || provider + " #" + number,
+        artist: label?.artist || provider,
+        key: "",
+        tagged: false,
+        marks: { bpm: 120, grid: 0, cue: 0, drop: 0 },
+        meta:
+          service === "beatport"
+            ? { BeatportID: number }
+            : { SoundCloudID: number },
+        unavailable: provider + " link · No local audio",
+      });
+    }
+  }
   const locked = new Set(lib.catalog?.private_lists);
   const privateIds = new Set(lib.catalog?.private_tracks);
   const privateFromList = new Set(

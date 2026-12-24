@@ -626,6 +626,7 @@ impl Clock {
             }),
             card: slot.card.clone(),
             loaded_by: self.loaded_by[i].clone(),
+            cue_rev: Some(self.board.decks[i].rev),
             cue_source: self.cue_maps[i].0,
             deck_cues: self.cue_maps[i].1.clone(),
             focus,
@@ -660,14 +661,39 @@ impl Clock {
                 })
             })
             .collect();
-        self.broadcast(
-            &Msg::Progress {
-                decks: Box::new(decks),
-                samples: self.room_pads(),
-                transfers,
-            },
-            false,
-        )
+        let mut progress = Msg::Progress {
+            decks: Box::new(decks),
+            samples: self.room_pads(),
+            transfers,
+        };
+        // Encode once per negotiated format, even with a large audience.
+        let mut legacy = false;
+        if let Ok(bytes) = socket::pack(&progress) {
+            for p in self.participants.values().filter(|p| p.person.connected) {
+                if p.person.build.network.minor >= PHRASE_MINOR {
+                    p.ports.bytes(&bytes);
+                } else {
+                    legacy = true;
+                }
+            }
+        }
+        if legacy && let Msg::Progress { decks, .. } = &mut progress {
+            for deck in decks.iter_mut().flatten() {
+                deck.cue_rev = None;
+                if let Some(points) = &mut deck.deck_cues {
+                    points.downgrade();
+                }
+            }
+            if let Ok(bytes) = socket::pack(&progress) {
+                for p in self
+                    .participants
+                    .values()
+                    .filter(|p| p.person.connected && p.person.build.network.minor < PHRASE_MINOR)
+                {
+                    p.ports.bytes(&bytes);
+                }
+            }
+        }
     }
     fn apply_playing_seek(&mut self, i: usize, key: Key, p: PendingSeek) {
         let d = self.board.decks[i];

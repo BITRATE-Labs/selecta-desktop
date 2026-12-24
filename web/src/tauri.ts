@@ -260,6 +260,7 @@ export async function start(onLoad?: (l: Load) => void) {
   const net = new MessageChannel();
   sockets.postMessage({ type: "port", port: net.port1 }, [net.port1]);
   worklet.port.postMessage({ type: "net-port", port: net.port2 }, [net.port2]);
+  const writes = new Map<number, Promise<boolean>[]>();
   const keys = ["", "settings", "edits", "catalog"];
   await new Promise<void>((ok, fail) => {
     worklet.port.onmessage = ({ data: m }) => {
@@ -268,10 +269,35 @@ export async function start(onLoad?: (l: Load) => void) {
         node = worklet;
         ok();
       } else if (m.type === "result") {
-        waiting.get(m.id)?.({ ok: m.ok, data: m.data });
-        waiting.delete(m.id);
+        const finish = (ok: boolean) => {
+          waiting.get(m.id)?.(
+            ok
+              ? { ok: m.ok, data: m.data }
+              : {
+                  ok: false,
+                  data: bytes(
+                    "Could not save changes in this browser. Check available storage and retry.",
+                  ).buffer,
+                },
+          );
+          waiting.delete(m.id);
+        };
+        const pending = writes.get(m.id);
+        writes.delete(m.id);
+        if (pending)
+          void Promise.all(pending).then((values) =>
+            finish(values.every(Boolean)),
+          );
+        else finish(true);
       } else if (m.type === "saved") {
-        void keep(keys[m.kind], m.data);
+        const pending = writes.get(m.id) ?? [];
+        pending.push(
+          keep(keys[m.kind], m.data).then(
+            () => true,
+            () => false,
+          ),
+        );
+        writes.set(m.id, pending);
       } else if (m.type === "clip") {
         const id = utf8.decode(m.id);
         arriving.get(id)?.(m.ok ? undefined : utf8.decode(m.error));

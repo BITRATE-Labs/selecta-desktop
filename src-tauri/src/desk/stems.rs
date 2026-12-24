@@ -24,7 +24,7 @@ const LONGEST: usize = RATE as usize * 60 * 20;
 fn slot(root: &Path, id: Id, page: usize) -> PathBuf {
     root.join("Stems-v1")
         .join(id.to_string())
-        .join(format!("{page:04}.bin"))
+        .join(format!("{page:04}.four"))
 }
 fn persist(root: &Path, clip: &Clip, index: usize, bytes: &[u8]) -> Result<()> {
     ensure!(bytes.len() == BYTES, "Incomplete stem segment");
@@ -49,11 +49,18 @@ fn restore(root: &Path, clip: &Clip, index: usize) -> Result<()> {
         return Ok(());
     }
     let file = slot(root, clip.id, index);
+    let legacy = !file.exists();
+    let file = if legacy {
+        file.with_extension("bin")
+    } else {
+        file
+    };
     let stream = fs::File::open(&file)?;
     let mut block = Vec::with_capacity(BYTES + 32);
     stream.take((BYTES + 33) as u64).read_to_end(&mut block)?;
     ensure!(
-        block.len() == 32 + BYTES && signature(clip.id, index, &block[32..]) == block[..32],
+        block.len() == 32 + if legacy { detail::LEGACY_BYTES } else { BYTES }
+            && signature(clip.id, index, &block[32..]) == block[..32],
         "This saved stem segment has changed"
     );
     // The cache removes the sections used longest ago first.
@@ -108,6 +115,7 @@ pub(super) fn restore_history(
                         complete &= restore(root, c, i).is_ok();
                     }
                 }
+                complete &= region.available_for(c, d.parts, event.board.beat_fx.parts);
             }
         }
     }
@@ -139,7 +147,7 @@ impl Running {
 impl Worker {
     fn open(path: &Path) -> Result<Self> {
         let mut cmd = Command::new(path);
-        cmd.arg("--local-stems")
+        cmd.arg("--local-stems-v2")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
@@ -354,7 +362,7 @@ fn files(root: &Path, clip: &Clip) -> Vec<usize> {
     if let Ok(list) = fs::read_dir(slot(root, clip.id, 0).parent().unwrap()) {
         for row in list.flatten() {
             let p = row.path();
-            if p.extension().is_some_and(|x| x == "bin")
+            if p.extension().is_some_and(|x| x == "four")
                 && let Some(k) = p
                     .file_stem()
                     .and_then(|v| v.to_str())
@@ -857,13 +865,36 @@ mod tests {
         assert!(!job.progress.enabled);
     }
     #[test]
+    fn old_pages_are_replay_only_and_cannot_stand_in_for_bass() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let clip = job();
+        let path = slot(dir.path(), clip.id, 0).with_extension("bin");
+        fs::create_dir_all(path.parent().unwrap())?;
+        let data = vec![0; detail::LEGACY_BYTES];
+        let mut bytes = signature(clip.id, 0, &data).to_vec();
+        bytes.extend_from_slice(&data);
+        fs::write(path, bytes)?;
+        assert!(files(dir.path(), &clip).is_empty());
+        restore(dir.path(), &clip, 0)?;
+        let span = Span { from: 0, until: 1 };
+        assert!(span.available_for(&clip, 4, 7));
+        assert!(!span.available_for(&clip, 8, 7));
+        assert!(!span.available_for(&clip, 7, 16));
+        Ok(())
+    }
+    #[test]
     fn seek_changes_priority_and_corrupt_or_wrong_page_never_becomes_ready() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let c = job();
         let a = slot(dir.path(), c.id, 3);
         let b = slot(dir.path(), c.id, 2);
         assert_eq!(next(&c, 3, &[3, 4]), Some(3));
-        persist(dir.path(), &c, 3, &[0, 2, 0, 2, 0, 0, 0, 0].repeat(SAMPLES))?;
+        persist(
+            dir.path(),
+            &c,
+            3,
+            &[0, 2, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0].repeat(SAMPLES),
+        )?;
         assert_eq!(next(&c, 3, &[3, 4]), Some(4));
         assert_eq!(next(&c, 1, &[1, 2]), Some(1));
         fs::copy(&a, &b)?;

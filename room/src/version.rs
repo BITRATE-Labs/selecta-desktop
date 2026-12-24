@@ -16,7 +16,9 @@ pub const ROOM: Network = Network {
     // 2.12 optionally routes private library messages between capable DJs.
     // 2.13 expands deck arrays and moves the master and sampler FX targets.
     // Four-deck peers cannot decode these snapshots or replay their edits.
-    minor: 13,
+    // 2.14 carries resolved phrase markers. 2.13 peers receive legacy cues.
+    // 2.15 can select Studio bass and other instruments separately.
+    minor: 15,
     min_minor: 13,
 };
 

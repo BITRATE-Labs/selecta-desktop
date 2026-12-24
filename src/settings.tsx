@@ -21,7 +21,11 @@ import { AutoGainMeter, riderStatus } from "./output";
 import { on } from "./flags";
 import { ObsSetup } from "./panels";
 import { AgentControl } from "./agent-control";
-import { minutesLeft, type useRecordingFormat } from "./recordings";
+import {
+  minutesLeft,
+  RecordingMode,
+  type useRecordingFormat,
+} from "./recordings";
 import "./settings.css";
 import { LabSettings } from "./lab-settings";
 
@@ -106,17 +110,14 @@ function RecordingOptions({ s, recording: r }: Pick<Props, "s" | "recording">) {
       )}
       {"__TAURI_INTERNALS__" in window && (
         <>
-          <label>
-            Performance mode
-            <input
-              type="checkbox"
-              checked={r.performance}
-              onChange={(e) => r.setPerformance(e.target.checked)}
-            />
-          </label>
+          <RecordingMode
+            prefix="settings"
+            performance={r.performance}
+            setPerformance={r.setPerformance}
+          />
           <p>
             {r.performance
-              ? "Performance counts the whole session as a live set. Make clips afterwards."
+              ? "Performance starts a live set. Switch to Practice to mark its end."
               : "Practice stays out of live history. Mark Mix still counts."}{" "}
             {(
               s.record

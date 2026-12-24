@@ -122,6 +122,30 @@ export async function resizeLibrary(
     base.panes.every((p) => p.rows >= 10 && p.lists >= 8),
     "Too few full rows",
   );
+  const headerBoxes = () =>
+    Array.from(
+      document.querySelectorAll(
+        ".shelf .filters :is(.search,button,.bpmFilter,.rowCount)",
+      ),
+      (el) => {
+        const { left, top, width, height } = el.getBoundingClientRect();
+        return [left, top, width, height];
+      },
+    );
+  const original = select(".shelf.current .shelfNo");
+  const other = select(".shelf:not(.current) .shelfNo");
+  const beforeFocus = headerBoxes();
+  for (const pane of [other, original]) {
+    pane.focus();
+    await wait(
+      () => pane.closest(".shelf")?.classList.contains("current") === true,
+      "activate library pane",
+    );
+    check(
+      JSON.stringify(headerBoxes()) === JSON.stringify(beforeFocus),
+      "Filter controls moved on pane focus",
+    );
+  }
   const drag = async (n: string, delta: number) => {
     const bar = id("resize-" + n);
     const y = bar.getBoundingClientRect().top + 3;

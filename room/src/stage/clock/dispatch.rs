@@ -534,6 +534,7 @@ impl Clock {
         } else {
             b.apply(who, m)?;
         }
+        ensure!(!has_split_bass(&b) || self.participants.values().all(|p| !p.person.connected || p.person.build.network.minor>=FOUR_PART_MINOR),"Everyone in the room needs an update to split Bass from Other");
         Ok(b)
     }
     pub(super) fn commit(&mut self, who: Actor, m: Change) -> Result<()> {

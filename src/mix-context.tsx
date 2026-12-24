@@ -8,6 +8,7 @@ import {
 import { bpm, complain, type Board, type Song, type Side } from "./api";
 import { masterFilters } from "./master-filters";
 import { dropPairs } from "./drop-timing";
+import { upcomingDrops } from "./discovery";
 import { displayKey, keyboardNotes } from "./music";
 import { capture, activeTags, type Group } from "./mix-marks";
 const storage = "selecta-mix-marks-v1";
@@ -42,6 +43,7 @@ export const MixContext = createContext({
   artist: "",
   genre: "",
   delays: [] as number[],
+  drops: [] as ReturnType<typeof upcomingDrops>,
 });
 export const MarkContext = createContext<() => void>(() => {});
 export const PlayedContext = createContext<ReadonlySet<string>>(new Set());
@@ -112,8 +114,9 @@ export function MixProvider({
     artist = song?.artist ?? "";
   const localSong = song?.remote ? undefined : song;
   const genre = localSong?.meta?.Genre ?? "";
-  const delays = useMemo(
-    () => (localSong ? dropPairs(localSong).map((p) => p.beats) : []),
+  const delayKey = useMemo(
+    () =>
+      JSON.stringify(localSong ? dropPairs(localSong).map((p) => p.beats) : []),
     [localSong],
   );
   const [display, setDisplay] = useState(() => ({
@@ -127,6 +130,8 @@ export function MixProvider({
       ids,
       tags: activeTags(groups, JSON.parse(ids), display.tags),
     });
+  // Only rerank when a drop boundary is crossed, never on every playhead tick.
+  const dropsKey = JSON.stringify(upcomingDrops(board.decks, songs));
   const value = useMemo(() => {
     const loaded: string[] = JSON.parse(ids);
     return {
@@ -138,9 +143,21 @@ export function MixProvider({
       tempo,
       artist,
       genre,
-      delays,
+      delays: JSON.parse(delayKey) as number[],
+      drops: JSON.parse(dropsKey) as ReturnType<typeof upcomingDrops>,
     };
-  }, [groups, ids, playing, key, tempo, artist, genre, delays, display.tags]);
+  }, [
+    groups,
+    ids,
+    playing,
+    key,
+    tempo,
+    artist,
+    genre,
+    delayKey,
+    dropsKey,
+    display.tags,
+  ]);
   function mark() {
     const group = capture(board.decks, songs);
     if (!group.length) return;

@@ -15,8 +15,10 @@ mod https;
 mod invite;
 mod logs;
 mod midi;
+mod oauth;
 mod protected;
 mod services;
+mod soundcloud;
 mod updates;
 mod usage;
 use desk::Desk;
@@ -400,7 +402,7 @@ fn launch() -> anyhow::Result<()> {
             #[cfg(windows)]
             let frame=frame.initialization_script(explorer::script(app));
             let frame=if let Some(code)=initial.as_ref() {
-                frame.initialization_script(format!("history.replaceState(null,'','#join={code}')"))
+                frame.initialization_script(format!("if(window===window.top) history.replaceState(null,'','#join={code}')"))
             } else { frame };
             let frame=if trial {
                 frame.initialization_script(format!("{}({file_lab},{scrub_lab});", include_str!("lab-input.js")))

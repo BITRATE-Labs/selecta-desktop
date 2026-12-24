@@ -1,4 +1,4 @@
-import type { Song, AutoCue } from "./api";
+import type { Song, PhraseMarker } from "./api";
 
 const origins = {
   rekordbox: "Rekordbox grid for this file",
@@ -24,10 +24,62 @@ export function gridHint(song: Song | undefined, confirmed?: boolean) {
 export type DeckCues = {
   grid_origin?: GridOrigin;
   saved: [number, number | null, number | null][];
-  auto: [number, AutoCue["kind"], number | null][];
+  auto: [number, "intro" | "drop" | "break" | "change", number | null][];
+  phrases?: PhraseMarker[];
+  primary_drop?: number;
 };
 
-export function cueSnapshot(song: Song): DeckCues {
+function priority(marker: PhraseMarker) {
+  if (marker.origin === "manual") return 0;
+  if (marker.kind === "drop") return 1;
+  return marker.origin === "estimated" ? 3 : 2;
+}
+
+function limited(phrases: PhraseMarker[], count: number) {
+  if (phrases.length <= count) return phrases;
+  return [...phrases]
+    .sort((a, b) => priority(a) - priority(b))
+    .slice(0, count)
+    .sort((a, b) => a.at - b.at);
+}
+
+// Keep field order stable when comparing a JS publication with a Rust echo.
+// Only performance data is permitted, even if the editor adds fields.
+function marker({ at, kind, bass_at, origin }: PhraseMarker): PhraseMarker {
+  return { at, kind, ...(bass_at != null && { bass_at }), origin };
+}
+
+export function roomCuesMatch(
+  outgoing: string | undefined,
+  received?: DeckCues,
+) {
+  if (!received) return !outgoing;
+  const { grid_origin, saved, auto, phrases, primary_drop } = received;
+  return (
+    outgoing ===
+    JSON.stringify({
+      grid_origin,
+      saved,
+      auto,
+      phrases: phrases?.map(marker),
+      primary_drop,
+    })
+  );
+}
+
+function primary(phrases: PhraseMarker[], selected?: number | null) {
+  const drops = phrases.filter(
+    (p) => p.kind === "drop" && p.origin !== "estimated",
+  );
+  return drops.find((p) => p.at === selected)?.at ?? drops[0]?.at;
+}
+
+export function cueSnapshot(song: Song, minor = 14): DeckCues {
+  const phrases =
+    minor >= 14 && song.phrases
+      ? limited(song.phrases, 1024).map(marker)
+      : undefined;
+  const primary_drop = phrases && primary(phrases, song.primary_drop);
   const own = song.mine?.cues ?? [];
   const hidden = new Set(song.mine?.hidden);
   const slots = new Set(own.map((c) => c.slot));
@@ -44,24 +96,41 @@ export function cueSnapshot(song: Song): DeckCues {
         c.slot ?? null,
         c.end != null && c.end > c.at ? c.end : null,
       ]),
-    auto: (song.suggestions ?? [])
-      .slice(0, 128)
-      .map((c) => [c.at, c.kind, c.bass_at ?? null]),
+    auto:
+      minor >= 14
+        ? []
+        : limited(song.phrases ?? [], 128).map(({ at, kind, bass_at }) => [
+            at,
+            kind === "intro" || kind === "break" || kind === "drop"
+              ? kind
+              : "change",
+            bass_at ?? null,
+          ]),
+    ...(phrases && { phrases }),
+    ...(primary_drop != null && { primary_drop }),
   };
 }
 
 // Use a deck-only view. Never write another DJ's pins to the local library.
-export function withRoomCues(song: Song, points: DeckCues): Song {
+export function withRoomCues(song: Song, points?: DeckCues): Song {
+  const phrases: PhraseMarker[] | undefined =
+    points?.phrases ??
+    points?.auto.map(([at, kind, bass]) => ({
+      at,
+      kind: kind === "change" ? "phrase" : kind,
+      ...(bass != null && { bass_at: bass }),
+      origin: "detected" as const,
+    }));
   return {
     ...song,
     mine: undefined,
-    roomGrid: points.grid_origin,
+    roomGrid: points?.grid_origin,
     source: {
       fields: {},
       markers: [],
       tempos: [],
       issue: "",
-      cues: points.saved.map(([at, slot, end], i) => ({
+      cues: (points?.saved ?? []).map(([at, slot, end], i) => ({
         at,
         slot,
         end,
@@ -70,10 +139,10 @@ export function withRoomCues(song: Song, points: DeckCues): Song {
         key: "room-" + i,
       })),
     },
-    suggestions: points.auto.map(([at, kind, bass]) => ({
-      at,
-      kind,
-      bass_at: bass ?? undefined,
-    })),
+    phrases,
+    primary_drop: phrases && (primary(phrases, points?.primary_drop) ?? null),
+    analysis: undefined,
+    phrase_review: undefined,
+    phraseReadOnly: true,
   };
 }

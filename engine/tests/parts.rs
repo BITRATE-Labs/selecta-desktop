@@ -366,10 +366,19 @@ fn replay_root() -> std::path::PathBuf {
 
 #[test]
 fn newly_prepared_audio_cannot_rewrite_the_start_of_a_recording() {
+    check_studio_replay(1., &[0, 8, 0, 8, 0, 0, 0, 0]);
+}
+
+#[test]
+fn bass_replays_after_studio_switch_with_key_lock() {
+    check_studio_replay(8., &[0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 0, 8]);
+}
+
+fn check_studio_replay(mask: f64, frame: &[u8]) {
     use detail::{CHUNK, SAMPLES, Span};
     let mut live = source(CHUNK * 2);
     let clip = live.mix.clips[0].clone().unwrap();
-    act(&mut live, Op::Parts, 1.);
+    act(&mut live, Op::Parts, mask);
     act(&mut live, Op::Pitch, 6.);
     act(&mut live, Op::Lock, 1.);
     act(&mut live, Op::Play, 1.);
@@ -377,7 +386,7 @@ fn newly_prepared_audio_cannot_rewrite_the_start_of_a_recording() {
     live.recorder =
         Some(Recorder::start(root.clone(), true, false, Actor::Solo, &live.mix).unwrap());
     let mut original = play(&mut live, 12500);
-    let page = [0, 8, 0, 8, 0, 0, 0, 0].repeat(SAMPLES);
+    let page = frame.repeat(SAMPLES);
     clip.detail_publish(0, &page).unwrap();
     let mut enable = Change::new(0, Op::DetailedParts, 0.).on(&live.mix.board.decks[0]);
     enable.detail = Some(Span { from: 0, until: 1 });
@@ -491,4 +500,27 @@ fn copy_to_an_explicit_deck_preserves_mix_and_rejects_a_live_or_stale_target() {
     assert!(b.apply(Actor::Solo, m.paired(&b.decks[3])).is_err());
     m.destination = Some(0);
     assert!(b.apply(Actor::Solo, m.paired(&b.decks[0])).is_err());
+}
+
+#[test]
+fn studio_bass_and_other_recombine_and_hardware_operates_the_pair() {
+    let mut live = source(48000);
+    let clip = live.mix.clips[0].clone().unwrap();
+    let bytes = [0, 0, 0, 0, 0, 0, 0, 0, 0, 16, 0, 16].repeat(detail::SAMPLES);
+    clip.detail_publish(0, &bytes).unwrap();
+    let mut enable = Change::new(0, Op::DetailedParts, 0.).on(&live.mix.board.decks[0]);
+    enable.detail = Some(detail::Span { from: 0, until: 1 });
+    apply(&mut live, enable);
+    act(&mut live, Op::TogglePart, 16.);
+    assert_eq!(live.mix.board.decks[0].parts, 11);
+    act(&mut live, Op::TogglePart, 4.);
+    assert_eq!(live.mix.board.decks[0].parts, 3);
+    act(&mut live, Op::TogglePart, 4.);
+    assert_eq!(live.mix.board.decks[0].parts, 7);
+    act(&mut live, Op::Parts, 8.);
+    act(&mut live, Op::Play, 0.);
+    let audio = play(&mut live, 12000);
+    assert!((audio[11000].a[0] - 0.25).abs() < 0.001);
+    act(&mut live, Op::TogglePart, 16.);
+    assert_eq!(live.mix.board.decks[0].parts, 4);
 }

@@ -315,3 +315,47 @@ fn crossing_the_range_releases_at_the_last_matched_tempo() {
     assert_eq!(b.bpm(1), before.bpm(1));
     assert!(b.sync_notice(&before, 1).unwrap().contains("186.18"));
 }
+
+#[test]
+fn grid_loop_edges_follow_offset_beats_with_or_without_sync() {
+    for sync in [true, false] {
+        let mut b = parked(sync);
+        b.decks[1].has_grid = Some(true);
+        let beat = step(&b, 1);
+        let start = b.decks[1].marks.grid + 4. * beat;
+        b.decks[1].pos = start - 0.15 * beat;
+        let original = b.decks[1].pos;
+        act(&mut b, 1, Op::LoopIn, 1.);
+        assert_eq!(b.decks[1].jog.pin, Some(start));
+        assert_eq!(b.decks[1].pos, original);
+        b.decks[1].pos = start + 3.11 * beat;
+        act(&mut b, 1, Op::LoopOut, 1.);
+        assert_eq!(b.decks[1].loop_in, start);
+        assert_eq!(b.decks[1].loop_out, start + 3. * beat);
+        assert_eq!(b.decks[1].jog.pin, None);
+    }
+}
+
+#[test]
+fn grid_loop_edges_respect_track_bounds_and_missing_grids() {
+    let mut b = parked(false);
+    let d = &mut b.decks[1];
+    let beat = beat(d.marks.bpm);
+    d.has_grid = Some(true);
+    d.marks.grid = 0.8 * beat;
+    d.pos = 0.;
+    d.length = (3.6 * beat) as usize;
+    act(&mut b, 1, Op::LoopIn, 1.);
+    assert_eq!(b.decks[1].jog.pin, Some(0.8 * beat));
+    b.decks[1].pos = 3.55 * beat;
+    act(&mut b, 1, Op::LoopOut, 1.);
+    assert_eq!(b.decks[1].loop_out, 2.8 * beat);
+    act(&mut b, 1, Op::Loop, 0.);
+    b.decks[1].has_grid = Some(false);
+    b.decks[1].pos = 300.;
+    act(&mut b, 1, Op::LoopIn, 1.);
+    assert_eq!(b.decks[1].jog.pin, Some(300.));
+    b.decks[1].pos = 9000.;
+    act(&mut b, 1, Op::LoopOut, 1.);
+    assert_eq!(b.decks[1].loop_out, 9000.);
+}

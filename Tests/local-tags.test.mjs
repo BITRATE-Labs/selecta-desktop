@@ -4,11 +4,12 @@ import { applyTags, readTags, saveTags, tagKey } from "../src/local-tags.ts";
 const song = {
   id: "one",
   title: "Old",
+  key: "F",
   artist: "DJ",
   meta: { Genre: "DnB", ISRC: "keep" },
   mine: { cues: [{ at: 12 }] },
 };
-const patch = { title: "New", genre: "DnB; Liquid", energy: 4 };
+const patch = { title: "New", key: "4A", genre: "DnB; Liquid", energy: 4 };
 test("local edits survive reload, preserve source and cues, and can be removed", () => {
   let stored;
   const store = {
@@ -20,6 +21,8 @@ test("local edits survive reload, preserve source and cues, and can be removed",
   saveTags(store, song, patch);
   const tags = readTags(store);
   const edited = applyTags(song, tags);
+  assert.equal(edited.key, "4A");
+  assert.equal(song.key, "F");
   assert.equal(edited.title, "New");
   assert.equal(edited.artist, "DJ");
   assert.equal(edited.meta.Genre, "DnB; Liquid");
@@ -52,6 +55,7 @@ test("invalid values and corrupt storage cannot silently replace saved work", ()
   for (const bad of [
     { title: " " },
     { energy: 6 },
+    { key: "13B" },
     { energy: 1.5 },
     { artist: 123 },
     { id: "hijacked" },

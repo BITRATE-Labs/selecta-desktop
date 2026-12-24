@@ -314,7 +314,7 @@ export async function tempoTest(
     });
     await click("points0");
     await wait(
-      () => document.querySelector('[data-id="auto-cues"]'),
+      () => document.querySelector('[data-id="phrase-markers"]'),
       "recomputed suggestions",
     );
     check(
@@ -493,27 +493,26 @@ export async function tempoTest(
     (s) => s.view.board.decks[0].marks.phrase_offset === 3,
   );
   await click("points0");
-  await click("auto-cues");
+  await click("phrase-markers");
   const beat = (60 * 48000) / d.marks.bpm;
   const expected = (n: number) => Math.round(d.marks.grid + n * beat);
   function checkCue(n: number, bass = false) {
     return wait(
       () =>
         Array.from(
-          document.querySelectorAll<HTMLElement>(".autoList .editorEntry"),
+          document.querySelectorAll<HTMLElement>(".phraseEntries .editorEntry"),
         ).find(
           (e) =>
             Math.abs(Number(e.dataset.frame) - expected(n)) <= 1 &&
             e.dataset.bass === String(bass),
         ),
-      "auto cue at beat " + n,
+      "marker at beat " + n,
     );
   }
-  const drop = await checkCue(120);
-  const bass = await checkCue(128, true);
+  let drop = await checkCue(120);
+  let bass = await checkCue(128, true);
   check(
-    drop.textContent?.includes("Drop phrase") &&
-      bass.textContent?.includes("8 beats later"),
+    drop.dataset.drop === "true" && bass.textContent?.includes("8 beats later"),
     "late bass and phrase",
   );
   const pos = (await snap()).view.board.decks[0].pos;
@@ -557,10 +556,21 @@ export async function tempoTest(
   await mark("automatic-cues");
   keep(bass).click();
   await wait(
+    () => !keep(bass).isConnected || keep(bass).textContent?.includes("Saved"),
+    "save bass",
+  );
+  bass = await checkCue(128, true);
+  drop = await checkCue(120);
+  await wait(
     () => keep(bass).textContent?.includes("Saved") && !keep(drop).disabled,
     "bass saved independently",
   );
   keep(drop).click();
+  await wait(
+    () => !keep(drop).isConnected || keep(drop).textContent?.includes("Saved"),
+    "save drop",
+  );
+  drop = await checkCue(120);
   await wait(
     () => keep(drop).textContent?.includes("Saved"),
     "phrase saved too",
@@ -568,14 +578,14 @@ export async function tempoTest(
   await close();
   await until("window close silences preview", (s) => s.audition == null);
   await click("points2");
-  await click("auto-cues");
+  await click("phrase-markers");
   const original = await checkCue(128);
   check(
     original.textContent?.includes("Drop"),
     "other deck's original drop moved",
   );
   check(
-    !document.querySelector('.autoList [data-bass="true"]'),
+    !document.querySelector('.phraseEntries [data-bass="true"]'),
     "custom offsets crossed decks",
   );
   await close();
@@ -635,7 +645,7 @@ export async function tempoTest(
   );
   // The two recording formats must exclude headphone-only previews.
   await click("points0");
-  await click("auto-cues");
+  await click("phrase-markers");
   const recordingBass = await checkCue(128, true);
   listen(recordingBass).click();
   const during = await until(

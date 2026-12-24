@@ -1,7 +1,12 @@
 import { activeTags } from "../src/mix-marks.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { landmarks, smartSnap, snapLeader } from "../src/smart-snap.ts";
+import {
+  landmarks,
+  smartSnap,
+  snapLeader,
+  snapAcrossDecks,
+} from "../src/smart-snap.ts";
 
 const deck = (pos = 10, playing = false) => ({
   pos,
@@ -55,7 +60,10 @@ test("reject passed, unreachable and stopped pairs", () => {
 });
 test("a saved hot cue on an automatic drop keeps both signals, respecting overrides", () => {
   const song = {
-    suggestions: [{ at: 20, kind: "drop", bass_at: 22 }],
+    phrases: [
+      { at: 20, origin: "manual", kind: "drop", bass_at: 22 },
+      { at: 25, kind: "drop", origin: "imported" },
+    ],
     source: {
       cues: [
         { key: "hidden", at: 14 },
@@ -221,4 +229,83 @@ test("half a beat of sync correction favors the earlier beat", () => {
   a.marks.grid = b.marks.grid = 0;
   b.sync = true;
   assert.equal(snap([{ at: 15 }], [{ at: 16.25 }], a, b).targetAt, 16);
+});
+
+test("Smart Snap and waveform clicks use the playing deck with a reachable cue when the master has none", () => {
+  const decks = [0, 1, 2].map((i) => ({
+    ...deck(10, i !== 2),
+    id: String(i),
+    marks: { bpm: 120, grid: 0 },
+    pitch: 0,
+  }));
+  const marks = [[], [{ at: 15 }], [{ at: 25 }]];
+  const pick = (click) =>
+    snapAcrossDecks(decks, 0, 2, (i) => marks[i], 1, click);
+  assert.equal(pick()?.side, 1);
+  assert.equal(pick({ at: 20, tolerance: 0.25 })?.destination, 20);
+  decks[1].pos += 0.2;
+  assert.equal(pick(), undefined);
+  decks[1].pos = 10;
+  decks[1].playing = false;
+  assert.equal(pick(), undefined);
+});
+
+test("an audible saved pairing wins over a generic master match", () => {
+  const decks = [0, 1, 2].map((i) => ({
+    ...deck(10, i !== 2),
+    id: String(i),
+    marks: { bpm: 120, grid: 0 },
+    pitch: 0,
+  }));
+  const marks = [
+    [{ at: 15 }],
+    [{ at: 15.5, mixes: [1] }],
+    [{ at: 15, mixes: [1] }],
+  ];
+  assert.equal(snapAcrossDecks(decks, 0, 2, (i) => marks[i], 1)?.side, 1);
+});
+
+test("a new load parked at its first cue can still use that cue", () => {
+  const a = deck(10, true),
+    b = deck(25);
+  b.marks.cue = b.pos;
+  b.starts = 0;
+  const pair = () =>
+    snapAcrossDecks([a, b], 0, 1, (i) => [{ at: i ? 25 : 15 }], 1);
+  assert.equal(pair()?.destination, 20);
+  b.starts = 1;
+  assert.equal(pair(), undefined);
+});
+test("empty timelines suppress stale transport drops and incidental cue labels", () => {
+  const d = deck();
+  d.marks.drop = 20;
+  const song = {
+    phrases: [],
+    mine: { cues: [{ key: "idea", at: 16, name: "drop idea" }] },
+  };
+  assert.deepEqual(
+    landmarks(d, song, true).map((p) => [p.at, p.role]),
+    [
+      [0, undefined],
+      [16, undefined],
+    ],
+  );
+});
+test("estimates lose close snap ties and cannot supply a drop", () => {
+  const points = landmarks(
+    deck(),
+    {
+      phrases: [
+        { at: 14, kind: "phrase", origin: "estimated" },
+        { at: 15, kind: "phrase", origin: "manual" },
+        { at: 19, kind: "drop", origin: "estimated" },
+      ],
+    },
+    true,
+  );
+  assert.deepEqual(
+    points.map((p) => p.at),
+    [0, 14, 15],
+  );
+  assert.deepEqual(snap(points, points).index, [2, 2]);
 });

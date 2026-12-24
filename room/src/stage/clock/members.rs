@@ -369,22 +369,47 @@ impl Clock {
                     access != Access::Listener
                         && self.cue_maps[side].0 == Some(who)
                         && d.id == id
-                        && d.rev == rev
-                        && self.tracks[side].is_some(),
+                        && d.rev == rev,
                     "This deck selection changed"
                 );
+                let key = self.tracks[side].context("No selection")?;
+                let frames = self.cache[&key]
+                    .spec
+                    .as_ref()
+                    .context("Waiting for audio")?
+                    .frames;
                 ensure!(
                     points.saved.len() <= 128
                         && points.auto.len() <= 128
-                        && points.saved.iter().all(|&(at, slot, end)| at <= MAX_FRAMES
+                        && points.saved.iter().all(|&(at, slot, end)| at < frames
                             && slot.is_none_or(|s| s < 8)
-                            && end.is_none_or(|e| e <= MAX_FRAMES && e > at))
-                        && points.auto.iter().all(|&(at, _, bass)| at <= MAX_FRAMES
-                            && bass.is_none_or(|b| b <= MAX_FRAMES)),
+                            && end.is_none_or(|e| e <= frames && e > at))
+                        && points.auto.iter().all(|&(at, kind, bass)| at < frames
+                            && bass.is_none_or(|b| kind == CueKind::Drop && b > at && b < frames)),
                     "Invalid cue positions"
                 );
+                if let Some(at) = points.primary_drop {
+                    ensure!(
+                        points.phrases.as_ref().is_some_and(|rows| {
+                            selecta_engine::phrases::primary_drop(rows, Some(at)) == Some(at)
+                        }),
+                        "Unknown primary drop"
+                    );
+                }
+                if let Some(rows) = &points.phrases {
+                    ensure!(
+                        self.participants[&who].person.build.network.minor >= PHRASE_MINOR
+                            && points.auto.is_empty()
+                            && rows.len() <= 1024
+                            && rows.is_sorted_by_key(|p| p.at),
+                        "Invalid phrase snapshot"
+                    );
+                    for marker in rows {
+                        marker.validate(frames as u64)?;
+                    }
+                }
                 self.cue_maps[side].1 = Some(points);
-                self.roster_changed = true;
+                self.load_changed = true;
             }
             Manage::DeckAccess { target, enabled } => {
                 ensure!(

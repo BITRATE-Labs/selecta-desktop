@@ -515,12 +515,19 @@
   gap: 0;
   flex: none;
 }
+.partFace[data-stem="1"],
 .quickParts [data-stem="1"] {
   --part: #ffb174;
 }
+.partFace[data-stem="2"],
 .quickParts [data-stem="2"] {
   --part: #e0a1ff;
 }
+.quickParts [data-stem="8"] {
+  --part: #83afff;
+}
+.quickParts [data-stem="16"],
+.partFace[data-stem="4"],
 .quickParts [data-stem="4"] {
   --part: #6ae6d8;
 }
@@ -551,28 +558,18 @@
   align-items: center;
   gap: 5px;
 }
-.stemQuality label,
 .stemQuality div small {
   margin-right: auto;
 }
-.stemQuality label,
 .stemReady strong {
   font-weight: 600;
   color: #e5edf8;
-}
-.stemQuality > div + div {
-  margin-top: 7px;
 }
 .stemQuality button {
   font-size: 1.18rem;
   min-height: 25px;
   border-radius: 2px;
   padding: 2px 9px;
-}
-.stemQuality button[aria-pressed="true"] {
-  color: #8bffee;
-  background: #1e4244;
-  border-color: #38857e;
 }
 .stemQuality button.prepareStems {
   color: #78ebdb;
@@ -642,13 +639,57 @@
   color: var(--color);
 }
 .partRoute .partDestination {
+  flex-wrap: wrap;
+  margin-bottom: 7px;
   display: flex;
   align-items: center;
   gap: 9px;
   justify-content: space-between;
 }
-.partRoute .partDestination select {
-  padding: 2px 5px;
+.partDecks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-left: auto;
+}
+.partDecks label {
+  position: relative;
+  cursor: pointer;
+}
+.partDecks input[type="radio"] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: inherit;
+}
+.partDecks label span {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 27px;
+  font-weight: 700;
+  color: var(--color);
+  background: #10161e;
+  border: 1px solid color-mix(in srgb, var(--color) 42%, #10161e);
+  border-radius: 4px;
+}
+.partDecks input:enabled:hover + span {
+  border-color: var(--color);
+}
+.partDecks input:checked + span {
+  background: var(--color);
+  border-color: var(--color);
+  color: #091119;
+}
+.partDecks input:focus-visible + span {
+  outline: 2px solid white;
+  outline-offset: 2px;
+}
+.partDecks input:disabled + span {
+  opacity: 0.5;
 }
 @container deck (max-width:548px) {
   .quickParts button {

@@ -558,6 +558,7 @@ impl Desk {
             crate::flags::on(crate::flags::Flag::Stage),
             "The stage output is not available in this build"
         );
+        self.agent.check_action(v)?;
         let mut slot = self.stage.lock();
         if let Some(enable) = v.get("enable").and_then(Value::as_bool) {
             if !enable {

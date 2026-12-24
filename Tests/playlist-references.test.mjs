@@ -1,0 +1,76 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { decorate } from "../src/music.ts";
+
+test("linking includes editable playlists regardless of privacy and excludes synced rows", async () => {
+  const { referenceRows } = await import("../src/reference-matches.ts");
+  const id = "ref:beatport:456";
+  const catalog = {
+    playlists: ["open", "private", "synced"].map((key) => ({
+      key,
+      name: key,
+      ids: ["other", id, id],
+    })),
+    private_lists: ["private"],
+    selecta_links: { synced: {} },
+  };
+  assert.deepEqual(
+    referenceRows(catalog, id).map((r) => [r.key, r.index]),
+    [
+      ["open", 1],
+      ["open", 2],
+      ["private", 1],
+      ["private", 2],
+    ],
+  );
+});
+
+test("private provider rows survive a reload without becoming audio or duplicating library rows", () => {
+  const ids = ["ref:soundcloud:123", "ref:beatport:456"];
+  const catalog = {
+    local: {},
+    private_lists: ["mine"],
+    playlist_references: { [ids[0]]: { title: "Fixture", artist: "DJ" } },
+    playlists: [
+      { key: "mine", ids },
+      { key: "second", ids },
+    ],
+  };
+  const { songs } = decorate({ catalog, songs: [] });
+  assert.deepEqual(
+    songs.map((s) => s.id),
+    ids,
+  );
+  assert.equal(songs[0].title, "Fixture");
+  assert.equal(songs[1].meta.BeatportID, "456");
+  assert.ok(songs.every((s) => s.privateList && s.unavailable && !s.path));
+});
+import vm from "node:vm";
+import { readFileSync } from "node:fs";
+test("Explorer requests playlist review only for a playlist drop, preserving native file tickets", () => {
+  const posts = [];
+  const window = {
+    chrome: {
+      webview: {
+        postMessageWithAdditionalObjects: (msg, files) =>
+          posts.push([JSON.parse(msg).payload.req, files]),
+      },
+    },
+    __TAURI_INTERNALS__: { transformCallback: () => 1 },
+  };
+  window.top = window;
+  const source = readFileSync("src-tauri/src/explorer.js", "utf8");
+  vm.runInNewContext(source, {
+    window,
+    location: { origin: "local" },
+    __LOCAL_ORIGINS__: ["local"],
+    __INVOKE_KEY__: "test",
+  });
+  const files = [{ name: "Colour.m3u8" }];
+  window.selectaImportFiles(files, "a", true);
+  window.selectaImportFiles(files, "b");
+  assert.equal(posts[0][0].playlist, true);
+  assert.equal(posts[0][0].ticket, "a");
+  assert.equal(posts[0][1], files);
+  assert.ok(!posts[1][0].playlist);
+});

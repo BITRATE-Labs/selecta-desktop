@@ -143,3 +143,36 @@ test("unmarked libraries have stable opening picks and return to matching after 
     [],
   );
 });
+
+test("parallel key preferences are bidirectional and preserve the catalog", () => {
+  const rows = [song("major"), { ...song("minor"), key: "4A" }];
+  function first(key, keyMode) {
+    return recommend(
+      rows,
+      ["master"],
+      key,
+      174,
+      "",
+      [],
+      (s) => s.key,
+      [],
+      undefined,
+      undefined,
+      "",
+      [],
+      {
+        discover: false,
+        keyMode,
+        history: { performed: new Set(), practiced: new Set() },
+      },
+    ).rows[0].key;
+  }
+  assert.equal(first("7B"), "7B");
+  assert.equal(first("7B", "A"), "4A");
+  assert.equal(first("4A", "B"), "7B");
+  assert.equal(first("4A", "paired"), first("7B", "paired"));
+  assert.deepEqual(
+    rows.map((s) => s.key),
+    ["7B", "4A"],
+  );
+});

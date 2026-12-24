@@ -1,6 +1,7 @@
+import { useBeatportActivity, quality } from "./beatport-activity";
 import { recoveryDeck } from "./deck-drop";
 import { on } from "./flags";
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { clock, HZ, songMap, type Library, type Song, type Side } from "./api";
 import { displayKey, keyHint, tempo } from "./music";
 import { Icon, type Glyph } from "./icons";
@@ -12,7 +13,6 @@ import {
   isReady,
   needsReview,
   type Quality,
-  type Activity,
   type EntryPoint,
   type SourceTrack,
   type Page,
@@ -23,7 +23,7 @@ import { Recording } from "./beatport-recording";
 import { BeatportLists } from "./beatport-lists";
 import { usePurchases } from "./beatport-purchases";
 import { localOptions } from "./beatport-matches";
-import { BeatportPreferences, Downloads, type Work } from "./beatport-account";
+import { BeatportPreferences, Downloads } from "./beatport-account";
 import { MusicFolders, useMusicPriority } from "./music-folders";
 import "./beatport.css";
 
@@ -48,10 +48,6 @@ const isLink = (text: string) =>
   /^(?:https?:|www\.|beatport\.com|beatport:|\/v4\/)/i.test(text);
 const isNumber = (text: string) => /^[0-9]+$/.test(text);
 const parseLink = (text: string) => callBP<StoreLink>("parse", { text });
-function quality(): Quality {
-  const q = localStorage.getItem("bpQuality");
-  return q === "high" || q === "medium" ? q : "lossless";
-}
 // A list read from Rekordbox's cache syncs as the account playlist with the
 // same ID. The backend keeps both if the account's list is another one.
 function toBatch(key: string, name: string): Batch | undefined {
@@ -82,10 +78,19 @@ export const Beatport = memo(function Beatport({
   inRoom: boolean;
   camelot: boolean;
 }) {
-  const [activity, status] = useState<Activity>(),
-    [busy, working] = useState(false),
-    [message, report] = useState(""),
-    [error, warn] = useState("");
+  const {
+    activity,
+    busy,
+    message,
+    report,
+    error,
+    warn,
+    update,
+    work,
+    pending,
+    download,
+  } = useBeatportActivity();
+  const generation = useRef(0);
   const [folders, showFolders] = useState(false);
   const purchaseStatus = usePurchases(activity?.purchases, reload, report);
   const [tab, navigate] = useState<Tab>(
@@ -105,42 +110,6 @@ export const Beatport = memo(function Beatport({
     [catalog, display] = useState<Page<SourceTrack>>(),
     [playlists, offer] = useState<Page<RemoteList>>(),
     [confirm, ask] = useState<string>();
-  const generation = useRef(0),
-    serial = useRef(0),
-    pending = useRef(false);
-  const update = useCallback(async () => {
-    const request = ++serial.current,
-      next = await callBP<Activity>("status");
-    if (request === serial.current) status(next);
-  }, []);
-  useEffect(() => {
-    let alive = true,
-      handle: number;
-    async function poll() {
-      try {
-        await update();
-        if (alive) handle = window.setTimeout(poll, active ? 475 : 2400);
-      } catch (e) {
-        if (alive) warn(String(e));
-      }
-    }
-    const active =
-      activity?.task.active ||
-      activity?.scan?.active ||
-      activity?.sync.running ||
-      busy;
-    void poll();
-    return () => {
-      alive = false;
-      clearTimeout(handle);
-    };
-  }, [
-    update,
-    activity?.task.active,
-    activity?.scan?.active,
-    activity?.sync.running,
-    busy,
-  ]);
   const syncRequested = useRef(!!initial.syncPlaylists);
   useEffect(() => {
     if (!syncRequested.current || !activity) return;
@@ -153,23 +122,7 @@ export const Beatport = memo(function Beatport({
       void callBP("sync_now")
         .then(update)
         .catch((e) => warn(String(e)));
-  }, [activity, update]);
-  const work: Work = (fn) => {
-    if (pending.current) return;
-    pending.current = true;
-    working(true);
-    report("");
-    warn("");
-    void fn()
-      .catch((e) => {
-        if (String(e) !== "Sign-in cancelled") warn(String(e));
-      })
-      .finally(() => {
-        working(false);
-        pending.current = false;
-        void update().catch((e) => warn(String(e)));
-      });
-  };
+  }, [activity, update, warn]);
   const ready = async () => {
     await reload();
     await update();
@@ -458,24 +411,6 @@ export const Beatport = memo(function Beatport({
       }
     });
   }
-  const download = (tracks: string[]) =>
-    work(async () => {
-      const res = await callBP<{ added: number; paused: boolean }>("download", {
-        tracks,
-        quality: format,
-      });
-      ask(undefined);
-      report(
-        res.paused
-          ? "Added to the paused queue. Resume in Downloads."
-          : !res.added
-            ? "Already in the queue"
-            : res.added === 1
-              ? "Track queued"
-              : res.added.toLocaleString() + " tracks queued",
-      );
-      await update();
-    });
   const save = (g: Batch) =>
     work(async () => {
       const r = await callBP<{ count: number; skipped: number }>(
@@ -1021,7 +956,7 @@ export const Beatport = memo(function Beatport({
                     work={work}
                     busy={busy}
                     camelot={camelot}
-                    download={download}
+                    download={(ids) => download(ids, format)}
                     ready={ready}
                     warn={warn}
                   />
@@ -1042,7 +977,10 @@ export const Beatport = memo(function Beatport({
               className="primary"
               data-id="bp-batch-yes"
               disabled={busy}
-              onClick={() => download(missing)}
+              onClick={() => {
+                ask(undefined);
+                download(missing, format);
+              }}
             >
               Download
             </button>

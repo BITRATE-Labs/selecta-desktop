@@ -1,6 +1,6 @@
 //! The optional worker has no device, library or network connection.
 //! One bounded raw stereo segment arrives on stdin. stdout carries the
-//! two estimates needed to reconstruct all seven part combinations.
+//! drums, vocals and bass estimates. Other is the exact residual.
 use anyhow::{Context, Result, ensure};
 use ort::{session::Session, value::TensorRef};
 use selecta_engine::{RATE, Stereo, detail::*, rate};
@@ -83,13 +83,13 @@ fn estimate(session: &mut Session, input: &[Stereo]) -> Result<Vec<u8>> {
         let samples: Vec<_> = (0..n).map(|i| [out[base + i], out[base + n + i]]).collect();
         rate::offline(&samples, MODEL_RATE, RATE)
     };
-    // The model returns drums, bass, other, vocals. Keep bass and the rest
-    // in the exact time-domain residual, just like the fast path.
+    // HTDemucs order is drums, bass, other, vocals. Keep the sum exact.
     let drums = part(0);
+    let bass = part(2 * n);
     let voice = part(6 * n);
     let mut bytes = Vec::with_capacity(BYTES);
     for j in CONTEXT - EDGE..CONTEXT + CHUNK + EDGE {
-        for x in drums[j].into_iter().chain(voice[j]) {
+        for x in drums[j].into_iter().chain(voice[j]).chain(bass[j]) {
             ensure!(x.is_finite(), "Invalid separation");
             bytes.extend_from_slice(&((x * SCALE).round() as i16).to_le_bytes());
         }
@@ -136,7 +136,7 @@ fn prepared_model_matches_original_at_the_first_drop() -> Result<()> {
 }
 fn main() -> Result<()> {
     ensure!(
-        std::env::args().nth(1).as_deref() == Some("--local-stems"),
+        std::env::args().nth(1).as_deref() == Some("--local-stems-v2"),
         "Start from the deck's Stems menu"
     );
     let exe = std::env::current_exe()?;

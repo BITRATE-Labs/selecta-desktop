@@ -1,5 +1,5 @@
-import { canDragSong } from "./deck-drop";
-import { badgeDetails, type Badge } from "./discovery";
+import { canDragSong, providerReference } from "./deck-drop";
+import { badgeDetails, type Badge, type DropMatch } from "./discovery";
 import { useTrackSelection } from "./track-selection";
 import { PlayedContext } from "./mix-context";
 import { startRowDrag } from "./row-drag";
@@ -193,10 +193,36 @@ export function here(e: MouseEvent<HTMLElement>): Point {
     : { x: r.left, y: r.bottom };
 }
 
+function dropHint(match: DropMatch) {
+  const history = {
+    practice: "These tracks have only been paired in practice",
+    live: "These tracks have played together live",
+    new: "No live pairing in saved sets",
+    unknown: "",
+  }[match.history];
+  return [
+    "Deck " +
+      match.deck +
+      " at " +
+      clock(match.source) +
+      (match.candidate == null
+        ? ""
+        : " ↔ this track at " + clock(match.candidate)),
+    "Bass arrives " +
+      match.beats +
+      (match.beats === 1 ? " beat" : " beats") +
+      " later on both",
+    history,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
 export const CrateRows = memo(function CrateRows({
   pane,
   reasons,
   badges,
+  dropMatches,
   source,
   playlist: displayed,
   sorting,
@@ -221,6 +247,7 @@ export const CrateRows = memo(function CrateRows({
   source: string;
   reasons?: ReadonlyMap<string, string>;
   badges?: ReadonlyMap<string, Badge>;
+  dropMatches?: ReadonlyMap<string, DropMatch>;
   emptyMessage?: ReactNode;
   playlist?: Playlist;
   sorting: boolean;
@@ -474,6 +501,14 @@ export const CrateRows = memo(function CrateRows({
           const slot = position(start + j);
           const added = displayed?.overlay?.placed.has(slot);
           const badge = badges?.get(t.id);
+          const reference = t.unavailable && providerReference(t.id);
+          const match = dropMatches?.get(t.id);
+          const badgeHint =
+            badge &&
+            (match
+              ? (badge === "marked" ? badgeDetails.marked + " · " : "") +
+                dropHint(match)
+              : badgeDetails[badge]);
           const on = sides.filter((i) => loaded[i] === t.id);
           const label = on.length
             ? "Loaded on " +
@@ -520,6 +555,7 @@ export const CrateRows = memo(function CrateRows({
                 t.title +
                 " · " +
                 t.artist +
+                (t.unavailable ? " · " + t.unavailable : "") +
                 (added ? " · Local addition" : "")
               }
               aria-posinset={start + j + 1}
@@ -533,8 +569,7 @@ export const CrateRows = memo(function CrateRows({
                   e.shiftKey &&
                   e.detail === 1 &&
                   !e.button &&
-                  !(e.target as Element).closest("button") &&
-                  (!t.unavailable || t.beatport)
+                  !(e.target as Element).closest("button")
                 )
                   open(t, true);
               }}
@@ -544,8 +579,7 @@ export const CrateRows = memo(function CrateRows({
                   e.ctrlKey ||
                   e.metaKey ||
                   e.shiftKey ||
-                  (e.target as Element).closest("button") ||
-                  (t.unavailable && !t.beatport)
+                  (e.target as Element).closest("button")
                 )
                   return;
                 e.preventDefault();
@@ -596,17 +630,27 @@ export const CrateRows = memo(function CrateRows({
                         <b key={i} className={cssSide(i)} />
                       ))}
                       {/* Covers stay in one column; status marks follow them. */}
-                      <Sleeve id={t.id} skip={!!t.unavailable || t.remote} />
+                      {reference ? (
+                        <span
+                          className="referenceBadge"
+                          data-hint={t.unavailable}
+                        >
+                          {reference === "SoundCloud" ? "SC" : "BP"} link
+                        </span>
+                      ) : (
+                        <Sleeve id={t.id} skip={!!t.unavailable || t.remote} />
+                      )}
                       {badge && (
                         <span
                           className="recommendBadge"
                           role="img"
-                          aria-label={badgeDetails[badge]}
-                          data-hint={badgeDetails[badge]}
+                          aria-label={badgeHint}
+                          data-hint={badgeHint}
                         >
                           {
                             {
                               marked: "◆",
+                              delayed: "⇊",
                               release: "✦",
                               added: "✚",
                               practice: "♬",
@@ -619,6 +663,7 @@ export const CrateRows = memo(function CrateRows({
                       )}
                       {(t.privateList || t.privateTrack) && (
                         <span
+                          className="trackPrivacy"
                           {...hint(
                             "Private track",
                             "Stays on this computer. A B2B room asks before sharing it.",
@@ -627,8 +672,11 @@ export const CrateRows = memo(function CrateRows({
                           <Icon name="lock" size={13} />
                         </span>
                       )}
-                      {t.unavailable && (
-                        <span data-hint={t.unavailable}>
+                      {t.unavailable && !reference && (
+                        <span
+                          data-hint={t.unavailable}
+                          aria-label={t.unavailable}
+                        >
                           <Icon
                             name={t.beatport ? "update" : "warning"}
                             size={t.beatport ? 14 : 13}

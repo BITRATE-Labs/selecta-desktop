@@ -11,9 +11,11 @@ const deck = {
 const song = {
   id: "track",
   mine: { cues: [{ key: "hot", slot: 1, at: 7 * beat }] },
-  suggestions: [
-    { at: 128 * beat, kind: "change" },
-    { kind: "drop", at: 320 * beat },
+  phrases: [
+    { at: 64 * beat, kind: "phrase", origin: "estimated" },
+    { at: 128 * beat, kind: "hype", origin: "estimated" },
+    { kind: "drop", at: 160 * beat, origin: "manual" },
+    { kind: "drop", at: 320 * beat, origin: "detected" },
   ],
 };
 test("prioritize loaded pairs, 96-beat approach, first drop, start, pads and later drops", () => {
@@ -55,5 +57,11 @@ test("hints are finite, distinct, bounded and keep space for core positions", ()
   assert.equal(new Set(frames).size, frames.length);
   assert.ok(
     frames.every((n) => Number.isSafeInteger(n) && n >= 0 && n < deck.length),
+  );
+});
+test("a resolved empty timeline clears stale prefetch targets", () => {
+  assert.deepEqual(
+    predictionFrames(deck, { ...song, phrases: [] }, [], [], "drop"),
+    [0, 2 * beat, 7 * beat],
   );
 });

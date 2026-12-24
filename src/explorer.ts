@@ -17,10 +17,33 @@ type Imported = {
 
 export const hasFiles = (data: DataTransfer) => data.types.includes("Files");
 
-function stage(files: File[]) {
+export type PlaylistReview = {
+  ticket: string;
+  tracks?: {
+    title: string;
+    artist: string;
+    access: "playable" | "preview" | "blocked" | null;
+  }[];
+  lists: {
+    name: string;
+    folder: string[];
+    local: number;
+    references: number;
+    missing: number;
+  }[];
+};
+export async function stagePlaylist(files: File[]) {
+  if (files.length !== 1) throw Error("Drop one playlist file at a time.");
+  return stage<PlaylistReview>(files, true);
+}
+function stage<T = Imported>(files: File[], playlist = false) {
   const post = (
     window as Window & {
-      selectaImportFiles?: (files: File[], ticket: string) => Promise<Imported>;
+      selectaImportFiles?: (
+        files: File[],
+        ticket: string,
+        playlist: boolean,
+      ) => Promise<T>;
     }
   ).selectaImportFiles;
   if (!post)
@@ -35,7 +58,7 @@ function stage(files: File[]) {
     n.toString(16).padStart(2, "0"),
   ).join("");
   // Post synchronously while the native drag data store is readable.
-  return post(files, ticket);
+  return post(files, ticket, playlist);
 }
 
 export async function importDrop(data: DataTransfer) {

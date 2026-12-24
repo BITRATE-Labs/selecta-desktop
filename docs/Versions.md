@@ -2,6 +2,14 @@
 
 Open **Help → Version and updates**. The app number tells you which fixes you have. The room number tells you whether you can play together. The 0.6.0 installer and 0.6.1 previews require a one-time manual upgrade. Every Windows build checks the public [GitHub releases](https://github.com/BITRATE-Labs/selecta-desktop/releases) and accepts only a release signed with the key built into it.
 
+## What's new in 0.7.11
+
+- Edit phrase markers alongside the beatgrid, halve or double the tempo, and apply a suggested grid straight from the deck.
+- Import playlists from XML and M3U8. Link local audio to provider entries and edit track details from the deck or library.
+- Switch between Practice and Performance, track elapsed set time and trim recordings for review.
+- Adjust the waveform playhead and control bass separately in Studio. The FLX10 Instruments button still controls bass and instruments together.
+- Select saved visual scenes through local agent control when enabled.
+
 ## What's new in 0.7.10
 
 - Compare imported beatgrids with Selecta on load. Choose **Later** to leave a reminder under **Filters → Needs grid review**.

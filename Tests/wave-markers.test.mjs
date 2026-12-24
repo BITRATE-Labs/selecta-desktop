@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mixDiamonds, waveClick } from "../src/wave-markers.ts";
+import {
+  waveStart,
+  playheadPercent,
+  mixDiamonds,
+  nearestSection,
+  waveClick,
+  wavePoints,
+  waveSections,
+} from "../src/wave-markers.ts";
 
 test("mix diamonds center pairs and grow sideways in two rows", () => {
   const layout = (count) =>
@@ -60,13 +68,16 @@ const lane = {
   cue: 0,
   drop: 40000,
   markers: true,
-  points: [
-    { at: 10000 },
-    { at: 10500, auto: true },
-    { at: 20000, auto: true },
-    { at: 20700, auto: true },
-    { at: 30000, hot: true },
-  ],
+  points: [{ at: 10000 }, { at: 30000, hot: true }],
+  sections: waveSections(
+    [
+      { at: 10500, kind: "phrase", origin: "estimated" },
+      { at: 20000, kind: "drop", origin: "detected", bass_at: 22000 },
+      { at: 20700, kind: "phrase", origin: "estimated" },
+    ],
+    true,
+    true,
+  ),
 };
 const hit = (x, changes = {}, y = 40, from = 0) =>
   waveClick({ ...lane, ...changes }, from, x, y, false, undefined);
@@ -74,7 +85,8 @@ const hit = (x, changes = {}, y = 40, from = 0) =>
 test("overview chooses the closest visible mark within eight CSS pixels", () => {
   assert.equal(hit(8), 0);
   assert.equal(hit(8.1), undefined);
-  assert.equal(hit(392), 40000);
+  assert.equal(hit(392), undefined);
+  assert.equal(hit(220), 22000);
   assert.equal(hit(300), 30000);
   assert.equal(hit(199), 20000);
   assert.equal(hit(192, { w: 1000 }), 10000);
@@ -104,4 +116,83 @@ test("Shift bypasses marker snapping and blank detail clicks stay inert", () => 
   const detail = { ...lane, overview: false };
   assert.equal(waveClick(detail, 0, 304, 40, false, 31000), undefined);
   assert.equal(waveClick(detail, 0, 304, 3, true, 30400), undefined);
+});
+
+test("deck and preview share cue overrides, art and delayed bass pips", () => {
+  const art = { icon: "star", ink: "red" };
+  const edits = {
+    cues: [{ at: 40, slot: 0, key: "mine" }],
+    styles: { mine: art },
+    hidden: ["removed"],
+  };
+  const source = {
+    cues: [
+      { at: 10, key: "removed" },
+      { at: 20, key: "memory" },
+      { at: 30, key: "old", slot: 0 },
+    ],
+  };
+  const points = wavePoints(edits, source);
+  assert.deepEqual(
+    points.map((p) => [p.at, p.hot]),
+    [
+      [20, false],
+      [40, true],
+    ],
+  );
+  assert.equal(points[1].art, art);
+  assert.equal(lane.sections[1].bass_at, 22000);
+});
+
+test("diamond visibility, labels and cue visibility work independently", () => {
+  const rows = [
+    { at: 0, kind: "drop", origin: "manual", bass_at: 12200 },
+    { at: 15500, kind: "build", origin: "detected" },
+    { at: 15600, kind: "drop", origin: "manual" },
+  ];
+  const sections = waveSections(rows, true, false);
+  assert.deepEqual(
+    sections.map((p) => p.label),
+    [undefined, undefined, undefined],
+  );
+  assert.equal(hit(0, { sections, markers: false }), 0);
+  assert.equal(hit(122, { sections, markers: false }), 12200);
+  assert.equal(hit(156, { sections, markers: false }), 15600);
+  const labels = waveSections(rows, false, true);
+  assert.deepEqual(
+    labels.map((p) => p.label),
+    ["P1 · D1", "P2", "P3 · D2"],
+  );
+  assert.equal(hit(122, { sections: labels }), undefined);
+  assert.equal(hit(156, { sections: labels }), undefined);
+  assert.equal(hit(400, { sections: [] }), undefined);
+  assert.deepEqual(waveSections(rows, false, false), []);
+});
+
+test("hover and save share the visible bass hit even with its drop off-screen", () => {
+  const x = (frame) => (frame - 21000) / 100;
+  assert.equal(nearestSection(lane, x, 10).at, 22000);
+  assert.match(nearestSection(lane, x, 10).hint, /Bass .*drop .*detected/);
+  assert.equal(nearestSection(lane, x, 30), undefined);
+  assert.equal(
+    nearestSection(lane, (at) => at / 100, 105),
+    undefined,
+  );
+});
+
+test("stacked playhead keeps the playing sample under the same pixel at every zoom", () => {
+  assert.equal(waveStart(100, 20), 90);
+  for (const [input, expected] of [
+    [0, 10],
+    [25.2, 25],
+    [50, 50],
+    [98, 90],
+  ]) {
+    const percent = playheadPercent(input);
+    assert.equal(percent, expected);
+    for (const span of [16, 64, 1024]) {
+      const start = waveStart(3, span, percent / 100);
+      assert.equal(start + (span * percent) / 100, 3);
+    }
+  }
 });

@@ -280,7 +280,7 @@ impl Desk {
 
 impl Desk {
     fn drop_open(&self, v: &Value) -> Result<Value> {
-        use selecta_desk::catalog::{CueBasis, cue_basis, suggestions};
+        use selecta_desk::catalog::{CueBasis, analysis, cue_basis};
         let id: Id = field(v, "id")?;
         let entry = self.lib.lookup(id)?;
         let clip = self.lib.load(id)?;
@@ -290,17 +290,20 @@ impl Desk {
             field(v, "marks")?
         };
         marks.validate(clip.frames())?;
-        let basis = {
+        let (basis, inputs) = {
             let data = self.data.lock();
             let linked = data
                 .catalog
                 .sources()
                 .find_map(|l| l.items.get(&id.to_string()));
-            cue_basis(
-                marks,
-                &entry,
-                data.catalog.local.get(&id),
-                linked.is_some_and(|l| !l.tempos.is_empty()),
+            (
+                cue_basis(
+                    marks,
+                    &entry,
+                    data.catalog.local.get(&id),
+                    linked.is_some_and(|l| !l.tempos.is_empty()),
+                ),
+                data.catalog.phrase_inputs(id),
             )
         };
         let draft = if basis == CueBasis::Detected {
@@ -313,9 +316,9 @@ impl Desk {
             marks = a.grid_for(marks);
             has_grid = true;
         }
-        let info = suggestions(&clip, marks, basis, draft);
+        let info = analysis(&clip, marks, basis, draft, inputs);
         Ok(
-            json!({"id":id,"marks":marks,"frames":clip.frames(),"title":entry.title,"artist":entry.artist,"overview":clip.window_peaks(0,clip.frames())?,"suggestions":info["suggestions"],"has_grid":has_grid}),
+            json!({"id":id,"marks":marks,"frames":clip.frames(),"title":entry.title,"artist":entry.artist,"overview":clip.window_peaks(0,clip.frames())?,"phrases":info["phrases"],"primary_drop":info["primary_drop"],"has_grid":has_grid}),
         )
     }
 

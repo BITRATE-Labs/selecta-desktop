@@ -1,68 +1,59 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  editsFor,
-  saveEdits,
-  subscribeEdits,
-  revise,
-  phraseLabels,
+  reviseMarker,
+  movePhrase,
+  legacyPhrases,
+  gridMarkerDraft,
 } from "../src/anatomy-edits.ts";
-
-test("edits stay isolated, notify the mounted waveform and survive reload", async () => {
-  const store = new Map();
-  Object.defineProperty(globalThis, "localStorage", {
-    configurable: true,
-    value: {
-      getItem: (key) => store.get(key) ?? null,
-      setItem: (k, v) => store.set(k, v),
-      removeItem: (k) => store.delete(k),
+const drop = { at: 1000, kind: "drop", origin: "detected", bass_at: 1650 };
+test("moving twice remembers one original and preserves the 6.5 beat bass delay", () => {
+  const first = movePhrase([], [drop], 0, 1200, 100, 4000);
+  const second = movePhrase(first, [first[0].replacement], 0, 1400, 100, 4000);
+  assert.deepEqual(second, [
+    {
+      original: { at: 1000, kind: "drop" },
+      replacement: { at: 1400, kind: "drop", origin: "manual", bass_at: 2050 },
     },
-  });
-  const a = [{ kind: "drop", at: 301, bass: 712 }];
-  let count = 0;
-  const stop = subscribeEdits(() => count++);
-  assert.equal(saveEdits("song-a", a), true);
-  assert.deepEqual(editsFor("song-a"), a);
-  assert.deepEqual(editsFor("song-b"), []);
-  const reload = await import("../src/anatomy-edits.ts?reload");
-  assert.deepEqual(reload.editsFor("song-a"), a);
-  assert.equal(saveEdits("song-a", []), true);
-  assert.deepEqual(editsFor("song-a"), []);
-  assert.equal(count, 2);
-  assert.equal(store.size, 0);
-  stop();
-  delete globalThis.localStorage;
-});
-test("storage unavailable leaves old data intact", () => {
-  assert.deepEqual(editsFor("missing"), []);
-  assert.equal(saveEdits("missing", [{ kind: "phrase", at: 3 }]), false);
-  assert.deepEqual(editsFor("missing"), []);
-});
-test("relabel and remove replace earlier edits within one beat", () => {
-  const a = [
-    { kind: "phrase", at: 0 },
-    { kind: "drop", at: 100 },
-  ];
-  const b = revise(a, { kind: "remove", at: 104 }, 8);
-  assert.deepEqual(b, [a[0], { kind: "remove", at: 104 }]);
-  assert.deepEqual(revise(b, { kind: "break", at: 100 }, 8), [
-    a[0],
-    { kind: "break", at: 100 },
   ]);
-  assert.equal(a[1].kind, "drop");
+  assert.deepEqual(reviseMarker(second, second[0].replacement, undefined), [
+    { original: { at: 1000, kind: "drop" } },
+  ]);
 });
-test("all phrases count, with their own drop numbers", () => {
-  const rows = [
-    "intro",
-    "build",
-    "hype",
-    "drop",
-    "phrase",
-    "break",
-    "drop",
-  ].map((kind, at) => ({ kind, at }));
-  assert.deepEqual(
-    phraseLabels(rows).map((p) => p.label),
-    ["P1", "P2", "P3", "P4 · D1", "P5", "P6", "P7 · D2"],
+test("legacy removals and manual additions migrate independently without guessing pairs", () => {
+  const edits = legacyPhrases(
+    JSON.stringify([
+      { at: 400, kind: "remove" },
+      { at: 500, kind: "drop", bass: 1150 },
+    ]),
+    2000,
   );
+  assert.deepEqual(edits, [
+    { original: { at: 400 } },
+    { replacement: { kind: "drop", at: 500, bass_at: 1150, origin: "manual" } },
+  ]);
+  assert.equal(legacyPhrases("broken", 2000), undefined);
+  assert.equal(legacyPhrases('[{"at":-1,"kind":"drop"}]', 2000), undefined);
+});
+test("grid preview is reversible, carries bass with the drop and keeps the original anchor", () => {
+  const edits = reviseMarker([], drop, drop);
+  const draft = gridMarkerDraft(edits, 20, 100, 3000);
+  assert.equal(draft.count, 1);
+  assert.equal(draft.edits[0].replacement.at, 1020);
+  assert.equal(draft.edits[0].replacement.bass_at, 1670);
+  assert.equal(draft.edits[0].original.at, 1000);
+  assert.equal(edits[0].replacement.at, 1000);
+  assert.equal(gridMarkerDraft(edits, 100, 100, 3000).count, 0);
+  assert.ok(gridMarkerDraft(edits, 20, 100, 1660).blocked);
+});
+test("a marker halfway between beats snaps earlier", () => {
+  const draft = gridMarkerDraft(reviseMarker([], drop, drop), 50, 100, 3000);
+  assert.equal(draft.edits[0].replacement.at, 950);
+  assert.equal(draft.edits[0].replacement.bass_at, 1600);
+});
+test("never merge confirmed markers that snap to one beat", () => {
+  const edits = [1010, 1030].map((at) => ({
+    replacement: { at, kind: "phrase", origin: "manual" },
+  }));
+  assert.equal(gridMarkerDraft(edits, 0, 100, 4000).blocked, true);
 });

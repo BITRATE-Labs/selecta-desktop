@@ -50,6 +50,10 @@ import { links, playlistName, providerNames, type Playlist } from "./music";
 import { Icon, type Glyph } from "./icons";
 import { OpenSampler } from "./sample-editor";
 import { useContext } from "react";
+import { stagePlaylist, type PlaylistReview } from "./explorer";
+import { PlaylistImport, PlaylistSource } from "./playlist-import";
+import { providerReference } from "./deck-drop";
+import { info } from "./beatport";
 import { Pop } from "./widgets";
 import { hint as card } from "./deck-hints";
 
@@ -130,6 +134,113 @@ export function libraryIndex(lib: Library) {
   };
 }
 
+function PlaylistPicker({
+  label,
+  children,
+}: {
+  label: string;
+  children: ReactNode;
+}) {
+  const trigger = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false);
+  const delay = useRef<number | undefined>(undefined);
+  const cancel = () => window.clearTimeout(delay.current);
+  useEffect(() => cancel, []);
+  useLayoutEffect(() => {
+    const button = trigger.current,
+      box = panel.current;
+    if (!open || !button || !box) return;
+    const menu = button.closest("dialog")!;
+    const place = () => {
+      const rect = button.getBoundingClientRect();
+      const x =
+        rect.right + box.offsetWidth <= innerWidth - 6
+          ? rect.right
+          : rect.left - box.offsetWidth;
+      box.style.left =
+        Math.max(6, Math.min(x, innerWidth - box.offsetWidth - 6)) + "px";
+      box.style.top =
+        Math.max(6, Math.min(rect.top, innerHeight - box.offsetHeight - 6)) +
+        "px";
+    };
+    place();
+    const observer = new ResizeObserver(place);
+    observer.observe(box);
+    menu.addEventListener("scroll", place);
+    window.addEventListener("resize", place);
+    return () => {
+      observer.disconnect();
+      menu.removeEventListener("scroll", place);
+      window.removeEventListener("resize", place);
+    };
+  }, [open]);
+  function enter() {
+    cancel();
+    setOpen(true);
+    requestAnimationFrame(() =>
+      panel.current?.querySelector<HTMLElement>("input,button")?.focus(),
+    );
+  }
+  return (
+    <div
+      className="playlistPicker"
+      onPointerEnter={(e) => {
+        cancel();
+        if (e.pointerType === "mouse") setOpen(true);
+      }}
+      onPointerLeave={() => {
+        cancel();
+        delay.current = window.setTimeout(() => {
+          if (!panel.current?.contains(document.activeElement)) setOpen(false);
+        }, 180);
+      }}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false);
+      }}
+      onKeyDown={(e) => {
+        if (
+          open &&
+          (e.key === "Escape" ||
+            (e.key === "ArrowLeft" && !(e.target instanceof HTMLInputElement)))
+        ) {
+          e.preventDefault();
+          e.stopPropagation();
+          setOpen(false);
+          trigger.current?.focus();
+        }
+      }}
+    >
+      <button
+        type="button"
+        className="bare"
+        ref={trigger}
+        aria-expanded={open}
+        onClick={enter}
+        onKeyDown={(e) => {
+          if (e.key === "ArrowRight") {
+            e.preventDefault();
+            enter();
+          }
+        }}
+      >
+        <Icon name="playlist" size={14} />
+        {label}
+        <Icon name="arrow" size={13} />
+      </button>
+      {open && (
+        <div
+          role="group"
+          aria-label={label}
+          className="playlistSide"
+          ref={panel}
+        >
+          {children}
+        </div>
+      )}
+    </div>
+  );
+}
 function Flyout({
   at,
   label,
@@ -176,10 +287,10 @@ function Flyout({
       }
     };
     document.addEventListener("pointerdown", outside, true);
-    document.addEventListener("keydown", escape, true);
+    document.addEventListener("keydown", escape);
     return () => {
       document.removeEventListener("pointerdown", outside, true);
-      document.removeEventListener("keydown", escape, true);
+      document.removeEventListener("keydown", escape);
     };
   }, [close]);
   return createPortal(
@@ -297,7 +408,7 @@ export function TrackOptions({
   lib: Library;
   source: string;
   rename: (id: string) => void;
-  put: (i: Side, t: Song) => void;
+  put: (i: Side | undefined, t: Song) => void;
   can: DeckSlots<boolean>;
 }) {
   const sides = useVisibleSides();
@@ -420,8 +531,7 @@ export function TrackOptions({
       <div className="trackOptions">
         <strong>{bulk ? bulk.length + " tracks" : song.title}</strong>
         {contributions.length > 0 && (
-          <details className="playlistPicker">
-            <summary>Add to a shared playlist</summary>
+          <PlaylistPicker label="Add to a shared playlist">
             <div className="playlistMatches">
               {contributions.map((crate) => (
                 <div key={crate.source}>
@@ -441,22 +551,38 @@ export function TrackOptions({
                 </div>
               ))}
             </div>
-          </details>
+          </PlaylistPicker>
         )}
-        {reviewTags && !(bulk ?? [song]).some((t) => t.remote) && (
-          <button
-            type="button"
-            className="bare"
-            onClick={() => {
-              close();
-              reviewTags([
-                ...new Map((bulk ?? [song]).map((t) => [t.id, t])).values(),
-              ]);
-            }}
-          >
-            Review tags
-          </button>
-        )}
+        {!bulk &&
+          song.unavailable &&
+          providerReference(song.id) &&
+          !browserMusic.selectaFiles && (
+            <button
+              className="bare"
+              onClick={() => {
+                close();
+                put(undefined, song);
+              }}
+            >
+              <Icon name="folder" size={15} /> Link local audio…
+            </button>
+          )}
+        {reviewTags &&
+          !(bulk ?? [song]).some((t) => t.remote || t.unavailable) && (
+            <button
+              type="button"
+              className="bare"
+              onClick={() => {
+                close();
+                reviewTags([
+                  ...new Map((bulk ?? [song]).map((t) => [t.id, t])).values(),
+                ]);
+              }}
+            >
+              <Icon name="text" size={14} />
+              {bulk ? "Review tags" : "Edit track info…"}
+            </button>
+          )}
         {!song.unavailable && !song.remote && (
           <button
             type="button"
@@ -475,12 +601,12 @@ export function TrackOptions({
               ).catch(complain);
             }}
           >
+            <Icon name="plus" size={14} />
             Add to queue
           </button>
         )}
         {!song.unavailable && !song.remote && (
-          <details className="playlistPicker" open={!!bulk || source !== ""}>
-            <summary>Add to playlists</summary>
+          <PlaylistPicker label="Add to playlists">
             <input
               type="search"
               placeholder="Search playlists"
@@ -536,7 +662,7 @@ export function TrackOptions({
                 New playlist…
               </button>
             )}
-          </details>
+          </PlaylistPicker>
         )}
         {!bulk && (
           <>
@@ -584,7 +710,7 @@ export function TrackOptions({
                 data-id="bp-copy-action"
                 onClick={() => {
                   close();
-                  openBeatport({ track: song.beatport!.id });
+                  openBeatport({ track: song.beatport!.id, item: info(song) });
                 }}
               >
                 <Icon name={song.unavailable ? "update" : "disc"} size={15} />
@@ -592,7 +718,7 @@ export function TrackOptions({
               </button>
             )}
             {song.unavailable ? (
-              <p className="bad">{song.unavailable}</p>
+              <p role="status">{song.unavailable}</p>
             ) : (
               <>
                 {sides.map((i) => (
@@ -643,17 +769,17 @@ export function TrackOptions({
                 {song.privateList && (
                   <small>Also private through a playlist</small>
                 )}
-                {current && occurrence != null && occurrence >= 0 && (
-                  <button
-                    data-id="remove-from-list"
-                    className="bare"
-                    onClick={() => pick(source, false)}
-                  >
-                    <Icon name="minus" size={14} />
-                    Remove this row
-                  </button>
-                )}
               </>
+            )}
+            {current && occurrence != null && occurrence >= 0 && (
+              <button
+                data-id="remove-from-list"
+                className="bare"
+                onClick={() => pick(source, false)}
+              >
+                <Icon name="minus" size={14} />
+                Remove this row
+              </button>
             )}
             {song.source && (
               <details>
@@ -840,6 +966,7 @@ export const SourceTree = memo(function SourceTree({
   folders,
   xml,
 }: SourceProps) {
+  const [review, showReview] = useState<PlaylistReview | "source" | null>(null);
   const [allAt, setAllAt] = useState<Point>();
   const [menu, menuAt] = useState<{ list: Playlist; at: Point }>();
   const openBeatport = useContext(OpenBeatport);
@@ -1101,6 +1228,24 @@ export const SourceTree = memo(function SourceTree({
       id={id}
       data-point={hidden ? undefined : id}
       inert={hidden}
+      onDragOverCapture={(e) => {
+        if (
+          !browserMusic.selectaFiles &&
+          e.dataTransfer.types.includes("Files")
+        ) {
+          e.preventDefault();
+          e.dataTransfer.dropEffect = "copy";
+        }
+      }}
+      onDropCapture={(e) => {
+        if (browserMusic.selectaFiles) return;
+        const files = Array.from(e.dataTransfer.files);
+        if (!files.some((f) => /\.(xml|m3u8?)$/i.test(f.name))) return;
+        e.preventDefault();
+        e.stopPropagation();
+        delete document.body.dataset.dropFiles;
+        void stagePlaylist(files).then(showReview).catch(complain);
+      }}
       className="sourceList"
       aria-label="Playlists and folders"
     >
@@ -1129,6 +1274,16 @@ export const SourceTree = memo(function SourceTree({
           {find === null ? (
             <>
               <span>Playlists</span>
+              {!browserMusic.selectaFiles && (
+                <button
+                  className="bare"
+                  aria-label="Import playlist"
+                  data-hint="Import from a file or SoundCloud"
+                  onClick={() => showReview("source")}
+                >
+                  <Icon name="update" size={14} />
+                </button>
+              )}
               <button
                 className="bare findLists"
                 aria-label="Find playlist"
@@ -1171,6 +1326,20 @@ export const SourceTree = memo(function SourceTree({
           </button>
         </div>
       </div>
+      {review === "source" ? (
+        <PlaylistSource close={() => showReview(null)} preview={showReview} />
+      ) : (
+        review && (
+          <PlaylistImport
+            review={review}
+            close={() => showReview(null)}
+            imported={(key) => {
+              searchLists(null);
+              select(key);
+            }}
+          />
+        )
+      )}
       {find?.trim() && !view.total && (
         <div className="sourceNoMatch">No playlists found</div>
       )}

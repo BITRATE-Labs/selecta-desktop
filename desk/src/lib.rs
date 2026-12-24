@@ -576,6 +576,11 @@ impl Core {
         approval: Option<(&str, Id)>,
     ) -> Result<()> {
         m = input::tag(m);
+        // Record the grid gesture in the command. Older takes used value zero
+        // for hand-timed edges and must keep their original timing on replay.
+        if matches!(m.op, Op::LoopIn | Op::LoopOut) {
+            m.value = 1.;
+        }
         if m.op == Op::Seek {
             m.seek_timeout_ms = Some(self.preferences.get().seek_timeout_ms);
         }
@@ -858,9 +863,8 @@ impl Core {
     }
     /// The editor's new grid for a loaded edit, sent to the deck. The caller
     /// saves the row with `edited`.
-    pub fn regrid(&self, v: &Value) -> Result<(Id, Marks)> {
+    pub fn regrid(&self, v: &Value) -> Result<catalog::TrackEdit> {
         let id: Id = field(v, "id")?;
-        let marks: Marks = field(v, "marks")?;
         let side: usize = field(v, "side")?;
         let mode = self.mode.lock();
         let s = mode.session()?;
@@ -876,12 +880,22 @@ impl Core {
                 && (d.owner.is_none() || d.owner == Some(status.role) || status.shared_control()),
             "Take ownership of the deck first"
         );
-        marks.validate(d.length)?;
+        let edit = catalog::TrackEdit::parse(v, &d)?;
+        let marks = edit.marks;
+        ensure!(
+            edit.phrases.is_none()
+                || (v["rev"].as_u64() == Some(d.rev)
+                    && catalog::supplies_phrases(&status, side, id)),
+            "Only the track supplier can edit phrase markers"
+        );
+        if v["cmd"] == "cues" && marks == d.marks {
+            return Ok(edit);
+        }
         let mut change = Change::new(side, Op::Grid, 0.).on(&d);
         change.marks = Some(marks);
         change.has_grid = Some(d.has_grid == Some(true) || sets_grid(d.marks, marks, v));
         s.request(input::tag(change))?;
-        Ok((id, marks))
+        Ok(edit)
     }
     pub fn phones(&self, v: Value) -> Result<()> {
         let monitor: Monitor = serde_json::from_value(v)?;

@@ -1,3 +1,4 @@
+import { registerVisualActions } from "./agent-app";
 import { useState, useRef, useEffect, useCallback } from "react";
 import { createPortal } from "react-dom";
 import { send } from "./api";
@@ -13,6 +14,7 @@ import { defaultIntensity, parseLayout, visualEffects } from "./stage-layout";
 import simple from "./stage-simple.json";
 import orbit from "./stage-orbit.json";
 import {
+  agentScene,
   assign,
   applyEffects,
   footage,
@@ -176,6 +178,7 @@ export function Visuals({
   const [ready, setReady] = useState<string>();
   const [retry, retryPreview] = useState(0);
   const edits = useRef(0);
+  const agentEdit = useRef<number | undefined>(undefined);
   const [error, warn] = useState("");
   const [mediaError, badMedia] = useState("");
   const [saved, setSaved] = useState(true);
@@ -204,6 +207,113 @@ export function Visuals({
     setAuto(false);
     queued.current = undefined;
   };
+  useEffect(() =>
+    registerVisualActions(async (input, agentRequest) => {
+      const revision = edits.current;
+      const list = await send<Inventory>("visuals", { action: "list" });
+      const initial = loaded
+        ? shows
+        : {
+            simple: loadVenue("simple", list, builtIn.simple),
+            orbit: loadVenue("orbit", list, builtIn.orbit),
+          };
+      if (!input) {
+        const status = await send<Stage>("stage");
+        return {
+          enabled: !!status.url,
+          clients: status.clients ?? 0,
+          media: list.media,
+          layouts: Object.entries(list.layouts).map(([name, layout]) => ({
+            name,
+            size: layout?.size,
+          })),
+          outputs: (["simple", "orbit"] as const).map((key) => ({
+            venue: key,
+            preview: initial[key].draft.name,
+            program: list.shows[key]?.layout.name,
+            revision: list.shows[key]?.revision ?? 0,
+          })),
+          saved,
+          auto,
+          monitor: dock,
+        };
+      }
+      const {
+        action,
+        venue: target,
+        name,
+        layout,
+        fadeMs,
+      } = agentScene(input, list);
+      if (
+        pending ||
+        saving.current ||
+        starting.current ||
+        revision !== edits.current
+      )
+        throw Error("Visuals are being edited");
+      if (!saved && agentEdit.current !== revision)
+        throw Error("Save the current draft before replacing it");
+      if (
+        input.revision !== undefined &&
+        input.revision !== (list.shows[target]?.revision ?? 0)
+      )
+        throw Error("Program changed. Read visuals again");
+      stopAuto();
+      setPending(true);
+      try {
+        const link = await send<Stage>("stage", { enable: true, agentRequest });
+        if (revision !== edits.current) throw Error("Draft changed");
+        const next =
+          action === "take"
+            ? await send<Program>("visuals", {
+                action: "take",
+                venue: target,
+                layout,
+                fadeMs,
+                agentRequest,
+                expectedRevision: list.shows[target]?.revision ?? 0,
+              })
+            : initial[target].program;
+        setStage(link);
+        setData(list);
+        setLoaded(true);
+        if (revision === edits.current) {
+          setShows({
+            ...initial,
+            [target]: {
+              ...initial[target],
+              draft: layout,
+              selected: sceneTargets(layout),
+              program: next,
+            },
+          });
+          setSaved(
+            JSON.stringify(list.library?.[target]?.draft) ===
+              JSON.stringify(layout),
+          );
+          agentEdit.current = ++edits.current;
+          remember([]);
+          setReady(undefined);
+          changeVenue(target);
+        } else if (action === "take") {
+          setShows((prev) => ({
+            ...prev,
+            [target]: { ...prev[target], program: next },
+          }));
+        }
+        return {
+          venue: target,
+          action,
+          name,
+          program: next?.layout.name,
+          revision: next?.revision ?? 0,
+        };
+      } finally {
+        setPending(false);
+      }
+    }),
+  );
   const start = useCallback(async () => {
     if (starting.current) return;
     starting.current = true;
@@ -471,6 +581,7 @@ export function Visuals({
       <button
         type="button"
         disabled={!selected.length || !chooseClip(current.clips, file, tags)}
+        data-agent="visuals.next"
         onClick={() => next()}
         data-hint="Preview the next clip"
       >
@@ -545,6 +656,7 @@ export function Visuals({
       <button
         className="bare"
         data-id="visuals"
+        data-agent="visuals.open"
         aria-label="Visuals"
         data-hint="Visuals"
         onClick={() => (open ? display(false) : void start())}
@@ -611,6 +723,7 @@ export function Visuals({
               {(["switch", "layout", "obs"] as const).map((p, i) => (
                 <button
                   key={p}
+                  data-agent={"visuals." + p}
                   aria-pressed={page === p}
                   onClick={() => {
                     if (p === "layout") stopAuto();
@@ -657,7 +770,9 @@ export function Visuals({
               <button disabled={!loaded || saved} onClick={() => void save()}>
                 {saved ? "Saved" : "Save draft"}
               </button>
-              <button onClick={() => display(false)}>Back to decks</button>
+              <button data-agent="visuals.close" onClick={() => display(false)}>
+                Back to decks
+              </button>
             </div>
             {(error || mediaError) && (
               <div className="vjWarning" role="alert">

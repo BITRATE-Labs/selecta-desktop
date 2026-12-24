@@ -3,7 +3,7 @@ import { sharedOrigin } from "./shared-browser";
 import { sharedLoad } from "./sharing";
 import { readSets, subscribeSets } from "./set-history";
 import { labelSet, type SessionMode } from "./session-label";
-import { readRecordedSet } from "./recordings";
+import { readRecordedSet, RecordingMode } from "./recordings";
 import { ClipEditor } from "./clip-editor";
 import { sourceEpoch, rowSource } from "./rekordbox";
 import { bindingName } from "./midi-targets";
@@ -296,15 +296,14 @@ export function AudioSetup({
   const browser = audio.browserChannels != null;
   const [tab, choose] = useState<AudioTab>(initial);
   const [driver, setDriver] = useState(audio.choice.asio ? "asio" : "wasapi");
-  const [main, set] = useState(audio.choice.main);
-  const [microphone, pickMic] = useState(audio.choice.microphone ?? "");
-  const [cue, phones] = useState(
-    audio.choice.speaker_cue
-      ? "speakers"
-      : audio.choice.phones
-        ? "device/" + audio.choice.phones
-        : "pair/" + String(audio.choice.pair),
-  );
+  const [route, setRoute] = useState(audio.choice);
+  const [opening, setOpening] = useState(false);
+  const { main, microphone = "" } = route;
+  const cue = route.speaker_cue
+    ? "speakers"
+    : route.phones
+      ? "device/" + route.phones
+      : "pair/" + route.pair;
   const channels =
     !main && browser
       ? audio.browserChannels!
@@ -314,21 +313,18 @@ export function AudioSetup({
   useEffect(() => {
     if (tab === "devices") send("audio_devices").catch((e) => warn(String(e)));
   }, [tab]);
-  async function apply() {
-    const pair = cue.startsWith("pair/") ? +cue.slice(5) : 0;
+  async function apply(next: Snapshot["audio"]["choice"]) {
+    if (opening) return;
+    const choice = { ...next, asio: undefined };
+    setRoute(choice);
+    setOpening(true);
+    warn("");
     try {
-      await send("audio", {
-        choice: {
-          main,
-          microphone,
-          pair,
-          speaker_cue: cue === "speakers",
-          phones: cue.startsWith("device/") ? cue.slice(7) : "",
-        },
-      });
-      close();
+      await send("audio", { choice });
     } catch (e) {
       warn(String(e));
+    } finally {
+      setOpening(false);
     }
   }
   return (
@@ -417,9 +413,11 @@ export function AudioSetup({
             <select
               data-id="audio-driver"
               value={driver}
+              disabled={opening}
               onChange={(e) => {
                 setDriver(e.target.value);
-                warn("");
+                if (e.target.value === "wasapi" && audio.choice.asio)
+                  void apply(route);
               }}
             >
               <option value="wasapi">Windows audio (WASAPI)</option>
@@ -435,9 +433,18 @@ export function AudioSetup({
               Master output · channels 1 + 2
               <select
                 value={main}
+                disabled={opening}
                 onChange={(e) => {
-                  set(e.target.value);
-                  phones("pair/0");
+                  // Pair numbers belong to the old device. Never carry a
+                  // speaker cue or a conflicting phones route to a new master.
+                  const next = e.target.value;
+                  void apply({
+                    main: next,
+                    microphone,
+                    pair: 0,
+                    speaker_cue: false,
+                    phones: next && next !== route.phones ? route.phones : "",
+                  });
                 }}
               >
                 <option value="">
@@ -452,7 +459,22 @@ export function AudioSetup({
             </label>
             <label>
               Headphones
-              <select value={cue} onChange={(e) => phones(e.target.value)}>
+              <select
+                value={cue}
+                disabled={opening}
+                onChange={(e) => {
+                  const value = e.target.value;
+                  void apply({
+                    main,
+                    microphone,
+                    pair: value.startsWith("pair/")
+                      ? Number(value.slice(5))
+                      : 0,
+                    speaker_cue: value === "speakers",
+                    phones: value.startsWith("device/") ? value.slice(7) : "",
+                  });
+                }}
+              >
                 <option value="pair/0">Off</option>
                 {!browser && (
                   <option value="speakers">Cue through speakers</option>
@@ -506,14 +528,19 @@ export function AudioSetup({
             )}
             {audio.microphones && (
               <label>
-                Microphone � first channel
+                Microphone · first channel
                 <select
                   value={microphone}
                   data-id="wasapi-mic"
                   disabled={
-                    s.room?.role !== "solo" || !!s.review || !!s.record?.[1]
+                    opening ||
+                    s.room?.role !== "solo" ||
+                    !!s.review ||
+                    !!s.record?.[1]
                   }
-                  onChange={(e) => pickMic(e.target.value)}
+                  onChange={(e) =>
+                    void apply({ ...route, microphone: e.target.value })
+                  }
                 >
                   <option value="">Off</option>
                   {audio.microphones.map((name, i) => (
@@ -534,12 +561,20 @@ export function AudioSetup({
                 the master mix continues.
               </p>
             )}
-            {(error || audio.error) && (
-              <p className="bad">{error || audio.error}</p>
+            {opening ? (
+              <p role="status">Switching audio…</p>
+            ) : (
+              (error || audio.error || !audio.running) && (
+                <div>
+                  <p className="bad" role="alert">
+                    {error || audio.error || "Audio output is offline."}
+                  </p>
+                  <button onClick={() => void apply(route)}>
+                    Retry outputs
+                  </button>
+                </div>
+              )
             )}
-            <button className="primary" onClick={apply}>
-              Open outputs
-            </button>
           </>
         )}
         {!browser && <ComputerCue audio={audio} />}
@@ -859,10 +894,14 @@ function DesktopLearn({
   );
 }
 export function Takes({
+  performance,
+  setPerformance,
   close,
   open,
   s,
 }: {
+  performance: boolean;
+  setPerformance: (value: boolean) => void;
   open: (k: string, confirmed?: Snapshot) => Promise<void>;
   s: Snapshot;
 } & Close) {
@@ -898,11 +937,14 @@ export function Takes({
   const [error, warn] = useState("");
   const [busy, working] = useState(false);
   const shared = !!s.room && s.room.role !== "solo";
+  const current = s.recordings?.automatic ? s.recordings.active : null;
   async function choose(key: string, from?: Snapshot) {
     if (busy) return;
     warn("");
+    const clipCurrent = key === current && !s.record?.[1];
     if (
       !from &&
+      !clipCurrent &&
       (shared ||
         s.obs ||
         s.view.board.sampler?.mask ||
@@ -913,6 +955,12 @@ export function Takes({
     }
     working(true);
     try {
+      if (clipCurrent) {
+        const saved = await send<string | null>("stop");
+        if (saved !== key) throw Error("Recording changed. Choose it again.");
+        cut({ name: saved });
+        return;
+      }
       await open(key, from);
     } catch (e) {
       warn(String(e));
@@ -922,10 +970,18 @@ export function Takes({
     }
   }
   useEffect(() => {
+    let cancelled = false;
     send<Take[]>("takes")
-      .then(set)
-      .catch((e) => warn(String(e)));
-  }, []);
+      .then((items) => {
+        if (!cancelled) set(items);
+      })
+      .catch((e) => {
+        if (!cancelled) warn(String(e));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [current]);
   async function folder(action: "choose" | "default") {
     warn("");
     try {
@@ -943,7 +999,27 @@ export function Takes({
           {error}
         </p>
       )}
-      {s.recordings && !busy && !pending && (
+      {current && s.record && !busy && !pending && (
+        <div className="saved">
+          <div>
+            <b>Current recording · {clock(s.record[0])}</b>
+            <RecordingMode
+              prefix="session"
+              performance={performance}
+              setPerformance={setPerformance}
+            />
+          </div>
+          <button
+            className="primary"
+            data-id="finish-review"
+            disabled={s.record[3]}
+            onClick={() => void choose(current)}
+          >
+            {s.record[1] ? "Finish & review" : "Finish & clip"}
+          </button>
+        </div>
+      )}
+      {s.recordings && !current && !busy && !pending && (
         <p className="takesFolder">
           New recordings: <small>{s.recordings.folder}</small>{" "}
           <button data-id="takes-folder" onClick={() => void folder("choose")}>
@@ -974,9 +1050,9 @@ export function Takes({
           </h3>
           <p>{timeLabel(pending.key)}</p>
           <p>
-            Review replaces this session.{" "}
-            {pending.from.obs ? "The OBS output will stop. " : ""}Your saved
-            recordings stay on this computer.
+            {current && "Your current recording will be saved. "}Review replaces
+            this session. {pending.from.obs ? "The OBS output will stop. " : ""}
+            Your saved recordings stay on this computer.
           </p>
           <div>
             <button data-id="review-cancel" onClick={() => confirm(undefined)}>

@@ -7,6 +7,23 @@
   margin: 0 0 6px;
   color: var(--muted);
 }
+.setupLiveLoad {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-block: 8px;
+}
+.setupLiveLoad .liveLoadToggle {
+  flex: none;
+  gap: 8px;
+}
+.setupWelcome .setupControls {
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+.setupWelcome .bare {
+  margin-right: auto;
+}
 .firstRun .check,
 .firstRun .setupRow {
   display: flex;

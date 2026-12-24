@@ -1,6 +1,6 @@
 //! Authorization is local to one Windows profile. Only Rust sees the grant.
 mod native;
-mod oauth;
+use crate::oauth;
 mod remember;
 #[cfg(test)]
 mod tests;
@@ -213,7 +213,7 @@ impl Desk {
         } else if client == native::PUBLIC_CLIENT {
             native::sign_in(parent, current, |form| self.exchange_code(form))
         } else {
-            oauth::authorize(&client, current).and_then(|form| {
+            oauth::authorize(oauth::Provider::Beatport, &client, None, current).and_then(|form| {
                 ensure!(self.bp_epoch() == epoch, "Sign-in cancelled");
                 self.exchange_code(&form)
             })

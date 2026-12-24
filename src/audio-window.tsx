@@ -23,7 +23,7 @@ export function Navigator({
   length: number;
   minimum: number;
   onChange: (next: AudioWindow) => void;
-  onTap?: (at: number) => void;
+  onTap?: (at: number, altKey: boolean) => void;
 }) {
   const grab = useRef<Grab | undefined>(undefined);
   const width = `min(100%, max(44px, ${(view.span / length) * 100}%))`;
@@ -85,7 +85,7 @@ export function Navigator({
           g.grip === "body" &&
           Math.hypot(e.clientX - g.x, e.clientY - g.y) < 2
         )
-          onTap?.(g.view.start + g.anchor * g.view.span);
+          onTap?.(g.view.start + g.anchor * g.view.span, e.altKey);
         grab.current = undefined;
       }}
       onLostPointerCapture={(e) => {

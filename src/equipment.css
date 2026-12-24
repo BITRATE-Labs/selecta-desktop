@@ -654,24 +654,6 @@
   padding: 1px 9px;
   flex: none;
 }
-.fxSelector {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  color: #c3cfdd;
-  font-size: 1.05rem;
-  font-weight: 700;
-}
-.fxSelector select {
-  height: clamp(19px, 7cqh, 25px);
-  min-height: 0;
-  width: clamp(81px, 22cqw, 98px);
-  color: #eef5fa;
-  background: #10141a;
-  font-size: 1.1rem;
-  font-weight: 600;
-  padding: 0 3px;
-}
 .cross .rail {
   height: 95%;
   max-width: min(40%, 165px);
@@ -895,4 +877,66 @@ main:is([data-decks="6"], [data-decks="8"]) .channel .dialTitle {
 .faderEnds button:enabled:is(:hover, :focus-visible) {
   border-color: var(--color);
   color: white;
+}
+
+/* A shared H/M/L legend is ambiguous once any channel controls parts. */
+.mixerColumns:has(.partEQ) .sharedBand {
+  visibility: hidden;
+}
+.channel .rail > span:has(.partFace) {
+  container: partLabel / inline-size;
+}
+.channel .dialTitle:has(.partFace) {
+  container: partLabel / inline-size;
+  flex: 0 1 80px;
+  min-width: 0;
+}
+.partFace {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--part);
+}
+.partFace em {
+  font-style: normal;
+}
+.partFace svg {
+  flex: none;
+}
+@container partLabel (max-width: 57px) {
+  .partFace em {
+    display: none;
+  }
+}
+.mixerColumns:has(.partEQ) .channel .eq.linear .rail:has(.partFace) > span,
+.mixer[data-labels="shared"]
+  .mixerColumns:has(.partEQ)
+  .eq.linear
+  .rail
+  > span {
+  visibility: visible;
+}
+main:not(.values)
+  .mixer[data-labels="shared"]
+  .mixerColumns:has(.partEQ)
+  .rotary
+  .dial:is([data-signal$=".high"], [data-signal$=".mid"], [data-signal$=".low"])
+  .dialTitle,
+main:not(.values) .mixer .partEQ .rotary .dial:has(.partFace) .dialTitle {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  width: 16px;
+}
+main:not(.values)
+  .mixer
+  .mixerColumns:has(.partEQ)
+  .rotary
+  .dialTitle:has(.partFace)
+  span {
+  top: 0;
+  display: flex;
+}
+main:not(.values) .mixer .dialTitle:has(.partFace) output {
+  display: none;
 }

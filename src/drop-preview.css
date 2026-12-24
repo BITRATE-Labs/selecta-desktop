@@ -52,7 +52,8 @@
 }
 .dpTools,
 .dpActions,
-.dpTools label {
+.dpTools label:not(.rail),
+.dpBlend {
   display: flex;
   align-items: center;
   gap: 5px;
@@ -61,7 +62,18 @@
 .dpTools {
   padding-right: 25px;
 }
-.dpTools input[type="range"] {
+.dpBlend {
+  flex-wrap: nowrap;
+}
+.dpBlend .rail {
+  flex: none;
+  width: clamp(80px, 13cqw, 155px);
+  height: 24px;
+}
+.dpBlend .rail output {
+  display: none;
+}
+.dpTools label:not(.rail) input[type="range"] {
   width: clamp(42px, 10cqw, 94px);
   margin: 0;
 }
@@ -78,6 +90,22 @@
   white-space: nowrap;
   text-overflow: ellipsis;
 }
+.dpMarks {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  overflow-x: auto;
+  font-variant-numeric: tabular-nums;
+}
+.dpMarks button {
+  flex: none;
+}
+.dpMarks button[aria-pressed="true"] {
+  color: var(--accent);
+  background: #173434;
+  border-color: #367e79;
+}
 .dpTiming {
   font-variant-numeric: tabular-nums;
   color: #a7b5c5;
@@ -87,7 +115,7 @@
 }
 .dpWave {
   position: relative;
-  height: 28px;
+  height: 36px;
   overflow: hidden;
   background: #090f17;
 }
@@ -118,7 +146,7 @@
   .dpWave {
     grid-column: 1/-1;
     grid-row: 2;
-    height: 19px;
+    height: 28px;
   }
   .dpTiming {
     display: none;

@@ -1,6 +1,42 @@
-import type { Deck, Song, Side } from "./api";
-import { anatomy, type Phrase } from "./anatomy.ts";
+import type { Deck, Song, Side, PhraseMarker } from "./api";
+import { isDrop } from "./drop-timing.ts";
+import { anatomy } from "./anatomy.ts";
 import { smartSnap } from "./smart-snap.ts";
+import type { Tag } from "./mix-marks";
+
+export function savedPreviews(
+  tags: Map<string, Tag[]>,
+  ref: string,
+  candidate: string,
+  length: number,
+  frames: number,
+) {
+  if (ref === candidate) return [];
+  function unique(id: string) {
+    const points = new Map<number, Tag | undefined>();
+    for (const p of tags.get(id) ?? [])
+      points.set(p.group, points.has(p.group) ? undefined : p);
+    return points;
+  }
+  const right = unique(candidate);
+  const seen = new Set<string>();
+  return Array.from(unique(ref)).flatMap(([group, left]) => {
+    const other = right.get(group);
+    if (
+      !left ||
+      !other ||
+      left.at < 0 ||
+      other.at < 0 ||
+      left.at >= length ||
+      other.at >= frames
+    )
+      return [];
+    const key = left.at + "/" + other.at;
+    if (seen.has(key)) return [];
+    seen.add(key);
+    return [{ at: left.at, targetAt: other.at, color: left.color }];
+  });
+}
 
 export type PreviewIntent = {
   candidateId: string;
@@ -25,10 +61,11 @@ export function previewIntent(song: Song) {
   return intent;
 }
 
-export function initialPoint(rows: Phrase[], from: number, beat: number) {
+export function initialPoint(rows: PhraseMarker[], from: number, beat: number) {
+  if (from === 0 && rows[0]?.at === 0 && isDrop(rows[0])) return 0;
   const ahead = rows.filter((p) => p.at >= from + beat * 4);
-  const next = ahead.find((p) => p.kind === "drop" || p.kind === "phrase");
-  const drop = ahead.find((p) => p.kind === "drop");
+  const next = ahead.find((p) => isDrop(p) || p.kind === "phrase");
+  const drop = ahead.find(isDrop);
   return (
     (drop && (from === 0 || drop.at <= from + 64 * beat) ? drop : next)?.at ??
     ahead[0]?.at ??
@@ -36,7 +73,7 @@ export function initialPoint(rows: Phrase[], from: number, beat: number) {
     0
   );
 }
-export function shiftPoint(at: number, by: 1 | -1, rows: Phrase[]) {
+export function shiftPoint(at: number, by: 1 | -1, rows: PhraseMarker[]) {
   return (
     by === 1 ? rows.find((p) => p.at > at) : rows.findLast((p) => p.at < at)
   )?.at;
@@ -80,7 +117,7 @@ export function previewMatch(
   const advanced = intent.at < min;
   const at = advanced
     ? anatomy(song, ref, hz).find(
-        (p) => p.at >= min && (p.kind === "drop" || p.kind === "phrase"),
+        (p) => p.at >= min && (isDrop(p) || p.kind === "phrase"),
       )?.at
     : intent.at;
   if (at == null || at >= ref.length) return;

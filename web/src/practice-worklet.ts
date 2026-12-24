@@ -163,11 +163,11 @@ class Practice extends AudioWorkletProcessor {
       ]);
       reply = json;
     }
+    this.save(m.id);
     const data = reply.data.buffer as ArrayBuffer;
     this.port.postMessage({ type: "result", id: m.id, ok: reply.ok, data }, [
       data,
     ]);
-    this.save();
   }
   // A Rust panic traps the module; its state can't be trusted after that.
   private stop(e: unknown, id?: number) {
@@ -175,9 +175,9 @@ class Practice extends AudioWorkletProcessor {
     this.desk = null;
     this.port.postMessage({ type: "failed", id, error: String(e), why });
   }
-  private save() {
+  private save(id: number) {
     for (let s; (s = this.desk?.saved());)
-      this.port.postMessage({ type: "saved", kind: s.kind, data: s.data });
+      this.port.postMessage({ type: "saved", id, kind: s.kind, data: s.data });
   }
   process(_: Float32Array[][], outputs: Float32Array[][]) {
     const [left, right] = outputs[0];

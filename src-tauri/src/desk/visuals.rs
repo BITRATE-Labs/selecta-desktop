@@ -197,6 +197,12 @@ impl Store {
                 let fade: u32 = field(v, "fadeMs")?;
                 let _writer = self.writer.lock();
                 let mut shows = (**published.lock()).clone();
+                if let Some(expected) = v.get("expectedRevision") {
+                    ensure!(
+                        expected.as_u64() == Some(shows[venue]["revision"].as_u64().unwrap_or(0)),
+                        "Program changed. Read visuals again"
+                    );
+                }
                 let revision = shows[venue]["revision"]
                     .as_u64()
                     .unwrap_or(0)
@@ -286,6 +292,10 @@ mod tests {
         let mut take = json!({"action":"take","venue":"simple","layout":{"size":[1280,720],"zones":[{"content":"blank","rect":[0,0,1280,720]}]},"fadeMs":500});
         let first = store.command(root, &take)?;
         assert_eq!(first["revision"], 1);
+        let mut stale = take.clone();
+        stale["expectedRevision"] = json!(0);
+        assert!(store.command(root, &stale).is_err());
+        assert_eq!(store.shows().unwrap()["simple"]["revision"], 1);
         assert_eq!(first["fadeMs"], 500);
         assert_eq!(first["layout"], take["layout"]);
         take["venue"] = json!("orbit");

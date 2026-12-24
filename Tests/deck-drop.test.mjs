@@ -52,3 +52,48 @@ test("missing Beatport audio keeps the target only for the dropped recording", (
   assert.equal(recoveryDeck(target, "456", 2), 2);
   assert.equal(recoveryDeck({}, "123", undefined), undefined);
 });
+
+test("provider references drag for recovery without enabling arbitrary broken rows", () => {
+  assert.equal(
+    canDragSong({ id: "ref:soundcloud:1733835861", unavailable: "No audio" }),
+    true,
+  );
+  assert.equal(
+    canDragSong({ id: "ref:soundcloud:not-an-id", unavailable: "No audio" }),
+    false,
+  );
+});
+test("SoundCloud listening uses only a selected numeric reference and never autoplays", async () => {
+  const { soundCloudFrame } = await import("../src/soundcloud-frame.ts");
+  for (const id of [
+    "",
+    "ref:beatport:1",
+    "ref:soundcloud:0",
+    "ref:soundcloud:42?auto_play=true",
+    "ref:soundcloud:1/other",
+  ])
+    assert.equal(soundCloudFrame(id), undefined);
+  const url = new URL(soundCloudFrame("ref:soundcloud:2336775251"));
+  assert.equal(url.origin + url.pathname, "https://w.soundcloud.com/player/");
+  assert.equal(
+    url.searchParams.get("url"),
+    "https://api.soundcloud.com/tracks/2336775251",
+  );
+  assert.equal(url.searchParams.get("auto_play"), "false");
+});
+test("public playlist player strips sharing parameters and rejects private or unrelated links", async () => {
+  const { soundCloudPlaylistFrame } =
+    await import("../src/soundcloud-frame.ts");
+  const link = "https://soundcloud.com/artist/sets/set-1";
+  const url = new URL(soundCloudPlaylistFrame(link + "?si=abc#other"));
+  assert.equal(url.searchParams.get("url"), link);
+  assert.equal(url.searchParams.get("auto_play"), "false");
+  for (const bad of [
+    link + "/s-secret",
+    link.replace(".com", ".com.other"),
+    link.replace("artist", "a%2Fb"),
+    "https://example.com/artist/sets/set-1",
+    link.replace("https", "http"),
+  ])
+    assert.equal(soundCloudPlaylistFrame(bad), undefined);
+});

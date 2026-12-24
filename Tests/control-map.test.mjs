@@ -11,10 +11,8 @@ import {
   nearMiss,
 } from "../src/control-stats.ts";
 
-test("keyboard favors Play, traditional presets keep rings, invalid styles rejected", () => {
-  assert.equal(transportDefault("keyboard"), "wide");
-  for (const p of ["practice", "controller", "review"])
-    assert.equal(transportDefault(p), "traditional");
+test("Smart Snap starts above Play and saved transport styles remain valid", () => {
+  assert.equal(transportDefault(), "snap");
   for (const p of ["minimal", "traditional", "wide", "snap"])
     assert.ok(transportValid(p));
   assert.ok(!transportValid("toString"));

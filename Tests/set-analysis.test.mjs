@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { detectDoubles, suggestRange } from "../src/set-analysis.ts";
+import { detectDoubles, mainSet, suggestRange } from "../src/set-analysis.ts";
 
 const hz = 48000;
 const span = (start, end) => ({ start: start * hz, end: end * hz });
@@ -69,4 +69,14 @@ test("separate overlaps never add up to a sustained pair", () => {
     { a: "a", b: "b", ...span(25, 45) },
     { a: "a", b: "b", ...span(60, 91) },
   ]);
+});
+
+test("main set ignores long sound checks and keeps breaks inside the performance", () => {
+  const rows = [
+    play(0, "a", 0, 190),
+    play(0, "b", 610, 780),
+    play(0, "c", 2100, 2700),
+    play(1, "d", 2720, 4620),
+  ];
+  assert.deepEqual(mainSet(rows, 6354 * hz), span(2100, 4620));
 });

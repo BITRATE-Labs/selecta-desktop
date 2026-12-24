@@ -53,6 +53,14 @@ pub(crate) const SOUNDCLOUD_UPLOAD: &str = "https://soundcloud.com/upload";
 pub(crate) fn open_in_browser(url: &Url) -> Result<()> {
     ensure!(
         url.as_str() == SOUNDCLOUD_UPLOAD
+            || (url
+                .as_str()
+                .starts_with("https://secure.soundcloud.com/authorize?")
+                && url.fragment().is_none())
+            || (url
+                .as_str()
+                .starts_with("https://soundcloud.com/search/sounds?q=")
+                && url.fragment().is_none())
             || (url.scheme() == "https"
                 && url.port().is_none()
                 && url.username().is_empty()
@@ -161,12 +169,18 @@ pub fn public_file(target: &Url, max: usize, sink: &mut dyn Write) -> Result<u32
     }
 }
 
-/// Only the fixed token endpoint accepts an authorization form. Avoid
+/// Only fixed token endpoints accept an authorization form. Avoid
 /// accidentally forwarding a code or refresh token on a redirect.
 pub fn beatport_form(body: &[u8]) -> Result<(u32, Vec<u8>)> {
+    oauth_form("https://api.beatport.com/v4/auth/o/token/", body)
+}
+pub fn soundcloud_form(body: &[u8]) -> Result<(u32, Vec<u8>)> {
+    oauth_form("https://secure.soundcloud.com/oauth/token", body)
+}
+fn oauth_form(endpoint: &str, body: &[u8]) -> Result<(u32, Vec<u8>)> {
     #[cfg(windows)]
     {
-        let target = Url::parse("https://api.beatport.com/v4/auth/o/token/")?;
+        let target = Url::parse(endpoint)?;
         let mut bytes = Vec::new();
         let code = windows::send(
             &target,
@@ -181,7 +195,7 @@ pub fn beatport_form(body: &[u8]) -> Result<(u32, Vec<u8>)> {
     }
     #[cfg(not(windows))]
     {
-        let _ = body;
+        let _ = (endpoint, body);
         anyhow::bail!("Windows sign-in is unavailable")
     }
 }
@@ -222,6 +236,7 @@ mod windows {
     struct Connection {
         handle: Handle,
         _session: Handle,
+        soundcloud: bool,
     }
     impl Connection {
         fn open(host: &str, large: bool) -> Result<Self> {
@@ -249,6 +264,7 @@ mod windows {
                 Ok(Self {
                     handle,
                     _session: session,
+                    soundcloud: host == "api.soundcloud.com",
                 })
             }
         }
@@ -268,7 +284,11 @@ mod windows {
                 headers.push_str("Content-Type: application/json\r\n");
             }
             if let Some(t) = token {
-                headers.push_str("Authorization: Bearer ");
+                headers.push_str(if self.soundcloud {
+                    "Authorization: OAuth "
+                } else {
+                    "Authorization: Bearer "
+                });
                 headers.push_str(t);
                 headers.push_str("\r\n");
             }
@@ -444,6 +464,37 @@ mod windows {
                 )
             };
             *out = (ok != 0).then_some(u64::from(seconds));
+        }
+        // Resolve returns a playlist identity in Location. Never follow the
+        // redirect or forward credentials. The caller validates the identity.
+        if conn.soundcloud
+            && target.path() == "/resolve"
+            && matches!(status, 301 | 302 | 303 | 307 | 308)
+        {
+            let mut value = [0u16; 2048];
+            let mut bytes = size_of_val(&value) as u32;
+            // SAFETY: request is live and bytes is the buffer capacity in bytes.
+            let ok = unsafe {
+                WinHttpQueryHeaders(
+                    request.0,
+                    WINHTTP_QUERY_LOCATION,
+                    null(),
+                    value.as_mut_ptr().cast(),
+                    &raw mut bytes,
+                    null_mut(),
+                )
+            };
+            ensure!(
+                ok != 0 && bytes.is_multiple_of(2) && (bytes as usize) <= size_of_val(&value),
+                "SoundCloud returned an invalid playlist link"
+            );
+            let location = String::from_utf16(&value[..bytes as usize / 2])?;
+            ensure!(
+                location.len() <= max,
+                "SoundCloud playlist link is too long"
+            );
+            sink.write_all(location.as_bytes())?;
+            return Ok(status);
         }
         if !(200..300).contains(&status) {
             return Ok(status);

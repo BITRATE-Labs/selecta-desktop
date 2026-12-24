@@ -3,8 +3,8 @@ export type Transport = (typeof transports)[number];
 export function transportValid(value: unknown): value is Transport {
   return transports.some((t) => t === value);
 }
-export function transportDefault(preset: string): Transport {
-  return preset === "keyboard" ? "wide" : "traditional";
+export function transportDefault(): Transport {
+  return "snap";
 }
 
 // Only fixed control names enter local storage, never rendered text or arbitrary IDs.

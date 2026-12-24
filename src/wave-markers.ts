@@ -1,6 +1,15 @@
+import type { PhraseMarker, Song } from "./api";
 import type { Lane } from "./wave-painter";
 
-type Marks = Pick<Lane, "points" | "cue" | "drop" | "w">;
+export function waveStart(position: number, span: number, playhead = 0.5) {
+  return position - span * playhead;
+}
+
+export function playheadPercent(value: number) {
+  return Math.min(90, Math.max(10, Math.round(value)));
+}
+
+type Marks = Pick<Lane, "points" | "cue" | "sections" | "markers" | "w">;
 
 // Pair marks at the same sample. Only their artwork moves, never the cue.
 export function* mixDiamonds(
@@ -37,28 +46,81 @@ export function* mixDiamonds(
   }
 }
 
-// Painting and hit testing must agree when nearby marks compete for space.
-export function* visibleAuto(lane: Marks, x: (at: number) => number) {
-  let previous = -10;
-  for (const point of lane.points) {
-    if (!point.auto) continue;
-    const px = x(point.at);
+export type WaveSection = PhraseMarker & { diamond: boolean; label?: string };
+
+export function waveSections(
+  rows: PhraseMarker[],
+  diamond: boolean,
+  labels: boolean,
+): WaveSection[] {
+  if (!diamond && !labels) return [];
+  let drop = 0;
+  return rows.map((row, i) => ({
+    ...row,
+    diamond,
+    label: labels
+      ? "P" + (i + 1) + (row.kind === "drop" ? " · D" + ++drop : "")
+      : undefined,
+  }));
+}
+
+export function sectionHint(p: PhraseMarker) {
+  return (
+    p.kind +
+    " · " +
+    (p.origin === "estimated" ? "estimated by counting beats" : p.origin)
+  );
+}
+
+// Only estimates yield to nearby flags. Never hide a correction or a delayed bass hit.
+export function* visibleSections(lane: Marks, x: (at: number) => number) {
+  let previous = -Infinity;
+  for (const p of lane.sections ?? []) {
+    const px = x(p.at);
+    const bass = p.diamond && p.bass_at != null ? x(p.bass_at) : undefined;
+    const tick = bass != null && bass >= 0 && bass <= lane.w;
+    if ((px < 0 || px > lane.w) && !tick) continue;
     if (
-      px < 0 ||
-      px > lane.w ||
-      px - previous < 10 ||
-      Math.abs(x(lane.cue) - px) < 7 ||
-      (lane.drop > 0 && Math.abs(x(lane.drop) - px) < 7) ||
-      lane.points.some((p) => !p.auto && Math.abs(x(p.at) - px) < 9)
+      p.origin === "estimated" &&
+      !tick &&
+      (px - previous < 10 ||
+        (lane.markers &&
+          (Math.abs(x(lane.cue) - px) < 7 ||
+            lane.points.some((point) => Math.abs(x(point.at) - px) < 9))))
     )
       continue;
     previous = px;
-    yield point.at;
+    yield { p, px, bass: tick ? bass : undefined };
   }
 }
 
+export function nearestSection(
+  lane: Marks,
+  x: (at: number) => number,
+  pointer: number,
+) {
+  let nearest: { at: number; hint: string } | undefined;
+  let distance = 9;
+  for (const { p, px, bass } of visibleSections(lane, x)) {
+    if (
+      p.diamond &&
+      px >= 0 &&
+      px <= lane.w &&
+      Math.abs(pointer - px) <= distance
+    ) {
+      distance = Math.abs(pointer - px);
+      nearest = { at: p.at, hint: sectionHint(p) };
+    }
+    if (bass != null && Math.abs(pointer - bass) <= distance) {
+      distance = Math.abs(pointer - bass);
+      nearest = { at: p.bass_at!, hint: "Bass · " + sectionHint(p) };
+    }
+  }
+  return nearest;
+}
+
 export function waveClick(
-  lane: Marks & Pick<Lane, "h" | "span" | "length" | "overview" | "markers">,
+  lane: Marks & Pick<Lane, "h" | "span" | "length" | "overview">,
   from: number,
   mouseX: number,
   mouseY: number,
@@ -66,7 +128,7 @@ export function waveClick(
   target: number | undefined,
 ) {
   const fallback = lane.overview ? target : undefined;
-  if (shift || !lane.markers || !lane.w || !lane.span) return fallback;
+  if (shift || !lane.w || !lane.span) return fallback;
   // Leave the middle of the platter available for scratching.
   if (!lane.overview && Math.min(mouseY, lane.h - mouseY) > 8) return;
   const x = (at: number) => ((at - from) * lane.w) / lane.span;
@@ -81,9 +143,31 @@ export function waveClick(
       nearest = at;
     }
   }
-  for (const point of lane.points) if (!point.auto) consider(point.at);
-  consider(lane.cue);
-  if (lane.drop > 0) consider(lane.drop);
-  for (const at of visibleAuto(lane, x)) consider(at);
+  if (lane.markers) {
+    for (const point of lane.points) consider(point.at);
+    consider(lane.cue);
+  }
+  for (const { p, bass } of visibleSections(lane, x)) {
+    if (p.diamond) consider(p.at);
+    if (bass != null) consider(p.bass_at!);
+  }
   return nearest ?? fallback;
+}
+
+export function wavePoints(
+  edits: Song["mine"],
+  source: Song["source"],
+): Lane["points"] {
+  const mine = edits?.cues ?? [];
+  const hidden = new Set(edits?.hidden);
+  const used = new Set(mine.flatMap((c) => (c.slot == null ? [] : [c.slot])));
+  const external = (source?.cues ?? []).filter(
+    (c) => !hidden.has(c.key) && (c.slot == null || !used.has(c.slot)),
+  );
+  const saved = [...mine, ...external].map((c) => ({
+    at: c.at,
+    hot: c.slot != null,
+    art: edits?.styles?.[c.key],
+  }));
+  return saved.sort((a, b) => a.at - b.at);
 }

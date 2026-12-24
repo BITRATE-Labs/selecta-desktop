@@ -234,6 +234,7 @@ export function Meter({
 }
 
 type Props = {
+  face?: ReactNode;
   name: string;
   signal: string;
   v: number;
@@ -452,7 +453,7 @@ export function Dial(props: Props) {
         )}
       </div>
       <div className="dialTitle">
-        <span>{name}</span>
+        <span>{props.face ?? name}</span>
         <output>{value}</output>
       </div>
     </div>
@@ -526,7 +527,7 @@ const Rail = memo(function Rail(props: FaderProps) {
           : attr["aria-description"]
       }
     >
-      <span>{name}</span>
+      <span>{props.face ?? name}</span>
       <output>{value}</output>
       <div className="railBase">
         <i className="scale" />

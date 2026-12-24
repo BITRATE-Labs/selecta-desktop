@@ -49,6 +49,18 @@ assert.equal(atScreen(b, { ...wave, rev: 3 }, 130), 831);
 assert.equal(atScreen(b, { ...wave, id: "new" }, 130), 831);
 assert.equal(atScreen(b, { ...wave, length: 49000 }, 125), 49000);
 assert.equal(anchor(b, tick(960), 180).when, 120);
+// A busy worker can receive multiple mixer reports before painting a frame
+// whose timestamp predates those reports. At 4 beats, 180 BPM and 1920 px,
+// snapping ahead by 10 ms shifts the whole lane by 14.4 px.
+const burst = anchor(b, tick(1440), 130);
+assert.equal(atScreen(burst, wave, 115), 48720, "retain continuous playback");
+assert.equal(atScreen(burst, wave, 125), 49200, "advance a full 10 ms");
+const largeBlock = anchor(a, tick(1920), 140);
+assert.equal(atScreen(largeBlock, wave, 110), 48480, "40 ms mixer block");
+const seek = anchor(b, tick(960, { pos: 12000 }), 121);
+assert.equal(atScreen(seek, wave, 115), 12000, "seek at the same mixer frame");
+const resumed = anchor(seek, tick(1440, { pos: 12480 }), 130);
+assert.equal(atScreen(resumed, wave, 105), 12000, "never rewind past a seek");
 assert.equal(
   anchor(b, tick(960 + 480), 500).when,
   500,
@@ -251,6 +263,26 @@ for (const fault of [
     "a held drag must settle at the grabbed frame despite ongoing playback",
   );
   assert.equal(previous, 0);
+  // A blocked renderer can miss the entire mixer lease. A fresh report
+  // after expiry can show normal playback or a stationary deck.
+  const stalled = chase(head.pos, wave.length, fpp, 48000);
+  stalled.drag(40);
+  assert.equal(stalled.tick(16, 20), SCRUB_MAX);
+  const stopped = { pos: head.pos + 40 * fpp, speed: 0, remaining: 0 };
+  assert.equal(
+    stalled.tick(208, 90, stopped),
+    0,
+    "a delayed tick must not reverse from the target",
+  );
+  const stale = chase(head.pos, wave.length, fpp, 48000);
+  stale.drag(40);
+  stale.tick(16, 20);
+  assert.equal(
+    stale.tick(200, 90),
+    0,
+    "hold instead of extrapolating beyond the lease",
+  );
+  assert.equal(stale.tick(16, 20, stopped), 0, "resume from actual position");
   // A report for the previous velocity can arrive after the pointer turns.
   // It must not drive a second correction in the old direction.
   const reversing = chase(head.pos, wave.length, fpp, 48000);

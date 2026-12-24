@@ -297,7 +297,32 @@ dialog .capture label {
   position: relative;
   margin: 9px 0 0 22px;
 }
+.reviewTrim {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 0 2px 22px;
+  font-variant-numeric: tabular-nums;
+}
+.reviewTrim strong {
+  color: var(--accent);
+  margin-right: 6px;
+}
+.reviewTrim button {
+  padding: 3px 7px;
+  font-size: 1.2rem;
+}
+.outsideSet {
+  position: absolute;
+  inset-block: 0;
+  background: #080d16ce;
+  border: 0 solid var(--accent);
+  pointer-events: none;
+}
 .lanes {
+  touch-action: none;
+  user-select: none;
   height: 40px;
   position: relative;
   background: #0e151f url("./lane-ticks.svg") top / 100% 40px repeat-y;

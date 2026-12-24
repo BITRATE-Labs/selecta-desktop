@@ -411,7 +411,7 @@ impl Audio {
                             "Audio stopped"
                         }
                         .into();
-                        x.error = format!("{e}. Cue muted. Reopen the outputs.");
+                        x.error = format!("{e}. Cue muted. Retry in Audio.");
                         x.choice.asio = None;
                         controls.lock().mic = 0;
                         req.answer(Err(anyhow::anyhow!("{}", x.error)));
@@ -768,7 +768,7 @@ fn open(
             if x.continuing {
                 return;
             }
-            x.error = format!("Phones disconnected. Cue muted. Reopen outputs. {e}");
+            x.error = format!("Phones disconnected. Cue muted. Retry in Audio. {e}");
         }
     };
     if second {

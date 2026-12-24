@@ -151,6 +151,12 @@ Every command the desktop UI can send, and what the practice page does with it. 
 | `caption` | page | Direct command. A tab has no window: the window buttons are hidden and dragging the title bar does nothing. |
 | `import` | page | A folder you pick, remembered where the browser can (Chromium), or its files for this visit. Read on this computer on Workers, never uploaded or changed. |
 | `drop_files` | never | Drop files or folders anywhere on the page: the browser reads them itself. |
+| `reference_file` | later | Select a local file for a reference in a private desktop playlist. |
+| `soundcloud_search` | never | The desktop opens SoundCloud search in the default browser. |
+| `soundcloud_connect` | later | SoundCloud account connection uses the desktop sign-in callback. |
+| `soundcloud_playlists` | later | The desktop reads SoundCloud playlist metadata for private import. |
+| `playlist_pick` | later | The single-playlist file picker uses the desktop library index. |
+| `playlist_accept` | later | Importing one reviewed XML, M3U or SoundCloud playlist is desktop-only. |
 | `prepare_local` | later | Reading ahead on hover is not in the browser yet: a track is read when you load it. |
 | `previews` | desk | Previews of your next or hovered track for the room, off with Library → previews, as on the desktop. |
 | `privacy` | desk | Private tracks: never previewed to a room, and loading one asks first. Saved in IndexedDB. |
@@ -190,6 +196,7 @@ Every command the desktop UI can send, and what the practice page does with it. 
 | `cue_listen` | desk | Preview an auto cue in solo mode on idle speakers or separate headphones. |
 | `cue_stop` | desk | Stop only the requested cue preview. |
 | `start` | later | Use Record or the folder in the title bar for browser recordings. |
+| `record_phrases` | later | Phrase history is part of desktop replays. |
 | `arm_recording` | later | Use Record in the title bar for browser recordings. |
 | `disarm_recording` | later | Use Record in the title bar for browser recordings. |
 | `stop` | later | Use Record or the folder in the title bar for browser recordings. |
@@ -197,6 +204,7 @@ Every command the desktop UI can send, and what the practice page does with it. 
 | `takes` | later | Use Record or the folder in the title bar for browser recordings. |
 | `recordings` | later | Use Record or the folder in the title bar for browser recordings. |
 | `review` | later | Use Record or the folder in the title bar for browser recordings. |
+| `review_range` | later | Open a desktop replay in Selecta for Windows to trim its set range. |
 | `listen` | later | Use Record or the folder in the title bar for browser recordings. |
 | `seek` | later | Use Record or the folder in the title bar for browser recordings. |
 | `moment` | later | Use Record or the folder in the title bar for browser recordings. |
@@ -243,6 +251,7 @@ Every command the desktop UI can send, and what the practice page does with it. 
 | `obs_control` | never | Controlling OBS requires Selecta for Windows. |
 | `visuals` | never | The visual switcher uses local media in Selecta for Windows. |
 | `stage` | never | The stage page for OBS. Needs Selecta for Windows. |
+| `agent_bridge` | never | Only the local desktop session can claim and answer agent requests. |
 | `agent` | never | Local control for AI agents. Needs Selecta for Windows. |
 | `beatport` | never | Beatport, Selecta and VRDex accounts. Needs Selecta for Windows. |
 | `selecta` | never | Beatport, Selecta and VRDex accounts. Needs Selecta for Windows. |
@@ -312,7 +321,7 @@ Menu items that lead to a refused command. The menus show them disabled, with th
 | Decks and mixer | `control` `phones` `edit` `link` `recall` `dual` `pad` `pads` `bank` `shown` `snapshot` `speakers` `deck_setting` `spectrum`, direct `transport_view` `waveform` `part_window` | wasm desk logic plus the engine's mixer in an AudioWorklet. `snapshot` and `transport_view` become messages from the worklet, as the listener's view is. The page connects the private headphone bus only after output selection. |
 | Library | `library` `import` `drop_files` `prepare_local` `previews` `privacy` `playlist` `cues` `cover` `analysis` `cancel_grids` `native_resolve` `xml` `cancel_xml` `cancel_import`, direct `library_index` | Decoding (symphonia, already in the engine) and analysis in a Web Worker. Files through the File System Access API (`showDirectoryPicker`, Chromium) or `<input type=file>` elsewhere, re-granted each visit. Catalog and analysis cache in OPFS or IndexedDB instead of the profile folder. rekordbox and VirtualDJ/Serato imports read files the person picks; their database readers are platform-independent. |
 | Clips, samples, cues | `clip_open` `clip_close` `clip_preview` `clip_stop` `clip_wave` `clip_save` `clip_copy` `sample_open` `sample_wave` `sample_edit` `sample_listen` `sample_stop` `cue_listen` `cue_stop` | wasm desk logic and the worklet. `clip_copy` uses the Windows clipboard; the browser can copy a WAV blob with the async Clipboard API only where `ClipboardItem` accepts audio, so offer a download instead. |
-| Recording and review | `start` `stop` `record_flag` `takes` `recordings` `review` `listen` `seek` `moment` `export` `retry` `tracklist_sources` `tracklist_preview` `tracklist_save` `tracklist_copy` | Browser Record saves clean stereo master audio to IndexedDB with flags, playback, seeking and WAV download. Desktop replay commands and generated tracklists remain separate. |
+| Recording and review | `start` `stop` `record_flag` `takes` `recordings` `review` `review_range` `listen` `seek` `moment` `export` `retry` `tracklist_sources` `tracklist_preview` `tracklist_save` `tracklist_copy` | Browser Record saves clean stereo master audio to IndexedDB with flags, playback, seeking and WAV download. Desktop replay commands and generated tracklists remain separate. |
 | MIDI | `devices` `midi` `midi_ports` `midi_patch` `midi_check` `calibrate` `midi_options` `midi_view` `binding` | Web MIDI uses the shared FLX4/6/10 profiles in a separate page-side WASM instance. Built-in controls send checked desk commands. MIDI Learn and custom mappings remain desktop only. |
 | Audio devices and video | `audio` `audio_devices` `desktop_cue` `desktop_cue_level` `asio_drivers` `asio_inspect` `local_audio` `headset` `headset_state` `obs`, direct `headset_pixels` | The page supports authorized stereo sinks or separate pairs. ASIO, line inputs, OpenVR and OBS need the desktop. |
 | Accounts and services | `beatport` `selecta` `selecta_apply` `selecta_download` `vrdex` `vrdex_picture` `vrdex_sets` | Not planned in the browser for now. Beatport sign-in and downloads need a server for OAuth and CORS; VRDex and Selecta services would need their own CORS rules. |

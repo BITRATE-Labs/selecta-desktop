@@ -2,6 +2,9 @@ import { memo } from "react";
 import { LabMark } from "./labs";
 import {
   historyFilter,
+  keyModes,
+  keyMode,
+  type KeyMode,
   historyFilters,
   requiresDeck,
   type HistoryFilter,
@@ -34,6 +37,8 @@ const ScopeOptions = memo(function ScopeOptions({
 
 export function DiscoveryBar({
   showModes,
+  mode,
+  setMode,
   filter,
   hasDeck,
   setFilter,
@@ -43,6 +48,8 @@ export function DiscoveryBar({
   change,
 }: {
   showModes: boolean;
+  mode: KeyMode;
+  setMode: (mode: KeyMode) => void;
   filter: HistoryFilter;
   hasDeck: boolean;
   setFilter: (value: HistoryFilter) => void;
@@ -64,7 +71,7 @@ export function DiscoveryBar({
           </button>
           <button
             aria-pressed={discover}
-            data-hint="Favor recent tracks and new pairings"
+            data-hint="Favor recent tracks and untried pairings. Hover ⇊ for matching bass delays."
             onClick={() => change(true, scopeKey)}
           >
             <LabMark feature="discover" /> Discover
@@ -84,6 +91,19 @@ export function DiscoveryBar({
           </select>
         </>
       )}
+      <select
+        aria-label="Key preference"
+        className={mode === "normal" ? "" : "historyActive"}
+        data-hint="Rank parallel keys such as 4A and 7B. A favors minor, B favors major. Key filters still apply."
+        value={mode}
+        onChange={(e) => setMode(keyMode(e.target.value))}
+      >
+        {Object.entries(keyModes).map(([id, label]) => (
+          <option key={id} value={id}>
+            {id === "normal" ? "Key as tagged" : label}
+          </option>
+        ))}
+      </select>
       <select
         aria-label="Performance history"
         data-hint="Based on saved performances. Pairings compare with any loaded track."

@@ -1,3 +1,4 @@
+import { waveStart } from "./wave-markers";
 import {
   createContext,
   useContext,
@@ -35,11 +36,13 @@ export function AlignmentProvider({ children }: { children: ReactNode }) {
 export function AlignWave({
   wave,
   overview,
+  playhead,
   span,
   width,
 }: {
   wave: WaveId;
   overview: boolean;
+  playhead: number;
   span: number;
   width: number;
 }) {
@@ -50,6 +53,7 @@ export function AlignWave({
     <Targets
       wave={wave}
       overview={overview}
+      playhead={playhead}
       span={span}
       width={width}
       points={active.marks[lane]}
@@ -64,6 +68,7 @@ export function AlignWave({
 function Targets({
   wave,
   overview,
+  playhead,
   span,
   width,
   points,
@@ -74,6 +79,7 @@ function Targets({
 }: {
   wave: WaveId;
   overview: boolean;
+  playhead: number;
   span: number;
   width: number;
   points: Point[];
@@ -99,7 +105,7 @@ function Targets({
       if (head === lastHead && pointer.current === lastMouse) return;
       lastHead = head;
       lastMouse = pointer.current;
-      const start = overview ? 0 : head - span / 2;
+      const start = overview ? 0 : waveStart(head, span, playhead);
       let nearest = -1,
         distance = 19;
       const mouse = pointer.current;
@@ -176,6 +182,7 @@ function Targets({
     pos,
     fixed,
     width,
+    playhead,
     span,
     overview,
     points,

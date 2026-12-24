@@ -142,7 +142,11 @@ impl Driver {
         self.send(0x94, 71, light(b.beat_fx.on));
         self.send(0x94, 67, light(b.beat_fx.on));
         for (n, bit) in [(27, 2), (28, 1), (29, 4)] {
-            self.send(0x96, n, light(b.beat_fx.parts & bit != 0));
+            self.send(
+                0x96,
+                n,
+                light(selecta_engine::parts::overlaps(b.beat_fx.parts, bit)),
+            );
             self.send(0x96, n + 3, light(b.beat_fx.parts == bit));
         }
         for i in 0..4 {
@@ -151,7 +155,11 @@ impl Driver {
             let note = 0x90 | idx;
             let remaining = p.time[i].unwrap_or(pref.remaining);
             for (n, bit) in [(0, 1), (1, 2), (2, 4)] {
-                self.send(note, 13 + n, light(d.ready() && d.parts & bit != 0));
+                self.send(
+                    note,
+                    13 + n,
+                    light(d.ready() && selecta_engine::parts::overlaps(d.parts, bit)),
+                );
                 let other = &b.decks[i ^ 2];
                 self.send(
                     0x96,
@@ -161,7 +169,7 @@ impl Driver {
                             && other.ready()
                             && d.id == other.id
                             && other.parts == bit
-                            && d.parts & bit == 0,
+                            && !selecta_engine::parts::overlaps(d.parts, bit),
                     ),
                 );
             }
@@ -343,5 +351,17 @@ impl Driver {
             }
         }
         self.invalidate()
+    }
+}
+
+#[test]
+fn flx10_instrument_led_follows_either_studio_instrument() {
+    for mask in [0, 3, 4, 7, 8, 16, 11, 19] {
+        let mut p = Panel::default();
+        p.board.decks[0].length = 48000;
+        p.board.decks[0].parts = mask;
+        let mut driver = Driver::default();
+        driver.draw(p, Preferences::default());
+        assert!(driver.packets.contains(&[0x90, 15, light(mask > 3)]));
     }
 }

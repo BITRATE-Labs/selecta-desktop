@@ -13,6 +13,7 @@ export type ControlChoices = {
   ghosts: boolean;
   mute: boolean;
   live: boolean;
+  firstAtZero: boolean;
   assisted: boolean;
   start: keyof typeof startPoints;
 };
@@ -22,6 +23,7 @@ export const defaults: ControlChoices = {
   ghosts: true,
   mute: false,
   live: true,
+  firstAtZero: true,
   assisted: false,
   start: "one",
 };

@@ -5,6 +5,78 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
+
+#[test]
+fn replay_freezes_phrases_at_load_and_at_edits() {
+    use phrases::{Kind, Origin, PhraseMarker};
+    let root = scratch("phrase-history");
+    let mut live = Live::default();
+    let deck = Deck {
+        id: Id([55; 32]),
+        length: 480_000,
+        marks: Marks {
+            drop: 77_000.,
+            ..Default::default()
+        },
+        rev: 7,
+        ..Default::default()
+    };
+    live.mix.board.decks[0] = deck;
+    live.mix.frame = 5_000;
+    live.recorder =
+        Some(Recorder::start(root.clone(), true, false, Actor::Solo, &live.mix).unwrap());
+    let marker = PhraseMarker {
+        at: 0,
+        kind: Kind::Drop,
+        bass_at: Some(156_000),
+        origin: Origin::Manual,
+    };
+    let mut audio = [Output::default(); BLOCK];
+    live.render(&mut audio);
+    let rec = live.recorder.as_mut().unwrap();
+    rec.record_phrases(0, &deck, vec![marker], Some(0));
+    live.render(&mut audio);
+    let rec = live.recorder.as_mut().unwrap();
+    rec.record_phrases(0, &deck, vec![marker], Some(0));
+    rec.record_phrases(0, &deck, vec![], None);
+    live.render(&mut audio);
+    // Loading the same track again on the same side gets its own first snapshot.
+    let reload = Deck { rev: 8, ..deck };
+    live.mix.board.decks[0] = reload;
+    live.mix.seq += 1;
+    live.recorder.as_mut().unwrap().event(Event {
+        at: live.mix.frame,
+        seq: live.mix.seq,
+        who: Actor::Solo,
+        change: Change::new(0, Op::Select, 0.),
+        board: live.mix.board,
+    });
+    live.render(&mut audio);
+    live.recorder
+        .as_mut()
+        .unwrap()
+        .record_phrases(0, &reload, vec![], None);
+    live.render(&mut audio);
+    live.recorder.take().unwrap().close().unwrap();
+
+    let history = History::open(&root).unwrap();
+    assert!(!root.join("phrases.jsonl").exists());
+    let snapshots = &history.notes.unwrap().phrases;
+    assert_eq!(snapshots.len(), 3);
+    assert_eq!((snapshots[0].at, snapshots[0].rev), (0, 7));
+    assert_eq!(snapshots[0].markers, [marker]);
+    assert_eq!(snapshots[0].primary, Some(0));
+    assert_eq!(snapshots[1].at, 2 * BLOCK as u64);
+    assert!(snapshots[1].markers.is_empty());
+    assert_eq!(snapshots[1].primary, None);
+    assert_eq!((snapshots[2].at, snapshots[2].rev), (3 * BLOCK as u64, 8));
+    fs::write(root.join("room.json"), r#"{"people":[],"tracks":[]}"#).unwrap();
+    let old = History::open(&root).unwrap();
+    assert!(old.notes.as_ref().unwrap().phrases.is_empty());
+    assert_eq!(old.inspect(0).sound.decks[0].marks.drop, deck.marks.drop);
+    fs::remove_dir_all(root).unwrap();
+}
+
 #[test]
 fn automatic_take_starts_on_first_play_and_checkpoints_through_pauses() {
     let root = scratch("automatic");
@@ -29,7 +101,21 @@ fn automatic_take_starts_on_first_play_and_checkpoints_through_pauses() {
         BLOCK as u64
     );
     live.mix.board.decks[0].playing = false;
-    for _ in 0..(n * 3 / BLOCK) {
+    let marker = phrases::PhraseMarker {
+        at: 100,
+        kind: phrases::Kind::Phrase,
+        bass_at: None,
+        origin: phrases::Origin::Manual,
+    };
+    for i in 0..(n * 5 / BLOCK) {
+        if i == 0 || i == 3 * n / BLOCK {
+            live.recorder.as_mut().unwrap().record_phrases(
+                0,
+                &live.mix.board.decks[0],
+                if i == 0 { vec![marker] } else { vec![] },
+                None,
+            );
+        }
         live.render(&mut buf);
     }
     let mut rec = live.recorder.take().unwrap();
@@ -42,7 +128,11 @@ fn automatic_take_starts_on_first_play_and_checkpoints_through_pauses() {
     assert!(root.join("checkpoint.json").exists());
     assert!(!root.join("take.json").exists());
     let recovered = History::open(&root).unwrap();
-    assert!((2 * RATE as u64..=frames).contains(&recovered.info.frames));
+    assert!((4 * RATE as u64..=frames).contains(&recovered.info.frames));
+    let snapshots = recovered.notes.unwrap().phrases;
+    assert_eq!(snapshots.len(), 2);
+    assert_eq!(snapshots[0].markers, [marker]);
+    assert!(snapshots[1].markers.is_empty());
     assert!(
         hound::WavReader::open(root.join("master.wav"))
             .unwrap()
@@ -52,17 +142,70 @@ fn automatic_take_starts_on_first_play_and_checkpoints_through_pauses() {
     assert_eq!(rec.close().unwrap().frames, frames);
     assert!(root.join("take.json").exists());
     assert!(!root.join("checkpoint.json").exists());
+    assert!(!root.join("phrases.jsonl").exists());
+    let finished = History::open(&root).unwrap().notes.unwrap();
+    assert_eq!(finished.phrases.len(), 2);
+    assert_eq!(finished.phrases[1].at, snapshots[1].at);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn unavailable_marker_journal_does_not_stop_recording() {
+    let root = scratch("phrase-failure");
+    let mut live = Live::default();
+    let mut rec = Recorder::start(root.clone(), true, true, Actor::Solo, &live.mix).unwrap();
+    fs::create_dir(root.join("phrases.jsonl")).unwrap();
+    rec.record_phrases(0, &live.mix.board.decks[0], vec![], None);
+    live.recorder = Some(rec);
+    for _ in 0..(RATE as usize * 3 / BLOCK) {
+        live.render(&mut [Output::default(); BLOCK]);
+    }
+    let mut rec = live.recorder.take().unwrap();
+    let frames = rec
+        .snapshot_wav()
+        .unwrap()
+        .recv_timeout(Duration::from_secs(5))
+        .unwrap();
+    let recovered = History::open(&root).unwrap();
+    assert!(recovered.notes.is_none());
+    assert!(recovered.info.frames >= 2 * RATE as u64);
+    assert_eq!(rec.close().unwrap().frames, frames);
+    assert_eq!(
+        History::open(&root).unwrap().notes.unwrap().phrases.len(),
+        1
+    );
     fs::remove_dir_all(root).unwrap();
 }
 #[test]
 fn abrupt_exit_recovers_replay_and_master_without_finalizing() {
     const CHILD: &str = "SELECTA_TEST_INTERRUPTED_WRITER";
+    let marker = phrases::PhraseMarker {
+        at: 96_000,
+        kind: phrases::Kind::Drop,
+        bass_at: Some(180_000),
+        origin: phrases::Origin::Manual,
+    };
     if let Some(dir) = std::env::var_os(CHILD) {
         let mut live = Live::default();
+        let deck = Deck {
+            id: Id([12; 32]),
+            length: 300_000,
+            rev: 3,
+            ..Default::default()
+        };
+        live.mix.board.decks[0] = deck;
         let mut rec = Recorder::prepare_session(dir.into(), true, true, Actor::Solo, true).unwrap();
         rec.attach(&live.mix);
         live.recorder = Some(rec);
-        for _ in 0..(RATE as usize * 3 / BLOCK) {
+        for i in 0..(RATE as usize * 3 / BLOCK) {
+            let rec = live.recorder.as_mut().unwrap();
+            if i == 1 {
+                rec.record_phrases(0, &deck, vec![marker], Some(marker.at));
+            } else if i == 2 {
+                rec.record_phrases(0, &deck, vec![], None);
+            } else if i == RATE as usize * 5 / 2 / BLOCK {
+                rec.record_phrases(0, &deck, vec![marker], Some(marker.at));
+            }
             live.render(&mut [Output::default(); BLOCK]);
         }
         live.recorder
@@ -96,6 +239,40 @@ fn abrupt_exit_recovers_replay_and_master_without_finalizing() {
     let wav = hound::WavReader::open(root.join("master.wav")).unwrap();
     assert!(history.info.frames >= 2 * RATE as u64);
     assert!(u64::from(wav.duration()) >= history.info.frames);
+    let notes = history.notes.unwrap();
+    assert_eq!(notes.phrases.len(), 2);
+    assert_eq!(notes.phrases[0].at, 0);
+    assert_eq!(notes.phrases[0].markers, [marker]);
+    assert_eq!(notes.phrases[0].primary, Some(marker.at));
+    assert_eq!(notes.phrases[1].at, 2 * BLOCK as u64);
+    assert!(notes.phrases[1].markers.is_empty());
+
+    // A partial line past the checkpoint and a room file from a close that
+    // never committed cannot extend the recovered marker timeline.
+    fs::OpenOptions::new()
+        .append(true)
+        .open(root.join("phrases.jsonl"))
+        .unwrap()
+        .write_all(b"{")
+        .unwrap();
+    fs::write(root.join("room.json"), r#"{"people":[],"tracks":[]}"#).unwrap();
+    assert_eq!(
+        History::open(&root).unwrap().notes.unwrap().phrases.len(),
+        2
+    );
+    // Legacy checkpoints without a marker journal remain readable.
+    let path = root.join("checkpoint.json");
+    let mut saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    saved.as_object_mut().unwrap().remove("phrase_bytes");
+    fs::write(path, saved.to_string()).unwrap();
+    assert!(
+        History::open(&root)
+            .unwrap()
+            .notes
+            .unwrap()
+            .phrases
+            .is_empty()
+    );
     fs::remove_dir_all(root).unwrap();
 }
 #[test]
@@ -179,6 +356,13 @@ fn display_clock_and_worker_backlog_are_independent() {
     let mut retry = player.retry().unwrap();
     assert_eq!(retry.mix.board.decks[1].pos, 0.);
     assert!(!retry.mix.board.decks[1].playing);
+    player.seek(9600);
+    player.set_range = Some(9600..9703);
+    player.playing = true;
+    player.render(&mut out[..BLOCK]);
+    assert_eq!(player.cursor, 9703);
+    assert!(!player.playing);
+    assert!(out[103..BLOCK].iter().all(|x| x.master == [0.; 2]));
     let root2 = root.join("audio-only");
     retry.recorder =
         Some(Recorder::start(root2.clone(), false, true, Actor::Solo, &retry.mix).unwrap());

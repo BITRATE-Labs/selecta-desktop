@@ -14,10 +14,10 @@ const flash = read("../src/agent-flash.tsx");
 const routes = [...doc.matchAll(/^### `(GET|POST) \$A\/([a-z]+)/gm)].map(
   (m) => [m[1], m[2]],
 );
-assert.equal(routes.length, 8, "one section per endpoint");
+assert.equal(routes.length, 12, "one section per endpoint");
 for (const [method, name] of routes) {
   assert.ok(server.includes('"' + name), "server routes /" + name);
-  const post = ["wait", "do", "load"].includes(name);
+  const post = ["wait", "do", "load", "click", "scene"].includes(name);
   assert.equal(method, post ? "POST" : "GET", name);
 }
 for (const key of ["seq", "target", "tint"]) {

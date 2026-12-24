@@ -147,6 +147,34 @@ export async function testScrub(
     "A cancelled drag continued seeking",
   );
   notes.cancelled = true;
+  pointer("pointerdown");
+  input(bar, "7200");
+  await until("held preview", (s) => s.review?.cursor === 7200);
+  pointer("pointerup");
+  await sleep(150);
+  check(
+    (await read()).seeks === stepped.seeks + 1,
+    "Release repeated the held preview",
+  );
+  const chart = document.querySelector<HTMLElement>(".lanes")!;
+  const box = chart.getBoundingClientRect();
+  const x = Math.floor(box.left + box.width * 0.4);
+  chart.dispatchEvent(
+    new PointerEvent("pointerdown", {
+      pointerId: 22,
+      isPrimary: true,
+      bubbles: true,
+      clientX: x,
+    }),
+  );
+  await until(
+    "lane preview",
+    (s) =>
+      s.review?.cursor ===
+      Math.floor(((x - box.left) * saved.info.frames) / box.width),
+  );
+  pointer("pointercancel");
+  await until("cancelled preview", (s) => s.review?.cursor === 7200);
 
   await send("seek", { at: 0 });
   await click("listen");

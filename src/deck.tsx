@@ -6,13 +6,23 @@ import { jogLayer } from "./deck-order";
 import { roomInterruption } from "./room-control";
 import {
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   useSyncExternalStore,
 } from "react";
-import { gridReview, reviews } from "./grid-review";
 import {
+  suggestedMarks,
+  gridBrowse,
+  gridReview,
+  gridChoices,
+  reviews,
+  type GridChoice,
+} from "./grid-review";
+import {
+  send,
+  complain,
   issue,
   listening,
   type Deck,
@@ -95,8 +105,8 @@ export function Zoom({
     </div>
   );
 }
-function DropDistance({ d }: { d: Deck }) {
-  const m = d.marks;
+function DropDistance({ d, drop }: { d: Deck; drop: number }) {
+  const m = { ...d.marks, drop };
   const distance = m.drop - d.pos,
     loop = d.loop_out > d.loop_in;
   const delta =
@@ -181,6 +191,12 @@ export function Strip({
   const b = s.view.board,
     d = b.decks[i],
     room = s.room;
+  const primaryDrop =
+    song?.phrases === undefined
+      ? d.marks.drop > 0
+        ? d.marks.drop
+        : null
+      : song.primary_drop;
   const name = letter(i),
     transfer = room?.group?.decks[i],
     wave = waveDeck(d, transfer),
@@ -203,7 +219,7 @@ export function Strip({
     !("roomGrid" in song) &&
     (!transfer || transfer.cue_source === room?.role) &&
     song.analysis &&
-    (d.has_grid || song.onGrid)
+    (d.has_grid || song.onGrid || song.tagged)
       ? song
       : undefined;
   const { grid, bpm: gridTempo, bar_offset, phrase_offset } = d.marks;
@@ -236,6 +252,28 @@ export function Strip({
   const held = d.holding;
   const stopCue = () => go("cue_off");
   const noWave = stacked || !layout.detail;
+  const showGridReview = pendingGrid && !reviews.deferred(d.id, pendingGrid);
+  const [applyingGrid, setApplyingGrid] = useState(false);
+  const gridNotice = useRef<HTMLDivElement>(null);
+  const [gridChoice, highlightGrid] = useState<GridChoice>(gridChoices[0]);
+  const noticeKey = showGridReview ? pendingGrid.key : undefined;
+  useLayoutEffect(() => {
+    const node = gridNotice.current;
+    if (!node || !noticeKey) return;
+    return gridBrowse.register(
+      i,
+      d.id,
+      () =>
+        node.isConnected &&
+        node.getClientRects().length > 0 &&
+        !node.closest("[inert]"),
+      (choice) =>
+        node
+          .querySelector<HTMLButtonElement>(`button[data-choice="${choice}"]`)
+          ?.click(),
+      highlightGrid,
+    );
+  }, [i, d.id, noticeKey]);
   const which = cssSide(i);
   const jumpsByTime = layout.markPosition === "time";
   const draggableSong =
@@ -480,39 +518,19 @@ export function Strip({
                 </h2>
                 {(ready || song) && (
                   <div>
-                    {pendingGrid && !reviews.deferred(d.id, pendingGrid) ? (
-                      <div className="gridNotice">
-                        <button
-                          className="bare"
-                          data-hint={
-                            "Compare grids · Selecta: " + pendingGrid.detail
-                          }
-                          onClick={edit}
-                        >
-                          {pendingGrid.label}
-                        </button>
-                        <button
-                          className="bare"
-                          data-hint="Keep the imported grid for this track"
-                          onClick={() => reviews.keep(d.id, pendingGrid)}
-                        >
-                          Keep grid
-                        </button>
-                        <button
-                          className="bare"
-                          data-hint="Review later in Library filters"
-                          onClick={() => reviews.defer(d.id, pendingGrid)}
-                        >
-                          Later
-                        </button>
-                      </div>
-                    ) : (
-                      <span>{song?.artist || "Unknown artist"}</span>
-                    )}
+                    <span>{song?.artist || "Unknown artist"}</span>
                     <b {...keyHint(song?.key || "", layout.camelot, shift)}>
                       {displayKey(song?.key || "", layout.camelot, shift) ||
                         "–"}
                     </b>
+                    {d.marks.bpm > 0 && (
+                      <span
+                        className="originalBpm"
+                        data-hint="Original tempo before sync and pitch adjustments"
+                      >
+                        {tempo(d.marks.bpm)} BPM
+                      </span>
+                    )}
                   </div>
                 )}
               </>
@@ -563,6 +581,7 @@ export function Strip({
           <button
             className="gridEdit bare"
             data-id={"points" + i}
+            data-agent={"deck." + (i + 1) + ".cues"}
             disabled={readOnly}
             onClick={cues}
             data-hint="Memory cues and loops"
@@ -581,6 +600,7 @@ export function Strip({
             }
             disabled={readOnly || !!song?.remote}
             data-id={"edit" + i}
+            data-agent={"deck." + (i + 1) + ".grid"}
             onClick={edit}
           >
             Grid
@@ -632,8 +652,8 @@ export function Strip({
           )}
           {jumpsByTime && marks}
           <span className="grow" />
-          {layout.dropCount && ready && d.marks.drop > 0 && (
-            <DropDistance d={d} />
+          {layout.dropCount && ready && primaryDrop != null && (
+            <DropDistance d={d} drop={primaryDrop} />
           )}
           {ready && (
             <div
@@ -659,38 +679,113 @@ export function Strip({
             </div>
           )}
         </div>
-        {!noWave && (
-          <Wave
-            board={b}
-            songs={songs}
-            key={d.id + "detail"}
-            preparing={waiting && !transfer?.pages}
-            d={wave}
-            song={song}
-            i={i}
-            view={layout}
-            readonly={!mine}
-            error={error}
-            load={canLoad && !locked ? () => load(i) : undefined}
-          />
-        )}
-        {layout.overview && (
-          <Wave
-            board={b}
-            songs={songs}
-            key={d.id + "all"}
-            preparing={waiting && !transfer?.pages}
-            d={wave}
-            song={song}
-            i={i}
-            view={layout}
-            overview
-            stems={s.stems?.decks[i]}
-            transfer={transfer}
-            role={room?.role}
-            readonly={!mine}
-          />
-        )}
+        <div className={showGridReview ? "gridReviewWaves" : "deckWaves"}>
+          {!noWave && (
+            <Wave
+              board={b}
+              songs={songs}
+              key={d.id + "detail"}
+              preparing={waiting && !transfer?.pages}
+              d={wave}
+              song={song}
+              i={i}
+              view={layout}
+              readonly={!mine}
+              error={error}
+              load={canLoad && !locked ? () => load(i) : undefined}
+            />
+          )}
+          {layout.overview && (
+            <Wave
+              board={b}
+              songs={songs}
+              key={d.id + "all"}
+              preparing={waiting && !transfer?.pages}
+              d={wave}
+              song={song}
+              i={i}
+              view={layout}
+              overview
+              stems={s.stems?.decks[i]}
+              transfer={transfer}
+              role={room?.role}
+              readonly={!mine}
+            />
+          )}
+          {showGridReview && (
+            <div
+              ref={gridNotice}
+              className="gridNotice"
+              data-choice={gridChoice}
+              role="group"
+              aria-label={"Beatgrid review on deck " + name}
+            >
+              <span
+                data-hint={
+                  (pendingGrid.source ?? gridHint(localGrid)) +
+                  " · " +
+                  pendingGrid.detail
+                }
+              >
+                {pendingGrid.source ? "Tag " : ""}
+                {pendingGrid.label}
+              </span>
+              <button
+                className="bare"
+                data-choice="accept"
+                data-id={"accept-grid-" + i}
+                disabled={applyingGrid}
+                data-hint={
+                  "Use Selecta’s grid · " +
+                  pendingGrid.detail +
+                  " · Keep cue and manual marker times"
+                }
+                onClick={() => {
+                  if (!localGrid?.analysis || applyingGrid) return;
+                  setApplyingGrid(true);
+                  const id = d.id;
+                  void send("edit", {
+                    side: i,
+                    id,
+                    rev: d.rev,
+                    marks: suggestedMarks(d.marks, localGrid.analysis),
+                    gridSet: true,
+                  })
+                    .then(() => reviews.clear(id))
+                    .catch(complain)
+                    .finally(() => setApplyingGrid(false));
+                }}
+              >
+                Use Selecta
+              </button>
+              <button
+                className="bare"
+                data-choice="compare"
+                data-id={"compare-grid-" + i}
+                onClick={edit}
+                data-hint={"Compare grids · Selecta: " + pendingGrid.detail}
+              >
+                Compare
+              </button>
+              <button
+                className="bare"
+                data-choice="later"
+                data-hint="Review later in Library filters"
+                onClick={() => reviews.defer(d.id, pendingGrid)}
+              >
+                Later
+              </button>
+              <button
+                className="bare"
+                data-choice="keep"
+                data-hint="Keep the current timing for this track"
+                onClick={() => reviews.keep(d.id, pendingGrid)}
+              >
+                {d.has_grid || song?.onGrid ? "Keep grid" : "Keep BPM"}
+              </button>
+            </div>
+          )}
+        </div>
         {error && noWave && <small className="bad warning">{error}</small>}
         <div
           inert={locked}

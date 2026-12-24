@@ -890,7 +890,11 @@ export async function shared(name: string, notes: Report, h: Driver) {
   await sleep(1000);
   // Keep all transports running while switching sound and arming a fresh take.
   const selector = byId("color-fx");
-  if (host) choose(selector, "dub_echo");
+  function pickColor(value: string) {
+    find(selector).click();
+    find('[data-color-choice="' + value + '"]').click();
+  }
+  if (host) pickColor("dub_echo");
   await until("shared echo", (s) => s.view.board.fx === "dub_echo");
   if (!host) await live(1, "color", -0.68);
   await until(
@@ -898,13 +902,13 @@ export async function shared(name: string, notes: Report, h: Driver) {
     (s) => Math.abs(s.view.board.decks[1].color + 0.68) < 0.0001,
   );
   await wait(
-    () => find<HTMLSelectElement>(selector).disabled === host,
+    () => find<HTMLButtonElement>(selector).disabled === host,
     "protect live Color",
   );
   await sleep(1100);
   notes.fxTake = await send<string>("start", { wav: true, replay: true });
   await sleep(1600);
-  if (!host) choose(selector, "pitch");
+  if (!host) pickColor("pitch");
   await until("friend changes effect", (s) => s.view.board.fx === "pitch");
   if (host) await live(2, "color", 0.25);
   const fx = await until(
@@ -916,7 +920,7 @@ export async function shared(name: string, notes: Report, h: Driver) {
     "FX interrupted transport",
   );
   await wait(
-    () => find<HTMLSelectElement>(selector).disabled,
+    () => find<HTMLButtonElement>(selector).disabled,
     "both DJs using Color",
   );
   notes.activeColor = fx.view.board.decks.slice(0, 4).map((d) => d.color);
@@ -926,10 +930,10 @@ export async function shared(name: string, notes: Report, h: Driver) {
     s.view.board.decks.every((d) => d.color === 0),
   );
   await wait(
-    () => !find<HTMLSelectElement>(selector).disabled,
+    () => !find<HTMLButtonElement>(selector).disabled,
     "selector unlocked",
   );
-  if (host) choose(selector, "filter");
+  if (host) pickColor("filter");
   await until("dry filter restored", (s) => s.view.board.fx === "filter");
   await sleep(600);
   const end = await snap();

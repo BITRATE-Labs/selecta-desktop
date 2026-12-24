@@ -131,22 +131,21 @@ export function useDropAlign(
       if (r.leader == null) {
         if (
           waiting &&
-          !incoming?.suggestions &&
+          incoming?.phrases == null &&
           ["one", "two", "drop"].includes(r.start)
         )
           continue;
         preparePaused();
         continue;
       }
-      const a = board.decks[r.leader],
-        source = songs[r.leader];
-      if (
+      const a = board.decks[r.leader];
+      const awaitingAnalysis =
         !r.preview &&
-        waiting &&
-        (!incoming?.suggestions ||
-          board.decks.some((d, i) => d.playing && !songs[i]?.suggestions))
-      )
-        continue;
+        (incoming?.phrases == null ||
+          board.decks.some(
+            (_, i) => unchanged(i as Side) && songs[i]?.phrases == null,
+          ));
+      if (waiting && awaitingAnalysis) continue;
       const pair = r.preview
         ? previewMatch(
             r.preview,
@@ -168,12 +167,7 @@ export function useDropAlign(
             unchanged,
           );
       if (!pair) {
-        if (
-          !r.preview &&
-          now - r.ready < 2000 &&
-          (!incoming?.suggestions || !source?.suggestions)
-        )
-          continue;
+        if (now - r.ready < 2000 && awaitingAnalysis) continue;
         if (r.preview) cancel();
         else preparePaused();
         complain(
@@ -232,7 +226,7 @@ export function armDrop(
   const mode = liveLoadMode(getChoices(), targets(s), side);
   const board = s.view.board,
     choice = startChoice(),
-    start = loadStart(board, side, choice),
+    start = loadStart(board, side, choice, getChoices().firstAtZero),
     leader =
       choice.mode === "auto"
         ? preview
@@ -240,7 +234,7 @@ export function armDrop(
           : dropLeader(board, side)
         : undefined;
   if (
-    choice.mode === "classic" ||
+    (choice.mode === "classic" && start !== "beginning") ||
     (choice.mode === "auto" &&
       mode === "paused" &&
       (leader != null || start !== "beginning")) ||

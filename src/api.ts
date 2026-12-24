@@ -67,6 +67,7 @@ export type RoomCard = Pick<Song, "title" | "artist" | "key" | "id"> & {
   drop: number;
 };
 export type Loading = RoomCard & {
+  cue_rev?: number;
   cue_source?: Role;
   deck_cues?: import("./room-cues").DeckCues;
   focus: number;
@@ -240,23 +241,34 @@ export type Marks = {
   cue: number;
   drop: number;
 };
-export type AutoCue = {
+export type PhraseMarker = {
   at: number;
-  kind: "intro" | "drop" | "break" | "change";
+  kind: "phrase" | "intro" | "drop" | "break" | "hype" | "outro" | "build";
   bass_at?: number;
+  origin: "estimated" | "detected" | "imported" | "manual";
 };
+export type PhraseAnchor = { at: number; kind?: PhraseMarker["kind"] };
+export type PhraseOverride = {
+  original?: PhraseAnchor;
+  replacement?: PhraseMarker;
+};
+
 export type Analysis = Pick<Marks, "bpm" | "grid"> & {
+  mp3_grid_shift_ms?: number;
   recommended: boolean;
   bar_offset: number;
   phrase_offset: number;
-  cues: AutoCue[];
+  phrases: PhraseMarker[];
 };
 export type Song = {
   roomGrid?: import("./room-cues").GridOrigin;
   energy?: number;
   beatport?: import("./beatport").Recording;
   analysis?: Analysis | null;
-  suggestions?: AutoCue[];
+  phrases?: PhraseMarker[];
+  primary_drop?: number | null;
+  phrase_review?: PhraseAnchor[];
+  phraseReadOnly?: boolean;
   onGrid?: boolean;
   has_grid?: boolean;
   id: string;
@@ -669,6 +681,7 @@ export type Snapshot = {
   learning: [string, string] | null;
   /** Controls an agent just changed; present only for a moment after. */
   agent_enabled?: boolean;
+  agent_request?: number;
   agent_flash?: { seq: number; target: string; tint?: string | null }[];
 };
 export type Info = {
@@ -702,6 +715,14 @@ export type Review = {
   notes?: {
     people: Pick<Person, "role" | "name">[];
     tracks: RoomCard[];
+    phrases?: {
+      at: number;
+      side: Side;
+      id: string;
+      rev: number;
+      markers: PhraseMarker[];
+      primary: number | null;
+    }[];
     leaders?: [number, Role | null][];
   } | null;
   master?: boolean;
@@ -796,6 +817,7 @@ type Pending = {
   cmd: string;
   params: Record<string, unknown>;
   slider?: string;
+  signal?: AbortSignal;
   done: Promise<void>;
 };
 let tail: Pending | undefined;
@@ -803,17 +825,26 @@ export function issue(
   cmd: string,
   params: Record<string, unknown> = {},
   slider?: string,
+  signal?: AbortSignal,
 ) {
   params = stamp(cmd, params);
   if (slider && tail?.slider === slider) {
     tail.params = params;
+    tail.signal = signal;
     return tail.done;
   }
   const prev = tail;
-  const item: Pending = { cmd, params, slider, done: Promise.resolve() };
+  const item: Pending = {
+    cmd,
+    params,
+    slider,
+    signal,
+    done: Promise.resolve(),
+  };
   tail = item;
   const dispatch = () => {
     item.slider = undefined;
+    if (item.signal?.aborted) return Promise.resolve();
     return send(item.cmd, item.params)
       .then(() => {
         if (
@@ -847,11 +878,18 @@ export function complain(e: unknown) {
   window.dispatchEvent(new CustomEvent("notice", { detail: String(e) }));
   note("notice: " + String(e));
 }
-export function slide(i: Side, d: Deck, op: string, value: number) {
+export function slide(
+  i: Side,
+  d: Deck,
+  op: string,
+  value: number,
+  signal?: AbortSignal,
+) {
   return issue(
     "control",
     { change: { op, side: i, value, id: d.id, rev: d.rev, next_beat: false } },
     [i, d.id, d.rev, op].join("."),
+    signal,
   );
 }
 export function act(i: Side, d: Deck, op: string, value = 0, nextBeat = false) {

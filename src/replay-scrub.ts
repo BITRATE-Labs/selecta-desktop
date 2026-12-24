@@ -18,20 +18,31 @@ const rangeKeys = new Set([
 // follow it while dragging. Rebuilding a replay may require seconds of effect
 // history, so never put one seek per pointer event onto the command queue.
 export function useReplayScrub(review: Listen, total: number) {
+  const chart = useRef<HTMLDivElement>(null);
   const line = useRef<HTMLElement>(null);
   const slider = useRef<HTMLInputElement>(null);
   const time = useRef<HTMLSpanElement>(null);
   const update = useRef<(snapshot: Listen) => void>(undefined);
   const key = review.key;
   useLayoutEffect(() => {
+    const lanes = chart.current!;
     const input = slider.current!;
     const needle = line.current!;
     const timer = time.current!;
     let state: Listen;
     let drag:
-      { id: number | string; resume: boolean; changed: boolean } | undefined;
+      | {
+          id: number | string;
+          resume: boolean;
+          origin: number;
+          preview?: number;
+          lane: boolean;
+          changed: boolean;
+        }
+      | undefined;
     let cancelled: number | string | undefined;
     let pending: { at: number; resume: boolean; seeks: number } | undefined;
+    let idle = 0;
     let raf = 0;
     let last = -1;
 
@@ -62,11 +73,17 @@ export function useReplayScrub(review: Listen, total: number) {
       if (pending && snapshot.seeks >= pending.seeks) pending = undefined;
       schedule();
     };
-    function start(id: number | string) {
+    function start(id: number | string, lane = false) {
       if (drag) return;
       cancelled = undefined;
       const resume = pending?.resume ?? state.playing;
-      drag = { id, resume, changed: false };
+      drag = {
+        id,
+        resume,
+        origin: pending?.at ?? state.cursor,
+        lane,
+        changed: false,
+      };
       timer.dataset.preview = "";
       if (resume) void issue("listen", { key, playing: false });
     }
@@ -77,8 +94,15 @@ export function useReplayScrub(review: Listen, total: number) {
       void issue("seek", { key, at, playing: resume });
     }
     function move() {
-      if (drag) drag.changed = true;
-      else if (cancelled === undefined)
+      if (drag) {
+        drag.changed = true;
+        window.clearTimeout(idle);
+        idle = window.setTimeout(() => {
+          if (!drag || drag.preview === input.valueAsNumber) return;
+          drag.preview = input.valueAsNumber;
+          commit(false);
+        }, 1000);
+      } else if (cancelled === undefined)
         commit(pending?.resume ?? state.playing); // accessibility action
       schedule();
     }
@@ -87,15 +111,52 @@ export function useReplayScrub(review: Listen, total: number) {
       // Escape or focus loss can precede the physical release. Ignore
       // any remaining native slider input from the cancelled gesture.
       if (!save) cancelled = drag.id;
-      const { resume, changed } = drag;
+      window.clearTimeout(idle);
+      const { resume, changed, origin, preview } = drag;
       drag = undefined;
       delete timer.dataset.preview;
-      if (save && changed) commit(resume);
-      else if (resume) void issue("listen", { key, playing: true });
+      if (!save && preview !== undefined) {
+        input.valueAsNumber = origin;
+        commit(resume);
+      } else if (save && changed && preview !== input.valueAsNumber)
+        commit(resume);
+      else if (resume) {
+        if (pending) pending.resume = true;
+        void issue("listen", { key, playing: true });
+      }
       schedule();
     }
     const down = (e: PointerEvent) => {
       if (e.button === 0 && e.isPrimary) start(e.pointerId);
+    };
+    const laneMove = (e: PointerEvent) => {
+      if (!drag?.lane || drag.id !== e.pointerId) return;
+      const box = lanes.getBoundingClientRect();
+      if (!box.width) return;
+      const at = Math.max(
+        0,
+        Math.min(
+          total - 1,
+          Math.floor(((e.clientX - box.left) * total) / box.width),
+        ),
+      );
+      if (at === input.valueAsNumber) return;
+      input.valueAsNumber = at;
+      move();
+    };
+    const laneDown = (e: PointerEvent) => {
+      if (
+        drag ||
+        !e.isPrimary ||
+        e.button !== 0 ||
+        (e.target as Element).closest("button")
+      )
+        return;
+      e.preventDefault();
+      input.focus({ preventScroll: true });
+      if (e.isTrusted) lanes.setPointerCapture(e.pointerId);
+      start(e.pointerId, true);
+      laneMove(e);
     };
     const up = (e: PointerEvent) => {
       if (drag?.id === e.pointerId) finish(e.type === "pointerup");
@@ -112,6 +173,8 @@ export function useReplayScrub(review: Listen, total: number) {
       if (cancelled === e.key) cancelled = undefined;
     };
     const cancel = () => finish(false);
+    lanes.addEventListener("pointerdown", laneDown);
+    lanes.addEventListener("pointermove", laneMove);
     input.addEventListener("pointerdown", down);
     input.addEventListener("input", move);
     input.addEventListener("keydown", keyDown);
@@ -121,6 +184,9 @@ export function useReplayScrub(review: Listen, total: number) {
     window.addEventListener("keyup", keyUp, true);
     window.addEventListener("blur", cancel);
     return () => {
+      window.clearTimeout(idle);
+      lanes.removeEventListener("pointerdown", laneDown);
+      lanes.removeEventListener("pointermove", laneMove);
       cancelAnimationFrame(raf);
       input.removeEventListener("pointerdown", down);
       input.removeEventListener("input", move);
@@ -134,5 +200,5 @@ export function useReplayScrub(review: Listen, total: number) {
     };
   }, [key, total]);
   useLayoutEffect(() => update.current?.(review), [review]);
-  return { line, slider, time };
+  return { line, slider, time, chart };
 }

@@ -281,7 +281,15 @@ impl Desk {
             return Ok(Value::Null);
         }
         let passages = if info.replay {
-            History::open(&dir)?.entries
+            let open = match &*self.mode.lock() {
+                Mode::Review(name, player) if name == key => Some(player.lock().history.clone()),
+                _ => None,
+            };
+            if let Some(history) = open {
+                history.entries.clone()
+            } else {
+                History::open(&dir)?.entries
+            }
         } else {
             vec![]
         };

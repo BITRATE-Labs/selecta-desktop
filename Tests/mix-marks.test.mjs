@@ -13,9 +13,9 @@ test("capture the preceding phrase on every running deck, including muted decks"
   const decks = Array.from({ length: 8 }, (_, i) => deck(String(i), 120));
   decks.push(deck("paused", 120, false));
   const songs = decks.map((_, i) => ({
-    suggestions: [
-      { at: 40, kind: "drop" },
-      { at: 121, kind: "break" },
+    phrases: [
+      { at: 40, origin: "manual", kind: "drop" },
+      { at: 121, origin: "detected", kind: "break" },
     ],
     mine: { cues: [{ at: 80, key: "a", slot: i ? 0 : null }] },
   }));
@@ -69,7 +69,7 @@ test("marks retain their colors and stacking order while matching decks stay vis
   const groups = [pair("b"), pair("c")];
   const first = activeTags(groups, ["a", "b", "c"]);
   const colors = (t) => t.get("a").map((p) => p.color);
-  const more = [pair("d"), ...structuredClone(groups)];
+  const more = [pair("d"), ...globalThis.structuredClone(groups)];
   const second = activeTags(more, ["d", "c", "b", "a"], first);
   assert.deepEqual(colors(second).slice(0, 2), colors(first));
   assert.equal(new Set(colors(second)).size, 3);

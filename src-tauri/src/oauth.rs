@@ -1,6 +1,6 @@
-//! Native public client. A system browser owns the provider's login page.
+//! Native OAuth. A system browser owns the provider's login page.
 //! The only local listener is a one-use IPv4 loopback callback for this attempt.
-use super::*;
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use sha2::{Digest, Sha256};
 use std::{
@@ -9,34 +9,56 @@ use std::{
     time::{Duration, Instant},
 };
 use url::Url;
+use zeroize::Zeroizing;
 
 const PORT: u16 = 41769;
-const CALLBACK: &str = "/beatport";
-pub(super) const REDIRECT: &str = "http://127.0.0.1:41769/beatport";
-const AUTH: &str = "https://api.beatport.com/v4/auth/o/authorize/";
+#[derive(Clone, Copy)]
+pub(crate) enum Provider {
+    Beatport,
+    SoundCloud,
+}
 
+impl Provider {
+    fn auth(self) -> &'static str {
+        match self {
+            Self::Beatport => "https://api.beatport.com/v4/auth/o/authorize/",
+            Self::SoundCloud => "https://secure.soundcloud.com/authorize",
+        }
+    }
+    fn callback(self) -> &'static str {
+        match self {
+            Self::Beatport => "/beatport",
+            Self::SoundCloud => "/soundcloud",
+        }
+    }
+    fn redirect(self) -> String {
+        format!("http://127.0.0.1:{PORT}{}", self.callback())
+    }
+}
 fn random_value() -> String {
     let bytes: [u8; 32] = rand::random();
     URL_SAFE_NO_PAD.encode(bytes)
 }
 
-pub(super) struct Attempt {
+pub(crate) struct Attempt {
+    provider: Provider,
     pub state: String,
     pub verifier: Zeroizing<String>,
 }
 impl Attempt {
-    pub fn new() -> Self {
+    pub fn new(provider: Provider) -> Self {
         Self {
+            provider,
             state: random_value(),
             verifier: Zeroizing::new(random_value()),
         }
     }
     pub fn url(&self, client: &str) -> Result<Url> {
-        let mut u = Url::parse(AUTH)?;
+        let mut u = Url::parse(self.provider.auth())?;
         let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(self.verifier.as_bytes()));
         u.query_pairs_mut()
             .append_pair("client_id", client)
-            .append_pair("redirect_uri", REDIRECT)
+            .append_pair("redirect_uri", &self.provider.redirect())
             .append_pair("response_type", "code")
             .append_pair("state", &self.state)
             .append_pair("code_challenge", &challenge)
@@ -57,7 +79,7 @@ impl Attempt {
         if hosts.next()?.1.trim() != "127.0.0.1:41769" || hosts.next().is_some() {
             return None;
         }
-        if path.split_once('?')?.0 != CALLBACK || path.contains('#') {
+        if path.split_once('?')?.0 != self.provider.callback() || path.contains('#') {
             return None;
         }
         let url = Url::parse(&format!("http://127.0.0.1:{PORT}{path}")).ok()?;
@@ -77,9 +99,7 @@ impl Attempt {
             return None;
         }
         if denied {
-            return Some(Err(anyhow!(
-                "Beatport sign-in was declined. Try again when ready."
-            )));
+            return Some(Err(anyhow!("Sign-in was declined. Try again when ready.")));
         }
         let code = code?;
         if code.is_empty() || !code.bytes().all(|b| b.is_ascii_graphic()) {
@@ -116,7 +136,7 @@ impl Attempt {
             ),
             Some(Err(_)) => (
                 "200 OK",
-                "You didn’t sign in to Beatport. You can close this tab and return to Selecta.",
+                "You didn’t sign in. You can close this tab and return to Selecta.",
             ),
             None => (
                 "400 Bad Request",
@@ -131,22 +151,26 @@ impl Attempt {
         result
     }
 }
-pub(super) fn authorize(client: &str, current: impl Fn() -> bool) -> Result<Zeroizing<String>> {
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, PORT)).context(
-        "The Beatport sign-in port is busy. Close another sign-in window and try again.",
-    )?;
+pub(crate) fn authorize(
+    provider: Provider,
+    client: &str,
+    secret: Option<&str>,
+    current: impl Fn() -> bool,
+) -> Result<Zeroizing<String>> {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, PORT))
+        .context("The sign-in port is busy. Close another sign-in window and try again.")?;
     listener.set_nonblocking(true)?;
-    let attempt = Attempt::new();
+    let attempt = Attempt::new(provider);
     let url = attempt.url(client)?;
     ensure!(current(), "Sign-in cancelled");
-    open(url.as_str())?;
+    crate::https::open_in_browser(&url)?;
     let start = Instant::now();
     while start.elapsed() < Duration::from_secs(180) {
         ensure!(current(), "Sign-in cancelled");
         match listener.accept() {
             Ok((connection, addr)) if addr.ip().is_loopback() => {
                 if let Some(result) = attempt.receive(connection) {
-                    return Ok(authorization_form(client, &result?, &attempt.verifier));
+                    return Ok(attempt.form(client, &result?, secret));
                 }
             }
             Ok(_) => (),
@@ -156,21 +180,24 @@ pub(super) fn authorize(client: &str, current: impl Fn() -> bool) -> Result<Zero
             Err(_) => bail!("Couldn’t receive the sign-in response. Try again."),
         }
     }
-    bail!("Sign-in timed out. Start again from Beatport.")
+    bail!("Sign-in timed out. Try again.")
 }
 
-pub(super) fn authorization_form(client: &str, code: &str, verifier: &str) -> Zeroizing<String> {
-    Zeroizing::new(
-        url::form_urlencoded::Serializer::new(String::new())
-            .append_pair("client_id", client)
+impl Attempt {
+    pub(crate) fn form(&self, client: &str, code: &str, secret: Option<&str>) -> Zeroizing<String> {
+        let mut form = url::form_urlencoded::Serializer::new(String::new());
+        form.append_pair("client_id", client)
             .append_pair("grant_type", "authorization_code")
-            .append_pair("redirect_uri", REDIRECT)
+            .append_pair("redirect_uri", &self.provider.redirect())
             .append_pair("code", code)
-            .append_pair("code_verifier", verifier)
-            .finish(),
-    )
+            .append_pair("code_verifier", &self.verifier);
+        if let (Provider::SoundCloud, Some(secret)) = (self.provider, secret) {
+            form.append_pair("client_secret", secret);
+        }
+        Zeroizing::new(form.finish())
+    }
 }
-pub(super) fn refresh_form(client: &str, token: &str) -> Zeroizing<String> {
+pub(crate) fn refresh_form(client: &str, token: &str) -> Zeroizing<String> {
     Zeroizing::new(
         url::form_urlencoded::Serializer::new(String::new())
             .append_pair("client_id", client)

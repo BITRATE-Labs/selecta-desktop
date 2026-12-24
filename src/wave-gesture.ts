@@ -3,7 +3,7 @@ import { HZ, slide, act, type Deck, type Side } from "./api";
 import type { Layout, Update } from "./layout";
 
 import { changeScale } from "./visible-audio";
-import { chase } from "./scratch";
+import { chase, scrubLeaseMs } from "./scratch";
 import { current } from "./motion";
 import { now, position } from "./transport-view";
 export function useWaveZoom(
@@ -53,7 +53,7 @@ export function useWaveZoom(
 type Grip = {
   pointer: number;
   move: (x: number, at: number) => void;
-  end: (click?: () => number | undefined) => void;
+  end: (click?: () => number | undefined, releaseX?: number) => void;
 };
 export function useScrub(
   i: Side,
@@ -84,18 +84,23 @@ export function useScrub(
         lastSent = -1,
         at = -1;
       const travel = chase(from, d.length, framesPerPixel, HZ);
-      let previousTick = -Infinity;
-      const tick = (t: number) => {
+      let lastObservation = -Infinity;
+      let interval = 16;
+      const commands = new AbortController();
+      const tick = () => {
+        // Animation frame timestamps can predate a long main-thread task.
+        const t = performance.now();
         if (active.current !== grip) return;
         if (t - when >= 15) {
           // The engine lease ends a speed after 90 ms on its own.
-          const ran = Math.min(90, t - when);
+          const ran = t - when;
+          interval = Math.min(scrubLeaseMs, Math.max(ran, interval * 0.85));
           when = t;
           if (overview) {
             if (at !== lastSent) {
-              void slide(i, d, "scrub_to", at);
+              void slide(i, d, "scrub_to", at, commands.signal);
               lastSent = at;
-            } else void slide(i, d, "scrub", 0);
+            } else void slide(i, d, "scrub", 0, commands.signal);
           } else {
             // Aim a little past the next tick so jitter undershoots
             // instead of rocking back and forth around the target.
@@ -106,8 +111,8 @@ export function useScrub(
               frame &&
               head &&
               frame.review === undefined &&
-              frame.when >= previousTick &&
-              time - frame.when <= 90 &&
+              frame.when > lastObservation &&
+              time - frame.when <= scrubLeaseMs &&
               head.id === d.id &&
               head.rev === d.rev
                 ? {
@@ -116,9 +121,13 @@ export function useScrub(
                     remaining: head.remaining,
                   }
                 : undefined;
-            previousTick = time;
-            const speed = travel.tick(ran, Math.max(16, ran) * 1.25, observed);
-            void slide(i, d, "scrub", speed);
+            if (observed && frame) lastObservation = frame.when;
+            const speed = travel.tick(
+              ran,
+              Math.max(16, interval) * 1.25,
+              observed,
+            );
+            void slide(i, d, "scrub", speed, commands.signal);
           }
         }
         scheduled = requestAnimationFrame(tick);
@@ -132,17 +141,22 @@ export function useScrub(
           if (passive || scratching || Math.abs(x - start) < 3) return;
           scratching = true;
           when = performance.now() - 16;
-          tick(performance.now());
+          tick();
         },
-        end(click) {
+        end(click, releaseX) {
           if (active.current !== grip) return;
           active.current = undefined;
           cancelAnimationFrame(scheduled);
+          commands.abort();
           // Only the mixer knows how far it played before release.
           if (scratching) {
             void act(i, d, "end_scrub");
             return;
           }
+          // A stalled WebView can deliver pointerup before any move.
+          // Never reinterpret that drag as a click on a distant marker.
+          if (!passive && releaseX != null && Math.abs(releaseX - start) >= 3)
+            return;
           const target = click?.();
           if (target !== undefined) void act(i, d, "seek", target);
         },

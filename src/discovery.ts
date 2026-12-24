@@ -1,4 +1,5 @@
-import type { Song } from "./api";
+import type { Deck, Song } from "./api";
+import { dropPairs, type DropOffset } from "./drop-timing.ts";
 import type { Playlist } from "./music";
 import type { ListeningHistory } from "./set-history";
 import { dateRange, matchesDate } from "./audio-filter.ts";
@@ -65,6 +66,7 @@ export function scopedSongs(catalog: Catalog, scope?: Scope) {
 }
 
 export const badgeDetails = {
+  delayed: "Matching bass delay",
   debut: "No plays in saved performances",
   livePair: "Played together in a saved performance",
   practicedPair: "Practiced together, never paired in a saved performance",
@@ -118,12 +120,80 @@ export function pairingHistory(history: ListeningHistory, loaded: Set<string>) {
     },
   };
 }
+export const keyModes = {
+  normal: "As tagged",
+  paired: "A + B equal",
+  A: "Prefer A",
+  B: "Prefer B",
+};
+export type KeyMode = keyof typeof keyModes;
+export function keyMode(value: unknown): KeyMode {
+  return typeof value === "string" && Object.hasOwn(keyModes, value)
+    ? (value as KeyMode)
+    : "normal";
+}
 export type Discovery = {
+  keyMode?: KeyMode;
   discover: boolean;
+  drops?: UpcomingDrop[];
   filter?: HistoryFilter;
   history: ListeningHistory;
   now?: Date;
 };
+type UpcomingDrop = { id: string; deck: number; start: number; beats: number };
+export type DropMatch = {
+  deck: number;
+  source: number;
+  candidate?: number;
+  beats: number;
+  history: "live" | "practice" | "new" | "unknown";
+};
+export function upcomingDrops(decks: Deck[], songs: (Song | undefined)[]) {
+  const playing = decks.some((d) => d.length && d.playing);
+  return decks.flatMap((d, i) => {
+    const song = songs[i];
+    if (!d.length || (playing && !d.playing) || !song || song.id !== d.id)
+      return [];
+    return dropPairs(song, d.marks.bpm)
+      .filter((p) => p.start >= d.pos && p.bass < d.length)
+      .map(({ start, beats }) => ({ id: d.id, deck: i + 1, start, beats }));
+  });
+}
+
+// History records track pairs, not individual drops. Compare only with the
+// deck carrying this delay, even when another deck has played the track live.
+export function matchDrops(drops: UpcomingDrop[], history: ListeningHistory) {
+  const byBeat = new Map<number, UpcomingDrop[]>();
+  for (const drop of drops) {
+    const list = byBeat.get(drop.beats) ?? [];
+    if (!list.some((d) => d.id === drop.id)) list.push(drop);
+    byBeat.set(drop.beats, list);
+  }
+  const preference = { practice: 3, new: 2, unknown: 1, live: 0 };
+  return (id: string, offsets: DropOffset[]) => {
+    let best: DropMatch | undefined;
+    for (const p of offsets) {
+      for (const d of byBeat.get(p.beats) ?? []) {
+        const state = history.livePairs?.get(d.id)?.has(id)
+          ? "live"
+          : history.practicePairs?.get(d.id)?.has(id)
+            ? "practice"
+            : history.performed.size
+              ? "new"
+              : "unknown";
+        if (!best || preference[state] > preference[best.history])
+          best = {
+            deck: d.deck,
+            source: d.start,
+            candidate: p.start,
+            beats: p.beats,
+            history: state,
+          };
+      }
+    }
+    return best;
+  };
+}
 export function novelty({ history, now = new Date() }: Discovery) {
   const week = dateRange("7", now);
   const month = dateRange("30", now);

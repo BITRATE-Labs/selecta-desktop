@@ -210,3 +210,48 @@ export function stillOnCue(start: MusicCue, now: MusicCue, elapsed: number) {
     elapsed < Math.min(750, 60000 / start.bpm)
   );
 }
+
+// Resolve names from Stage inventory only. Never accept an agent-provided file
+// path, arbitrary layout, or a request to share a window.
+export function agentScene(
+  input: Record<string, unknown>,
+  inventory: Inventory,
+) {
+  const { venue, name, action, fadeMs = 500 } = input;
+  if (venue !== "simple" && venue !== "orbit")
+    throw Error("Choose simple or orbit");
+  if (action !== "preview" && action !== "take")
+    throw Error("Choose preview or take");
+  if (typeof name !== "string" || !Object.hasOwn(inventory.layouts, name))
+    throw Error("Unknown saved layout");
+  if (
+    typeof fadeMs !== "number" ||
+    !Number.isInteger(fadeMs) ||
+    fadeMs < 0 ||
+    fadeMs > 10000
+  )
+    throw Error("Invalid fade duration");
+  const layout = inventory.layouts[name];
+  const parsed = parseLayout(layout);
+  if (
+    !layout.size ||
+    (venue === "simple"
+      ? parsed.w !== 1280 || parsed.h !== 720
+      : parsed.w !== 1920 || parsed.h !== 1080)
+  )
+    throw Error("Layout does not fit this output");
+  for (const zone of layout.zones) {
+    if (zone.content === "window")
+      throw Error("Window sharing requires a manual Take");
+    for (const file of [zone.src, zone.mask]) {
+      if (
+        file &&
+        (typeof file !== "string" ||
+          !validMedia(file) ||
+          !inventory.media.includes(file))
+      )
+        throw Error("Missing scene media");
+    }
+  }
+  return { venue, layout, fadeMs, action, name } as const;
+}

@@ -158,6 +158,7 @@ impl<'a> Convert<'a> {
         );
         self.collect()?;
         Ok(Decoded {
+            mp3_trim: None,
             data: self.data,
             frames: goal,
         })

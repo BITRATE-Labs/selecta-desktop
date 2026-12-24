@@ -65,6 +65,7 @@ pub struct Recorder {
     initial: Option<[Vec<Span>; DECKS]>,
     next_mark: u64,
     tx: Sender<Note>,
+    phrases: Sender<PhraseSnapshot>,
     recycled: Receiver<Batch>,
     batch: Batch,
     drained: Arc<AtomicU64>,
@@ -85,6 +86,35 @@ fn flush_size(file: &mut BufWriter<File>) -> Result<u64> {
     file.flush()?;
     Ok(file.get_ref().metadata()?.len())
 }
+
+// Keep checkpoints small even after a long set. Only the disk worker owns
+// this temporary log. A failed metadata write must not stop the master WAV.
+struct PhraseJournal {
+    pending: Option<Receiver<PhraseSnapshot>>,
+    bytes: u64,
+}
+impl PhraseJournal {
+    fn checkpoint(&mut self, directory: &Path) -> u64 {
+        if let Some(rx) = &self.pending
+            && !rx.is_empty()
+        {
+            match Self::append(&directory.join("phrases.jsonl"), rx) {
+                Ok(bytes) => self.bytes = bytes,
+                // Never commit a prefix containing a partially written line.
+                Err(_) => self.pending = None,
+            }
+        }
+        self.bytes
+    }
+    fn append(path: &Path, rx: &Receiver<PhraseSnapshot>) -> Result<u64> {
+        let mut file = BufWriter::new(File::options().create(true).append(true).open(path)?);
+        for p in rx.try_iter().take(rx.len()) {
+            line(&mut file, &p)?;
+        }
+        flush_size(&mut file)
+    }
+}
+
 impl Recorder {
     pub fn start(root: PathBuf, replay: bool, wav: bool, actor: Actor, m: &Mixer) -> Result<Self> {
         let mut r = Self::prepare(root, replay, wav, actor)?;
@@ -104,6 +134,9 @@ impl Recorder {
         ensure!(replay || wav, "Choose replay or master WAV");
         fs::create_dir(&root)?;
         let (tx, rx) = bounded::<Note>(NOTES);
+        // Only the desk publishes edits. Never compete with the bounded
+        // real-time audio queue or allocate for markers on the audio thread.
+        let (phrases, pending) = crossbeam_channel::unbounded();
         let (reuse, recycled) = bounded(BATCHES);
         for _ in 1..BATCHES {
             // The pool is fully allocated off the audio thread.
@@ -149,6 +182,10 @@ impl Recorder {
                 let mut part = 1;
                 let mut next_checkpoint = RATE as u64 * 2;
                 let mut readers = None;
+                let mut journal = PhraseJournal {
+                    pending: Some(pending),
+                    bytes: 0,
+                };
                 while let Ok(p) = rx.recv() {
                     match p {
                         Note::Readers(p) => {
@@ -223,6 +260,7 @@ impl Recorder {
                                         room_frame: None,
                                     },
                                     bytes,
+                                    phrase_bytes: Some(journal.checkpoint(&directory)),
                                 };
                                 let tmp = directory.join("checkpoint.tmp");
                                 fs::write(&tmp, serde_json::to_vec(&snapshot)?)?;
@@ -279,6 +317,7 @@ impl Recorder {
             wav,
             failed: false,
             tx,
+            phrases,
             recycled,
             batch: Batch::reserve(replay, wav),
             drained,
@@ -308,6 +347,41 @@ impl Recorder {
             change: Change::new(0, Op::Resume, 0.),
             board: m.board,
         });
+    }
+    /// Called by the desk on resolved changes, never from the audio callback.
+    pub fn record_phrases(
+        &mut self,
+        side: usize,
+        deck: &Deck,
+        markers: Vec<phrases::PhraseMarker>,
+        primary: Option<u64>,
+    ) {
+        if !self.replay
+            || self
+                .notes
+                .phrases
+                .iter()
+                .rev()
+                .find(|p| p.side == side)
+                .is_some_and(|p| {
+                    p.id == deck.id
+                        && p.rev == deck.rev
+                        && p.markers == markers
+                        && p.primary == primary
+                })
+        {
+            return;
+        }
+        let snapshot = PhraseSnapshot {
+            at: self.accepted_frames(),
+            side,
+            id: deck.id,
+            rev: deck.rev,
+            markers,
+            primary,
+        };
+        let _ = self.phrases.send(snapshot.clone());
+        self.notes.phrases.push(snapshot);
     }
     /// Frames accepted by the recorder, including any still in the write queue.
     /// Transport can advance past this point after a recorder failure.
@@ -508,7 +582,7 @@ impl Recorder {
             )?;
         }
         ensure!(info.frames > 0, "No audio clock was running");
-        if self.replay && !self.notes.people.is_empty() {
+        if self.replay && (!self.notes.people.is_empty() || !self.notes.phrases.is_empty()) {
             fs::write(
                 self.root.join("room.json"),
                 serde_json::to_vec_pretty(&self.notes)?,
@@ -534,6 +608,7 @@ impl Recorder {
         fs::write(&tmp, serde_json::to_vec_pretty(&info)?)?;
         fs::rename(tmp, self.root.join("take.json"))?;
         let _ = fs::remove_file(self.root.join("checkpoint.json"));
+        let _ = fs::remove_file(self.root.join("phrases.jsonl"));
         Ok(info)
     }
 }

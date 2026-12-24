@@ -1,12 +1,20 @@
+import { GridPhrases } from "./grid-phrases";
+import {
+  type MarkerDraft,
+  previewMarkers,
+  gridMarkerDraft,
+  trackOverrides,
+} from "./anatomy-edits";
 import { gridReview, reviews } from "./grid-review";
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { keyHint } from "./music";
-import { clock, HZ, send, type Marks } from "./api";
+import { clock, HZ, send, type Marks, type PhraseMarker } from "./api";
 import { Icon } from "./icons";
 import {
+  scaleTempo,
   cueShift,
+  downbeatShift,
   gridDifference,
-  nearestBeat,
   shiftGrid,
 } from "./editor-time";
 import {
@@ -19,7 +27,6 @@ import {
 const positions = [
   { id: "grid", name: "Downbeat reference", icon: "grid" },
   { id: "cue", name: "Start cue", icon: "mark" },
-  { id: "drop", name: "Drop", icon: "drop" },
 ] as const;
 type Position = (typeof positions)[number]["id"];
 
@@ -46,8 +53,9 @@ export function Edit({
   d,
   close,
   updated,
+  openMarkers,
   phrases,
-}: EditorProps & { updated: () => void }) {
+}: EditorProps & { updated: () => void; openMarkers: (at: number) => void }) {
   const [initial] = useState(() => ({
     title: song.title,
     artist: song.artist,
@@ -56,7 +64,6 @@ export function Edit({
     grid: seconds(d.marks.grid),
     gridSet: false,
     cue: seconds(d.marks.cue),
-    drop: seconds(d.marks.drop),
     bar_offset: d.marks.bar_offset ?? 0,
     phrase_offset: d.marks.phrase_offset ?? 0,
   }));
@@ -70,7 +77,10 @@ export function Edit({
   const draft = song.analysis;
   const imported = gridReview(song, d.marks, HZ);
   const [exact, expand] = useState(false);
-  const [snap, toggle] = useState(true);
+  const [resnap, setResnap] = useState(false);
+  const [history, setHistory] = useState<MarkerDraft[]>([]);
+  const [selection, select] = useState<number>();
+  const pending = history.at(-1);
   const [busy, saving] = useState(false);
   const [error, warn] = useState("");
   const cursor = useCursor(d);
@@ -91,11 +101,11 @@ export function Edit({
     phrase_offset: fields.phrase_offset,
     grid: preview("grid"),
     cue: preview("cue"),
-    drop: preview("drop"),
+    drop: d.marks.drop,
   };
   const basis = beforePreview && draft ? draft : d.marks;
   const difference =
-    draft && (d.has_grid || song.onGrid || fields.gridSet)
+    draft && (d.has_grid || song.onGrid || fields.gridSet || imported)
       ? gridDifference(
           beforePreview
             ? {
@@ -108,29 +118,84 @@ export function Edit({
           HZ,
         )
       : undefined;
-  const cues = beforePreview && draft ? draft.cues : song.suggestions;
+  const markers = beforePreview && draft ? draft.phrases : song.phrases;
+  const beat = (60 * HZ) / marks.bpm;
   const delta =
-    basis.bpm === marks.bpm
-      ? cueShift(basis, marks, (HZ * 60) / marks.bpm)
-      : undefined;
+    basis.bpm === marks.bpm ? cueShift(basis, marks, beat) : undefined;
+  const changesGrid =
+    validTempo &&
+    validFrame("grid") &&
+    (marks.grid !== d.marks.grid || marks.bpm !== d.marks.bpm);
+  const edits =
+    pending?.edits ??
+    trackOverrides(song, d.marks.drop, (60 * HZ) / d.marks.bpm);
+  const draftMarkers = gridMarkerDraft(edits, marks.grid, beat, d.length);
+  const offer = changesGrid && draftMarkers.count > 0;
+  const applySnap = offer && resnap && !draftMarkers.blocked;
+  const selected = applySnap ? draftMarkers.edits : edits;
+  const primary = pending
+    ? pending.primary
+    : (song.mine?.primary_drop ??
+      (song.mine?.phrases == null && d.marks.drop > 0 ? d.marks.drop : null));
+  const primaryIndex = edits.findIndex(
+    (e) => e.replacement?.kind === "drop" && e.replacement.at === primary,
+  );
+  const movedPrimary = selected[primaryIndex]?.replacement?.at ?? primary;
+  const anchor = pending ? pending.anchor : (song.mine?.phrase_anchor ?? null);
+  const anchorIndex = edits.findIndex((e) => e.replacement?.at === anchor);
+  const movedAnchor = selected[anchorIndex]?.replacement?.at ?? anchor;
+  const markerFields = {
+    phrases: selected,
+    primary_drop: movedPrimary,
+    phrase_anchor: movedAnchor,
+  };
+  const request =
+    pending || applySnap || (anchor != null && changesGrid)
+      ? JSON.stringify({ marks, ...markerFields })
+      : "";
+  const [resolved, setResolved] = useState<{
+    request: string;
+    rows?: PhraseMarker[];
+    error?: string;
+  }>();
+  const result =
+    request && resolved?.request === request ? resolved : undefined;
+  const awaiting = !!request && !result?.rows;
+  const { id, rev } = d;
+  useEffect(() => {
+    if (!request) return;
+    let active = true;
+    const timer = setTimeout(() => {
+      void send<{ phrases: PhraseMarker[] } | null>("analysis", {
+        side: i,
+        id,
+        rev,
+        phrase_preview: JSON.parse(request),
+      })
+        .then((response) => {
+          if (!response)
+            throw Error(
+              "Track unavailable. Undo the marker change or reopen the editor.",
+            );
+          if (active) setResolved({ request, rows: response.phrases });
+        })
+        .catch((e) => {
+          if (active) setResolved({ request, error: String(e) });
+        });
+    }, 80);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [request, i, id, rev]);
   const shown = {
     ...song,
-    suggestions:
-      delta == null
-        ? []
-        : !delta
-          ? cues
-          : cues
-              ?.map((c) => ({
-                ...c,
-                at: c.at + delta,
-                bass_at: c.bass_at == null ? undefined : c.bass_at + delta,
-              }))
-              .filter((c) => c.at >= 0 && c.at < d.length),
+    phrases:
+      result?.rows ??
+      (!pending && !changesGrid && !beforePreview && delta === 0
+        ? markers
+        : previewMarkers(markers, selected, delta, d.length)),
   };
-  const snapped = snap
-    ? nearestBeat(cursor.at, marks.grid, (HZ * 60) / marks.bpm, d.length)
-    : cursor.at;
   function change<K extends keyof typeof fields>(
     key: K,
     value: (typeof fields)[K],
@@ -173,8 +238,31 @@ export function Edit({
     });
     warn("");
   }
-  async function save() {
-    if (busy) return;
+  function relabel(target: { by: -1 | 1 } | { at: number }) {
+    const moved = downbeatShift(
+      {
+        grid: marks.grid,
+        bar_offset: fields.bar_offset,
+        phrase_offset: fields.phrase_offset,
+      },
+      (HZ * 60) / bpm,
+      d.length,
+      target,
+    );
+    if (!moved) return warn("This track is too short for that downbeat.");
+    setShift(undefined);
+    update({
+      ...fields,
+      grid: seconds(moved.grid),
+      gridSet: true,
+      bar_offset: moved.bar_offset,
+      phrase_offset: moved.phrase_offset,
+    });
+    warn("");
+  }
+  async function save(thenMarkers = false) {
+    const at = cursor.at;
+    if (busy || awaiting) return;
     if (!validTempo) {
       expand(false);
       return warn("Choose a tempo from 30 to 360 BPM.");
@@ -195,10 +283,11 @@ export function Edit({
         side: i,
         id: song.id,
         rev: d.rev,
-        title,
-        artist,
-        key,
+        ...(title !== song.title && { title }),
+        ...(artist !== song.artist && { artist }),
+        ...(key !== song.key && { key }),
         marks,
+        ...((applySnap || pending) && markerFields),
         gridSet: fields.gridSet || !!beforePreview,
       });
       if (
@@ -211,7 +300,8 @@ export function Edit({
       )
         reviews.clear(song.id);
       updated();
-      close();
+      if (thenMarkers) openMarkers(at);
+      else close();
     } catch (e) {
       warn(String(e));
       saving(false);
@@ -233,21 +323,97 @@ export function Edit({
           song={shown}
           marks={marks}
           cursor={cursor}
-          snap={snap}
-          toggle={() => toggle(!snap)}
+          selectMarker={select}
+          selectedMarker={selection}
           phrases={phrases || !!difference?.includes("-beat groups")}
         />
+        {!exact &&
+          shown.phrases &&
+          !song.phraseReadOnly &&
+          !("roomGrid" in song) && (
+            <GridPhrases
+              rows={shown.phrases}
+              edits={selected}
+              anchor={movedAnchor}
+              primary={movedPrimary}
+              at={cursor.at}
+              beat={beat}
+              length={d.length}
+              move={cursor.move}
+              selection={selection}
+              select={select}
+              busy={busy}
+              change={(next) => {
+                setHistory([...history.slice(-29), next]);
+                setResnap(false);
+                warn("");
+              }}
+              undo={
+                pending
+                  ? () => {
+                      setHistory(history.slice(0, -1));
+                      select(undefined);
+                      setResnap(false);
+                    }
+                  : undefined
+              }
+            />
+          )}
+        {awaiting &&
+          (result?.error ? (
+            <div role="alert" className="bad">
+              {result.error}
+            </div>
+          ) : (
+            <small role="status">Updating phrase markers…</small>
+          ))}
+        {offer && (
+          <div
+            className="gridMarkerChoice"
+            role="group"
+            aria-label="Confirmed phrase markers"
+          >
+            <strong>
+              {draftMarkers.count}{" "}
+              {draftMarkers.count === 1 ? "marker" : "markers"}{" "}
+              {applySnap ? "snapped to the new grid" : "off the new grid"}
+            </strong>
+            <button
+              type="button"
+              disabled={busy}
+              aria-pressed={!applySnap}
+              onClick={() => setResnap(false)}
+            >
+              Keep audio positions
+            </button>
+            <button
+              type="button"
+              disabled={busy || draftMarkers.blocked}
+              aria-pressed={applySnap}
+              onClick={() => setResnap(true)}
+            >
+              Snap to new grid
+            </button>
+            {draftMarkers.blocked && (
+              <small>
+                Snapping would overlap markers or move a bass hit past the end.
+              </small>
+            )}
+          </div>
+        )}
         {draft && !exact && (
           <div
             className="gridDraft"
             data-difference={difference ? true : undefined}
           >
-            <span className="autoDiamond" aria-hidden="true" />
+            <span className="phraseDiamond" aria-hidden="true" />
             <strong>
               {beforePreview ? "Previewing Selecta grid" : "Selecta grid"}
             </strong>
             {difference ? (
-              <span>{difference}</span>
+              <span>
+                {fields === initial && imported ? imported.detail : difference}
+              </span>
             ) : (
               <>
                 <span>{draft.bpm} BPM</span>
@@ -256,6 +422,7 @@ export function Edit({
             )}
             {imported &&
               fields === initial &&
+              !pending &&
               !reviews.kept(song.id, imported) && (
                 <button
                   type="button"
@@ -265,7 +432,9 @@ export function Edit({
                     close();
                   }}
                 >
-                  Keep imported grid
+                  {d.has_grid || song.onGrid
+                    ? "Keep imported grid"
+                    : "Keep BPM"}
                 </button>
               )}
             {!draft.recommended && <small>Check the grid by ear</small>}
@@ -274,6 +443,7 @@ export function Edit({
               data-id="grid-preview"
               disabled={busy}
               onClick={() => {
+                setResnap(false);
                 const source = beforePreview ?? {
                   ...draft,
                   bpm: String(draft.bpm),
@@ -291,14 +461,14 @@ export function Edit({
                 warn("");
               }}
             >
-              {beforePreview ? "Undo preview" : "Preview grid & auto cues"}
+              {beforePreview ? "Undo preview" : "Preview grid & markers"}
             </button>
           </div>
         )}
         <div className="editorControls" hidden={exact}>
           <div className="editorTargets">
             {positions.map(({ id, name, icon }) => {
-              const at = id === "grid" ? cursor.at : snapped;
+              const at = cursor.at;
               return (
                 <div className={"editorTarget " + id} key={id}>
                   <button
@@ -360,7 +530,7 @@ export function Edit({
             })}
           </div>
           <div className="editorTempo">
-            <div>
+            <div className="tempoScale">
               <label htmlFor="editor-tempo">Tempo</label>
               <input
                 id="editor-tempo"
@@ -375,7 +545,53 @@ export function Edit({
                 onChange={(e) => change("bpm", e.target.value)}
               />
               <span>BPM</span>
+              {([0.5, 2] as const).map((factor) => {
+                const next = scaleTempo(bpm, factor);
+                return (
+                  <button
+                    key={factor}
+                    type="button"
+                    aria-label={factor === 2 ? "Double BPM" : "Halve BPM"}
+                    data-hint={
+                      next === undefined
+                        ? "Tempo must stay between 30 and 360 BPM"
+                        : next + " BPM"
+                    }
+                    disabled={busy || next === undefined}
+                    onClick={() => change("bpm", String(next))}
+                  >
+                    {factor === 2 ? "×2" : "½"}
+                  </button>
+                );
+              })}
             </div>
+            <fieldset
+              className="downbeatTools"
+              disabled={busy || !validTempo || !validFrame("grid")}
+            >
+              <legend>Downbeat</legend>
+              <button
+                type="button"
+                aria-label="Shift downbeats one beat earlier"
+                onClick={() => relabel({ by: -1 })}
+              >
+                −1 beat
+              </button>
+              <button
+                type="button"
+                aria-label="Shift downbeats one beat later"
+                onClick={() => relabel({ by: 1 })}
+              >
+                +1 beat
+              </button>
+              <button
+                type="button"
+                data-hint="Make the nearest beat the start of a bar without changing beat timing"
+                onClick={() => relabel({ at: cursor.at })}
+              >
+                Make this beat 1
+              </button>
+            </fieldset>
             {/* Offsets are kept while phrase lineup is off. */}
             {(phrases ? groups : []).map(({ id, label, unit, anchor }) => (
               <div key={id} className={"editorOffset " + id}>
@@ -418,8 +634,8 @@ export function Edit({
         </div>
         {!exact && (
           <div className="gridShift" role="status">
-            {delta == null && cues?.length ? (
-              <span>Save the grid to recalculate auto cues.</span>
+            {delta == null && markers?.length ? (
+              <span>Detected markers will update when you save.</span>
             ) : shift ? (
               <>
                 Grid {Math.abs(shift.ms)} ms{" "}
@@ -485,12 +701,28 @@ export function Edit({
             <Icon name={exact ? "back" : "settings"} />
             {exact ? "Back to grid" : "Track & exact times"}
           </button>
+          <button
+            type="button"
+            disabled={busy || awaiting}
+            onClick={() =>
+              fields === initial && !beforePreview && !pending
+                ? openMarkers(cursor.at)
+                : void save(true)
+            }
+          >
+            {fields === initial && !beforePreview && !pending
+              ? "All markers & cues"
+              : "Save & open marker list"}
+          </button>
           <span className="grow" />
           <button
             type="button"
             className="bare"
-            disabled={fields === initial || busy}
+            disabled={(fields === initial && !pending) || busy}
             onClick={() => {
+              setResnap(false);
+              setHistory([]);
+              select(undefined);
               update(initial);
               setShift(undefined);
               backup(undefined);
@@ -504,7 +736,7 @@ export function Edit({
           <button
             className="primary"
             data-id="saveEdit"
-            disabled={busy}
+            disabled={busy || awaiting}
             data-hint="Audio files stay untouched"
           >
             Save grid & cues

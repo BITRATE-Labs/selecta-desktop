@@ -476,15 +476,6 @@ header nav {
   padding-inline: 10px;
   background: #11151b;
 }
-.sessionLabel[aria-pressed="true"] {
-  color: var(--accent);
-  border-color: currentColor;
-}
-@media (max-width: 1450px) {
-  .sessionLabel > span {
-    display: none;
-  }
-}
 .speakerLevel {
   display: flex;
   align-items: center;
@@ -541,16 +532,96 @@ header nav {
   background: var(--accent);
   border-color: var(--accent);
 }
-.recordFlags,
+.performanceClock,
+.setTimes {
+  display: flex;
+  align-items: center;
+  flex: none;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  gap: 8px;
+}
+.setTimes {
+  line-height: 1.1;
+  color: var(--muted);
+  font-size: 12px;
+}
+.setTimes [role="timer"] {
+  color: var(--accent);
+  font-size: 14px;
+  font-weight: 650;
+}
+.performanceClock[data-armed="true"] [role="timer"] {
+  font-size: 12px;
+}
+.performanceClock button.bare {
+  padding-inline: 5px;
+}
+@container title (max-width: 1550px) {
+  .setTimes {
+    flex-direction: column;
+    gap: 1px;
+    font-size: 11px;
+  }
+}
 .recordModes {
+  display: inline-grid;
+  flex: none;
+  grid-template-columns: repeat(2, 1fr);
+  position: relative;
+  isolation: isolate;
+  padding: 2px;
+  border-radius: 5px;
+  background: #0c1118;
+  box-shadow: inset 0 0 0 1px #343e4c;
+}
+.recordModes::before {
+  content: "";
+  position: absolute;
+  inset: 2px 50% 2px 2px;
+  background: #1b393c;
+  border-radius: 3px;
+  box-shadow: inset 0 0 0 1px #387271;
+  z-index: -1;
+}
+.recordModes[data-performance="true"]::before {
+  transform: translateX(100%);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .recordModes::before {
+    transition: transform 150ms ease-out;
+  }
+}
+.recordModes button {
+  background: transparent;
+  color: var(--muted);
+  border: 0;
+  padding: 4px 7px;
+  min-height: 25px;
+}
+.recordModes button:hover {
+  color: white;
+  background: #ffffff0a;
+}
+.recordModes button[aria-pressed="true"] {
+  color: var(--accent);
+}
+.recordModes small {
+  display: none;
+  font-size: inherit;
+}
+@container title (max-width: 1550px) {
+  header .recordModes span {
+    display: none;
+  }
+  header .recordModes small {
+    display: inline;
+  }
+}
+.recordFlags {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-}
-.recordModes button[aria-pressed="true"] {
-  background: #12353c;
-  border-color: var(--accent);
-  color: var(--accent);
 }
 .recordFlags {
   margin-top: 5px;
@@ -673,6 +744,30 @@ footer select {
   padding: 1px 5px;
   border-radius: 3px;
   color: #c4cedb;
+}
+footer button.liveLoadToggle {
+  flex: none;
+  gap: 5px;
+  padding-inline: 5px 2px;
+  border-color: #465260;
+}
+.liveLoadToggle span {
+  width: 2.5em;
+  text-align: center;
+  border-radius: 2px;
+  background: #394350;
+  color: #e2e8f0;
+  font-weight: 750;
+  line-height: 1.35;
+}
+button.liveLoadToggle[aria-pressed="true"] {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: #143735;
+}
+.liveLoadToggle[aria-pressed="true"] span {
+  background: var(--accent);
+  color: #082524;
 }
 footer .audioDetail {
   max-width: 35vw;

@@ -6,7 +6,8 @@ pub const CONTEXT: usize = RATE as usize * 9 / 10;
 pub const WINDOW: usize = CHUNK + 2 * CONTEXT;
 pub const EDGE: usize = RATE as usize / 10;
 pub const SAMPLES: usize = CHUNK + 2 * EDGE;
-pub const BYTES: usize = SAMPLES * 8;
+pub const LEGACY_BYTES: usize = SAMPLES * 8;
+pub const BYTES: usize = SAMPLES * 12;
 pub const MODEL_RATE: u32 = 44100;
 pub const MODEL_FRAMES: usize = 343980;
 pub const SCALE: f32 = 16384.;
@@ -41,9 +42,10 @@ pub fn cache_signature(id: Id, index: usize, bytes: &[u8]) -> [u8; 32] {
 
 #[derive(Debug)]
 struct Region {
-    samples: Box<[[i16; 4]]>,
+    samples: Box<[[i16; 6]]>,
     fingerprint: Id,
     vocals: u16,
+    four: bool,
 }
 #[derive(Default, Debug)]
 pub(crate) struct Store(OnceLock<Box<[OnceLock<Region>]>>);
@@ -62,6 +64,19 @@ impl Span {
     pub fn regions(self) -> std::ops::Range<usize> {
         self.from as usize..self.until as usize
     }
+    pub fn available_for(self, c: &Clip, mask: u8, fx: u8) -> bool {
+        if mask <= 7 && fx <= 7 {
+            return self.available(c);
+        }
+        self.valid(c.frames())
+            && self.regions().all(|i| {
+                c.detail
+                    .0
+                    .get()
+                    .and_then(|slots| slots[i].get())
+                    .is_some_and(|r| r.four)
+            })
+    }
     pub fn available(self, c: &Clip) -> bool {
         self.valid(c.frames()) && self.regions().all(|i| c.detail_ready(i))
     }
@@ -70,7 +85,7 @@ impl Clip {
     pub fn detail_len(&self) -> usize {
         self.frames().div_ceil(CHUNK)
     }
-    fn detail_region(&self, i: usize) -> Option<&[[i16; 4]]> {
+    fn detail_region(&self, i: usize) -> Option<&[[i16; 6]]> {
         Some(&self.detail.0.get()?.get(i)?.get()?.samples)
     }
     pub fn detail_fingerprint(&self, i: usize) -> Option<Id> {
@@ -127,7 +142,7 @@ impl Clip {
     }
     pub fn detail_publish(&self, i: usize, bytes: &[u8]) -> Result<()> {
         ensure!(
-            i < self.detail_len() && bytes.len() == BYTES,
+            i < self.detail_len() && matches!(bytes.len(), BYTES | LEGACY_BYTES),
             "Invalid stem region"
         );
         let slots = self
@@ -135,11 +150,15 @@ impl Clip {
             .0
             .get_or_init(|| (0..self.detail_len()).map(|_| OnceLock::new()).collect());
         slots[i].get_or_init(|| {
-            let samples: Box<[[i16; 4]]> = bytes
-                .as_chunks::<8>()
-                .0
-                .iter()
-                .map(|v| std::array::from_fn(|j| i16::from_le_bytes([v[2 * j], v[2 * j + 1]])))
+            let samples: Box<[[i16; 6]]> = bytes
+                .chunks_exact(bytes.len() / SAMPLES)
+                .map(|v| {
+                    let mut frame = [0; 6];
+                    for (sample, pair) in frame.iter_mut().zip(v.as_chunks::<2>().0) {
+                        *sample = i16::from_le_bytes(*pair);
+                    }
+                    frame
+                })
                 .collect();
             // One bit per half second. Require both audible vocal energy and
             // a meaningful share of the mix to reject quiet stem leakage.
@@ -153,7 +172,7 @@ impl Clip {
                 let mut mix = 0.;
                 let mut count = 0;
                 for k in (0..part.len()).step_by(16) {
-                    let [_, _, a, b] = part[k];
+                    let [_, _, a, b, ..] = part[k];
                     let [l, r] = self.frame(base + bin * (CHUNK / 12) + k);
                     voice += (a as f32 / SCALE).powi(2) + (b as f32 / SCALE).powi(2);
                     mix += l * l + r * r;
@@ -166,6 +185,7 @@ impl Clip {
             Region {
                 samples,
                 vocals,
+                four: bytes.len() == BYTES,
                 fingerprint: Id(Sha256::digest(bytes).into()),
             }
         });
@@ -203,10 +223,11 @@ impl Clip {
     }
     fn detailed(&self, region: usize, n: usize) -> Option<Estimate> {
         let v = *self.detail_region(region)?.get(n + EDGE - region * CHUNK)?;
-        let [l, r, a, b] = v.map(|x| f32::from(x) / SCALE);
+        let [l, r, a, b, x, y] = v.map(|x| f32::from(x) / SCALE);
         Some(Estimate {
             drums: [l, r],
             vocal: [a, b],
+            bass: [x, y],
         })
     }
     fn point(&self, span: Span, n: usize) -> Option<(Estimate, f32)> {
@@ -261,7 +282,7 @@ impl WaveRegion {
     pub fn measure(&self, c: &Clip) -> Result<Vec<u8>> {
         ensure!(
             self.id == c.id
-                && self.mask <= 7
+                && parts::valid(self.mask)
                 && self.gain.iter().all(|v| (0.0..=2.0).contains(v))
                 && self.detail.is_none_or(|s| s.valid(c.frames())),
             "Invalid part preview"
@@ -293,7 +314,10 @@ impl WaveRegion {
                 }
                 let mut s = [0.; 2];
                 for (i, g) in self.gain.into_iter().enumerate() {
-                    let v = est.select(raw, self.mask & (1 << i));
+                    let v = est.select(
+                        raw,
+                        parts::pack(parts::expand(self.mask) & parts::expand(1 << i)),
+                    );
                     for k in 0..2 {
                         s[k] += v[k] * g;
                     }
@@ -310,6 +334,33 @@ impl WaveRegion {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn split_pair_is_complementary_and_has_independent_waveform_bins() {
+        let c = Clip::new(Id::default(), vec![[0.5; 2]; CHUNK]);
+        let bytes = [0, 4, 0, 4, 0, 2, 0, 2, 0, 16, 0, 16].repeat(SAMPLES);
+        c.detail_publish(0, &bytes).unwrap();
+        let span = Span { from: 0, until: 1 };
+        let (e, _) = c.prepared_parts(span, 1234.).unwrap();
+        let dry = [0.5; 2];
+        for mask in (0..=19).filter(|m| parts::valid(*m)) {
+            let inverse = parts::pack(parts::expand(7) & !parts::expand(mask));
+            assert_eq!(e.select(dry, mask)[0] + e.select(dry, inverse)[0], 0.5);
+        }
+        let mut q = WaveRegion {
+            id: c.id,
+            mask: 8,
+            detail: Some(span),
+            offset: 0,
+            count: 12,
+            gain: [1.; 3],
+        };
+        let bass = q.measure(&c).unwrap();
+        assert!(bass.iter().any(|&x| x != 0));
+        q.mask = 16;
+        assert_ne!(q.measure(&c).unwrap(), bass);
+        q.gain = [1., 1., 0.];
+        assert!(q.measure(&c).unwrap().iter().all(|&x| x == 0));
+    }
     #[test]
     fn vocal_strips_merge_across_ready_regions_and_skip_leakage() {
         let c = Clip::new(Id::default(), vec![[0.25, 0.25]; CHUNK * 3]);
@@ -414,7 +465,7 @@ mod tests {
         assert_eq!(c.detail_fingerprint(0), None);
         c.detail_publish(0, &bytes).unwrap();
         c.detail_publish(0, &filled(100)).unwrap();
-        assert_eq!(c.detail_region(0).unwrap()[0], [-1234, -1234, 0, 0]);
+        assert_eq!(c.detail_region(0).unwrap()[0], [-1234, -1234, 0, 0, 0, 0]);
         assert_eq!(
             c.detail_fingerprint(0),
             Some(Id(Sha256::digest(&bytes).into()))

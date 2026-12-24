@@ -676,8 +676,15 @@ export async function deckTools(
     "flag interrupted recording",
   );
   await photo("flag");
-  await click("menu-Session");
-  await click("performance-mode");
+  check(
+    id("toolbar-performance").getAttribute("aria-pressed") === "true",
+    "toolbar reflects recording settings",
+  );
+  await click("toolbar-practice");
+  check(
+    id("toolbar-practice").getAttribute("aria-pressed") === "true",
+    "practice mode selected",
+  );
   await wait(
     () => !!document.querySelector('[data-id="clip-live"]'),
     "practice mode restores clip",

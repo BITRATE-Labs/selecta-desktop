@@ -1,4 +1,5 @@
 import {
+  Fragment,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -14,6 +15,7 @@ import {
   letter,
   type Deck,
   type Marks,
+  type PhraseMarker,
   type Side,
   type Song,
 } from "./api";
@@ -29,6 +31,7 @@ import { division } from "./wave-envelope";
 import {
   atFrame,
   barBeat,
+  cursorFrame,
   barsBeforeReference,
   stepBeat,
   visibleRange,
@@ -36,7 +39,7 @@ import {
 import { current } from "./motion";
 import { atScreen, now } from "./transport-view";
 import "./editor.css";
-import type { Phrase } from "./anatomy";
+import { sectionHint, waveSections } from "./wave-markers";
 
 export type EditorProps = {
   i: Side;
@@ -74,8 +77,10 @@ export function EditorWindow({
 
 // The editing position is private. Only the cue list's explicit Go command
 // can change the live deck. A detail drag keeps its original time scale.
-export function useCursor(d: Deck) {
-  const [spot, select] = useState<{ at: number; center: number }>();
+export function useCursor(d: Deck, initial?: number) {
+  const [spot, select] = useState<{ at: number; center: number } | undefined>(
+    initial == null ? undefined : { at: initial, center: initial },
+  );
   const at = spot?.at ?? atFrame(d.pos, d.length);
   return {
     at,
@@ -123,7 +128,7 @@ function usePlayhead(i: Side, d: Deck, on: boolean) {
 type Pin = {
   at: number;
   end?: number | null;
-  type: "auto" | "hot" | "memory" | "start" | "drop" | "first";
+  type: "hot" | "memory" | "start" | "first";
   art?: CueArt;
   label: string;
 };
@@ -139,21 +144,8 @@ function pins(song: Song, marks: Marks): Pin[] {
     ),
   ];
   return [
-    ...(song.suggestions ?? []).flatMap((c): Pin[] => {
-      const start: Pin = {
-        at: c.at,
-        type: "auto",
-        label: "Auto cue · " + c.kind,
-      };
-      return c.bass_at == null
-        ? [start]
-        : [start, { at: c.bass_at, type: "auto", label: "Auto cue · bass" }];
-    }),
     { at: marks.grid, type: "first", label: "Downbeat reference" },
     { at: marks.cue, type: "start", label: "Start cue" },
-    ...(marks.drop > 0 && marks.drop !== marks.cue
-      ? [{ at: marks.drop, type: "drop" as const, label: "Drop" }]
-      : []),
     ...cues.map((c): Pin => ({
       at: c.at,
       end: c.end,
@@ -295,16 +287,16 @@ export function EditorWave({
   song,
   marks,
   cursor,
-  snap,
-  toggle,
   phrases,
   anatomy,
+  selectMarker,
+  selectedMarker,
 }: Pick<EditorProps, "i" | "d" | "song" | "phrases"> & {
-  anatomy?: Phrase[];
+  anatomy?: PhraseMarker[];
+  selectedMarker?: number;
+  selectMarker?: (at: number) => void;
   marks: Marks;
   cursor: Cursor;
-  snap: boolean;
-  toggle: () => void;
 }) {
   const [raw, setRaw] = useState<Uint8Array>();
   const [error, warn] = useState("");
@@ -325,6 +317,7 @@ export function EditorWave({
       ? visibleRange(at, length, beat, windowSize)
       : fixed;
   const points = anatomy ? [] : pins(song, marks);
+  const sections = waveSections(anatomy ?? song.phrases ?? [], true, true);
   const view = {
     start: Math.round(detail.start),
     span: Math.round(detail.span),
@@ -438,9 +431,20 @@ export function EditorWave({
         0,
         Math.min(1, (e.clientX - box.left) / box.width),
       );
-      const pin = (e.target as HTMLElement).dataset.pin;
+      const target = (e.target as Element).closest<HTMLElement>("[data-pin]");
+      const pin = target?.dataset.pin;
+      if (!e.altKey && target?.classList.contains("sectionPin"))
+        selectMarker?.(Number(pin));
       const frame =
-        pin == null || e.altKey ? start + ratio * span : Number(pin);
+        pin == null || e.altKey
+          ? cursorFrame(
+              start + ratio * span,
+              marks.grid,
+              beat,
+              length,
+              e.altKey,
+            )
+          : Number(pin);
       move(frame, overview ? frame : center);
     }
     return (
@@ -481,26 +485,10 @@ export function EditorWave({
             length={length}
             minimum={minimum}
             onChange={changeView}
-            onTap={(f) => move(f)}
+            onTap={(f, alt) =>
+              move(cursorFrame(f, marks.grid, beat, length, alt))
+            }
           />
-        )}
-        {anatomy?.map(
-          (p, i) =>
-            p.at >= start &&
-            p.at < start + span && (
-              <span
-                className="sectionPin"
-                key={p.at}
-                data-drop={p.kind === "drop"}
-                style={{ left: x(p.at) }}
-              >
-                {!overview && (
-                  <strong>
-                    P{i + 1} · {p.kind}
-                  </strong>
-                )}
-              </span>
-            ),
         )}
         {points.map(({ at: frame, type, label, end, art }, index) => {
           if (
@@ -527,6 +515,39 @@ export function EditorWave({
             </span>
           );
         })}
+        {sections.map((p, index) => (
+          <Fragment key={index}>
+            {p.at >= start && p.at < start + span && (
+              <span
+                className="sectionPin"
+                data-selected={selectedMarker === p.at || undefined}
+                data-drop={p.kind === "drop"}
+                data-origin={p.origin}
+                data-pin={p.at}
+                data-hint={sectionHint(p) + " · " + clock(p.at, true)}
+                style={{ left: x(p.at) }}
+              >
+                {!overview && (
+                  <strong>
+                    {p.label} · {p.kind}
+                  </strong>
+                )}
+              </span>
+            )}
+            {p.bass_at != null &&
+              p.bass_at >= start &&
+              p.bass_at < start + span && (
+                <span
+                  className="sectionBass"
+                  data-pin={p.bass_at}
+                  data-hint={
+                    "Bass · " + sectionHint(p) + " · " + clock(p.bass_at, true)
+                  }
+                  style={{ left: x(p.bass_at) }}
+                />
+              )}
+          </Fragment>
+        ))}
         {!cursor.following && (
           <span className="editorNeedle" style={{ left: x(at) }} />
         )}
@@ -601,15 +622,7 @@ export function EditorWave({
             <Icon name="center" />
             Find playhead
           </button>
-          <button
-            type="button"
-            data-hint="Snaps cues and drops. The downbeat reference stays exactly where you set it."
-            aria-pressed={snap}
-            onClick={toggle}
-          >
-            <Icon name="snap" />
-            Snap to beat
-          </button>
+          <small>Beat snap · Alt for free placement</small>
         </div>
       </div>
     </div>

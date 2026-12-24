@@ -11,7 +11,7 @@ struct Batch {
     missing: usize,
     skipped: usize,
 }
-fn lookup_key(p: &Path) -> String {
+pub(super) fn lookup_key(p: &Path) -> String {
     // Resolve parent references lexically, including Windows paths written
     // with mixed separators. No file access or URL handling is needed.
     let mut path = PathBuf::new();

@@ -66,10 +66,16 @@ fn main() -> Result<()> {
                 .join("Stems-v1")
                 .join(entry.id.to_string())
                 .join(format!("{page:04}.bin"));
+            let four = path.with_extension("four");
+            let (path, size) = if four.exists() {
+                (four, detail::BYTES)
+            } else {
+                (path, detail::LEGACY_BYTES)
+            };
             let block = fs::read(&path)
                 .with_context(|| format!("Missing Studio page {}", path.display()))?;
             ensure!(
-                block.len() == 32 + detail::BYTES
+                block.len() == 32 + size
                     && detail::cache_signature(entry.id, page, &block[32..]) == block[..32],
                 "Invalid Studio page"
             );

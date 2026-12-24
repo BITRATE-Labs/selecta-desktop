@@ -1,7 +1,11 @@
 import type { Side, Song } from "./api";
 
+export function providerReference(id: string) {
+  if (/^ref:soundcloud:[1-9]\d{0,18}$/.test(id)) return "SoundCloud";
+  if (/^ref:beatport:[1-9]\d{0,9}$/.test(id)) return "Beatport";
+}
 export function canDragSong(song: Song) {
-  return !song.unavailable || !!song.beatport;
+  return !song.unavailable || !!song.beatport || !!providerReference(song.id);
 }
 
 export function recoveryDeck(

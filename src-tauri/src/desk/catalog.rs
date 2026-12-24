@@ -6,6 +6,7 @@ mod folders;
 pub(super) mod grids;
 mod group;
 pub(crate) mod rekordbox;
+pub(super) mod single;
 #[cfg(test)]
 mod tests;
 use super::*;
@@ -40,6 +41,8 @@ pub(super) struct Catalog {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     additions: Vec<additions::Layer>,
     selecta_links: HashMap<String, external::ListSource>,
+    #[serde(skip_serializing_if = "HashMap::is_empty")]
+    playlist_references: HashMap<String, HashMap<String, String>>,
     private_lists: BTreeSet<String>,
     private_tracks: BTreeSet<String>,
     pub(super) previews_off: bool,
@@ -60,6 +63,7 @@ impl Default for Catalog {
             playlists: vec![],
             additions: vec![],
             selecta_links: HashMap::new(),
+            playlist_references: HashMap::new(),
             private_lists: BTreeSet::new(),
             private_tracks: BTreeSet::new(),
             previews_off: false,
@@ -117,6 +121,9 @@ impl Catalog {
     /// Imported cues for one edit, apart from the notes they sit under.
     pub(super) fn imported_cues(&self, id: Id) -> Vec<Cue> {
         self.imported(id).cloned().collect()
+    }
+    pub(super) fn phrase_inputs(&self, id: Id) -> shared::PhraseInputs {
+        shared::PhraseInputs::new(self.local.get(&id), self.imported(id))
     }
     fn merge(&mut self, library: &Library, mut import: Prepared) {
         // An XML playlist can consist entirely of provider references. Files
@@ -368,6 +375,25 @@ impl Desk {
             self.warn(e)
         }
     }
+    // A placement changes only one ID list. A skipped generation or a private
+    // playlist needs the full collection to recompute membership and locks.
+    pub(super) fn playlist_delta(&self, since: u64) -> Option<Value> {
+        let (generation, key) = self.last_placement.lock().clone()?;
+        if since.checked_add(1)? != generation
+            || self.generation.load(Ordering::Acquire) != generation
+        {
+            return None;
+        }
+        let data = self.data.lock();
+        let catalog = &data.catalog;
+        if catalog.private_lists.contains(&key)
+            || self.generation.load(Ordering::Acquire) != generation
+        {
+            return None;
+        }
+        let list = catalog.playlists.iter().find(|list| list.key == key)?;
+        Some(json!({"generation":generation,"placement":{"key":key,"ids":list.ids}}))
+    }
     pub(super) fn collection(&self) -> Value {
         let (mut view, mut songs) = {
             let data = self.data.lock();
@@ -423,6 +449,17 @@ impl Desk {
         else {
             return Ok(Value::Null);
         };
+        if let Some(request) = v.get("phrase_preview") {
+            {
+                let mode = self.mode.lock();
+                let session = mode.session()?;
+                if !shared::supplies_phrases(&session.status.lock(), side, id) {
+                    return Ok(Value::Null);
+                }
+            }
+            let inputs = self.data.lock().catalog.phrase_inputs(id);
+            return shared::preview_phrases(&clip, request, inputs);
+        }
         if shared_room {
             // Read only the loaded audio. Never adopt a new grid or write
             // library metadata for a room deck.
@@ -434,18 +471,14 @@ impl Desk {
             let supplied_here = {
                 let mode = self.mode.lock();
                 let status = mode.session()?.status.lock();
-                status
-                    .group
-                    .as_ref()
-                    .and_then(|group| group.decks[side].as_ref())
-                    .is_some_and(|deck| deck.card.id == id && deck.cue_source == Some(status.role))
+                shared::supplies_phrases(&status, side, id)
             };
-            let draft = if supplied_here {
-                self.lib.measure(&clip)
-            } else {
-                None
-            };
-            return Ok(shared::suggestions(&clip, marks, basis, draft));
+            if !supplied_here {
+                return Ok(Value::Null);
+            }
+            let draft = self.lib.measure(&clip);
+            let inputs = self.data.lock().catalog.phrase_inputs(id);
+            return Ok(shared::analysis(&clip, marks, basis, draft, inputs));
         }
         let draft = self.lib.measure(&clip);
         let key = self
@@ -456,7 +489,7 @@ impl Desk {
             .map(|_| tonality::estimate(&clip.data, &|| true));
         // The estimate belongs to the file. Two decks may use different
         // downbeats or phrase offsets on that very same edit.
-        let (changed, basis) = {
+        let (changed, basis, inputs) = {
             let mode = self.mode.lock();
             let s = mode.session()?;
             let d = s.planned().decks[side];
@@ -484,12 +517,13 @@ impl Desk {
                     local,
                     linked.is_some_and(|l| !l.tempos.is_empty()),
                 ),
+                data.catalog.phrase_inputs(id),
             )
         };
         if changed {
             self.persist_library()?;
         }
-        Ok(shared::suggestions(&clip, marks, basis, draft))
+        Ok(shared::analysis(&clip, marks, basis, draft, inputs))
     }
     fn persist_library(&self) -> Result<()> {
         self.save()?;
@@ -647,6 +681,9 @@ impl Desk {
             d.id == field::<Id>(v, "id")? && d.rev == field::<u64>(v, "rev")?,
             "The track changed. Reopen its cues"
         );
+        if v["action"] == "phrases" {
+            return self.edit(v);
+        }
         let mut data = self.data.lock();
         let cat = &mut data.catalog;
         let imported = cat.imported_cues(d.id);
@@ -683,7 +720,14 @@ impl Desk {
                     return self.copy_playlist(v);
                 }
                 let key = self.data.lock().catalog.list(v, &self.lib, None)?;
-                self.persist_library()?;
+                if v["action"] == "place" {
+                    self.save()?;
+                    let mut last = self.last_placement.lock();
+                    let generation = self.generation.fetch_add(1, Ordering::Release) + 1;
+                    *last = Some((generation, key.clone()));
+                } else {
+                    self.persist_library()?;
+                }
                 self.clear_previews();
                 if v["action"] == "create" {
                     return Ok(json!({"created": key}));

@@ -1,6 +1,7 @@
 import { Findings, useFindings } from "./enrichment";
 import { createContext, useState } from "react";
 import type { Song } from "./api";
+import { displayKey, keyPairs } from "./music";
 import { Pop } from "./widgets";
 import { binsFor } from "./waves";
 import { exactId } from "./rekordbox";
@@ -29,7 +30,10 @@ export function TagReview({
   const song = tracks[index];
   const next = () => (index + 1 < tracks.length ? select(index + 1) : close());
   return (
-    <Pop title="Review tags" close={close}>
+    <Pop
+      title={tracks.length === 1 ? "Edit track info" : "Review tags"}
+      close={close}
+    >
       <TrackForm
         key={song.id}
         song={song}
@@ -67,15 +71,23 @@ function TrackForm({
   const modelArtist = finding?.fields.artist?.value;
   const [suggestion] = useState(() => cleanupMetadata(song));
   const [styles] = useState(() => suggestStyles(song));
-  const [title, setTitle] = useState(
-    suggestion.title ?? (song.title || String(modelTitle ?? "")),
-  );
-  const [artist, setArtist] = useState(
-    suggestion.artist ?? (song.artist || String(modelArtist ?? "")),
-  );
+  const proposedTitle =
+    suggestion.title ?? (song.title || String(modelTitle ?? ""));
+  const proposedArtist =
+    suggestion.artist ?? (song.artist || String(modelArtist ?? ""));
+  const proposedGenre = [song.meta?.Genre, ...styles]
+    .filter(Boolean)
+    .join("; ");
+  const single = count === 1;
+  const [title, setTitle] = useState(single ? song.title : proposedTitle);
+  const [artist, setArtist] = useState(single ? song.artist : proposedArtist);
   const [genre, setGenre] = useState(
-    [song.meta?.Genre, ...styles].filter(Boolean).join("; "),
+    single ? (song.meta?.Genre ?? "") : proposedGenre,
   );
+  const [key, setKey] = useState(displayKey(song.key || ""));
+  const pair = keyPairs.find((p) => p.split("/").includes(key))?.split("/");
+  const other = pair?.find((k) => k !== key);
+  const validKey = /^(?:[1-9]|1[0-2])[AB]$/.test(key);
   const [energy, setEnergy] = useState(song.energy ?? 0);
   const [busy, wait] = useState(false);
   const [message, report] = useState("");
@@ -100,6 +112,7 @@ function TrackForm({
     if (!available) return;
     try {
       const patch: LocalTags = {};
+      if (validKey && key !== displayKey(original.key || "")) patch.key = key;
       if (title.trim() !== original.title) patch.title = title.trim();
       if (artist.trim() !== original.artist) patch.artist = artist.trim();
       if (genre.trim() !== baseGenre) patch.genre = genre.trim();
@@ -115,12 +128,19 @@ function TrackForm({
     }
   }
   const changed =
+    song.key !== original?.key ||
     song.title !== original?.title ||
     song.artist !== original?.artist ||
     (song.meta?.Genre ?? "") !== baseGenre ||
     (song.energy ?? 0) !== baseEnergy;
   return (
-    <div className="tagReview">
+    <form
+      className="tagReview"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!busy) save();
+      }}
+    >
       <div className="tagSource">
         <small>
           {count > 1 ? index + 1 + " of " + count + " · " : ""}Current tags
@@ -131,12 +151,29 @@ function TrackForm({
       {finding && Object.keys(finding.fields).length > 0 && (
         <Findings row={finding} />
       )}
+      {single &&
+        (proposedTitle !== song.title ||
+          proposedArtist !== song.artist ||
+          proposedGenre !== (song.meta?.Genre ?? "")) && (
+          <button
+            type="button"
+            onClick={() => {
+              if (title === song.title) setTitle(proposedTitle);
+              if (artist === song.artist) setArtist(proposedArtist);
+              if (genre === (song.meta?.Genre ?? "")) setGenre(proposedGenre);
+            }}
+          >
+            Apply tag suggestions
+          </button>
+        )}
       {suggestion.reasons.length > 0 && (
         <span>{suggestion.reasons.join(" · ")}</span>
       )}
       <label>
         Title
         <input
+          autoFocus={single}
+          required
           maxLength={1024}
           value={title}
           onChange={(e) => setTitle(e.target.value)}
@@ -160,6 +197,28 @@ function TrackForm({
         />
       </label>
       {styles.length > 0 && <span>From track tags · {styles.join(", ")}</span>}
+      {single && (
+        <div className="tagEnergy">
+          <label>
+            Key
+            <select value={key} onChange={(e) => setKey(e.target.value)}>
+              {!validKey && <option value={key}>{key || "Unknown"}</option>}
+              {keyPairs
+                .flatMap((p) => p.split("/"))
+                .map((k) => (
+                  <option key={k} value={k}>
+                    {k} · {displayKey(k, false)}
+                  </option>
+                ))}
+            </select>
+          </label>
+          {other && (
+            <button type="button" onClick={() => setKey(other)}>
+              Switch to {other} · {displayKey(other, false)}
+            </button>
+          )}
+        </div>
+      )}
       <div className="tagEnergy">
         <label>
           Energy
@@ -180,6 +239,7 @@ function TrackForm({
           </select>
         </label>
         <button
+          type="button"
           disabled={busy || !!song.unavailable || !available}
           onClick={analyze}
         >
@@ -198,6 +258,7 @@ function TrackForm({
       <div className="tagActions">
         {changed && (
           <button
+            type="button"
             className="bare"
             disabled={!available}
             onClick={() => save(true)}
@@ -206,7 +267,9 @@ function TrackForm({
           </button>
         )}
         <span className="grow" />
-        <button onClick={next}>{count > 1 ? "Skip" : "Cancel"}</button>
+        <button type="button" onClick={next}>
+          {count > 1 ? "Skip" : "Cancel"}
+        </button>
         <button
           className="primary"
           disabled={
@@ -216,11 +279,15 @@ function TrackForm({
             (!!original.artist && !artist.trim()) ||
             (!!original.meta?.Genre && !genre.trim())
           }
-          onClick={() => save()}
+          type="submit"
         >
-          {index + 1 < count ? "Save & next" : "Save tags"}
+          {index + 1 < count
+            ? "Save & next"
+            : single
+              ? "Save changes"
+              : "Save tags"}
         </button>
       </div>
-    </div>
+    </form>
   );
 }

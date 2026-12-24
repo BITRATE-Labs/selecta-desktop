@@ -75,6 +75,41 @@ pub struct RoomNotes {
     pub tracks: Vec<TrackLabel>,
     #[serde(default)]
     pub leaders: Vec<(u64, Option<Actor>)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub phrases: Vec<PhraseSnapshot>,
+}
+#[derive(Clone, Serialize, Deserialize)]
+pub struct PhraseSnapshot {
+    /// Time in the take. Marker and primary positions are source frames.
+    pub at: u64,
+    pub side: usize,
+    pub id: Id,
+    pub rev: u64,
+    pub markers: Vec<phrases::PhraseMarker>,
+    pub primary: Option<u64>,
+}
+impl RoomNotes {
+    // Analysis can arrive after a load. Anchor only the first result for each
+    // deck revision to its recorded load, leaving later edits at their own time.
+    fn align_phrases(&mut self, events: &[Event]) {
+        let mut first = HashMap::new();
+        for (index, p) in self.phrases.iter().enumerate() {
+            first.entry((p.side, p.id, p.rev)).or_insert(index);
+        }
+        for event in events {
+            if first.is_empty() {
+                break;
+            }
+            for (side, d) in event.board.decks.iter().enumerate() {
+                if d.ready()
+                    && let Some(index) = first.remove(&(side, d.id, d.rev))
+                {
+                    self.phrases[index].at = event.at;
+                }
+            }
+        }
+        self.phrases.sort_by_key(|p| p.at);
+    }
 }
 #[derive(Serialize, Deserialize)]
 pub struct Credit {
@@ -113,6 +148,9 @@ pub struct Inspection {
 struct Checkpoint {
     info: Info,
     bytes: [u64; 4],
+    /// Absent on older takes. A zero length means no confirmed journal rows.
+    #[serde(default)]
+    phrase_bytes: Option<u64>,
 }
 
 // Keep the wire protocol strict. Only old recordings may contain four strips,
@@ -158,19 +196,55 @@ fn expand_legacy_row(row: &mut serde_json::Value) -> Result<()> {
     Ok(())
 }
 
-fn lines<T: DeserializeOwned>(file: &Path, bytes: u64, version: u32) -> Result<Vec<T>> {
-    BufReader::new(File::open(file)?.take(bytes))
-        .lines()
-        .map(|l| {
-            let line = l?;
-            if version >= 6 {
-                return Ok(serde_json::from_str(&line)?);
-            }
-            let mut row = serde_json::from_str(&line)?;
-            expand_legacy_row(&mut row)?;
-            Ok(serde_json::from_value(row)?)
-        })
-        .collect()
+fn lines<T: DeserializeOwned + Send>(file: &Path, bytes: u64, version: u32) -> Result<Vec<T>> {
+    use std::io::{Seek, SeekFrom};
+    let len = File::open(file)?.metadata()?.len().min(bytes);
+    let workers = std::thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(6)
+        .min(len.div_ceil(2 << 20) as usize)
+        .max(1);
+    // Each reader owns rows whose first byte falls in its partition. Finish
+    // the last row across a split, but never read past a recovery checkpoint.
+    let read = |i: usize| -> Result<Vec<T>> {
+        let start = len * i as u64 / workers as u64;
+        let end = len * (i + 1) as u64 / workers as u64;
+        let offset = start.saturating_sub(1);
+        let mut input = File::open(file)?;
+        input.seek(SeekFrom::Start(offset))?;
+        let mut reader = BufReader::with_capacity(128 << 10, input.take(len - offset));
+        let mut pos = offset;
+        if start > 0 {
+            pos += reader.skip_until(b'\n')? as u64;
+        }
+        let mut rows = Vec::new();
+        let mut line = String::new();
+        while pos < end {
+            line.clear();
+            let count = reader.read_line(&mut line)?;
+            ensure!(count > 0, "Recording changed during replay load");
+            pos += count as u64;
+            rows.push(if version >= 6 {
+                serde_json::from_str(&line)?
+            } else {
+                let mut row = serde_json::from_str(&line)?;
+                expand_legacy_row(&mut row)?;
+                serde_json::from_value(row)?
+            });
+        }
+        Ok(rows)
+    };
+    if workers == 1 {
+        return read(0);
+    }
+    std::thread::scope(|scope| {
+        let parts: Vec<_> = (1..workers).map(|i| scope.spawn(move || read(i))).collect();
+        let mut rows = read(0)?;
+        for part in parts {
+            rows.append(&mut part.join().map_err(|_| anyhow!("Replay reader failed"))??);
+        }
+        Ok(rows)
+    })
 }
 impl History {
     pub fn sample_cuts(&self) -> impl Iterator<Item = SampleCut> + '_ {
@@ -179,15 +253,16 @@ impl History {
             .flat_map(|e| e.board.sampler.cuts.iter().flatten().copied())
     }
     pub fn open(root: &Path) -> Result<Self> {
-        let (info, limits): (Info, _) = if root.join("take.json").is_file() {
+        let (info, limits, phrase_bytes): (Info, _, _) = if root.join("take.json").is_file() {
             (
                 serde_json::from_slice(&fs::read(root.join("take.json"))?)?,
                 [u64::MAX; 4],
+                None,
             )
         } else {
             let checkpoint: Checkpoint =
                 serde_json::from_slice(&fs::read(root.join("checkpoint.json"))?)?;
-            (checkpoint.info, checkpoint.bytes)
+            (checkpoint.info, checkpoint.bytes, checkpoint.phrase_bytes)
         };
         ensure!(
             info.replay && matches!(info.version, 2..=REPLAY_VERSION),
@@ -218,7 +293,7 @@ impl History {
                 && e.change.destination.is_none_or(|i| i < DECKS)
                 && e.board.beat_fx.valid()
                 && e.board.decks.iter().all(|d| d.leader < DECKS
-                    && d.parts <= 7
+                    && parts::valid(d.parts)
                     && d.detail.is_none_or(|s| s.valid(d.length)))
                 && e.at <= info.frames),
             "Invalid event outside the take"
@@ -279,7 +354,24 @@ impl History {
         entries.extend(prev.into_iter().flatten());
         entries.sort_by_key(|p| p.start);
         let read_extra = |name: &str| fs::read(root.join(name)).ok();
-        let notes = read_extra("room.json").and_then(|b| serde_json::from_slice(&b).ok());
+        let mut notes =
+            read_extra("room.json").and_then(|b| serde_json::from_slice::<RoomNotes>(&b).ok());
+        if let Some(bytes) = phrase_bytes {
+            // A crash during close can leave a newer room.json. Only expose
+            // the journal prefix committed alongside the rest of this replay.
+            let mut phrases: Vec<PhraseSnapshot> = if bytes > 0 {
+                lines(&root.join("phrases.jsonl"), bytes, info.version).unwrap_or_default()
+            } else {
+                Vec::new()
+            };
+            phrases.retain(|p| p.at <= info.frames && p.side < DECKS);
+            if !phrases.is_empty() || notes.is_some() {
+                notes.get_or_insert_default().phrases = phrases;
+            }
+        }
+        if let Some(notes) = &mut notes {
+            notes.align_phrases(&events);
+        }
         let previews = read_extra("overviews.json")
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
@@ -871,6 +963,7 @@ impl Live {
 
 /// An independent, offline renderer. It has no handle to a room, MIDI sender or live mixer.
 pub struct Player {
+    pub set_range: Option<std::ops::Range<u64>>,
     pub excerpt: Option<Audition>,
     pub spectrum: crate::spectrum::Tap,
     master: Option<Box<[Stereo]>>,
@@ -887,6 +980,7 @@ pub struct Player {
 impl Player {
     pub fn new(history: Arc<History>, clips: HashMap<Id, Arc<Clip>>) -> Self {
         let mut p = Self {
+            set_range: None,
             excerpt: None,
             spectrum: Default::default(),
             master: None,
@@ -937,7 +1031,10 @@ impl Player {
                     e.board.decks.iter().all(|d| {
                         !d.ready()
                             || self.clips.get(&d.id).is_some_and(|c| {
-                                c.data.len() == d.length && d.detail.is_none_or(|s| s.available(c))
+                                c.data.len() == d.length
+                                    && d.detail.is_none_or(|s| {
+                                        s.available_for(c, d.parts, e.board.beat_fx.parts)
+                                    })
                             })
                     })
                 })
@@ -949,7 +1046,11 @@ impl Player {
         let clips = e.board.decks.map(|d| {
             self.clips
                 .get(&d.id)
-                .filter(|c| c.data.len() == d.length && d.detail.is_none_or(|s| s.available(c)))
+                .filter(|c| {
+                    c.data.len() == d.length
+                        && d.detail
+                            .is_none_or(|s| s.available_for(c, d.parts, e.board.beat_fx.parts))
+                })
                 .cloned()
         });
         self.mix.install(Prepared { event: e, clips });
@@ -1042,23 +1143,34 @@ impl Player {
             a.listen(out, true, 1., 1.);
             return;
         }
+        // A seek outside the selected set still allows review of the original.
+        let stop = self
+            .set_range
+            .as_ref()
+            .map(|range| range.end)
+            .filter(|&end| self.cursor < end)
+            .unwrap_or(self.history.info.frames);
+        let count = out.len().min(stop.saturating_sub(self.cursor) as usize);
+        let (block, tail) = out.split_at_mut(count);
+        tail.fill(Output::default());
         if self.playing
             && let Some(audio) = &self.master
         {
             let start = self.cursor as usize;
-            let count = out.len().min(audio.len().saturating_sub(start));
-            out.fill(Output::default());
-            for (row, &s) in out.iter_mut().zip(&audio[start..start + count]) {
-                row.master = s;
+            for (row, &s) in block.iter_mut().zip(&audio[start..start + count]) {
+                *row = Output {
+                    master: s,
+                    ..Output::default()
+                };
             }
             self.cursor += count as u64;
-            if self.cursor == self.history.info.frames {
-                self.playing = false
-            }
         } else if self.playing {
-            self.generate(out)
+            self.generate(block)
         } else {
-            out.fill(Output::default())
+            block.fill(Output::default())
+        }
+        if self.cursor >= stop {
+            self.playing = false;
         }
         self.spectrum.write(out);
     }
@@ -1086,4 +1198,20 @@ impl Player {
         );
         Ok(live)
     }
+}
+
+#[test]
+fn parallel_log_preserves_order_and_checkpoint_boundary() {
+    let path = std::env::temp_dir().join(format!("selecta-log-{}.jsonl", std::process::id()));
+    let mut log = String::new();
+    for i in 0..600_000 {
+        log.push_str(&format!("{i}\r\n"));
+    }
+    let limit = log.len() as u64;
+    log.push_str("broken");
+    fs::write(&path, log).unwrap();
+    let values = lines::<usize>(&path, limit, 6).unwrap();
+    assert!(values.into_iter().eq(0..600_000));
+    assert!(lines::<usize>(&path, u64::MAX, 6).is_err());
+    fs::remove_file(path).unwrap();
 }

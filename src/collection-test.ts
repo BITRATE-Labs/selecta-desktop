@@ -84,15 +84,18 @@ export async function collection(
       "noise",
     ];
     check(
-      find<HTMLSelectElement>(selector).value === "filter",
-      "Filter default",
+      find<HTMLButtonElement>(selector).value === "off",
+      "Color FX starts bypassed",
     );
     check(
-      findAll<HTMLOptionElement>(selector + " option")
+      findAll<HTMLButtonElement>("[data-color-choice]")
         .map((o) => o.value)
         .join() === choices.join(),
       "FX list",
     );
+    find(selector).click();
+    find('[data-color-choice="filter"]').click();
+    await until("select filter", (s) => s.view.board.fx === "filter");
     const control = (i: number) =>
       find('[data-signal="' + i + '.color"] [role="slider"]');
     async function turn(i: number, key: string, value: number) {
@@ -274,7 +277,11 @@ export async function collection(
     await live(0, "fader", 1);
     const stages = [];
     for (const [j, fx] of choices.entries()) {
-      choose(selector, fx);
+      find(selector).click();
+      const option = find('[data-color-choice="' + fx + '"]');
+      check(option.closest(":popover-open"), "Color FX picker opened");
+      option.click();
+      check(!option.closest(":popover-open"), "Color FX picker closed");
       await until("FX " + fx, (s) => s.view.board.fx === fx);
       await turn(0, j % 2 ? "Home" : "End", j % 2 ? -1 : 1);
       if (fx === "dub_echo") {
@@ -309,7 +316,7 @@ export async function collection(
     await click("open-" + saved.name);
     await until("review", (s) => s.review);
     check(
-      find<HTMLSelectElement>(selector).disabled &&
+      find<HTMLButtonElement>(selector).disabled &&
         control(0).getAttribute("aria-disabled") === "true",
       "FX controls in review",
     );
@@ -325,11 +332,13 @@ export async function collection(
         find(".deck." + cssSide(i) + " .deckNo").textContent === letter(i),
         "numbering",
       );
-      const c = findAll(".playRing.hold")[i].getBoundingClientRect(),
+      const c = findAll(".transport .smartSnapButton")[
+          i
+        ].getBoundingClientRect(),
         p = findAll(".playRing.play")[i].getBoundingClientRect();
       check(
-        c.bottom <= p.top && Math.abs(c.left - p.left) < 1,
-        "cue above play",
+        c.height > 0 && c.bottom <= p.top && Math.abs(c.left - p.left) < 1,
+        "Smart Snap above Play",
       );
       await loadRow(i, data.demos[i], first);
     }

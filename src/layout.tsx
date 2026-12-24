@@ -70,6 +70,7 @@ const defaults = {
   mixerWidth: 390,
   zoom: 8,
   waveHeight: 194,
+  playhead: 50,
   camelot: true,
   values: false,
   knobLabels: "shared",
@@ -125,7 +126,7 @@ const defaults = {
   dense: true,
   labels: true,
   keys: false,
-  transport: transportDefault("controller"),
+  transport: transportDefault(),
   library: true,
   artist: true,
   key: true,
@@ -176,7 +177,7 @@ const presetKey = locationKey + ".preset";
 const bookKey = (p: Preset) =>
   p === "keyboard" ? locationKey : locationKey + "." + p;
 export function presetDefaults(preset: Preset, view: View): Layout {
-  const base = { ...initial[view], transport: transportDefault(preset) };
+  const base = { ...initial[view] };
   switch (preset) {
     case "keyboard":
       return base;
@@ -231,6 +232,7 @@ function read(preset: Preset): Book {
           continue;
         if (k === "height" && !(v >= 266 && v <= 750)) continue;
         if (k === "mixerWidth" && !(v >= 325 && v <= 520)) continue;
+        if (k === "playhead" && !(v >= 10 && v <= 90)) continue;
         if (k === "waveHeight" && !(v >= 84 && v <= 360)) continue;
         if (k === "zoom" && !waveScales.includes(v)) continue;
         Object.assign(checked, { [k]: v });
@@ -408,12 +410,12 @@ const choices: Record<Pane, Array<[ToggleKey, string]>> = {
     ["overview", "Whole track"],
     ["detail", "Moving waveform"],
     ["ruler", "Beatgrid"],
-    ["trackPhrases", "Track phrases and drop numbers"],
+    ["trackPhrases", "Phrase and drop numbers"],
     ["half", "Upper half only"],
     ["phrases", "Phrase lineup · 16 and 64 beats"],
     ["longBars", "Highlight 64-beat phrases"],
-    ["markers", "Cue, memory and drop markers"],
-    ["autoCues", "Auto cue diamonds"],
+    ["markers", "Cue and memory markers"],
+    ["autoCues", "Phrase marker diamonds"],
     ["fitQuiet", "Enlarge quieter waveforms"],
     ["frequency", "3 bands · blue lows, orange mids, white highs"],
   ],
@@ -650,6 +652,18 @@ export function LayoutPanel({
                 disabled={layout.locked}
                 value={layout.waveHeight}
                 onChange={(e) => patch({ waveHeight: +e.target.value })}
+              />
+            </label>
+            <label>
+              Playhead {layout.playhead}%
+              <input
+                type="range"
+                aria-label="Playhead position"
+                min={10}
+                max={90}
+                value={layout.playhead}
+                onChange={(e) => patch({ playhead: +e.target.value })}
+                onDoubleClick={() => patch({ playhead: 50 })}
               />
             </label>
             <label>

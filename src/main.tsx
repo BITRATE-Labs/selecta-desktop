@@ -1,5 +1,8 @@
+import { runAgentRequest } from "./agent-app";
+import { applyPendingLabel } from "./session-label";
 import { DeskAnalytics, analyticsConfigured } from "./analytics-ui";
 import { StartupRoom } from "./startup-room";
+import { PerformanceClock, usePerformanceTimer } from "./performance-clock";
 import { VoiceDock } from "./voice";
 import { SharingHost, openSharing } from "./sharing";
 import {
@@ -27,7 +30,7 @@ import {
 import { DeskProviders } from "./desk-providers";
 import { RoomPointers } from "./pointers";
 import { AgentFlashes } from "./agent-flash";
-import { useAnalysis } from "./auto-cues";
+import { useAnalysis } from "./use-phrases";
 import { useDropAlign, armDrop } from "./use-drop-align";
 import { Visuals } from "./visuals";
 import { reconnectObs } from "./obs-connect";
@@ -82,6 +85,7 @@ import {
   useAutoRecording,
   useSessionLabels,
   RecordingSettings,
+  RecordingMode,
   minutesLeft,
   RecordStopped,
 } from "./recordings";
@@ -97,12 +101,14 @@ import { OpenBeatport, type EntryPoint } from "./beatport";
 import { Selecta } from "./selecta";
 import { Headset } from "./headset";
 import { useTextSize, TextSize, TextScale } from "./display";
-import { Wave } from "./waves";
+import { PlayheadGrip, Wave } from "./waves";
+import { gridBrowse } from "./grid-review";
 import { Strip, Zoom, loadError, owned } from "./deck";
 import { hasFiles, useExplorer } from "./explorer";
 import { sharedOrigin } from "./shared-browser";
 import { acceptsTrack, musicType } from "./track-drag";
-import { deckTrack, recoveryDeck } from "./deck-drop";
+import { LinkRecording } from "./link-recording";
+import { providerReference, deckTrack, recoveryDeck } from "./deck-drop";
 import { Settings, type SettingsSection } from "./settings";
 import { browserMusic } from "./browser-music";
 import { Mixer } from "./mixer";
@@ -162,6 +168,7 @@ import { useWaveZoom } from "./wave-gesture";
 import { ClipEditor } from "./clip-editor";
 
 type Panel =
+  | "link-recording"
   | "quick-find"
   | "setup"
   | "xml"
@@ -170,6 +177,7 @@ type Panel =
   | "music"
   | "jumps"
   | `cues${Side}`
+  | `markers${Side}`
   | "edit0"
   | "edit1"
   | "edit2"
@@ -239,6 +247,7 @@ function App() {
       songs: enriched.songs.map((song) => applyTags(song, edits)),
     };
   }, [enriched, tags]);
+  const [reference, linkRecording] = useState<Song>();
   const [tagSelection, reviewTags] = useState<Song[]>([]);
   const [priorSetup] = useState(setupHistory);
   const [setupStep, stepSetup] = useState<1 | 2>(1);
@@ -253,6 +262,7 @@ function App() {
     window.addEventListener("hashchange", receive);
     return () => window.removeEventListener("hashchange", receive);
   }, []);
+  const [markerAt, setMarkerAt] = useState(0);
   const [modal, show] = useState<Panel>(() =>
       deskInvite(location.hash) ? "room" : "",
     ),
@@ -275,14 +285,16 @@ function App() {
     selectBeatport(request);
     show("beatport");
   }, []);
+  const [busy, doing] = useState("");
   const recording = useRecordingFormat();
+  const performanceTimer = usePerformanceTimer(recording.performance, s);
   const automatic = recording.automatic && !lib.qa;
   useSessionLabels(lib.qa ? undefined : s, recording.performance);
   useAutoRecording(
     s,
     automatic,
     recording.format,
-    modal === "takes" || (modal === "room" && s?.room?.role === "solo"),
+    busy === "Opening replay" || (modal === "room" && s?.room?.role === "solo"),
   );
   const previousSpeakers = useRef(1);
   const [menu, menuOpen] = useState(false);
@@ -344,15 +356,22 @@ function App() {
       issue("midi_view", { reset: !layout.quantize, classic: !layout.camelot });
   }, [layout.quantize, layout.camelot, reviewing]);
   const navigate = useRef<(x: Snapshot) => void>(() => {});
-  const [busy, doing] = useState("");
   const [monitorHost, setMonitorHost] = useState<HTMLDivElement | null>(null);
   const browser = useRef<BrowserApi>(null);
+  const [headDraft, setHeadDraft] = useState<number>();
+  const headPercent = headDraft ?? layout.playhead;
+  const [layoutSlot, setLayoutSlot] = useState<HTMLDivElement | null>(null);
   const latest = useRef(s);
   const byId = songMap(lib.songs);
   const autoMix = useAutoMix(s, lib, shown);
   const analyzed = useAnalysis(s, byId);
-  const { live: liveLoad, assisted, mute: muteLoad } = useChoices();
-  const prepareLoad = liveLoad || assisted;
+  const {
+    live: liveLoad,
+    assisted,
+    mute: muteLoad,
+    firstAtZero,
+  } = useChoices();
+  const prepareLoad = liveLoad || assisted || firstAtZero;
   const physical = usePhysicalState(s?.midi_positions, targets(s));
   useLayoutEffect(() => setMapped(s), [s]);
   const dropped = useDropAlign(s, analyzed, autoMix.on || !prepareLoad);
@@ -454,12 +473,22 @@ function App() {
     ) => {
       const now = latest.current;
       if (gesture === "shift" && !now?.deck_settings.smart_load) return;
+      if (
+        t?.unavailable &&
+        providerReference(t.id) &&
+        !now?.review &&
+        !browserMusic.selectaFiles
+      ) {
+        linkRecording(t);
+        show("link-recording");
+        return;
+      }
       if (t?.unavailable && t.beatport && !now?.review) {
         openBeatport({ track: t.beatport.id, deck: requested });
         return;
       }
       if (t?.unavailable) {
-        complain(t.unavailable);
+        complain(t.title + " · " + t.unavailable);
         return;
       }
       if (!now || !t || now.review) return;
@@ -602,11 +631,44 @@ function App() {
   );
   const request = useRef(0);
   const [readingLibrary, setReadingLibrary] = useState(true);
+  const libraryRef = useRef(rawLibrary);
+  useLayoutEffect(() => {
+    libraryRef.current = rawLibrary;
+  }, [rawLibrary]);
   const reload = useCallback(async () => {
     const serial = ++request.current;
     setReadingLibrary(true);
     try {
-      const data = await send<Library>("library");
+      const base = libraryRef.current;
+      const response = await send<
+        | Library
+        | { generation: number; placement: { key: string; ids: string[] } }
+      >("library", base.catalog ? { since: base.generation } : {});
+      if (serial !== request.current) return;
+      if (
+        "placement" in response &&
+        base.catalog &&
+        base.generation !== undefined &&
+        response.generation === base.generation + 1 &&
+        base.catalog.playlists.some((l) => l.key === response.placement.key) &&
+        response.placement.ids.every((id) => songMap(base.songs).has(id))
+      ) {
+        library((prev) => ({
+          ...prev,
+          generation: response.generation,
+          catalog: {
+            ...base.catalog!,
+            playlists: base.catalog!.playlists.map((l) =>
+              l.key === response.placement.key
+                ? { ...l, ids: response.placement.ids }
+                : l,
+            ),
+          },
+        }));
+        return;
+      }
+      const data =
+        "placement" in response ? await send<Library>("library") : response;
       if (serial === request.current) {
         const visible = await browse(data);
         if (serial === request.current)
@@ -793,6 +855,7 @@ function App() {
             x.view.board.decks.some((d) => d.playing || !!d.jog?.frames),
           !!x.review,
         );
+        if (x.agent_request) void runAgentRequest(x.agent_request);
         if (x.navigation?.length && !x.review) navigate.current(x);
         if (generation !== undefined && x.generation !== generation)
           void reload();
@@ -956,6 +1019,7 @@ function App() {
             else patch({ library: true });
             break;
           case "browse":
+            if (gridBrowse.turn(value)) break;
             if (api) api.encoder(value);
             else patch({ library: true });
             break;
@@ -966,6 +1030,8 @@ function App() {
             patch({ zoom });
             break;
           case "load": {
+            if (gridBrowse.press(side, state.view.board.decks[side]?.id))
+              return;
             const track = api?.press();
             if (track) {
               put(side, track);
@@ -1243,7 +1309,17 @@ function App() {
             ]),
           }
         : undefined;
+      if (s?.recordings?.automatic) {
+        const saved = await send<string | null>("stop");
+        if (saved !== s.recordings.active)
+          throw Error("Recording changed. Choose it again.");
+      }
       const result = await send<Review>("review", { key, consent });
+      try {
+        applyPendingLabel(localStorage, result);
+      } catch {
+        complain("Couldn’t save the set range. Check Edit set.");
+      }
       history(result);
       close();
     } finally {
@@ -1278,13 +1354,8 @@ function App() {
     );
   const { view, room, review, record: active } = s;
   const b = view.board;
-  const canBrowseTakes =
-    !active || (!!s.recordings?.automatic && !b.decks.some((d) => d.playing));
-  const browseTakes = () =>
-    run("Opening recordings", async () => {
-      if (active && s.recordings?.automatic) await send("disarm_recording");
-      show("takes");
-    });
+  const canBrowseTakes = !active || !!s.recordings?.automatic;
+  const browseTakes = () => show("takes");
   const live = !!room && room.role !== "solo" && !review;
   const session = live ? room.group : undefined;
   const DJs =
@@ -1303,9 +1374,24 @@ function App() {
     const card =
       room?.group?.decks[i] ??
       (review ? meta?.notes?.tracks.find((t) => t.id === d.id) : undefined);
-    return (!file || file.unavailable) && card?.id === d.id
-      ? roomTrack(card, d)
-      : file;
+    const track =
+      (!file || file.unavailable) && card?.id === d.id
+        ? roomTrack(card, d)
+        : file;
+    if (!review || !track) return track;
+    const saved = meta?.notes?.phrases?.findLast(
+      (p) =>
+        p.side === i &&
+        p.id === d.id &&
+        p.rev === d.rev &&
+        p.at <= review.cursor,
+    );
+    return {
+      ...track,
+      phraseReadOnly: true,
+      phrases: saved?.markers,
+      primary_drop: saved?.primary,
+    };
   });
   const focus = Number(modal.slice(-1)) as Side;
   const [x, y] = pair;
@@ -1317,13 +1403,28 @@ function App() {
       ? (q(follow) ? room.lead_ms / 2 + 5 : room.lead_ms) +
         (room.role === "friend" ? room.rtt_ms * 0.5 : 0)
       : 0;
-  const w = s.drop?.[leader],
-    z = s.drop?.[follow];
+  function untilDrop(side: Side) {
+    const deck = b.decks[side],
+      song = songs[side];
+    if (song?.phrases === undefined)
+      return deck.marks.drop > 0 ? s?.drop?.[side] : null;
+    const at = song.primary_drop;
+    if (at == null || deck.jog?.frames || deck.jog?.touch || deck.jog?.reverse)
+      return null;
+    const loop = deck.loop_out > deck.loop_in;
+    if (loop && at >= deck.loop_out) return null;
+    const distance =
+      at -
+      deck.pos +
+      (loop && at < deck.pos && at >= deck.loop_in
+        ? deck.loop_out - deck.loop_in
+        : 0);
+    return (distance * deck.marks.bpm) / bpm(b, side);
+  }
+  const w = untilDrop(leader),
+    z = untilDrop(follow);
   const wait =
-    w != null &&
-    z != null &&
-    b.decks[leader].marks.drop > 0 &&
-    b.decks[follow].marks.drop > 0
+    w != null && z != null
       ? (w - z - 48 * ahead) / ((4 * 48000 * 60) / bpm(b, leader))
       : null;
   const prompt =
@@ -1516,7 +1617,11 @@ function App() {
                   source=""
                   lib={lib}
                   can={[can(0), can(1), can(2), can(3)]}
-                  put={(side, t) => loadTrack(side, t.id)}
+                  put={(side, t) =>
+                    side === undefined
+                      ? put(undefined, t)
+                      : loadTrack(side, t.id)
+                  }
                   rename={(id) => {
                     showTrackMenu(undefined);
                     setNewList(id);
@@ -1857,9 +1962,12 @@ function App() {
                         run: () => show("vrdex"),
                       },
                       {
-                        name: active ? "Stop recording" : "Record",
-                        hidden:
-                          automatic && (!active || !!s.recordings?.automatic),
+                        name: s.recordings?.automatic
+                          ? "Finish recording"
+                          : active
+                            ? "Stop recording"
+                            : "Record",
+                        hidden: automatic && !active,
                         icon: "rec",
                         unavailable: !!review,
                         run: capture,
@@ -2023,33 +2131,20 @@ function App() {
                         </span>
                       </button>
                     )}
+                    {s.recordings && !listener && (
+                      <RecordingMode
+                        prefix="toolbar"
+                        performance={recording.performance}
+                        setPerformance={recording.setPerformance}
+                      />
+                    )}
+                    {s.recordings && !listener && recording.performance && (
+                      <PerformanceClock {...performanceTimer} />
+                    )}
                     {browserMusic.selectaRecorder && (
                       <browserMusic.selectaRecorder />
                     )}
-                    {automatic && (!active || s.recordings?.automatic) ? (
-                      active && (
-                        <button
-                          className="captureButton sessionLabel"
-                          data-id="session-label"
-                          aria-label="Performance recording"
-                          aria-pressed={recording.performance}
-                          data-hint={
-                            recording.performance
-                              ? "Performance · Mark the whole recording as practice"
-                              : "Practice · Count the whole recording as a live set"
-                          }
-                          onClick={() =>
-                            recording.setPerformance(!recording.performance)
-                          }
-                        >
-                          <Icon name="takes" size={14} />
-                          <span>
-                            {recording.performance ? "Set" : "Practice"}
-                          </span>{" "}
-                          {clock(active[0])}
-                        </button>
-                      )
-                    ) : (
+                    {(!automatic || (active && !s.recordings?.automatic)) && (
                       <button
                         data-id={active ? "capture" : "record"}
                         disabled={!!busy}
@@ -2114,6 +2209,7 @@ function App() {
                     className="bare"
                     aria-label="Recordings"
                     data-id="takes"
+                    data-agent="takes"
                     disabled={!canBrowseTakes || !!busy}
                     onClick={browseTakes}
                   >
@@ -2123,6 +2219,7 @@ function App() {
                   <button
                     className="bare"
                     data-id="audio"
+                    data-agent="audio"
                     aria-label="Audio outputs"
                     onClick={() => show("audio")}
                   >
@@ -2177,6 +2274,7 @@ function App() {
                     aria-description="Right-click a section to change it."
                     aria-label="Customize layout"
                     data-id="viewPrefs"
+                    data-agent="viewPrefs"
                     onClick={() => preferences(customize ? undefined : "Decks")}
                   >
                     <Icon name="settings" size={18} />
@@ -2185,6 +2283,7 @@ function App() {
                   <button
                     className="bare layoutLock"
                     data-id="layout-lock"
+                    data-agent="layout-lock"
                     aria-pressed={layout.locked}
                     aria-label={
                       layout.locked
@@ -2265,10 +2364,18 @@ function App() {
                           i={i}
                           view={layout}
                           stacked
+                          playhead={headPercent / 100}
                           readonly={!owned(s, i)}
                           error={loadError(s, i)}
                           load={can(i) ? () => loadTrack(i) : undefined}
                         />
+                        {!layout.locked && b.decks[i].id && (
+                          <PlayheadGrip
+                            value={headPercent}
+                            preview={setHeadDraft}
+                            commit={(playhead) => patch({ playhead })}
+                          />
+                        )}
                       </div>
                     ))}
                   </div>
@@ -2323,6 +2430,7 @@ function App() {
                           (!lib.songs.length &&
                             (readingLibrary || s.importing.active))
                         }
+                        layoutSlot={layoutSlot}
                         bridge={browser}
                         lib={lib}
                         layout={layout}
@@ -2362,12 +2470,16 @@ function App() {
                   <button
                     className="bare"
                     data-id="toggleLibrary"
+                    data-agent="toggleLibrary"
                     aria-pressed={layout.library}
                     onClick={() => patch({ library: !layout.library })}
                   >
                     <Icon name="library" />
                     Library
                   </button>
+                )}
+                {layout.library && !review && (
+                  <div className="libraryLayoutSlot" ref={setLayoutSlot} />
                 )}
                 <span className="state">
                   <i />
@@ -2404,21 +2516,25 @@ function App() {
                 )}
                 {!review && (
                   <button
-                    className="bare"
+                    className="bare liveLoadToggle"
                     data-id="live-load"
+                    aria-label="Live load"
                     aria-pressed={liveLoad}
                     data-hint={
-                      liveLoad
-                        ? muteLoad
-                          ? "Start in sync with the fader down. Alt-drag to load paused."
-                          : "Start in sync at the current fader level. Alt-drag to load paused."
-                        : assisted
-                          ? "Tracks load paused at your preferred start. Click to start in sync."
-                          : "Click to start new tracks in sync with the mix."
+                      liveLoad && autoMix.on
+                        ? "Live load resumes when Auto Mix stops."
+                        : liveLoad
+                          ? muteLoad
+                            ? "Start in sync with the fader down. Alt-drag to load paused."
+                            : "Start in sync at the current fader level. Alt-drag to load paused."
+                          : assisted
+                            ? "Tracks load paused at your preferred start. Click to start in sync."
+                            : "Click to start new tracks in sync with the mix."
                     }
                     onClick={() => changeLive(!liveLoad)}
                   >
                     Live load
+                    <span aria-hidden="true">{liveLoad ? "On" : "Off"}</span>
                   </button>
                 )}
                 <MarkMix playing={b.decks.some((deck) => deck.playing)} />
@@ -2782,20 +2898,29 @@ function App() {
                   song={songs[focus]!}
                   close={close}
                   updated={reload}
+                  openMarkers={(at) => {
+                    setMarkerAt(at);
+                    show(`markers${focus}`);
+                  }}
                   phrases={layout.phrases}
                 />
               )}
-              {modal.startsWith("cues") && songs[focus] && (
-                <CueList
-                  snapshot={s}
-                  key={b.decks[focus].id + ":" + b.decks[focus].rev}
-                  i={focus}
-                  song={songs[focus]!}
-                  d={b.decks[focus]}
-                  close={close}
-                  phrases={layout.phrases}
-                />
-              )}
+              {(modal.startsWith("cues") || modal.startsWith("markers")) &&
+                songs[focus] && (
+                  <CueList
+                    onChanged={reload}
+                    markerAt={
+                      modal.startsWith("markers") ? markerAt : undefined
+                    }
+                    snapshot={s}
+                    key={b.decks[focus].id + ":" + b.decks[focus].rev}
+                    i={focus}
+                    song={songs[focus]!}
+                    d={b.decks[focus]}
+                    close={close}
+                    phrases={layout.phrases}
+                  />
+                )}
               {modal === "jumps" && (
                 <JumpSetup lib={lib} close={close} initial={jumpPage} />
               )}
@@ -2836,6 +2961,15 @@ function App() {
               {modal === "xml" && (
                 <SourceSetup lib={lib} progress={s.importing} close={close} />
               )}
+              {modal === "link-recording" && reference && (
+                <LinkRecording
+                  key={reference.id}
+                  song={reference}
+                  lib={lib}
+                  close={close}
+                  beatport={openBeatport}
+                />
+              )}
               {modal === "quick-find" && (
                 <QuickFind
                   songs={lib.songs}
@@ -2850,7 +2984,15 @@ function App() {
                   load={(song, i) => put(i, song, "double")}
                 />
               )}
-              {modal === "takes" && <Takes close={close} open={open} s={s} />}
+              {modal === "takes" && (
+                <Takes
+                  close={close}
+                  open={open}
+                  s={s}
+                  performance={recording.performance}
+                  setPerformance={recording.setPerformance}
+                />
+              )}
               {modal === "clip" && <ClipEditor close={close} s={s} />}
               {room?.group && <ConfirmShare s={s} reload={reload} />}
               {modal === "room" && room && (

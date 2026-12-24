@@ -1,7 +1,12 @@
 import { atScreen, horizon, type WaveId, type Anchor } from "./transport-view";
 import { cueColors, cuePaths, type CueArt } from "./cue-art";
 import { envelope, division, waveScale } from "./wave-envelope";
-import { mixDiamonds, visibleAuto } from "./wave-markers";
+import {
+  waveStart,
+  mixDiamonds,
+  visibleSections,
+  type WaveSection,
+} from "./wave-markers";
 // Rust sends peak, bass, body and treble in that order for each bin.
 export type Bands = Uint8Array;
 export type Lane = WaveId & {
@@ -10,24 +15,25 @@ export type Lane = WaveId & {
   scale: number;
   text: number;
   beat: number;
+  playhead?: number;
   span: number;
   grid: number;
   color: string;
   cue: number;
-  drop: number;
   markers: boolean;
-  sections?: { at: number; label: string; drop: boolean }[];
+  sections?: WaveSection[];
   mixTags?: { at: number; color: string }[];
   longBars: boolean;
   phrases?: boolean;
   half?: boolean;
   barOffset: number;
   phraseOffset: number;
-  points: { at: number; hot: boolean; auto?: boolean; art?: CueArt }[];
+  points: { at: number; hot: boolean; art?: CueArt }[];
   ruler: boolean;
   frequency: boolean;
   fitQuiet: boolean;
   split?: boolean;
+  loopPin?: number | null;
   loop_in: number;
   loop_out: number;
   overview: boolean;
@@ -165,22 +171,25 @@ export class Painter {
     if (
       this.current &&
       (lane.cue !== this.current.cue ||
-        lane.drop !== this.current.drop ||
         lane.sections?.length !== this.current.sections?.length ||
         lane.sections?.some(
           (p, i) =>
             p.at !== this.current!.sections?.[i].at ||
-            p.label !== this.current!.sections?.[i].label,
+            p.label !== this.current!.sections?.[i].label ||
+            p.kind !== this.current!.sections?.[i].kind ||
+            p.origin !== this.current!.sections?.[i].origin ||
+            p.diamond !== this.current!.sections?.[i].diamond ||
+            p.bass_at !== this.current!.sections?.[i].bass_at,
         ) ||
         lane.points.length !== this.current.points.length ||
         lane.points.some(
           (p, i) =>
             p.at !== this.current!.points[i].at ||
-            p.hot !== this.current!.points[i].hot ||
-            p.auto !== this.current!.points[i].auto,
+            p.hot !== this.current!.points[i].hot,
         ) ||
         lane.mixTags !== this.current.mixTags ||
         lane.markers !== this.current.markers ||
+        lane.loopPin !== this.current.loopPin ||
         lane.loop_in !== this.current.loop_in ||
         lane.loop_out !== this.current.loop_out)
     )
@@ -195,7 +204,7 @@ export class Painter {
       height = Math.max(1, Math.round(h * scale));
     const pixels = w * scale;
     const p = atScreen(frame, lane, t);
-    const from = overview ? 0 : p - span / 2;
+    const from = overview ? 0 : waveStart(p, span, lane.playhead);
     const start = (from * pixels) / Math.max(1, span);
     const guard = overview ? 0 : Math.min(width, 4096);
     const miss =
@@ -384,7 +393,7 @@ export class Painter {
     }
   }
   private overlay(ctx: Context, lane: Lane, from: number) {
-    const { span, w, h, loop_in, loop_out, cue, drop, markers, text } = lane;
+    const { span, w, h, loop_in, loop_out, cue, markers, text } = lane;
     const x = (v: number) => ((v - from) * w) / span;
     if (
       !lane.overview &&
@@ -428,28 +437,70 @@ export class Painter {
         ctx.fillText(label, x0 + 5, h - 8);
       }
     }
-    if (lane.sections) {
+    const pin = lane.loopPin;
+    if (
+      pin != null &&
+      loop_out <= loop_in &&
+      pin >= from &&
+      pin < from + span
+    ) {
+      const px = Math.round(x(pin));
+      const width = h < 18 ? 8 : 19;
+      const left = px + width <= w ? px : px - width;
+      ctx.fillStyle = "#090c11d9";
+      ctx.fillRect(px - 2, 0, 5, h);
+      ctx.fillStyle = "#ffd060";
+      ctx.fillRect(px - 1, 0, 3, h);
+      ctx.fillRect(left, 0, width, Math.min(h, 13));
+      if (h >= 18) {
+        ctx.font = "bold 10px Segoe UI";
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = "#17120b";
+        ctx.fillText("IN", left + 4, 6.5);
+      }
+    }
+    const paintSections = () => {
       const font = Math.min(11 * text, Math.max(9, h * 0.23));
       ctx.font = "bold " + font + "px Segoe UI";
       ctx.textBaseline = "top";
       let previous = -Infinity;
-      for (const p of lane.sections) {
-        const px = Math.round(x(p.at));
+      for (const { p, px, bass } of visibleSections(lane, x)) {
+        const ink = p.kind === "drop" ? "#e2baff" : "#aee6f0";
+        if (bass != null) {
+          ctx.fillStyle = "#64ffcd";
+          ctx.fillRect(bass - 1, h - 10, 2, 10);
+          ctx.fillRect(bass - 3, h - 3, 6, 3);
+          ctx.fillStyle = "#64ffcd80";
+          ctx.fillRect(Math.max(0, px), h - 2, bass - Math.max(0, px), 1);
+        }
         if (px < 0 || px > w) continue;
-        const ink = p.drop ? "#e2baff" : "#aee6f0";
-        ctx.fillStyle = ink;
-        ctx.fillRect(px - 1, 0, 2, Math.min(h, 16));
+        if (p.diamond) {
+          const r = lane.overview ? 3.5 : 5;
+          const cx = Math.min(w - r - 1, Math.max(r + 1, px));
+          ctx.beginPath();
+          ctx.moveTo(cx, 1);
+          ctx.lineTo(cx + r, 1 + r);
+          ctx.lineTo(cx, 1 + 2 * r);
+          ctx.lineTo(cx - r, 1 + r);
+          ctx.closePath();
+          ctx.fillStyle = p.origin === "manual" ? ink : "#08101a";
+          ctx.fill();
+          ctx.strokeStyle = ink;
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+        }
+        if (!p.label || h < 20) continue;
         const width = ctx.measureText(p.label).width + 6;
         const left = px - width - 7;
-        if (h < 20 || left < 0 || left < previous + 4) continue;
+        if (left < 0 || left < previous + 4) continue;
         ctx.fillStyle = "#08101aeb";
         ctx.fillRect(left, 0, width, font + 4);
         ctx.fillStyle = ink;
         ctx.fillText(p.label, left + 3, 1);
         previous = px;
       }
-    }
-    if (!markers) return;
+    };
+    if (!markers) return paintSections();
     // Memory is above the music, performance points below. The white
     // playhead is drawn on both edges independently of these saved marks.
     function pip(point: number, color: string, top: boolean, tag?: string) {
@@ -489,32 +540,9 @@ export class Painter {
         ctx.fillText(tag, left + 3, baseline + direction * (font / 2 + 2));
       }
     }
-    // Prefer a saved mark when several points compete for the same pixels.
-    for (const at of visibleAuto(lane, x)) {
-      const px = x(at);
-      ctx.strokeStyle = "#0b2926";
-      ctx.fillStyle = "#64ffcd";
-      ctx.lineWidth = 1;
-      ctx.globalAlpha = 0.4;
-      ctx.fillRect(px - 0.5, 0, 1, h);
-      ctx.globalAlpha = 1;
-      for (const [edge, dir] of [
-        [0, 1],
-        [h, -1],
-      ]) {
-        ctx.beginPath();
-        ctx.moveTo(px - 4, edge);
-        ctx.lineTo(px + 4, edge);
-        ctx.lineTo(px, edge + dir * 6);
-        ctx.closePath();
-        ctx.stroke();
-        ctx.fill();
-      }
-    }
     let lastTop = -50,
       lastBase = -50;
-    for (const { at, hot, auto, art } of lane.points) {
-      if (auto) continue;
+    for (const { at, hot, art } of lane.points) {
       pip(at, art ? cueColors[art.ink] : hot ? "#ffa849" : "#ff516d", !hot);
       if (!art || lane.overview || h < 28) continue;
       const px = x(at);
@@ -529,11 +557,8 @@ export class Painter {
       else lastTop = px;
       cueSymbol(ctx, art, px + 6, hot ? h - size - 1 : 1, size);
     }
-    if (lane.sections) {
-      for (const p of lane.sections)
-        if (p.drop && p.at !== cue) pip(p.at, "#ccacff", false);
-    } else if (drop > 0 && drop !== cue) pip(drop, "#ccacff", false, "DROP");
     pip(cue, "#ffc354", false, "Cue");
+    paintSections();
     // Separate diamonds leave the original cue flag and its color intact.
     if (lane.mixTags?.length) {
       const dots = mixDiamonds(lane.mixTags, x, w, h, lane.overview ? 3.5 : 5);

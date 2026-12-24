@@ -2,7 +2,7 @@
 //! Host checked, off by default. Same shape as the stage page. Every action
 //! goes through the same `control` command a UI control sends, so all desk
 //! guards apply. Levels: Off, Watch (read), Play (load and move controls).
-//! Not in this slice: /controls, /events, /wait, /library, /track.
+//! App commands use a bounded request with an explicit claim and reply.
 use super::*;
 use std::{
     io::{Read, Write},
@@ -80,6 +80,7 @@ thread_local! {
 
 #[derive(Default)]
 struct Inner {
+    pending: Option<AppRequest>,
     level: Level,
     link: Option<Link>,
     last: Option<Instant>,
@@ -93,7 +94,83 @@ pub(super) struct Agent {
     log: Mutex<Log>,
     wake: parking_lot::Condvar,
 }
+struct AppRequest {
+    id: u64,
+    command: Option<Value>,
+    reply: std::sync::mpsc::Sender<Value>,
+}
 impl Agent {
+    pub(super) fn check_action(&self, v: &Value) -> Result<()> {
+        if let Some(id) = v.get("agentRequest") {
+            let inner = self.inner.lock();
+            ensure!(
+                inner.level == Level::Play
+                    && inner
+                        .pending
+                        .as_ref()
+                        .is_some_and(|r| r.command.is_none() && Some(r.id) == id.as_u64()),
+                "Agent action expired"
+            );
+        }
+        Ok(())
+    }
+    pub(super) fn pending_id(&self) -> Option<u64> {
+        let inner = self.inner.lock();
+        let request = inner.pending.as_ref()?;
+        request.command.as_ref().map(|_| request.id)
+    }
+    // Only the app can claim work. No generic Tauri command dispatch over HTTP.
+    pub(super) fn bridge(&self, v: &Value) -> Result<Value> {
+        let mut inner = self.inner.lock();
+        let request = inner.pending.as_mut().context("No active app request")?;
+        if v["claim"].as_u64() == Some(request.id) {
+            return request.command.take().context("Already claimed");
+        }
+        ensure!(
+            v["finish"].as_u64() == Some(request.id) && request.command.is_none(),
+            "Stale app reply"
+        );
+        let request = inner.pending.take().unwrap();
+        let _ = request.reply.send(v.clone());
+        Ok(Value::Null)
+    }
+    fn app_action(
+        &self,
+        shared: &Shared,
+        need: Level,
+        route: &str,
+        input: Value,
+    ) -> Result<(Value, String)> {
+        let (reply, receive) = std::sync::mpsc::channel();
+        let id = self.seq.fetch_add(1, Ordering::Relaxed) + 1;
+        {
+            let mut inner = self.inner.lock();
+            ensure!(
+                inner.level >= need && !shared.stop.load(Ordering::Acquire),
+                "Agent access changed"
+            );
+            ensure!(
+                inner.pending.is_none(),
+                "App busy. Retry after the current action."
+            );
+            inner.pending = Some(AppRequest {
+                id,
+                command: Some(json!({"route":route,"input":input})),
+                reply,
+            });
+        }
+        let result = receive.recv_timeout(Duration::from_secs(5));
+        let mut inner = self.inner.lock();
+        if inner.pending.as_ref().is_some_and(|r| r.id == id) {
+            inner.pending = None;
+        }
+        let response = result.context("App did not confirm. Check state before retrying")?;
+        if let Some(error) = response["error"].as_str() {
+            bail!("{error}");
+        }
+        Ok((response["result"].clone(), String::new()))
+    }
+
     pub(super) fn enabled(&self) -> bool {
         self.on.load(Ordering::Relaxed)
     }
@@ -488,10 +565,10 @@ pub(super) fn row(op: Op) -> Row {
             "parts",
             D,
             "choice",
-            Some((0., 7.)),
+            Some((0., 19.)),
             "reject",
             true,
-            "Stem mask: drums 1, vocal 2, inst 4",
+            "Drums 1, vocal 2, plus one of inst 4, bass 8 or other 16",
         ),
         DetailedParts => r(
             "detailed_parts",
@@ -506,10 +583,10 @@ pub(super) fn row(op: Op) -> Row {
             "toggle_part",
             D,
             "choice",
-            Some((1., 4.)),
+            Some((1., 16.)),
             "reject",
             true,
-            "1 drums, 2 vocal, 4 inst",
+            "1 drums, 2 vocal, 4 inst group, 8 bass, 16 other",
         ),
         PartEq => r(
             "part_eq",
@@ -533,10 +610,10 @@ pub(super) fn row(op: Op) -> Row {
             "split",
             D,
             "choice",
-            Some((1., 4.)),
+            Some((1., 16.)),
             "reject",
             true,
-            "Move one stem (1, 2, 4) to `destination`; partner filled in",
+            "Move one stem (1, 2, 4, 8, 16) to `destination`; partner filled in",
         ),
         CopyDeck => r(
             "copy_deck",
@@ -551,7 +628,7 @@ pub(super) fn row(op: Op) -> Row {
             "fx_parts",
             G,
             "choice",
-            Some((0., 7.)),
+            Some((0., 19.)),
             "reject",
             true,
             "Beat FX stem mask",
@@ -560,19 +637,19 @@ pub(super) fn row(op: Op) -> Row {
             "toggle_fx_part",
             G,
             "choice",
-            Some((1., 4.)),
+            Some((1., 16.)),
             "reject",
             true,
-            "1, 2 or 4",
+            "1, 2, 4, 8 or 16",
         ),
         SoloFxPart => r(
             "solo_fx_part",
             G,
             "choice",
-            Some((1., 4.)),
+            Some((1., 16.)),
             "reject",
             true,
-            "1, 2 or 4",
+            "1, 2, 4, 8 or 16",
         ),
         BeatSelect => r(
             "beat_select",
@@ -1191,6 +1268,7 @@ pub(super) const OPS: [Op; 101] = {
 fn controls() -> Value {
     json!({
         "note": "Send these in POST /do as engine changes: {\"op\", \"side\" (0-based), \"value\"}. id and rev are filled in from the deck. Named commands allowed: phones (cue, master, sample, blend, level), midi_view (quant), dual.",
+        "app":{"visuals":"GET /visuals","scene":"POST /scene {action: preview or take, venue: simple or orbit, name, fadeMs?}","selectors":"GET /ui","activate":"POST /click {selector}"},
         "controls": OPS.iter().map(|&op| row(op)).collect::<Vec<_>>(),
     })
 }
@@ -1538,6 +1616,7 @@ impl Desk {
         );
         let mut inner = self.agent.inner.lock();
         if v["stop"] == true && inner.level != Level::Off {
+            inner.pending = None;
             inner.link = None;
             inner.link = Some(Link::start(&self.root, Arc::downgrade(self), true)?);
             inner.level = Level::Watch;
@@ -1558,6 +1637,7 @@ impl Desk {
                 inner.link = Some(Link::start(&self.root, Arc::downgrade(self), false)?);
             }
             if inner.level != level {
+                inner.pending = None;
                 crate::logs::line(&format!("agent: level {}", level.name()));
             }
             inner.level = level;
@@ -1589,10 +1669,10 @@ impl Desk {
             .into_owned()
             .collect();
         let (need, post) = match path {
-            "state" | "controls" | "library" | "events" => (Level::Watch, false),
+            "state" | "controls" | "library" | "events" | "ui" | "visuals" => (Level::Watch, false),
             p if p.starts_with("track/") => (Level::Watch, false),
             "wait" => (Level::Watch, true),
-            "do" | "load" => (Level::Play, true),
+            "do" | "load" | "click" | "scene" => (Level::Play, true),
             _ => return (404, json!({"error": "Not found"}), String::new()),
         };
         if (method == "POST") != post {
@@ -1635,6 +1715,9 @@ impl Desk {
         };
         let num = |k: &str| query.get(k).and_then(|v| v.parse::<u64>().ok());
         let result = match path {
+            "scene" | "click" | "ui" | "visuals" => {
+                self.agent.app_action(shared, need, path, input)
+            }
             "state" => self.agent_state().map(|v| (v, String::new())),
             "controls" => Ok((controls(), String::new())),
             "library" => self
@@ -1739,7 +1822,7 @@ impl Desk {
                         "color": p.color, "fader": p.fader, "assign": p.assign,
                         "part_eq": p.part_eq, "headphone_cue": phones.cue.get(i),
                     },
-                    "parts": {"drums": p.parts & 1 != 0, "vocal": p.parts & 2 != 0, "inst": p.parts & 4 != 0},
+                    "parts": {"drums": p.parts & 1 != 0, "vocal": p.parts & 2 != 0, "inst": selecta_engine::parts::overlaps(p.parts,4),"bass":selecta_engine::parts::overlaps(p.parts,8),"other":selecta_engine::parts::overlaps(p.parts,16)},
                     "stems": stems["decks"][i],
                     "drop": tempo.then(|| json!({
                         "seconds": board.until_drop(i).map(|f| f / HZ),
@@ -1846,16 +1929,19 @@ impl Desk {
             out["analysis"] = match loaded {
                 Some((clip, marks)) if clip.id == id && !clip.data.is_empty() => {
                     let draft = self.lib.measure(&clip);
-                    let basis = {
+                    let (basis, inputs) = {
                         let data = self.data.lock();
-                        selecta_desk::catalog::cue_basis(
-                            marks,
-                            &e,
-                            data.catalog.local.get(&id),
-                            false,
+                        (
+                            selecta_desk::catalog::cue_basis(
+                                marks,
+                                &e,
+                                data.catalog.local.get(&id),
+                                false,
+                            ),
+                            data.catalog.phrase_inputs(id),
                         )
                     };
-                    selecta_desk::catalog::suggestions(&clip, marks, basis, draft)
+                    selecta_desk::catalog::analysis(&clip, marks, basis, draft, inputs)
                 }
                 _ => json!({"error": "Load this track on a deck to measure it"}),
             };

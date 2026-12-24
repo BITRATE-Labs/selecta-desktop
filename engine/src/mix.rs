@@ -286,19 +286,21 @@ impl Change {
     pub fn resolve(mut self, board: &Board) -> Self {
         if let Some(d) = board.decks.get(self.side) {
             match self.op {
-                Op::TogglePart if matches!(self.value, 1. | 2. | 4.) => {
+                Op::TogglePart if matches!(self.value, 1. | 2. | 4. | 8. | 16.) => {
                     self.op = Op::Parts;
-                    self.value = (d.parts ^ self.value as u8) as f64;
+                    self.value = parts::toggle(d.parts, self.value as u8) as f64;
                 }
                 Op::TogglePartEq => {
                     self.op = Op::PartEq;
                     self.value = if d.part_eq { 0. } else { 1. };
                 }
-                Op::ToggleFxPart | Op::SoloFxPart if matches!(self.value, 1. | 2. | 4.) => {
+                Op::ToggleFxPart | Op::SoloFxPart
+                    if matches!(self.value, 1. | 2. | 4. | 8. | 16.) =>
+                {
                     let selected = board.beat_fx.parts;
                     let key = self.value as u8;
                     self.value = (if self.op == Op::ToggleFxPart {
-                        selected ^ key
+                        parts::toggle(selected, key)
                     } else if selected == key {
                         parts::ALL
                     } else {
@@ -1109,7 +1111,7 @@ impl Board {
                     }
                     Parts => {
                         ensure!(
-                            x.fract() == 0. && (0.0..=7.).contains(&x),
+                            x == f64::from(x as u8) && parts::valid(x as u8),
                             "Invalid active parts"
                         );
                         d.parts = x as u8;
@@ -1468,16 +1470,16 @@ impl Prepared {
         ensure!(self.event.board.beat_fx.valid(), "Invalid Beat FX settings");
         for (d, c) in self.event.board.decks.iter().zip(self.clips.iter()) {
             ensure!(
-                d.parts <= parts::ALL
+                parts::valid(d.parts)
                     && d.key_pad <= 16
                     && d.pad_fx <= 32
                     && (-12..=12).contains(&d.key_shift),
                 "Invalid pad state"
             );
             ensure!(
-                d.detail.is_none_or(|s| c
-                    .as_ref()
-                    .is_some_and(|clip| clip.id == d.id && s.available(clip))),
+                d.detail
+                    .is_none_or(|s| c.as_ref().is_some_and(|clip| clip.id == d.id
+                        && s.available_for(clip, d.parts, self.event.board.beat_fx.parts))),
                 "This stem region is not ready for the selected recording"
             );
             ensure!(d.jog.validate(d.length), "Invalid wheel state");
@@ -1762,8 +1764,8 @@ impl Voice {
                 }
             };
         }
-        let on = d.parts & fx_parts;
-        let off = d.parts & !fx_parts;
+        let on = parts::pack(parts::expand(d.parts) & parts::expand(fx_parts));
+        let off = parts::pack(parts::expand(d.parts) & !parts::expand(fx_parts));
         if d.part_eq {
             let mut out = Routed::default();
             for (bit, gain) in [
@@ -1771,17 +1773,15 @@ impl Voice {
                 (parts::INST, d.mid),
                 (parts::VOCAL, d.high),
             ] {
-                if d.parts & bit == 0 {
-                    continue;
-                }
-                let s = est.select(dry, bit);
-                let dst = if on & bit != 0 {
-                    &mut out.wet
-                } else {
-                    &mut out.bypass
-                };
-                for k in 0..2 {
-                    dst[k] += s[k] * gain * d.trim
+                for (mask, dst) in [(on, &mut out.wet), (off, &mut out.bypass)] {
+                    let selected = parts::pack(parts::expand(mask) & parts::expand(bit));
+                    if selected == 0 {
+                        continue;
+                    }
+                    let s = est.select(dry, selected);
+                    for k in 0..2 {
+                        dst[k] += s[k] * gain * d.trim;
+                    }
                 }
             }
             out
@@ -2051,13 +2051,14 @@ impl Mixer {
                 self.tails[i].supply(b, i, out.len(), &self.voices[i], &self.strips[i]);
             }
             let d = &analog[i];
-            if b.beat_fx.applies(i) && d.sounding() && (line || d.parts & fx_parts != 0) {
+            if b.beat_fx.applies(i) && d.sounding() && (line || parts::overlaps(d.parts, fx_parts))
+            {
                 self.beat_delays[i].prepare(d.id, d.rev, d.starts, b.beat_fx.elapsed);
             } else {
                 self.beat_delays[i].clear()
             }
-            let active =
-                fx.active(d) && (line || self.clips[i].is_some() && d.parts & fx_parts != 0);
+            let active = fx.active(d)
+                && (line || self.clips[i].is_some() && parts::overlaps(d.parts, fx_parts));
             if active {
                 self.strips[i].prepare(fx, d, b.effect_bpm(i));
             } else {
@@ -2107,7 +2108,7 @@ impl Mixer {
                         b.follower_loop(i).unwrap_or(false),
                     )
                 };
-                let routed = line || d.sounding() && d.parts & fx_parts != 0;
+                let routed = line || d.sounding() && parts::overlaps(d.parts, fx_parts);
                 if routed {
                     feed.effects(&mut self.strips[i], fx, d, i, enabled[i]);
                 }

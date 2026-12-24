@@ -255,9 +255,18 @@ impl Clock {
             self.tracks == plan.tracks && self.aims.iter().all(|a| a.seek.is_none()),
             "The decks changed. Try again when ready."
         );
+        let mut cue_maps = self.cue_maps.clone();
+        if self.participants[&p.target].person.build.network.minor < PHRASE_MINOR {
+            for points in cue_maps
+                .iter_mut()
+                .filter_map(|(_, points)| points.as_mut())
+            {
+                points.downgrade();
+            }
+        }
         let state = State {
             loaded_by: self.loaded_by.clone(),
-            cue_maps: self.cue_maps.clone(),
+            cue_maps,
             at: self.now,
             seq: self.seq,
             board: self.board,

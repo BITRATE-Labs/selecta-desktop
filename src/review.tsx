@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { firstAfter } from "./transport-view";
 import { useReplayScrub } from "./replay-scrub";
 import { fxDestination, laneCount } from "./deck-coverage";
@@ -26,7 +26,8 @@ import {
 import { Icon } from "./icons";
 import { Pop } from "./widgets";
 import { SetEditor } from "./set-editor";
-import { initialSet, readSets } from "./set-history";
+import { initialSet, readSets, saveSet } from "./set-history";
+import { detectDoubles, mainSet } from "./set-analysis";
 import { Tracklist } from "./tracklist";
 import { ClipEditor } from "./clip-editor";
 import { beatNames, lengths } from "./controller";
@@ -212,7 +213,40 @@ export function Timeline({
   const label = (e: Event, partEq = e.partEq) =>
     describeMove(e, meta.notes, partEq);
   const total = meta.info.frames;
-  const { line, slider, time } = useReplayScrub(r, total);
+  const { line, slider, time, chart } = useReplayScrub(r, total);
+  const [trim, setTrim] = useState<{ start: number; end: number }>();
+  const visible = trim ?? range;
+  const trimmed = range.start !== 0 || range.end !== total;
+  useEffect(() => {
+    if (!total) return;
+    void issue("review_range", {
+      key: r.key,
+      start: range.start,
+      end: range.end,
+      focus:
+        trimmed &&
+        (meta.favorite == null ||
+          meta.favorite < range.start ||
+          meta.favorite >= range.end),
+    });
+  }, [r.key, range.start, range.end, total, trimmed, meta.favorite]);
+  function applyTrim() {
+    if (!trim) return;
+    const next = { ...range, ...trim };
+    try {
+      saveSet(
+        meta.name,
+        next,
+        detectDoubles(meta.passages, next, next.minimum),
+        localStorage,
+        meta.passages,
+      );
+      saveRange(next);
+      setTrim(undefined);
+    } catch (e) {
+      complain(e);
+    }
+  }
   const [edit, pick] = useState("");
   const [points, mark] = useState(meta.moments);
   const [draft, writing] = useState<{ at: number; note: string } | null>(null);
@@ -343,7 +377,7 @@ export function Timeline({
           <strong>
             <span ref={time} data-id="replay-clock" /> / {clock(total, true)}
           </strong>
-          <small className="scrubHint">Release to seek</small>
+          <small className="scrubHint">Hold 1s to preview</small>
           <small>
             {displayed
               ? "Controls shown at " + clock(displayed.at, true)
@@ -356,6 +390,16 @@ export function Timeline({
         </button>
         <button data-id="notes" onClick={() => editNote(r.cursor)}>
           <Icon name="note" size={15} /> Notes
+        </button>
+        <button
+          disabled={!total}
+          aria-pressed={!!trim}
+          className={trim ? "on" : ""}
+          onClick={() =>
+            setTrim(trim ? undefined : { start: range.start, end: range.end })
+          }
+        >
+          Trim
         </button>
         <button
           data-id="edit-set"
@@ -396,9 +440,10 @@ export function Timeline({
         <SetEditor
           meta={meta}
           songs={songs}
-          initial={range}
+          initial={{ ...range, ...trim }}
           close={() => editSet(false)}
           saved={(next, tracklist) => {
+            setTrim(undefined);
             saveRange(next);
             editSet(false);
             share(tracklist);
@@ -524,6 +569,68 @@ export function Timeline({
           Measurements are available below.
         </p>
       )}
+      {(trim || trimmed) && (
+        <div className="reviewTrim">
+          <strong>Set · {clock(visible.end - visible.start, true)}</strong>
+          <button onClick={() => goto(visible.start)}>
+            In {clock(visible.start, true)}
+          </button>
+          {trim && (
+            <button
+              disabled={r.cursor >= trim.end}
+              onClick={() =>
+                setTrim({
+                  ...trim,
+                  start: slider.current?.valueAsNumber ?? r.cursor,
+                })
+              }
+            >
+              Set start here
+            </button>
+          )}
+          <button
+            onClick={() =>
+              goto(Math.max(visible.start, visible.end - 5 * 48000))
+            }
+            data-hint="Jump to the last five seconds"
+          >
+            Out {clock(visible.end, true)}
+          </button>
+          {trim && (
+            <>
+              <button
+                disabled={r.cursor <= trim.start}
+                onClick={() =>
+                  setTrim({
+                    ...trim,
+                    end: slider.current?.valueAsNumber ?? r.cursor,
+                  })
+                }
+              >
+                Set end here
+              </button>
+              <button
+                disabled={!meta.passages.length}
+                data-hint="Keep the longest stretch of mixing. A minute without a deck on master separates sets."
+                onClick={() => setTrim(mainSet(meta.passages, total))}
+              >
+                Main set
+              </button>
+              <button onClick={() => setTrim({ start: 0, end: total })}>
+                Full recording
+              </button>
+              <button onClick={() => setTrim(undefined)}>Cancel</button>
+              <button
+                className="primary"
+                disabled={trim.start >= trim.end}
+                onClick={applyTrim}
+              >
+                Save trim
+              </button>
+            </>
+          )}
+        </div>
+      )}
       <div className="scrub">
         <div className="laneLabels">
           {lanes.map((i) => (
@@ -535,10 +642,7 @@ export function Timeline({
         <div
           className="lanes"
           style={{ height: lanes.length * 10 }}
-          onClick={(e) => {
-            const box = e.currentTarget.getBoundingClientRect();
-            goto(Math.floor(((e.clientX - box.x) * total) / box.width));
-          }}
+          ref={chart}
         >
           {meta.passages.map((p, i) => (
             <span
@@ -560,6 +664,26 @@ export function Timeline({
               }}
             />
           ))}
+          {visible.start > 0 && (
+            <div
+              className="outsideSet"
+              style={{
+                left: 0,
+                width: pct(visible.start),
+                borderRightWidth: 2,
+              }}
+            />
+          )}
+          {visible.end < total && (
+            <div
+              className="outsideSet"
+              style={{
+                right: 0,
+                width: pct(total - visible.end),
+                borderLeftWidth: 2,
+              }}
+            />
+          )}
           {points.map((m) => (
             <button
               key={m.at}

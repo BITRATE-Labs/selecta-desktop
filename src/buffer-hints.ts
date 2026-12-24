@@ -1,4 +1,5 @@
 import type { Deck, Song } from "./api";
+import { isDrop } from "./drop-timing.ts";
 import { anatomy } from "./anatomy.ts";
 import { preparedPosition } from "./drop-align.ts";
 import type { Group } from "./mix-marks";
@@ -30,7 +31,7 @@ export function predictionFrames(
     if (frames.size >= 2) break;
   }
   const rows = anatomy(song, deck, hz);
-  const drops = rows.filter((p) => p.kind === "drop");
+  const drops = rows.filter(isDrop);
   add(preparedPosition(deck, song, start, hz, rows));
   add(preparedPosition(deck, song, "one", hz, rows));
   add(drops[0]?.at);

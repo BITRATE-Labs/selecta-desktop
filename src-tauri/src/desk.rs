@@ -188,12 +188,14 @@ pub struct Desk {
     plays: Plays,
     #[cfg(windows)]
     pub drops: Arc<crate::explorer::Drops>,
+    playlist_review: Mutex<Option<catalog::single::Review>>,
     importing: Mutex<Importing>,
     grid_jobs: Mutex<catalog::grids::Queue>,
     discovery: crate::exchange::Discovery,
     native: catalog::rekordbox::Source,
     beatport: catalog::beatport::Runtime,
     generation: AtomicU64,
+    last_placement: Mutex<Option<(u64, String)>>,
 }
 // QueryPerformanceCounter spans processes. The isolated recorder reads the
 // same counter via Python's perf_counter_ns on Windows.
@@ -312,12 +314,14 @@ impl Desk {
             plays,
             #[cfg(windows)]
             drops: Arc::default(),
+            playlist_review: Mutex::default(),
             importing: Mutex::default(),
             grid_jobs: Mutex::default(),
             discovery,
             native: Default::default(),
             beatport: Default::default(),
             generation: AtomicU64::new(0),
+            last_placement: Mutex::new(None),
             startup_claimed: std::sync::atomic::AtomicBool::new(
                 !cfg!(windows)
                     || !qa.is_empty()
@@ -363,13 +367,23 @@ impl Desk {
     }
     fn collection_bytes(&self, data: &mut Data) -> Result<Vec<u8>> {
         data.entries = self.lib.list();
-        let bytes = serde_json::to_vec_pretty(&*data);
+        // A single playlist drop rewrites this whole file while the DJ may be recording.
+        let bytes = serde_json::to_vec(&*data);
         data.entries.clear();
         Ok(bytes?)
     }
     fn store_collection(&self, bytes: Vec<u8>) -> Result<()> {
+        self.write_collection(bytes, false)
+    }
+    fn write_collection(&self, bytes: Vec<u8>, verify: bool) -> Result<()> {
         let tmp = self.root.join("collection.tmp");
-        fs::write(&tmp, bytes)?;
+        fs::write(&tmp, &bytes)?;
+        if verify {
+            ensure!(
+                fs::read(&tmp)? == bytes,
+                "Couldn't verify saved phrase edits"
+            );
+        }
         fs::rename(tmp, self.root.join("collection.json"))?;
         Ok(())
     }
@@ -526,26 +540,18 @@ impl Desk {
         };
         let root = self.take_dir(key)?;
         let history = Arc::new(History::open(&root)?);
-        let mut clips = HashMap::new();
-        for ev in &history.events {
-            for d in ev.board.decks {
-                if d.ready()
-                    && !clips.contains_key(&d.id)
-                    && let Ok(c) = self.lib.load(d.id)
-                {
-                    clips.insert(d.id, c);
-                }
-            }
-        }
-        let samples: std::collections::HashSet<_> =
-            history.sample_cuts().map(|cut| cut.source).collect();
-        for id in samples {
-            if let std::collections::hash_map::Entry::Vacant(slot) = clips.entry(id)
-                && let Ok(c) = self.lib.load(id)
-            {
-                slot.insert(c);
-            }
-        }
+        // Missing sources must only be tried once, even if a deck was
+        // present for thousands of automation events.
+        let sources: std::collections::HashSet<_> = history
+            .events
+            .iter()
+            .flat_map(|e| e.board.decks.iter().filter(|d| d.ready()).map(|d| d.id))
+            .chain(history.sample_cuts().map(|cut| cut.source))
+            .collect();
+        let clips: HashMap<_, _> = sources
+            .into_iter()
+            .filter_map(|id| self.lib.load(id).ok().map(|clip| (id, clip)))
+            .collect();
         let missing_parts = !stems::restore_history(&self.root, &history, &clips);
         let mut p = Player::new(history.clone(), clips);
         if !p.complete()
@@ -666,6 +672,9 @@ impl Desk {
         result["learning"] = self.midi.focus();
         if self.agent.enabled() {
             result["agent_enabled"] = json!(true);
+            if navigation && let Some(id) = self.agent.pending_id() {
+                result["agent_request"] = json!(id);
+            }
         }
         if let Some(flashes) = self.agent.flashes() {
             result["agent_flash"] = flashes;
@@ -733,22 +742,36 @@ impl Desk {
         }
         Ok(())
     }
+    // The grid and any resnapped markers must land in one collection revision.
+    // Roll back both catalogue fields if the replacement file cannot be saved.
     fn edit(&self, v: &Value) -> Result<()> {
-        let (id, marks) = self.regrid(v)?;
-        {
-            // Keep the same lock order as a simultaneous export refresh.
-            let mut data = self.data.lock();
+        let edit = self.regrid(v)?;
+        let id = edit.id;
+        let verify = edit.phrases.is_some();
+        let _serialize = self.files.lock();
+        let mut data = self.data.lock();
+        let old_notes = data.catalog.local.get(&id).cloned();
+        let before = {
             let mut entries = self.lib.entries.write();
             let e = entries.get_mut(&id).context("Missing file")?;
             let before = e.clone();
-            selecta_desk::edited(e, marks, v);
-            data.catalog
-                .local
-                .entry(id)
-                .or_default()
-                .remember(&before, e);
+            edit.apply(e, data.catalog.local.entry(id).or_default(), v);
+            before
+        };
+        if let Err(error) = self
+            .collection_bytes(&mut data)
+            .and_then(|b| self.write_collection(b, verify))
+        {
+            self.lib.entries.write().insert(id, before);
+            if let Some(notes) = old_notes {
+                data.catalog.local.insert(id, notes);
+            } else {
+                data.catalog.local.remove(&id);
+            }
+            return Err(error);
         }
-        self.save()
+        self.generation.fetch_add(1, Ordering::Relaxed);
+        Ok(())
     }
     pub fn dispatch(self: &Arc<Self>, v: Value) -> Result<Value> {
         let source = input::source(&v);
@@ -828,6 +851,7 @@ impl Desk {
             "obs" => return self.obs(&v),
             "obs_control" => return self.obs_control(&v),
             "visuals" => {
+                self.agent.check_action(&v)?;
                 ensure!(
                     crate::flags::on(crate::flags::Flag::Stage),
                     "Stage is unavailable"
@@ -835,6 +859,7 @@ impl Desk {
                 return self.visuals.command(&self.root, &v);
             }
             "agent" => return self.agent(&v),
+            "agent_bridge" => return self.agent.bridge(&v),
             "clip_open" | "clip_close" | "clip_preview" | "clip_stop" | "clip_wave"
             | "clip_save" => return self.clip_request(cmd, &v),
             "spectrum" => {
@@ -901,12 +926,42 @@ impl Desk {
             "usage_settings" => return Ok(self.usage.settings()),
             "usage_set" => self.usage.configure(field(&v, "choice")?)?,
             "snapshot" => return Ok(self.snapshot(v["navigation"] == true)),
+            "record_phrases" => {
+                let side: usize = field(&v, "side")?;
+                let id: Id = field(&v, "id")?;
+                let rev: u64 = field(&v, "rev")?;
+                let markers: Vec<phrases::PhraseMarker> = field(&v, "markers")?;
+                let primary = phrases::primary_drop(&markers, field(&v, "primary")?);
+                let mode = self.mode.lock();
+                let Mode::Active(session) = &*mode else {
+                    return Ok(Value::Null);
+                };
+                let mut live = session.live.lock();
+                let deck = *live.mix.board.decks.get(side).context("Invalid deck")?;
+                if deck.ready()
+                    && (deck.id, deck.rev) == (id, rev)
+                    && let Some(rec) = &mut live.recorder
+                {
+                    for marker in &markers {
+                        marker.validate(deck.length as u64)?;
+                    }
+                    rec.record_phrases(side, &deck, markers, primary);
+                }
+            }
             "shown" => self.shown(
                 field(&v, "token")?,
                 field(&v, "board")?,
                 field(&v, "phones")?,
             ),
-            "library" => return Ok(self.collection()),
+            "library" => {
+                if let Some(delta) = v["since"]
+                    .as_u64()
+                    .and_then(|since| self.playlist_delta(since))
+                {
+                    return Ok(delta);
+                }
+                return Ok(self.collection());
+            }
             "analysis" => return self.analyze_loaded(&v),
             "cancel_grids" => {
                 self.cancel_grids();
@@ -979,8 +1034,57 @@ impl Desk {
             }
             #[cfg(windows)]
             "drop_files" => {
-                return self.add_files(self.drops.take(&field::<String>(&v, "ticket")?)?);
+                let mut paths = self.drops.take(&field::<String>(&v, "ticket")?)?;
+                if v["playlist"] == true {
+                    ensure!(
+                        self.qa.is_empty() && paths.len() == 1,
+                        "Drop one playlist at a time"
+                    );
+                    return self.preview_playlist(paths.remove(0));
+                }
+                return self.add_files(paths);
             }
+            "soundcloud_playlists" => return self.soundcloud_lists(&v),
+            "playlist_pick" => {
+                ensure!(
+                    self.qa.is_empty(),
+                    "Choose a playlist outside the test session"
+                );
+                self.mode.lock().session()?;
+                let Some(path) = rfd::FileDialog::new()
+                    .set_title("Import a playlist")
+                    .add_filter("Rekordbox XML or M3U", &["xml", "m3u", "m3u8"])
+                    .pick_file()
+                else {
+                    return Ok(Value::Null);
+                };
+                return self.preview_playlist(path);
+            }
+            "reference_file" => return self.link_reference(&v),
+            "soundcloud_connect" => {
+                crate::soundcloud::connect()?;
+                return Ok(Value::Null);
+            }
+            "soundcloud_search" => {
+                let id: String = field(&v, "id")?;
+                ensure!(
+                    id.starts_with("ref:soundcloud:"),
+                    "Choose a SoundCloud track"
+                );
+                let query = {
+                    let data = self.data.lock();
+                    let label = data.catalog.reference_search(&id)?;
+                    ensure!(!label.trim().is_empty(), "No track name available");
+                    label
+                };
+                let mut url = url::Url::parse("https://soundcloud.com/search/sounds")?;
+                url.query_pairs_mut().append_pair("q", &query);
+                if self.qa.is_empty() {
+                    crate::https::open_in_browser(&url)?;
+                }
+                return Ok(Value::Null);
+            }
+            "playlist_accept" => return self.accept_playlist(&v),
             "import" => return self.add_folder(&v),
             "control" => {
                 let approval = v["allowRoom"]
@@ -1070,7 +1174,7 @@ impl Desk {
                     serde_json::from_value(v["consent"].clone())?,
                 );
             }
-            "listen" | "seek" => {
+            "listen" | "seek" | "review_range" => {
                 let mode = self.mode.lock();
                 let Mode::Review(key, player) = &*mode else {
                     bail!("Open a recording first")
@@ -1079,6 +1183,20 @@ impl Desk {
                     ensure!(key == for_key, "The recording changed");
                 }
                 let mut p = player.lock();
+                if cmd == "review_range" {
+                    let start: u64 = field(&v, "start")?;
+                    let end: u64 = field(&v, "end")?;
+                    ensure!(
+                        start < end && end <= p.history.info.frames,
+                        "Invalid set range"
+                    );
+                    p.set_range =
+                        (start != 0 || end != p.history.info.frames).then_some(start..end);
+                    if !p.playing && v["focus"].as_bool() == Some(true) {
+                        p.seek(start);
+                    }
+                    return Ok(Value::Null);
+                }
                 // An explicit pause is idempotent. A drag finishes in one step
                 // so playback can never restart at the old position first.
                 let playing = v["playing"].as_bool().unwrap_or_else(|| {
@@ -1096,8 +1214,12 @@ impl Desk {
                 }
                 if cmd == "seek" {
                     p.seek(field(&v, "at")?);
-                } else if playing && p.cursor >= p.history.info.frames {
-                    p.seek(0);
+                } else if playing
+                    && (p.cursor >= p.history.info.frames
+                        || p.set_range.as_ref().is_some_and(|r| r.end == p.cursor))
+                {
+                    let start = p.set_range.as_ref().map_or(0, |r| r.start);
+                    p.seek(start);
                 }
                 p.playing = playing;
             }

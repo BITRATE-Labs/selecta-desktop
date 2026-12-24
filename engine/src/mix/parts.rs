@@ -9,6 +9,39 @@ use std::{f32::consts::PI, sync::OnceLock};
 pub const DRUMS: u8 = 1;
 pub const VOCAL: u8 = 2;
 pub const INST: u8 = 4;
+// Legacy recordings and three-button controllers use INST for the pair.
+// Only a split pair needs a new wire value. Expand before set operations.
+pub const BASS: u8 = 8;
+pub const OTHER: u8 = 16;
+pub fn valid(mask: u8) -> bool {
+    matches!(mask,0..=11 | 16..=19)
+}
+pub fn expand(mask: u8) -> u8 {
+    if mask & INST != 0 {
+        (mask & !INST) | BASS | OTHER
+    } else {
+        mask
+    }
+}
+pub fn pack(mask: u8) -> u8 {
+    if mask & (BASS | OTHER) == (BASS | OTHER) {
+        (mask & !(BASS | OTHER)) | INST
+    } else {
+        mask
+    }
+}
+pub fn toggle(mask: u8, button: u8) -> u8 {
+    let active = expand(mask);
+    let group = expand(button);
+    pack(if active & group != 0 {
+        active & !group
+    } else {
+        active | group
+    })
+}
+pub fn overlaps(a: u8, b: u8) -> bool {
+    expand(a) & expand(b) != 0
+}
 pub const ALL: u8 = DRUMS | VOCAL | INST;
 pub fn all() -> u8 {
     ALL
@@ -86,18 +119,21 @@ impl Spectrum {
 pub(super) struct Estimate {
     pub(super) drums: Stereo,
     pub(super) vocal: Stereo,
+    pub(super) bass: Stereo,
 }
 impl Estimate {
     pub(super) fn accumulate(&mut self, value: Self, scale: f32) {
         for k in 0..2 {
             self.drums[k] += value.drums[k] * scale;
             self.vocal[k] += value.vocal[k] * scale;
+            self.bass[k] += value.bass[k] * scale;
         }
     }
     fn add(&mut self, value: Self) {
         for k in 0..2 {
             self.drums[k] += value.drums[k];
             self.vocal[k] += value.vocal[k];
+            self.bass[k] += value.bass[k];
         }
     }
     pub fn blend(self, b: Self, w: f32) -> Self {
@@ -105,6 +141,7 @@ impl Estimate {
         Self {
             drums: lerp(self.drums, b.drums),
             vocal: lerp(self.vocal, b.vocal),
+            bass: lerp(self.bass, b.bass),
         }
     }
     pub fn select(self, dry: Stereo, bits: u8) -> Stereo {
@@ -116,7 +153,18 @@ impl Estimate {
             3 => std::array::from_fn(|k| self.drums[k] + self.vocal[k]),
             5 => std::array::from_fn(|k| dry[k] - self.vocal[k]),
             6 => std::array::from_fn(|k| dry[k] - self.drums[k]),
-            _ => dry,
+            ALL => dry,
+            _ => {
+                let base = self.select(dry, bits & (DRUMS | VOCAL));
+                std::array::from_fn(|k| {
+                    base[k]
+                        + if bits & BASS != 0 {
+                            self.bass[k]
+                        } else {
+                            dry[k] - self.drums[k] - self.vocal[k] - self.bass[k]
+                        }
+                })
+            }
         }
     }
 }
@@ -244,6 +292,7 @@ impl Reader {
             *v = Estimate {
                 drums: [drum.re, drum.im],
                 vocal: [voice.re, voice.im],
+                bass: [0.; 2],
             };
         }
         tile.number = number;

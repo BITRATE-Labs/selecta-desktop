@@ -31,7 +31,7 @@ const TABLE: [(&str, &str, bool, bool); 7] = [
     ("beatport_signin", "Beatport sign-in", true, true),
     ("stems", "Studio stems", true, true),
     ("stage", "Stage page for OBS", true, true),
-    ("agent", "Agent control (local API)", false, true),
+    ("agent", "Agent control (local API)", true, true),
 ];
 const FILE: &str = "features.json";
 type Overrides = BTreeMap<String, bool>;
@@ -150,7 +150,13 @@ mod tests {
                     release,
                     matches!(
                         name,
-                        "flx" | "stems" | "stage" | "steamvr" | "asio" | "beatport_signin"
+                        "flx"
+                            | "stems"
+                            | "stage"
+                            | "steamvr"
+                            | "asio"
+                            | "beatport_signin"
+                            | "agent"
                     ),
                     "{name} in a release build"
                 );

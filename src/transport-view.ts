@@ -34,18 +34,19 @@ export function anchor(
 ): Anchor {
   if (prev && (packet.review !== prev.review || packet.seeks !== prev.seeks))
     prev = undefined;
-  if (prev && packet.at === prev.at && midpoint - prev.when <= horizon)
-    return { ...packet, when: prev.when, history: prev.history };
   let when = midpoint;
-  if (prev && packet.at > prev.at) {
-    const expected = prev.when + (packet.at - prev.at) / framesPerMs;
+  if (prev && packet.at >= prev.at) {
+    const dt = packet.at - prev.at;
+    const expected = prev.when + dt / framesPerMs;
     const err = midpoint - expected;
-    if (Math.abs(err) < horizon * 0.75) {
-      when = expected + Math.max(-0.48, Math.min(0.48, err * 0.1));
-      // A frame callback can be timestamped just before the latest packet.
-      // Only look back into playback we observed to be continuous. Never
-      // extrapolate across a seek, start, loop boundary or edit change.
-      const dt = packet.at - prev.at;
+    if (dt === 0 ? err <= horizon : Math.abs(err) < horizon * 0.75) {
+      when =
+        dt === 0
+          ? prev.when
+          : expected + Math.max(-0.48, Math.min(0.48, err * 0.1));
+      // A delayed animation timestamp can predate several mixer reports.
+      // Retain continuous history per deck, checking even repeated mixer
+      // frames because controls can seek while the audio clock is parked.
       const history = packet.decks.map((d, i) => {
         const p = prev.decks[i];
         return d.speed &&
@@ -58,7 +59,7 @@ export function anchor(
           !p.remaining &&
           !d.remaining &&
           Math.abs(p.pos + p.speed * dt - d.pos) < 1
-          ? Math.min(20, dt / framesPerMs)
+          ? Math.min(horizon, (prev.history?.[i] ?? 0) + dt / framesPerMs)
           : 0;
       });
       return { ...packet, when, history };

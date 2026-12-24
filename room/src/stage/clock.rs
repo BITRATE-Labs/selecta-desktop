@@ -502,6 +502,17 @@ impl Clock {
             return;
         }
         let build = a.peer.clone();
+        // A late join replays recent boards, including transitions back to all parts.
+        if build.network.minor < FOUR_PART_MINOR
+            && (has_split_bass(&self.board)
+                || self
+                    .journal
+                    .iter()
+                    .any(|row| has_split_bass(&row.event.board)))
+        {
+            self.members.finish(ports, Exit::UpdateApp);
+            return;
+        }
         let profile = a.profile.clone();
         if self.turn.standby.is_some() && !self.identities.contains_key(&cookie) {
             return;

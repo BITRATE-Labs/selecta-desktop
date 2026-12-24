@@ -28,6 +28,7 @@ fn every_flash_target_is_a_control_on_the_desk() {
         include_str!("../../../../src/deck.tsx"),
         include_str!("../../../../src/deck-tools.tsx"),
         include_str!("../../../../src/mixer.tsx"),
+        include_str!("../../../../src/color-picker.tsx"),
         include_str!("../../../../src/mark-call.tsx"),
         include_str!("../../../../src/pads.tsx"),
         include_str!("../../../../src/track-parts.tsx"),
@@ -413,4 +414,62 @@ fn polling_state_never_drains_the_ui_levels() {
         "the agent took the UI's peak: {master}"
     );
     level(&desk, json!({"level": "off"}));
+}
+
+#[test]
+fn app_actions_require_play_are_claimed_once_and_expire_on_stop() {
+    let (_dir, desk) = desk("bridge");
+    let url = level(&desk, json!({"level":"watch"}))["url"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    for path in ["scene", "click"] {
+        assert_eq!(call(&url, "POST", path, Some(json!({})), None).0, 403);
+    }
+    level(&desk, json!({"level":"play"}));
+    for path in ["scene", "click", "ui", "visuals"] {
+        let url = url.clone();
+        let client = thread::spawn(move || {
+            call(
+                &url,
+                if path == "ui" || path == "visuals" {
+                    "GET"
+                } else {
+                    "POST"
+                },
+                path,
+                Some(json!({"name":"prism"})),
+                None,
+            )
+        });
+        let from = Instant::now();
+        let id = loop {
+            if let Some(id) = desk.agent.pending_id() {
+                break id;
+            }
+            assert!(from.elapsed() < Duration::from_secs(3));
+            thread::sleep(POLL);
+        };
+        let command = desk.agent.bridge(&json!({"claim":id})).unwrap();
+        assert_eq!(command["route"], path);
+        assert!(desk.agent.bridge(&json!({"claim":id})).is_err());
+        desk.agent
+            .bridge(&json!({"finish":id,"result":{"done":true}}))
+            .unwrap();
+        assert_eq!(client.join().unwrap(), (200, json!({"done":true})));
+    }
+    let client = thread::spawn(move || call(&url, "POST", "click", Some(json!({})), None));
+    let from = Instant::now();
+    while desk.agent.pending_id().is_none() {
+        assert!(from.elapsed() < Duration::from_secs(3));
+        thread::sleep(POLL);
+    }
+    let id = desk.agent.pending_id().unwrap();
+    desk.agent.bridge(&json!({"claim":id})).unwrap();
+    let request = json!({"agentRequest":id});
+    desk.agent.check_action(&request).unwrap();
+    level(&desk, json!({"level":"watch"}));
+    assert!(desk.agent.check_action(&request).is_err());
+    assert_ne!(client.join().unwrap().0, 200);
+    assert!(desk.agent.pending_id().is_none());
 }

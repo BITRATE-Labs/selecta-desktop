@@ -22,7 +22,13 @@ import {
 import { Icon } from "./icons";
 import { MixContext } from "./mix-context";
 import { SetAlignment } from "./align-wave";
-import { landmarks, smartSnap, snapLeader } from "./smart-snap";
+import {
+  landmarks,
+  smartSnap,
+  snapLeader,
+  snapAcrossDecks,
+  snapOrigin,
+} from "./smart-snap";
 import { hint } from "./deck-hints";
 
 type Props = {
@@ -116,7 +122,7 @@ function Align({
       const marks = sides.map((side) => {
         const d = board.decks[side];
         return landmarks(d, songs[side], true, tags.get(d.id)).filter(
-          (p) => p.at > d.pos + 1,
+          (p) => p.at > (auto && side === i ? snapOrigin(d) : d.pos) + 1,
         );
       });
       if (marks.filter((list) => list.length).length < 2) {
@@ -185,26 +191,20 @@ function Align({
         });
       }
       if (auto) {
-        const leader = snapLeader(board.decks, board.tempo_master, i);
-        const a = sides.indexOf(leader ?? i),
-          b = sides.indexOf(i);
-        const pair =
-          leader != null && leader !== i && a >= 0 && b >= 0
-            ? smartSnap(
-                [marks[a], marks[b]],
-                board.decks[leader],
-                board.decks[i],
-                bpm(board, leader),
-                bpm(board, i),
-                HZ,
-              )
-            : undefined;
+        const b = sides.indexOf(i);
+        const pair = snapAcrossDecks(
+          board.decks,
+          board.tempo_master,
+          i,
+          (side) => marks[sides.indexOf(side)] ?? [],
+          HZ,
+        );
         if (!pair) {
           cancel();
           complain("No matching upcoming cues. Try Align.");
           return;
         }
-        first = { lane: a, point: pair.index[0] };
+        first = { lane: sides.indexOf(pair.side), point: pair.index[0] };
         choose(b, pair.index[1], pair.targetAt);
       } else show();
     } catch (error) {
@@ -245,9 +245,7 @@ function Align({
               ? reference == null
                 ? "Play exactly one other deck to move the master."
                 : "Move the master to match deck " + letter(reference) + "."
-              : master == null
-                ? "Choose a tempo master first."
-                : "Match this deck’s cues and play state to the tempo master.",
+              : "Match upcoming cues on a playing deck that shares the beat.",
           )}
           aria-label={"Smart Snap on deck " + letter(i)}
           onClick={() => void begin(true)}
@@ -363,7 +361,7 @@ export function MarkJumps(props: Props) {
           looping ? "Halve loop" : "Loop in",
           looping
             ? "Keep the start and bring the end closer."
-            : "Mark the start. Press Out at the end.",
+            : "Mark the nearest beat on the grid. Press Out to close the loop.",
         )}
         onClick={() => act(i, d, "loop_in")}
       >
@@ -398,7 +396,7 @@ export function MarkJumps(props: Props) {
           looping ? "Double loop" : "Loop out",
           looping
             ? "Keep the start and extend the end."
-            : "Set the end and start looping.",
+            : "Close the loop on the nearest beat when a grid is available.",
         )}
         onClick={() => act(i, d, "loop_out")}
       >

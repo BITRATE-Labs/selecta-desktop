@@ -16,7 +16,6 @@ import {
   hotkey,
   fxNames,
   effects,
-  type ColorFx,
   mayUse,
   listening,
 } from "./api";
@@ -28,15 +27,22 @@ import { useContext } from "react";
 import { Icon } from "./icons";
 import { ChannelMeter, Dial, Fader, Meter } from "./widgets";
 
-const describe: Record<ColorFx, string> = {
-  off: "All Color knobs bypassed",
-  filter: "Left keeps lows · right keeps highs",
-  space: "Left dark room · right bright room",
-  dub_echo: "Left dark dotted echo · right bright half-beat echo",
-  crush: "Left reduces bits · right reduces sample rate",
-  pitch: "Left shifts down · right shifts up",
-  noise: "Left dark noise · right bright noise",
-};
+import { ColorPicker, colorHint } from "./color-picker";
+const partFaces = [
+  null,
+  <b className="partFace" data-stem="2" aria-hidden="true">
+    <Icon name="vocal" size={14} />
+    <em>Vocal</em>
+  </b>,
+  <b className="partFace" data-stem="4" aria-hidden="true">
+    <Icon name="song" size={14} />
+    <em>Inst</em>
+  </b>,
+  <b className="partFace" data-stem="1" aria-hidden="true">
+    <Icon name="drums" size={14} />
+    <em>Drums</em>
+  </b>,
+];
 export function CueButton({
   s,
   i,
@@ -108,6 +114,16 @@ function Channel({
               (n === 0 ? layout.gain : layout.eq) && (
                 <EQ
                   key={key}
+                  face={
+                    partEQ
+                      ? partFaces[n]
+                      : layout.knobLabels === "shared" &&
+                          !layout.values &&
+                          layout.deckCount > 2 &&
+                          layout.knobs
+                        ? [undefined, "H", "M", "L"][n]
+                        : undefined
+                  }
                   name={
                     (partEQ
                       ? ["Trim", "Vocal", "Instruments", "Drums"]
@@ -129,7 +145,7 @@ function Channel({
               max={1}
               zero={0}
               units="color"
-              hint={fxNames[fx] + " · " + describe[fx]}
+              hint={fxNames[fx] + " · " + colorHint(fx)}
               muted={muted}
               v={d.color}
               signal={i + ".color"}
@@ -492,9 +508,9 @@ export function Mixer({
               {layout.gain && <span>Trim</span>}
               {layout.eq && (
                 <>
-                  <span>H</span>
-                  <span>M</span>
-                  <span>L</span>
+                  <span className="sharedBand">H</span>
+                  <span className="sharedBand">M</span>
+                  <span className="sharedBand">L</span>
                 </>
               )}
               {layout.color && <span>FX</span>}
@@ -504,37 +520,18 @@ export function Mixer({
       {(layout.cross || layout.color || layout.beatFx) && layout.mixer && (
         <div className="cross">
           {layout.color ? (
-            <label
-              className="fxSelector"
-              data-hint={
+            <ColorPicker
+              value={b.fx}
+              disabled={disabled || inUse >= 0}
+              hint={
                 inUse >= 0 && !disabled
                   ? "Deck " + letter(inUse) + " is using Color FX"
-                  : "Color FX · " + describe[b.fx]
+                  : "Color FX · " + colorHint(b.fx)
               }
-            >
-              <span>FX</span>
-              <select
-                aria-label="Color FX"
-                data-midi={"mix.fx" + (b.fx === "dub_echo" ? "dub" : b.fx)}
-                data-id="color-fx"
-                disabled={disabled || inUse >= 0}
-                value={b.fx}
-                onChange={(e) =>
-                  act(
-                    0,
-                    b.decks[0],
-                    "select_fx",
-                    effects.indexOf(e.target.value as ColorFx),
-                  )
-                }
-              >
-                {effects.map((key) => (
-                  <option value={key} key={key}>
-                    {fxNames[key]}
-                  </option>
-                ))}
-              </select>
-            </label>
+              onPick={(fx) =>
+                act(0, b.decks[0], "select_fx", effects.indexOf(fx))
+              }
+            />
           ) : layout.cross ? (
             <span className="smallLabel">Crossfader</span>
           ) : null}

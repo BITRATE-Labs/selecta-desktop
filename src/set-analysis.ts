@@ -17,13 +17,11 @@ function audible(passages: Review["passages"], range: Range): Play[] {
     .sort((a, b) => a.start - b.start);
 }
 
-export function suggestRange(
+function sectionsOf(
   passages: Review["passages"],
-  frames: number,
+  full: Range,
   gapSeconds: number,
-  edgeSeconds: number,
-): Range {
-  const full = { start: 0, end: frames };
+) {
   const sections: Range[] = [];
   const gap = Math.max(1, Math.round(gapSeconds * hz));
   for (const { start, end } of audible(passages, full)) {
@@ -31,6 +29,28 @@ export function suggestRange(
     if (!last || start - last.end >= gap) sections.push({ start, end });
     else last.end = Math.max(last.end, end);
   }
+  return sections;
+}
+
+// Explicit fallback for older sessions without a Performance timestamp.
+export function mainSet(passages: Review["passages"], frames: number): Range {
+  const full = { start: 0, end: frames };
+  const sections = sectionsOf(passages, full, 60);
+  return sections.reduce(
+    (best, s) => (s.end - s.start > best.end - best.start ? s : best),
+    sections[0] ?? full,
+  );
+}
+
+export function suggestRange(
+  passages: Review["passages"],
+  frames: number,
+  gapSeconds: number,
+  edgeSeconds: number,
+  start = 0,
+): Range {
+  const full = { start, end: frames };
+  const sections = sectionsOf(passages, full, gapSeconds);
   if (!sections.length) return full;
   // Keep all interior breaks. If every section is short, avoid guessing.
   const substantial = sections.filter(
