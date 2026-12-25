@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { send, complain, type BuildInfo } from "./api";
+import { send, complain, type BuildInfo, type Snapshot } from "./api";
+import { useStopFirst } from "./stop-first";
 import { Pop } from "./widgets";
 import { buildKind } from "./flags";
 import { Icon } from "./icons";
@@ -137,7 +138,16 @@ function Activity({ report: s }: { report: Report }) {
     </>
   );
 }
-export function Diagnostics({ close }: { close: () => void }) {
+export function Diagnostics({
+  s,
+  back,
+  close,
+}: {
+  s: Snapshot;
+  back: () => void;
+  close: () => void;
+}) {
+  const [prompt, attempt] = useStopFirst(s, back);
   const [state, show] = useState<Report>();
   const [preview, review] = useState<ReportPreview>();
   const [error, warn] = useState("");
@@ -187,7 +197,10 @@ export function Diagnostics({ close }: { close: () => void }) {
       else if (action === "preview") {
         if (state?.midi.listening) show(await ask("stop"));
         review(await send<ReportPreview>("diagnostics", { action }));
-      } else show(await ask(action));
+      } else
+        await attempt("test your controller", async () =>
+          show(await ask(action)),
+        );
     } catch (e) {
       warn(String(e));
     } finally {
@@ -197,9 +210,9 @@ export function Diagnostics({ close }: { close: () => void }) {
   }
   const m = state?.midi;
   const count = m?.messages ?? 0;
-  const canListen = state?.session.kind === "solo" && !state.session.playing;
   return (
     <Pop title={preview ? "Review diagnostics" : "Diagnostics"} close={close}>
+      {prompt}
       <section className="diagPanel">
         {preview ? (
           <>
@@ -281,7 +294,7 @@ export function Diagnostics({ close }: { close: () => void }) {
                   </button>
                 ) : (
                   <button
-                    disabled={busy || !canListen || !m.inputs}
+                    disabled={busy || !m.inputs}
                     data-id="diagnostic-listen"
                     onClick={() => void act("listen")}
                   >
@@ -292,13 +305,11 @@ export function Diagnostics({ close }: { close: () => void }) {
               <p>
                 {m.listening
                   ? "Move one control at a time. MIDI stays out of the mix until you stop."
-                  : !canListen
-                    ? "Pause the decks in offline practice to test a controller."
-                    : !m.inputs
-                      ? "Open MIDI Learn and choose Connect / rescan MIDI."
-                      : count
-                        ? "Listening stopped. Controller input goes to the decks again."
-                        : "Test a pad or fader without moving the decks. Any connected MIDI input works."}
+                  : !m.inputs
+                    ? "Open MIDI Learn and choose Connect / rescan MIDI."
+                    : count
+                      ? "Listening stopped. Controller input goes to the decks again."
+                      : "Test a pad or fader without moving the decks. Any connected MIDI input works."}
               </p>
               {m.listening || count ? (
                 <div className="diagEvents" data-id="diagnostic-events">

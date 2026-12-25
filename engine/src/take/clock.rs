@@ -73,9 +73,7 @@ pub struct RoomClock {
     short: bool,
     smoothed: f64,
     speed: f64,
-    hold_at: u64,
-    recent_hold: u64,
-    recovery_left: u64,
+    catching: bool,
 }
 impl RoomClock {
     pub fn waiting() -> Self {
@@ -90,8 +88,7 @@ impl RoomClock {
         self.speed = 1.;
         self.primed = false;
         self.short = false;
-        self.recent_hold = 0;
-        self.recovery_left = 0;
+        self.catching = false;
         self.running = true;
         self.smoothed = target as f64;
     }
@@ -122,15 +119,9 @@ impl RoomClock {
             }
             self.primed = true;
         }
-        if ahead < n as u64 {
+        if ahead < n as u64 || self.catching {
             self.held += n as u64;
-            if !self.short {
-                self.gaps += 1;
-                self.hold_at = frame;
-                self.recent_hold = 0;
-                self.recovery_left = 0;
-            }
-            self.recent_hold += n as u64;
+            self.gaps += u64::from(!self.short);
             self.short = true;
             return false;
         }
@@ -184,42 +175,23 @@ impl RoomClock {
     pub fn ratio(&self) -> f64 {
         self.speed
     }
+    /// Frames to mix now, unheard, to return to the usual reserve. A short
+    /// backlog is left to the device rate. A longer one is confirmed sound
+    /// the device had no time for: the link or the device stalled, or the
+    /// link was slow while this mix started.
     fn recovery_chunk(&mut self, frame: u64) -> usize {
         let ahead = self.through.saturating_sub(frame);
         let extra = ahead.saturating_sub(self.target);
-        // Only use an actual, recent device wait to explain a large backlog.
-        // No action on ordinary jitter, an unprimed clock, a long disconnect,
-        // or a large timestamp change without a matching device interruption.
-        if !self.running
-            || !self.primed
-            || ahead > 24_000
-            || frame.saturating_sub(self.hold_at) > 24_000
-        {
-            self.recovery_left = 0;
-            self.recent_hold = 0;
+        self.catching =
+            self.running && extra > 0 && (self.catching || ahead >= 4_800.max(self.target + 2_880));
+        if !self.catching {
             return 0;
         }
-        if self.recovery_left == 0 {
-            if ahead < 4_800.max(self.target + 2_880)
-                || self.recent_hold > 24_000
-                || extra > self.recent_hold + self.target / 2
-            {
-                return 0;
-            }
-            // Ordered messages can arrive in more than one batch. Only spend
-            // the part this batch has actually confirmed. Remaining frames
-            // still expire at the original hold, even after a second pulse.
-            self.recovery_left = extra.min(self.recent_hold);
-            self.recent_hold -= self.recovery_left;
-        }
-        self.recovery_left = self.recovery_left.min(extra);
-        let frames = self.recovery_left.min(240);
-        self.recovery_left -= frames;
+        let frames = extra.min(240);
+        self.catching = extra > frames;
         self.recovered += frames;
-        if frames > 0 {
-            self.smoothed = self.target as f64;
-            self.speed = 1.;
-        }
+        self.smoothed = self.target as f64;
+        self.speed = 1.;
         frames as usize
     }
 }
@@ -237,9 +209,53 @@ impl Live {
             if let Some(recorder) = &mut self.recorder {
                 recorder.note_recovery(n);
             }
+            // Nobody hears this. Keep it from what plays in real time: the
+            // software output already had the silence.
+            let clock = self.clock.take();
+            let local = (self.master_send.take(), self.audition.take());
             self.render(&mut [Output::default(); 240][..n]);
+            (self.master_send, self.audition) = local;
+            self.clock = clock;
+            self.ramp = Ramp::from(self.ramp.last);
         }
         n
+    }
+}
+
+/// Joins the sound on both sides of a stall in 5 ms, without a click.
+#[derive(Default)]
+pub(super) struct Ramp {
+    last: Output,
+    from: Output,
+    left: u16,
+    silent: bool,
+}
+impl Ramp {
+    const FRAMES: u16 = 240;
+    fn from(last: Output) -> Self {
+        Self {
+            last,
+            from: last,
+            left: Self::FRAMES,
+            silent: false,
+        }
+    }
+    /// `silent`: the device got no sound because the clock held it.
+    pub(super) fn apply(&mut self, out: &mut [Output], silent: bool) {
+        if silent != self.silent {
+            *self = Self {
+                silent,
+                ..Self::from(self.last)
+            };
+        }
+        for x in out.iter_mut().take(usize::from(self.left)) {
+            self.left -= 1;
+            let old = f32::from(self.left) / f32::from(Self::FRAMES);
+            x.blend(&self.from, old);
+        }
+        if let Some(x) = out.last() {
+            self.last = *x;
+        }
     }
 }
 
@@ -394,13 +410,13 @@ mod tests {
         }
     }
     #[test]
-    fn split_confirmations_spend_a_matching_wait_at_most_once() {
+    fn split_confirmations_catch_up_to_the_reserve_and_no_further() {
         let mut clock = RoomClock::waiting();
         clock.start(960, 960);
         assert!(clock.can_render(0, 960));
         assert!(!clock.can_render(960, 10_800));
         let mut frame = 960;
-        for (confirmed, expected) in [(6_720, 4_800), (12_720, 10_800), (18_720, 10_800)] {
+        for confirmed in [6_720, 12_720, 18_720] {
             clock.confirm(confirmed, std::time::Duration::from_millis(120));
             loop {
                 let chunk = clock.recovery_chunk(frame);
@@ -409,28 +425,31 @@ mod tests {
                 }
                 frame += chunk as u64;
                 assert!(frame + 960 <= confirmed);
+                // The device stays silent until the mix is back.
+                assert_eq!(clock.can_render(frame, 240), !clock.catching);
             }
-            assert_eq!(clock.recovered, expected);
+            assert_eq!(frame + 960, confirmed);
+            assert_eq!(clock.recovered, frame - 960);
         }
     }
     #[test]
-    fn no_recovery_for_a_small_wait_unearned_leap_or_stale_credit() {
-        for (held, ahead, frame) in [
-            (720, 1680, 960),
-            (0, 9000, 960),
-            (7_920, 26_000, 960),
-            (7_920, 8_880, 26_000),
-            (960, 9_840, 960),
+    fn only_a_long_backlog_is_caught_up_with() {
+        for (ahead, caught) in [
+            (1_680, 0),
+            (4_799, 0),
+            (4_800, 3_840),
+            (9_000, 8_040),
+            (96_000, 95_040),
         ] {
             let mut clock = RoomClock::waiting();
             clock.start(960, 960);
             assert!(clock.can_render(0, 960));
-            if held != 0 {
-                assert!(!clock.can_render(960, held));
+            clock.confirm(960 + ahead, std::time::Duration::from_millis(180));
+            let mut frame = 960;
+            while let n @ 1.. = clock.recovery_chunk(frame) {
+                frame += n as u64;
             }
-            clock.confirm(frame + ahead, std::time::Duration::from_millis(180));
-            assert_eq!(clock.recovery_chunk(frame), 0);
-            assert_eq!(clock.recovered, 0);
+            assert_eq!((frame - 960, clock.recovered), (caught, caught));
         }
     }
     #[test]

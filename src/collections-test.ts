@@ -88,6 +88,19 @@ export async function checkCollections(
       "offline copy lost on disconnect",
     );
     notes.remaining = ["Rekordbox", "VirtualDJ", "iTunes"];
+    await shot("unlinked");
+    (await button('[data-id="serato-status"] summary')).click();
+    await button('[data-id="serato-folder"]');
+    await shot("elsewhere");
+    await click("serato-find");
+    notes.found = (await linked("serato")).link.lists.map((list) =>
+      [...(list.folder ?? []), list.name].join(" / "),
+    );
+    await tracksReady("serato");
+    document
+      .querySelector('[data-id="serato-status"]')
+      ?.scrollIntoView({ block: "center" });
+    await shot("found");
     return;
   }
 

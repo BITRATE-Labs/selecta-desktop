@@ -5,7 +5,7 @@ use sha2::{Digest, Sha256};
 use std::{
     net::{Ipv4Addr, TcpStream},
     path::Path,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tungstenite::{Message, WebSocket};
 use zeroize::Zeroizing;
@@ -13,7 +13,16 @@ use zeroize::Zeroizing;
 #[derive(Default)]
 pub(super) struct Control {
     socket: Option<Connection>,
+    watch: Watch,
+    /// The last stream report and collection name, repeated while OBS is busy.
+    last: Value,
+    name: Option<String>,
+    /// Whether a lost connection is being retried, and when to try next.
+    retrying: bool,
+    retry: Option<Instant>,
 }
+/// The port and password for connecting without asking, if allowed.
+type Saved = Option<(u16, Zeroizing<Vec<u8>>)>;
 struct Connection {
     ws: WebSocket<TcpStream>,
     sequence: u64,
@@ -24,6 +33,12 @@ trait Obs {
 
 const OFFLINE: &str = "OBS disconnected. Check Tools > WebSocket Server Settings in OBS.";
 const INVALID: &str = "Unexpected OBS reply. Use OBS with WebSocket 5.4 or newer.";
+const DECLINED: &str = "OBS declined";
+/// OBS declines everything while it changes scene collection. The connection
+/// is still good then.
+fn declined(e: &anyhow::Error) -> bool {
+    e.to_string().starts_with(DECLINED)
+}
 fn string<'a>(v: &'a Value, key: &str) -> Result<&'a str> {
     v[key].as_str().filter(|s| !s.is_empty()).context(INVALID)
 }
@@ -99,10 +114,158 @@ impl Obs for Connection {
         // OBS comments can include input settings and URLs.
         ensure!(
             d["requestStatus"]["result"] == true,
-            "OBS declined {request} (code {}). Check the active scene collection.",
+            "{DECLINED} {request} (code {}). Check the active scene collection.",
             d["requestStatus"]["code"].as_i64().unwrap_or_default()
         );
         Ok(d["responseData"].clone())
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Sample {
+    at: Instant,
+    bytes: u64,
+    dropped: u64,
+    frames: u64,
+}
+/// What OBS says about its stream, kept between polls: OBS restarts its
+/// counters on every reconnect and forgets a stream once it has stopped.
+#[derive(Default)]
+struct Watch {
+    started: Option<Instant>,
+    /// Length of a stream that has ended, until the next one starts.
+    ended: Option<u64>,
+    dropped: u64,
+    last: Option<Sample>,
+    /// The last 10 seconds on this connection.
+    recent: VecDeque<Sample>,
+}
+impl Watch {
+    fn report(&self, state: &str, now: Instant, kbps: Option<u64>) -> Value {
+        let seconds = self.started.map(|t| (now - t).as_secs()).or(self.ended);
+        json!({"state":state,"seconds":seconds.unwrap_or(0),"kbps":kbps,"dropped":self.dropped})
+    }
+    /// No answer from OBS. Only worth reporting if it was live.
+    fn silent(&self, now: Instant) -> Value {
+        if self.started.is_some() {
+            self.report("lost", now, None)
+        } else if self.ended.is_some() {
+            self.report("stopped", now, None)
+        } else {
+            Value::Null
+        }
+    }
+    fn update(&mut self, now: Instant, reply: &Value) -> Result<Value> {
+        let count = |key: &str| reply[key].as_u64().context(INVALID);
+        if !reply["outputActive"].as_bool().context(INVALID)? {
+            if let Some(start) = self.started.take() {
+                self.ended = Some((now - start).as_secs());
+            }
+            let state = if self.ended.is_some() {
+                "stopped"
+            } else {
+                "idle"
+            };
+            return Ok(self.report(state, now, None));
+        }
+        let sample = Sample {
+            at: now,
+            bytes: count("outputBytes")?,
+            dropped: count("outputSkippedFrames")?,
+            frames: count("outputTotalFrames")?,
+        };
+        if self.started.is_none() {
+            let before = Duration::from_millis(count("outputDuration")?);
+            *self = Self {
+                started: Some(now.checked_sub(before).unwrap_or(now)),
+                ..Self::default()
+            };
+        }
+        let before = self.last.replace(sample);
+        if before.is_some_and(|b| sample.bytes < b.bytes || sample.dropped < b.dropped) {
+            self.recent.clear();
+            self.dropped += sample.dropped;
+        } else {
+            self.dropped += sample.dropped - before.map_or(0, |b| b.dropped);
+        }
+        if reply["outputReconnecting"] == true {
+            self.recent.clear();
+            return Ok(self.report("reconnecting", now, None));
+        }
+        self.recent.push_back(sample);
+        while now - self.recent[0].at > Duration::from_secs(10) {
+            self.recent.pop_front();
+        }
+        let kbps = self
+            .recent
+            .iter()
+            .rev()
+            .find(|s| now - s.at >= Duration::from_secs(2))
+            .map(|s| (sample.bytes - s.bytes) * 8 / (now - s.at).as_millis() as u64);
+        let first = self.recent[0];
+        let lost = sample.dropped - first.dropped;
+        let state = if kbps == Some(0) && sample.bytes > 0 {
+            "stalled"
+        // One percent of the frames in the window. A stray frame stays quiet.
+        } else if lost > 0 && lost * 100 >= sample.frames.saturating_sub(first.frames) {
+            "dropping"
+        } else {
+            "live"
+        };
+        Ok(self.report(state, now, kbps))
+    }
+}
+impl Control {
+    fn stream(&mut self, saved: impl Fn() -> Saved) -> Value {
+        // Losing OBS mid-stream must not end the warnings for the rest of the set.
+        if self.socket.is_none()
+            && self.watch.started.is_some()
+            && self.retry.is_none_or(|t| Instant::now() >= t)
+        {
+            let saved = saved();
+            self.retrying = saved.is_some();
+            self.socket =
+                saved.and_then(|(port, password)| Connection::connect(port, &password).ok());
+            self.retry = Some(Instant::now() + Duration::from_secs(5));
+        }
+        let reply = self
+            .socket
+            .as_mut()
+            .map(|obs| obs.call("GetStreamStatus", json!({})));
+        let now = Instant::now();
+        let report = match reply {
+            Some(Ok(reply)) => self.watch.update(now, &reply),
+            Some(Err(e)) if declined(&e) => return self.last.clone(),
+            Some(Err(e)) => Err(e),
+            None => Ok(self.watch.silent(now)),
+        };
+        self.last = report.unwrap_or_else(|_| {
+            self.socket = None;
+            self.retry = None;
+            self.retrying = saved().is_some();
+            self.watch.silent(now)
+        });
+        if self.last["state"] == "lost" {
+            self.last["retrying"] = json!(self.retrying);
+        }
+        self.last.clone()
+    }
+    /// The open scene collection, or nothing while disconnected.
+    fn collection(&mut self) -> Result<Option<String>> {
+        let Some(obs) = self.socket.as_mut() else {
+            return Ok(None);
+        };
+        match collection(obs) {
+            Ok(name) => self.name = Some(name),
+            Err(e) if declined(&e) && self.name.is_some() => {}
+            Err(e) => {
+                if !declined(&e) {
+                    self.socket = None;
+                }
+                return Err(e);
+            }
+        }
+        Ok(self.name.clone())
     }
 }
 
@@ -312,10 +475,16 @@ impl Desk {
             "Stage is unavailable."
         );
         let mut state = self.obs_control.lock();
+        if v["action"] == "stream" {
+            return Ok(state.stream(|| {
+                let profile = Profile::load(&self.root).ok().filter(|p| p.reconnect)?;
+                Some((profile.port?, credential::read(&self.root).ok()?))
+            }));
+        }
         let root = &self.root;
         let mut profile = Profile::load(root)?;
         match string(v, "action")? {
-            "disconnect" => state.socket = None,
+            "disconnect" => *state = Control::default(),
             "forget" => {
                 profile.port = None;
                 profile.reconnect = false;
@@ -355,6 +524,7 @@ impl Desk {
                     profile.save(root)?;
                 }
                 state.socket = Some(socket);
+                state.name = None;
             }
             "status" => {}
             "refreshStage" => {
@@ -393,17 +563,7 @@ impl Desk {
             }
             _ => bail!("Unknown OBS action."),
         }
-        let current = if let Some(obs) = state.socket.as_mut() {
-            match collection(obs) {
-                Ok(name) => Some(name),
-                Err(e) => {
-                    state.socket = None;
-                    return Err(e);
-                }
-            }
-        } else {
-            None
-        };
+        let current = state.collection()?;
         let restore = current
             .as_ref()
             .filter(|_| v["action"] == "startup" && profile.reconnect)
@@ -782,6 +942,189 @@ mod tests {
             refresh_stage(&mut obs, &profile, base)?;
             assert!(obs.writes.is_empty());
         }
+        Ok(())
+    }
+    fn stream(bytes: u64, dropped: u64, total: u64) -> Value {
+        json!({"outputActive":true,"outputReconnecting":false,"outputDuration":60_000,
+            "outputBytes":bytes,"outputSkippedFrames":dropped,"outputTotalFrames":total})
+    }
+    #[test]
+    fn stream_reports_time_bitrate_and_a_drop_warning_that_clears() -> Result<()> {
+        let start = Instant::now();
+        let at = |s: u64| start + Duration::from_secs(s);
+        let mut w = Watch::default();
+        assert_eq!(
+            w.update(start, &json!({"outputActive":false}))?["state"],
+            "idle"
+        );
+        // Found already running: OBS supplies the time and drops so far.
+        assert_eq!(
+            w.update(start, &stream(1_000_000, 5, 1800))?,
+            json!({"state":"live","seconds":60,"kbps":null,"dropped":5})
+        );
+        // 437,500 bytes a second is 3,500 kbit/s. One lost frame in 60 is over 1%.
+        w.update(at(1), &stream(1_437_500, 5, 1830))?;
+        assert_eq!(
+            w.update(at(2), &stream(1_875_000, 6, 1860))?,
+            json!({"state":"dropping","seconds":62,"kbps":3500,"dropped":6})
+        );
+        for s in 3..=13 {
+            w.update(at(s), &stream(1_000_000 + 437_500 * s, 6, 1800 + 30 * s))?;
+        }
+        let clear = w.update(at(14), &stream(7_125_000, 6, 2220))?;
+        assert_eq!(clear["state"], "live");
+        assert_eq!(clear["dropped"], 6);
+        // Below 1% stays quiet, but is still counted.
+        let few = w.update(at(15), &stream(7_562_500, 8, 2250))?;
+        assert_eq!(
+            (&few["state"], &few["dropped"]),
+            (&json!("live"), &json!(8))
+        );
+        // No bytes for two seconds while OBS still says it is live.
+        w.update(at(16), &stream(7_562_500, 8, 2280))?;
+        assert_eq!(
+            w.update(at(17), &stream(7_562_500, 8, 2310))?["state"],
+            "stalled"
+        );
+        Ok(())
+    }
+    #[test]
+    fn reconnect_keeps_the_totals_and_a_stop_stays_reported_until_live_again() -> Result<()> {
+        let start = Instant::now();
+        let at = |s: u64| start + Duration::from_secs(s);
+        let mut w = Watch::default();
+        w.update(start, &stream(9_000_000, 5, 1800))?;
+        let mut retry = stream(9_000_000, 5, 1800);
+        retry["outputReconnecting"] = json!(true);
+        assert_eq!(w.update(at(4), &retry)?["state"], "reconnecting");
+        // OBS starts its counters again on the new connection.
+        assert_eq!(
+            w.update(at(8), &stream(100_000, 2, 30))?,
+            json!({"state":"live","seconds":68,"kbps":null,"dropped":7})
+        );
+        let off = json!({"outputActive":false});
+        assert_eq!(
+            w.update(at(10), &off)?,
+            json!({"state":"stopped","seconds":70,"kbps":null,"dropped":7})
+        );
+        assert_eq!(w.update(at(60), &off)?["seconds"], 70);
+        let again = w.update(at(61), &stream(0, 0, 0))?;
+        assert_eq!(
+            (&again["state"], &again["dropped"]),
+            (&json!("live"), &json!(0))
+        );
+        // A stream delay sends nothing at first. That is not a fault.
+        w.update(at(63), &stream(0, 0, 60))?;
+        assert_eq!(w.update(at(65), &stream(0, 0, 120))?["state"], "live");
+        assert!(w.update(at(66), &json!({})).is_err());
+        Ok(())
+    }
+    /// A local OBS that answers one request per reply, then closes.
+    fn fake_obs(replies: Vec<Value>) -> (u16, std::thread::JoinHandle<()>) {
+        let server = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = server.local_addr().unwrap().port();
+        let peer = std::thread::spawn(move || {
+            let mut socket = tungstenite::accept(server.accept().unwrap().0).unwrap();
+            let mut say = |v: Value| socket.send(Message::text(v.to_string())).unwrap();
+            say(json!({"op":0,"d":{"authentication":{"salt":"s","challenge":"c"}}}));
+            say(json!({"op":2,"d":{}}));
+            socket.read().unwrap();
+            for reply in replies {
+                let text = socket.read().unwrap().into_text().unwrap();
+                let d = serde_json::from_str::<Value>(&text).unwrap()["d"].clone();
+                // The service settings contain the stream key. Never ask for them.
+                let asked = if reply["currentSceneCollectionName"].is_string() {
+                    "GetSceneCollectionList"
+                } else {
+                    "GetStreamStatus"
+                };
+                assert!(reply.is_null() || d["requestType"] == asked);
+                let ok = !reply.is_null();
+                socket.send(Message::text(json!({"op":7,"d":{"requestId":d["requestId"],"requestType":d["requestType"],
+                    "requestStatus":{"result":ok,"code":if ok {100} else {207}},"responseData":reply}}).to_string())).unwrap();
+            }
+        });
+        (port, peer)
+    }
+    #[test]
+    fn a_busy_obs_repeats_its_last_answer_and_keeps_its_connection() -> Result<()> {
+        let named = json!({"currentSceneCollectionName":"Rehearsal"});
+        let (port, peer) = fake_obs(vec![
+            stream(1000, 0, 30),
+            Value::Null,
+            named,
+            Value::Null,
+            stream(2000, 0, 60),
+        ]);
+        let mut control = Control {
+            socket: Some(Connection::connect(port, b"demo")?),
+            ..Default::default()
+        };
+        let live = control.stream(|| None);
+        assert_eq!(live["state"], "live");
+        assert_eq!(control.stream(|| None), live);
+        // The OBS page asks for the collection on the same connection.
+        assert_eq!(control.collection()?.as_deref(), Some("Rehearsal"));
+        assert_eq!(control.collection()?.as_deref(), Some("Rehearsal"));
+        assert_eq!(control.stream(|| None)["state"], "live");
+        peer.join().unwrap();
+        assert!(control.collection().is_err());
+        assert!(control.socket.is_none());
+        Ok(())
+    }
+    #[test]
+    fn a_lost_connection_is_retried_while_live_if_the_password_is_saved() -> Result<()> {
+        let (port, peer) = fake_obs(vec![stream(1000, 0, 30)]);
+        let mut control = Control {
+            socket: Some(Connection::connect(port, b"demo")?),
+            ..Default::default()
+        };
+        control.stream(|| None);
+        peer.join().unwrap();
+        let (port, peer) = fake_obs(vec![stream(2000, 0, 60), json!({"outputActive":false})]);
+        let saved = || Some((port, Zeroizing::new(b"demo".to_vec())));
+        let lost = control.stream(saved);
+        assert_eq!(
+            (&lost["state"], &lost["retrying"]),
+            (&json!("lost"), &json!(true))
+        );
+        assert_eq!(control.stream(saved)["state"], "live");
+        assert_eq!(control.stream(saved)["state"], "stopped");
+        peer.join().unwrap();
+        assert_eq!(control.stream(saved)["state"], "stopped");
+        // A stream that ended needs no retry, and tries are five seconds apart.
+        control.stream(|| panic!("not live"));
+        control.watch.started = Some(Instant::now());
+        assert_eq!(control.stream(|| None)["retrying"], false);
+        assert_eq!(control.stream(|| panic!("too soon"))["state"], "lost");
+        control.retry = Some(Instant::now());
+        let asked = std::cell::Cell::new(false);
+        control.stream(|| {
+            asked.set(true);
+            None
+        });
+        assert!(asked.get());
+        Ok(())
+    }
+    #[test]
+    fn losing_obs_while_live_is_reported() -> Result<()> {
+        assert_eq!(Control::default().stream(|| None), Value::Null);
+        let (port, peer) = fake_obs(vec![stream(1000, 0, 30)]);
+        let mut control = Control {
+            socket: Some(Connection::connect(port, b"demo")?),
+            ..Default::default()
+        };
+        assert_eq!(control.stream(|| None)["state"], "live");
+        peer.join().unwrap();
+        assert_eq!(control.stream(|| None)["state"], "lost");
+        assert!(control.socket.is_none());
+        assert_eq!(control.stream(|| None)["state"], "lost");
+        // Back again after the stream ended.
+        let (port, peer) = fake_obs(vec![json!({"outputActive":false})]);
+        control.socket = Some(Connection::connect(port, b"demo")?);
+        assert_eq!(control.stream(|| None)["state"], "stopped");
+        peer.join().unwrap();
+        assert_eq!(control.stream(|| None)["state"], "stopped");
         Ok(())
     }
     #[test]

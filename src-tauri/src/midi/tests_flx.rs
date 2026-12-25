@@ -429,6 +429,67 @@ fn master_cue_lamp_tracks_monitor_state_on_connect_toggle_and_reconnect() {
     assert_eq!(out.packets, vec![[0x96, 99, 0]]);
 }
 #[test]
+fn key_notation_reaches_loaded_decks_on_change_on_reconnect_and_by_repeat() {
+    let mut p = feedback::Panel {
+        camelot: true,
+        key: [18; selecta_engine::DECKS],
+        ..Default::default()
+    };
+    for d in &mut p.board.decks {
+        d.length = 48000;
+    }
+    let burst = |v: u8| {
+        let mut all: Vec<_> = (0..4).map(|i| [0x90 + i, 0x5b, v]).collect();
+        all.insert(if v == 0 { 0 } else { 4 }, [0x9f, 0x5b, v]);
+        all.extend((0..4).map(|i| [0xb0 + i, 0x49, 18]));
+        all
+    };
+    let pref = Preferences::default();
+    let mut out = feedback::Driver::default();
+    out.draw(p, pref);
+    // The format comes before the key it applies to.
+    let at = |out: &feedback::Driver, m: [u8; 3]| out.packets.iter().position(|x| *x == m);
+    for i in 0..4 {
+        assert!(at(&out, [0x90 + i, 0x5b, 127]).unwrap() < at(&out, [0xb0 + i, 0x49, 18]).unwrap());
+    }
+    out.draw(p, pref);
+    assert!(out.packets.is_empty());
+    p.camelot = false;
+    out.draw(p, pref);
+    assert_eq!(out.packets, burst(0));
+    p.camelot = true;
+    out.draw(p, pref);
+    assert_eq!(out.packets, burst(127));
+    // A flag the screens missed while starting is repeated, once per interval.
+    let mut repeats = 0;
+    for _ in 0..64 {
+        out.draw(p, pref);
+        if !out.packets.is_empty() {
+            assert_eq!(out.packets, burst(127));
+            repeats += 1;
+        }
+    }
+    assert_eq!(repeats, 1);
+    // Closing and opening the port sends everything again.
+    out.dark();
+    out.draw(p, pref);
+    assert!(burst(127).iter().all(|m| out.packets.contains(m)));
+    // The hardware check steps through the public readings of the flag.
+    for (step, shared, deck) in [(1, 127, 0), (2, 0, 127), (3, 127, 127), (4, 0, 0)] {
+        p.key_step = step;
+        out.draw(p, pref);
+        assert!(out.packets.contains(&[0x9f, 0x5b, shared]));
+        assert!(out.packets.contains(&[0x90, 0x5b, deck]));
+        // Whichever channel asks for Camelot speaks last.
+        let last = out.packets.iter().rfind(|m| m[1] == 0x5b && m[0] < 0xa0);
+        assert_eq!(last.unwrap()[2], shared.max(deck));
+    }
+    let hid: Vec<bool> = (1..=5)
+        .map(|key_step| feedback::Panel { key_step, ..p }.notation().hid)
+        .collect();
+    assert_eq!(hid, [true, true, true, true, false]);
+}
+#[test]
 fn jog_key_code_uses_relative_minor_pairs() {
     for (raw, code) in [
         ("8B", 1),
@@ -440,6 +501,10 @@ fn jog_key_code_uses_relative_minor_pairs() {
         ("A#m", 4),
         ("C♯m", 10),
         ("12A", 10),
+        ("9m", 18),
+        ("1d", 1),
+        ("12m", 12),
+        ("13m", 0),
         ("B", 23),
         ("?", 0),
         ("0A", 0),
@@ -537,6 +602,16 @@ fn e1_profile_addresses() {
     }
     assert_eq!(inputs.len(), 1611);
     assert!(outputs.remove(&0x9663), "Master Cue mirror outside E1");
+    // E1 gives the key format channels 1 to 4 but status 9F. The audit follows
+    // the status column, so the channel reading counts as outside it.
+    for id in 0x9000..=0x9300u16 {
+        if id & 0xff == 0 {
+            assert!(
+                outputs.remove(&(id | 0x5b)),
+                "Key format on the deck channel"
+            );
+        }
+    }
     assert_eq!(outputs.len(), 1423);
     if std::env::var_os("SELECTA_DESKTOP_E1_AUDIT").is_some() {
         println!(

@@ -77,6 +77,9 @@ import { displayKey } from "./music";
 import { followMasterKey, type KeyMode } from "./master-filters";
 import { KeyPicker } from "./key-picker";
 import { roomBrowser } from "./shared-browser";
+import { computerRow, useComputers, useComputerSource } from "./computers";
+import { computerSource } from "./computer-rows";
+import { ComputerBar } from "./my-computers";
 import { useLab } from "./labs";
 import { DropPreview } from "./drop-preview";
 import { useSharedContents, useSharedCrates } from "./sharing";
@@ -357,6 +360,8 @@ type PaneApi = {
   track: () => Song | undefined;
   encoder: (by: number, tree: boolean) => void;
   press: () => Song | undefined;
+  /** Shows a playlist, as a click in the tree does. */
+  open: (source: string) => void;
 };
 const WindowPane = memo(function WindowPane({
   checking,
@@ -449,11 +454,14 @@ const WindowPane = memo(function WindowPane({
   }, [cached, p.source, sets, update]);
   const remote = room.sources.get(p.source);
   useSharedContents(remote);
+  const machine = useComputerSource(p.source, catalog.items);
+  const listed = remote ?? machine;
   const keys = useMemo(
-    () => (remote ? keysIn(remote.tracks, camelot) : localKeys),
-    [remote, camelot, localKeys],
+    () => (listed ? keysIn(listed.tracks, camelot) : localKeys),
+    [listed, camelot, localKeys],
   );
   const validSource =
+    !!machine ||
     p.source.startsWith("room:") ||
     catalog.byList.has(p.source) ||
     (p.source === "other-copies" && catalog.hasCopies) ||
@@ -547,7 +555,7 @@ const WindowPane = memo(function WindowPane({
             },
           )
         : {
-            rows: remote?.tracks ?? catalog.pick(source),
+            rows: listed?.tracks ?? catalog.pick(source),
             reasons: undefined,
             badges: undefined,
             dropMatches: undefined,
@@ -558,7 +566,7 @@ const WindowPane = memo(function WindowPane({
       mix,
       played,
       recorded,
-      remote,
+      listed,
       scope,
       missingScope,
       setFilter,
@@ -571,8 +579,8 @@ const WindowPane = memo(function WindowPane({
     source,
     p.sort,
     camelot,
-    remote?.items ?? catalog.items,
-    remote ? undefined : lib.catalog?.native_ids,
+    listed?.items ?? catalog.items,
+    listed ? undefined : lib.catalog?.native_ids,
   );
   const reviewVersion = useSyncExternalStore(
     reviews.subscribe,
@@ -623,7 +631,7 @@ const WindowPane = memo(function WindowPane({
     actions &&
     actions.source === p.source &&
     (!actions.source.startsWith("room:") || remote)
-      ? (remote?.items ?? catalog.items).get(actions.id)
+      ? (listed?.items ?? catalog.items).get(actions.id)
       : undefined;
   const selected = lib.catalog?.native_ids?.[p.selected]?.id ?? p.selected;
   const index = useMemo(() => {
@@ -644,7 +652,7 @@ const WindowPane = memo(function WindowPane({
       ? rows[index + 1]
       : undefined;
   usePreview("next", preview && active, next, 300);
-  useMusicPriority(rows, index, active && !remote);
+  useMusicPriority(rows, index, active && !listed);
   const reading = useMemo(
     () =>
       !local || !active || sorting || remote
@@ -680,16 +688,21 @@ const WindowPane = memo(function WindowPane({
           move(by);
           return;
         }
-        const next = walk.current?.(pendingFolder || source, by);
+        const next = walk.current?.step(pendingFolder || source, by);
         if (next) {
           pendingFolder = next;
           pick(next);
         }
       },
       press: () => (pendingFolder ? undefined : rows[cursor]),
+      open: (source) => {
+        update({ search: "" });
+        pick(source);
+        walk.current?.reveal(source);
+      },
     });
     return () => bind(number, null);
-  }, [index, rows, select, bind, number, pick, source]);
+  }, [index, rows, select, bind, number, pick, source, update]);
   const filterId = "filter-pane-" + number;
   const dropPreview = useLab("dropPreview");
   const [previewSlot, setPreviewSlot] = useState<HTMLSpanElement | null>(null);
@@ -850,7 +863,7 @@ const WindowPane = memo(function WindowPane({
           <Icon name="search" size={15} />
           <input
             ref={search}
-            placeholder="Title or artist"
+            placeholder="Title, artist or comment"
             aria-label="Search"
             value={p.search}
             onChange={(e) => update({ search: e.target.value })}
@@ -1183,6 +1196,7 @@ const WindowPane = memo(function WindowPane({
           }
         />
       )}
+      {machine && <ComputerBar library={machine} />}
       <div
         className={
           "paneBody" +
@@ -1285,6 +1299,16 @@ const WindowPane = memo(function WindowPane({
                   : remote.tracks.length
                     ? "No shared tracks match these filters."
                     : "This shared playlist is empty."}
+              </div>
+            ) : machine ? (
+              <div className="emptyLibrary" role="status">
+                {machine.list?.problem
+                  ? machine.list.problem.replace(/^Error: /, "")
+                  : machine.list && !machine.list.reading
+                    ? machine.tracks.length
+                      ? "No tracks match these filters."
+                      : "That library has no tracks to show."
+                    : "Reading the list…"}
               </div>
             ) : source.startsWith("room:") ? (
               <div className="emptyLibrary" role="status">
@@ -1545,6 +1569,7 @@ export const Browser = memo(function Browser({
   const crates = useSharedCrates();
   const room = useMemo(() => roomBrowser(crates), [crates]);
   const catalog = useMemo(() => libraryIndex(lib), [lib]);
+  const { computers } = useComputers();
   const byId = catalog.items;
   const keys = useMemo(
     () => keysIn(lib.songs, layout.camelot),
@@ -1601,7 +1626,7 @@ export const Browser = memo(function Browser({
   useImperativeHandle(
     bridge,
     () => ({
-      roomDrop: (token) => room.drops.get(token),
+      roomDrop: (token) => room.drops.get(token) ?? computerRow(token),
       observeFocus: (field) => {
         if (field === lastFocus.current) return;
         lastFocus.current = field;
@@ -1641,6 +1666,13 @@ export const Browser = memo(function Browser({
         apis.current[n]?.focus();
       },
       split: (n) => resize(n),
+      open: (source) => {
+        go(undefined);
+        // The arrows and deck keys work on its tracks at once.
+        if (document.activeElement instanceof HTMLElement)
+          document.activeElement.blur();
+        apis.current[active.current]?.open(source);
+      },
     }),
     [resize, activate, go, state.mode, room],
   );
@@ -1688,6 +1720,7 @@ export const Browser = memo(function Browser({
     const pane = state.panes[i];
     const name =
       room.sources.get(pane.source)?.title ??
+      computers.find((c) => computerSource(c.id) === pane.source)?.name ??
       catalog.byList.get(pane.source)?.name ??
       (pane.source === "other-copies"
         ? "Other copies"

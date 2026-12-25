@@ -18,10 +18,12 @@ VIAddVersionKey /LANG=1033 "LegalCopyright" "Selecta contributors"
   InstallDir "${REHEARSAL}\Programs\Selecta"
   !define STARTENTRY "${REHEARSAL}\Selecta.lnk"
   !define DESKTOPENTRY "${REHEARSAL}\Desktop-Selecta.lnk"
+  !define PROFILE "${REHEARSAL}\Selecta\Data"
 !else
   InstallDir "$LOCALAPPDATA\Programs\Selecta"
   !define STARTENTRY "$SMPROGRAMS\Selecta.lnk"
   !define DESKTOPENTRY "$DESKTOP\Selecta.lnk"
+  !define PROFILE "$LOCALAPPDATA\Selecta\Data"
 !endif
 !include "MUI2.nsh"
 !include "WordFunc.nsh"
@@ -157,24 +159,28 @@ Function .onInit
     Abort
 FunctionEnd
 
+!define TRAYHELP "If Selecta is in the tray, right-click its icon and choose Quit Selecta."
+; Probe an existing file for exclusive access without writing to it.
+!macro CheckFree PATH
+  ${If} ${FileExists} "${PATH}"
+    System::Call 'kernel32::CreateFileW(w "${PATH}", i 0x40000000, i 0, p 0, i 3, i 0x80, p 0) p.r0'
+    StrCmp $0 -1 locked
+    System::Call 'kernel32::CloseHandle(p r0)'
+  ${EndIf}
+!macroend
 Function CheckClosed
-  ; Probe existing programs for exclusive access without writing to them.
-  !macro CheckProgram FILE
-    ${If} ${FileExists} "$INSTDIR\${FILE}"
-      System::Call 'kernel32::CreateFileW(w "$INSTDIR\${FILE}", i 0x40000000, i 0, p 0, i 3, i 0x80, p 0) p.r0'
-      StrCmp $0 -1 locked
-      System::Call 'kernel32::CloseHandle(p r0)'
-    ${EndIf}
-  !macroend
-  !insertmacro CheckProgram "Selecta.exe"
-  !insertmacro CheckProgram "SelectaClock.exe"
-  !insertmacro CheckProgram "SelectaTool.exe"
-  !insertmacro CheckProgram "LibraryReader.exe"
-  !insertmacro CheckProgram "StemEngine\SelectaParts.exe"
+  ; An updated Selecta runs from Versions, not from the program checked
+  ; below. The window and the tray icon both keep this file open.
+  !insertmacro CheckFree "${PROFILE}\window.lock"
+  !insertmacro CheckFree "$INSTDIR\Selecta.exe"
+  !insertmacro CheckFree "$INSTDIR\SelectaClock.exe"
+  !insertmacro CheckFree "$INSTDIR\SelectaTool.exe"
+  !insertmacro CheckFree "$INSTDIR\LibraryReader.exe"
+  !insertmacro CheckFree "$INSTDIR\StemEngine\SelectaParts.exe"
   Return
   locked:
     Call DiscardStaged
-    MessageBox MB_ICONSTOP|MB_OK "Close Selecta and its tools before updating. Setup will leave them running." /SD IDOK
+    MessageBox MB_ICONSTOP|MB_OK "Close Selecta and its tools before updating. ${TRAYHELP} Setup will leave them running." /SD IDOK
     SetErrorLevel 5
     Abort
 FunctionEnd
@@ -314,10 +320,12 @@ Section "Uninstall"
     StrCmp $INSTDIR $0 +2
       Abort "Open the uninstaller from Windows Settings."
   !endif
+  !insertmacro CheckFree "${PROFILE}\window.lock"
   ClearErrors
   Delete "$INSTDIR\Selecta.exe"
   IfErrors 0 +2
-    Abort "Close Selecta before uninstalling."
+  locked:
+    Abort "Close Selecta before uninstalling. ${TRAYHELP}"
   !include "${REMOVE_FILES}"
   Delete "${STARTENTRY}"
   Call un.RemoveDesktopShortcut
@@ -326,6 +334,13 @@ Section "Uninstall"
     StrCmp $0 '"$INSTDIR\Selecta.exe" --invite "%1"' 0 +2
       DeleteRegKey HKCU "Software\Classes\selecta"
     DeleteRegKey HKCU "${REGKEY}"
+    ; Start with Windows, only when it starts this installation.
+    ReadRegStr $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Selecta"
+    StrCpy $1 '"$INSTDIR\'
+    StrLen $2 $1
+    StrCpy $0 $0 $2
+    StrCmp $0 $1 0 +2
+      DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Selecta"
   !endif
   Delete "$INSTDIR\Selecta.install"
   Delete "$INSTDIR\Uninstall.exe"

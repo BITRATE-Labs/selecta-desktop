@@ -9,6 +9,7 @@ use tempfile::NamedTempFile;
 pub(super) struct Store {
     published: Result<Mutex<Arc<Value>>, String>,
     writer: Mutex<()>,
+    limit: std::sync::atomic::AtomicBool,
 }
 
 fn read(root: &Path, name: &str) -> Result<Value> {
@@ -35,6 +36,7 @@ fn save(root: &Path, name: &str, data: &Value) -> Result<()> {
 
 const LIBRARY: &str = "visuals-library.json";
 const PROGRAM: &str = "visuals-program.json";
+const OUTPUT: &str = "visuals-output.json";
 
 impl Store {
     pub(super) fn open(root: &Path) -> Self {
@@ -55,7 +57,14 @@ impl Store {
                 })
                 .map_err(|e| format!("Cannot read {PROGRAM} ({e}). Restore the file or move it aside in your profile, then restart Selecta.")),
             writer: Mutex::default(),
+            // A missing or damaged file must never turn the limit off.
+            limit: std::sync::atomic::AtomicBool::new(
+                read(root, OUTPUT).map_or(true, |v| v["limitFlashing"] != false),
+            ),
         }
+    }
+    pub(super) fn limit_flashing(&self) -> bool {
+        self.limit.load(Ordering::Relaxed)
     }
     pub(super) fn shows(&self) -> Option<Arc<Value>> {
         Some(self.published.as_ref().ok()?.lock().clone())
@@ -99,7 +108,7 @@ impl Store {
                 files.sort();
                 files.dedup();
                 Ok(
-                    json!({"media":files,"layouts":layouts,"shows":&*shows,"library":read(root,LIBRARY)?}),
+                    json!({"media":files,"layouts":layouts,"shows":&*shows,"library":read(root,LIBRARY)?,"limitFlashing":self.limit_flashing()}),
                 )
             }
             Some("import") => {
@@ -151,6 +160,13 @@ impl Store {
                 let _writer = self.writer.lock();
                 save(root, LIBRARY, &v["library"])?;
                 Ok(Value::Null)
+            }
+            Some("limit") => {
+                let on = v["on"].as_bool().context("Missing on")?;
+                let _writer = self.writer.lock();
+                save(root, OUTPUT, &json!({"limitFlashing":on}))?;
+                self.limit.store(on, Ordering::Relaxed);
+                Ok(json!(on))
             }
             Some("take") => {
                 let published = published()?;
@@ -311,6 +327,20 @@ mod tests {
         assert_eq!(list["shows"], json!({"simple":first,"orbit":orbit}));
         assert_eq!(list["library"]["draft"], "private");
         assert_eq!(restored.command(root, &take)?["revision"], 2);
+        Ok(())
+    }
+
+    #[test]
+    fn flashing_is_limited_until_turned_off_and_that_is_remembered() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        let store = Store::open(root);
+        assert!(store.limit_flashing());
+        store.command(root, &json!({"action":"limit","on":false}))?;
+        assert!(!store.limit_flashing() && !Store::open(root).limit_flashing());
+        assert!(store.command(root, &json!({"action":"limit"})).is_err());
+        fs::write(root.join(OUTPUT), "{")?;
+        assert!(Store::open(root).limit_flashing());
         Ok(())
     }
 

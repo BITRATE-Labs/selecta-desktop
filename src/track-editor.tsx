@@ -404,8 +404,11 @@ function EditorWorkspace({
             className="bare"
             key={key}
             data-id={key === "saved" ? "points" + i : "phrase-markers"}
+            // While dirty this saves to the library, so agents need Full.
             data-agent={
-              "deck." + (i + 1) + (key === "saved" ? ".cues" : ".phrases")
+              dirty
+                ? undefined
+                : "deck." + (i + 1) + (key === "saved" ? ".cues" : ".phrases")
             }
             disabled={busy || awaiting}
             aria-pressed={tab === key}
@@ -549,6 +552,8 @@ function EditorWorkspace({
                   <button
                     type="button"
                     disabled={busy}
+                    // Saves the choice and closes the review.
+                    data-agent-confirm
                     onClick={() => {
                       reviews.keep(song.id, imported);
                       close();

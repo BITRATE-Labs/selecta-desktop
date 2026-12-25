@@ -1,9 +1,14 @@
 //! Optional local control for AI agents: loopback HTTP, token in the path,
-//! Host checked, off by default. Same shape as the stage page. Every action
-//! goes through the same `control` command a UI control sends, so all desk
-//! guards apply. Levels: Off, Watch (read), Play (load and move controls).
+//! Host checked. Same shape as the stage page. Every action goes through
+//! the command a UI control sends, so all desk guards apply. Levels: Off,
+//! Watch (read), Play (load and move controls), Full (anything the owner
+//! can do, except account secrets and raising its own access). The level is
+//! a profile setting: Off on a fresh profile, then whatever was chosen last.
 //! App commands use a bounded request with an explicit claim and reply.
 use super::*;
+mod room;
+pub(super) mod session;
+mod settings;
 use std::{
     io::{Read, Write},
     net::{TcpListener, TcpStream},
@@ -31,8 +36,11 @@ pub(super) enum Level {
     Off,
     Watch,
     Play,
-    /// Reserved for the next slice (library writes). Never offered yet.
-    Edit,
+    /// Anything the owner can do in the app: rooms, trust, every setting,
+    /// library edits. Never account secrets, never a higher level. "host"
+    /// is the name an earlier build saved.
+    #[serde(alias = "host")]
+    Full,
 }
 impl Level {
     fn name(self) -> &'static str {
@@ -40,9 +48,68 @@ impl Level {
             Self::Off => "Off",
             Self::Watch => "Watch",
             Self::Play => "Play",
-            Self::Edit => "Play + edit library",
+            Self::Full => "Full",
         }
     }
+}
+/// Where the chosen level is kept, in the profile folder.
+const SAVED: &str = "agent-access.json";
+/// Left by a second launch with `--agent-access` for the running window.
+const HANDOFF: &str = "incoming-agent";
+fn saved_level(root: &Path) -> Level {
+    fs::read(root.join(SAVED))
+        .ok()
+        .and_then(|d| serde_json::from_slice(&d).ok())
+        .unwrap_or_default()
+}
+fn save_level(root: &Path, level: Level) -> Result<()> {
+    let mut temp = tempfile::NamedTempFile::new_in(root)?;
+    serde_json::to_writer(&mut temp, &level)?;
+    temp.persist(root.join(SAVED))?;
+    Ok(())
+}
+fn tint_ok(t: &str) -> bool {
+    t.len() == 7 && t.starts_with('#') && t[1..].bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Access set from the command line: `--agent-access off|watch|play|full`
+/// ("host" also means Full), on its own. Remembered like a choice in the
+/// app. `None` when the flag is absent.
+fn launch_access(args: &[String]) -> Result<Option<Level>> {
+    if !args.iter().any(|a| a == "--agent-access") {
+        return Ok(None);
+    }
+    let usage = "Use --agent-access off|watch|play|full on its own";
+    let [flag, level] = args else {
+        bail!("{usage}")
+    };
+    ensure!(flag == "--agent-access", "{usage}");
+    serde_json::from_value(json!(level))
+        .map(Some)
+        .map_err(|_| anyhow!("{usage}"))
+}
+
+/// `--agent-access` while Selecta already runs: leave the level for the
+/// running window, which applies it within a second. True when handed over.
+pub(crate) fn handoff(root: &Path, args: &[String], running: bool) -> Result<bool> {
+    let Some(level) = launch_access(args)? else {
+        return Ok(false);
+    };
+    if !running {
+        return Ok(false);
+    }
+    let file = root.join(HANDOFF);
+    let mut temp = tempfile::NamedTempFile::new_in(root)?;
+    serde_json::to_writer(&mut temp, &level)?;
+    temp.persist(&file)?;
+    for _ in 0..50 {
+        thread::sleep(Duration::from_millis(100));
+        if !file.try_exists()? {
+            return Ok(true);
+        }
+    }
+    let _ = fs::remove_file(&file);
+    bail!("Selecta did not take the agent access. Choose it in Agent control")
 }
 
 struct Flash {
@@ -57,14 +124,56 @@ struct Event {
     seq: u64,
     /// Milliseconds since 1970.
     ms: u64,
-    /// "agent", or the human input: mouse, keyboard, touch, pen, midi, unknown.
+    /// "agent", or the human input: mouse, keyboard, touch, pen, midi,
+    /// unknown; "human" for a setting or room change from the window.
     who: &'static str,
-    op: Op,
+    /// An engine control.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    op: Option<Op>,
     /// 1-based; absent for mixer-wide controls.
     #[serde(skip_serializing_if = "Option::is_none")]
     deck: Option<usize>,
-    value: f64,
+    /// A room or settings command (`deck_setting`, `manage`, ...), or
+    /// `view` for a window setting.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cmd: Option<String>,
+    /// For a command: its action, setting or key.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    what: Option<String>,
+    #[serde(skip_serializing_if = "Value::is_null")]
+    value: Value,
 }
+/// Whether a command is one `/events` reports.
+pub(super) fn noted(v: &Value) -> bool {
+    v["cmd"].as_str().is_some_and(|c| NOTED.contains(&c))
+}
+/// Commands that change settings or rooms, reported in `/events`. Not
+/// sliders (speakers, local audio, desktop cue level): each step would be
+/// an event and a re-read, and the screen reads those every frame anyway.
+const NOTED: [&str; 22] = [
+    "deck_setting",
+    "start",
+    "stop",
+    "arm_recording",
+    "disarm_recording",
+    "stem_cache",
+    "usage_set",
+    "feature_set",
+    "updates",
+    "midi_options",
+    "audio",
+    "desktop_cue",
+    "previews",
+    "privacy",
+    "sharing",
+    "manage",
+    "lead",
+    "room",
+    "offline",
+    "join",
+    "host",
+    "agent",
+];
 #[derive(Default)]
 struct Log {
     seq: u64,
@@ -93,6 +202,16 @@ pub(super) struct Agent {
     on: AtomicBool,
     log: Mutex<Log>,
     wake: parking_lot::Condvar,
+    /// When the window last asked for work: app actions fail at once
+    /// without a window instead of waiting.
+    window: Mutex<Option<Instant>>,
+    /// Counts setting and room changes, so the window can re-read what it
+    /// shows.
+    revision: AtomicU64,
+    /// Closes the window, set when it opens.
+    close: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>>,
+    /// A checked `/quit` is closing the window: don't ask again.
+    leaving: AtomicBool,
 }
 struct AppRequest {
     id: u64,
@@ -104,7 +223,7 @@ impl Agent {
         if let Some(id) = v.get("agentRequest") {
             let inner = self.inner.lock();
             ensure!(
-                inner.level == Level::Play
+                inner.level >= Level::Play
                     && inner
                         .pending
                         .as_ref()
@@ -115,6 +234,7 @@ impl Agent {
         Ok(())
     }
     pub(super) fn pending_id(&self) -> Option<u64> {
+        *self.window.lock() = Some(Instant::now());
         let inner = self.inner.lock();
         let request = inner.pending.as_ref()?;
         request.command.as_ref().map(|_| request.id)
@@ -141,6 +261,18 @@ impl Agent {
         route: &str,
         input: Value,
     ) -> Result<(Value, String)> {
+        // A modal Windows dialog stops the window answering: say so.
+        let stuck = |text: &'static str| {
+            #[cfg(windows)]
+            if !crate::dialogs::open().is_empty() {
+                return "A Windows dialog is open. Read GET /dialog and answer it first";
+            }
+            text
+        };
+        ensure!(
+            self.window_answers(),
+            stuck("The Selecta window is not answering. Open it and retry")
+        );
         let (reply, receive) = std::sync::mpsc::channel();
         let id = self.seq.fetch_add(1, Ordering::Relaxed) + 1;
         {
@@ -164,11 +296,18 @@ impl Agent {
         if inner.pending.as_ref().is_some_and(|r| r.id == id) {
             inner.pending = None;
         }
-        let response = result.context("App did not confirm. Check state before retrying")?;
+        let response = result
+            .map_err(|_| anyhow!(stuck("App did not confirm. Check state before retrying")))?;
         if let Some(error) = response["error"].as_str() {
             bail!("{error}");
         }
         Ok((response["result"].clone(), String::new()))
+    }
+
+    pub(super) fn window_answers(&self) -> bool {
+        self.window
+            .lock()
+            .is_some_and(|t| t.elapsed() < Duration::from_secs(3))
     }
 
     pub(super) fn enabled(&self) -> bool {
@@ -189,25 +328,88 @@ impl Agent {
         } else {
             m.input.label()
         };
-        let ms = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| d.as_millis() as u64);
-        let mut log = self.log.lock();
-        log.seq += 1;
-        let event = Event {
-            seq: log.seq,
+        let ms = now_ms();
+        self.push(Event {
+            seq: 0,
             ms,
             who,
-            op: m.op,
+            op: Some(m.op),
             deck: row(m.op).deck.then_some(m.side + 1),
-            value: m.value,
-        };
+            cmd: None,
+            what: None,
+            value: json!(m.value),
+        });
+    }
+    fn push(&self, mut event: Event) {
+        let mut log = self.log.lock();
+        log.seq += 1;
+        event.seq = log.seq;
         log.ring.push_back(event);
         if log.ring.len() > RING {
             log.ring.pop_front();
         }
         drop(log);
         self.wake.notify_all();
+    }
+    /// A setting or room command that succeeded, from the window or an
+    /// agent. Only plain fields are kept: never an invite or a token.
+    pub(super) fn note_command(&self, v: &Value) {
+        let cmd = v["cmd"].as_str().unwrap_or_default();
+        if !NOTED.contains(&cmd)
+            || (cmd == "updates" && matches!(v["action"].as_str(), None | Some("status")))
+            || (cmd == "sharing" && !matches!(v["action"].as_str(), Some("save" | "room_share")))
+            || (cmd == "room" && v["startupCheck"] == true)
+            || (cmd == "agent" && v.get("level").is_none() && v["stop"] != true)
+        {
+            return;
+        }
+        self.revision.fetch_add(1, Ordering::Relaxed);
+        if !self.on.load(Ordering::Relaxed) {
+            return;
+        }
+        let what = ["setting", "action", "op", "name", "policy"]
+            .iter()
+            .find_map(|k| v[k].as_str().map(str::to_owned))
+            .or_else(|| v["change"]["action"].as_str().map(str::to_owned));
+        let value = ["on", "enabled", "value", "level", "limit", "stop"]
+            .iter()
+            .map(|k| &v[k])
+            .find(|x| {
+                x.is_boolean()
+                    || x.is_number()
+                    || (x.is_string() && x.as_str().is_some_and(|s| s.len() <= 16))
+            })
+            .cloned()
+            .or_else(|| v["change"]["enabled"].as_bool().map(Value::Bool))
+            .unwrap_or(Value::Null);
+        self.push(Event {
+            seq: 0,
+            ms: now_ms(),
+            who: if ACTING.get() { "agent" } else { "human" },
+            op: None,
+            deck: None,
+            cmd: Some(cmd.to_owned()),
+            what,
+            value,
+        });
+    }
+    /// A window setting an agent changed.
+    fn note_setting(&self, key: &str, who: &'static str) {
+        self.revision.fetch_add(1, Ordering::Relaxed);
+        self.push(Event {
+            seq: 0,
+            ms: now_ms(),
+            who,
+            op: None,
+            deck: None,
+            cmd: Some("view".into()),
+            what: Some(key.to_owned()),
+            value: Value::Null,
+        });
+    }
+    /// Setting and room changes so far, for the window's snapshot.
+    pub(super) fn revision(&self) -> u64 {
+        self.revision.load(Ordering::Relaxed)
     }
     fn flash(&self, target: Option<String>, tint: Option<&str>) {
         let Some(target) = target else { return };
@@ -239,6 +441,12 @@ impl Agent {
             )
         })
     }
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
 }
 
 /// The on-screen control (`data-midi` id) an engine op flashes, if any.
@@ -367,7 +575,7 @@ pub(super) fn row(op: Op) -> Row {
             Some((0., 1.)),
             "reject",
             true,
-            "Eject; 1 ejects a playing deck only if live eject is on",
+            "Eject your deck, also in a room; 1 ejects a playing deck, solo only, if live eject is on",
         ),
         Ready => r(
             "ready",
@@ -1267,27 +1475,150 @@ pub(super) const OPS: [Op; 101] = {
 };
 fn controls() -> Value {
     json!({
-        "note": "Send these in POST /do as engine changes: {\"op\", \"side\" (0-based), \"value\"}. id and rev are filled in from the deck. Named commands allowed: phones (cue, master, sample, blend, level), midi_view (quant), dual.",
-        "app":{"visuals":"GET /visuals","scene":"POST /scene {action: preview or take, venue: simple or orbit, name, fadeMs?}","selectors":"GET /ui","activate":"POST /click {selector}"},
+        "note": "Send these in POST /do as engine changes: {\"op\", \"side\" (0-based), \"value\"}. id and rev are filled in from the deck. Named commands at Play: phones (cue, master, sample, blend, level), midi_view (quant), dual. At Full, any app command in docs/Agent-coverage.md; one that deletes data or ends something in use needs \"confirm\": true. Leave a room with POST /room/leave.",
+        "app":{"visuals":"GET /visuals","scene":"POST /scene {action: preview or take, venue: simple or orbit, name, fadeMs?}","selectors":"GET /ui","activate":"POST /click {selector}","act":"POST /act {selector, action: click|set|choose|type|key|drag, value?, to?}"},
         "controls": OPS.iter().map(|&op| row(op)).collect::<Vec<_>>(),
     })
 }
 
-/// Ops an agent may never send in this slice: system, handoff, grid edits
-/// (library data) and stem quality.
-fn not_for_agents(op: Op) -> Option<&'static str> {
+/// Every route: the level it needs and whether it takes a POST body.
+/// `None` is not found. `/settings` reads at Watch and writes at Play or
+/// Full by key. `/access` only lowers the level.
+fn route_level(method: &str, path: &str) -> Option<(Level, bool)> {
+    Some(match path {
+        "settings" if method == "POST" => (Level::Play, true),
+        "sharing" | "playlists" | "dialog" if method == "POST" => (Level::Full, true),
+        "state" | "controls" | "library" | "events" | "ui" | "visuals" | "room" | "settings"
+        | "playlists" | "dialog" => (Level::Watch, false),
+        "sharing" => (Level::Full, false),
+        p if p.starts_with("track/") => (Level::Watch, false),
+        "wait" | "access" => (Level::Watch, true),
+        "do" | "load" | "click" | "act" | "scene" => (Level::Play, true),
+        "room/host" | "room/settings" | "room/person" | "room/leave" | "record" | "quit" => {
+            (Level::Full, true)
+        }
+        _ => return None,
+    })
+}
+
+/// Ops an agent may not send at this level: system ops never, and below
+/// Full handoff, grid edits (library data) and stem quality.
+fn not_for_agents(op: Op, level: Level) -> Option<&'static str> {
     use Op::*;
     match op {
         Ready | Retry | Resume => Some("is internal to the engine"),
-        Claim | Offer | Decline | Release => Some("passes a deck between DJs"),
-        Grid => Some("edits the beatgrid, which is library data"),
-        DetailedParts => Some("is changed from the deck"),
+        _ if level >= Level::Full => None,
+        Claim | Offer | Decline | Release => Some("passes a deck between DJs. It needs Full"),
+        Grid => Some("edits the beatgrid, which is library data. It needs Full"),
+        DetailedParts => Some("is changed from the deck. It needs Full"),
         _ => None,
     }
 }
+/// Commands refused at every level, and why: account secrets, the agent's
+/// own access, the window's internals and test hooks.
+fn never(cmd: &str, v: &Value) -> Option<&'static str> {
+    let op = v["op"].as_str().unwrap_or_default();
+    Some(match cmd {
+        "agent" => "an agent never raises its own access. Lower it with POST /access",
+        "agent_bridge" => "it is the window's half of /ui, /act and /scene",
+        // Engine changes go through the checked path: {op, side, value}.
+        "control" => "send engine changes as {\"op\", \"side\", \"value\"}",
+        "soundcloud_connect" => "it signs in to an account",
+        "selecta" if matches!(op, "connect" | "disconnect") => {
+            "it signs in to or out of an account"
+        }
+        "beatport" if matches!(op, "signin" | "cancel_signin" | "disconnect") => {
+            "it signs in to or out of an account"
+        }
+        "computers" if matches!(v["action"].as_str(), Some("offer" | "join" | "decide")) => {
+            "pairing opens a whole library to another computer. The DJ does it in Settings"
+        }
+        "usage_set" if !v["choice"]["project_token"].is_null() => {
+            "the analytics project token is a secret"
+        }
+        c if c.starts_with("qa_") => "it is for tests only",
+        // The window's own: a native dialog would block the DJ's screen,
+        // and the rest feed what the screen draws.
+        "playlist_pick" => {
+            "it opens a file dialog on the DJ's screen. Import by path with POST /playlists"
+        }
+        "recordings" if v["action"] == "choose" && v["path"].is_null() => {
+            "it opens a folder dialog on the DJ's screen. Send path"
+        }
+        "snapshot" => "it drains what the screen reads. Use GET /state",
+        "shown" | "buffer_hints" => "the window sends it to draw itself",
+        _ => return None,
+    })
+}
+/// Requests that end or replace something the DJ is using: a recording,
+/// a feed, a device, the room's owner, a set of tracks or trust. They need
+/// `"confirm": true` at Full, like deletions.
+fn ends(cmd: &str, v: &Value) -> bool {
+    let action = v["action"]
+        .as_str()
+        .or(v["change"]["action"].as_str())
+        .unwrap_or_default();
+    match cmd {
+        "stop" | "disarm_recording" | "audio" | "midi_patch" | "review" | "retry" | "join"
+        | "host" => true,
+        "obs" | "devices" => v["enable"] == false,
+        "obs_control" => matches!(action, "forget" | "disconnect"),
+        "manage" => matches!(action, "transfer" | "revoke" | "propose"),
+        "stem_cache" => !v["limit"].is_null(),
+        "playlist" => matches!(action, "replace" | "exclude" | "additions"),
+        "updates" => action == "restart",
+        "sharing" => action == "save",
+        _ => false,
+    }
+}
+/// True when a request removes the DJ's data: the app asks before these.
+fn deletes(cmd: &str, v: &Value) -> bool {
+    const WORDS: [&str; 7] = [
+        "delete", "remove", "clear", "forget", "trash", "unbind", "unlink",
+    ];
+    // Any part of a name: `remove_rows`, and `music_remove` too.
+    fn word(s: &str) -> bool {
+        s.split('_').any(|p| WORDS.iter().any(|w| p.starts_with(w)))
+    }
+    fn any(v: &Value, depth: u8) -> bool {
+        v.as_object().is_some_and(|o| {
+            o.iter().any(|(k, x)| {
+                k != "cmd"
+                    && ((word(k) && !x.is_null() && *x != false)
+                        || x.as_str().is_some_and(word)
+                        || (depth > 0 && any(x, depth - 1)))
+            })
+        })
+    }
+    word(cmd) || any(v, 1)
+}
 /// Named commands an agent may send in `/do`, and why the rest are refused.
-fn named(cmd: &str, v: &Value) -> Result<Value> {
+fn named(cmd: &str, v: &Value, level: Level) -> Result<Value> {
     let refuse = |why: &str| Err(anyhow!("\"{cmd}\" is refused: {why}"));
+    if let Some(why) = never(cmd, v) {
+        return refuse(why);
+    }
+    if level >= Level::Full && !matches!(cmd, "phones" | "midi_view" | "dual") {
+        // Leaving or closing goes through POST /room/leave, which checks
+        // for a playing deck and a room that follows this clock.
+        if cmd == "offline" || (cmd == "manage" && v["change"]["action"] == "close_room") {
+            return refuse("use POST /room/leave, which checks the set first");
+        }
+        ensure!(
+            !deletes(cmd, v) || v["confirm"] == true,
+            "\"{cmd}\" deletes data. Send \"confirm\": true, as the app asks first"
+        );
+        ensure!(
+            !ends(cmd, v) || v["confirm"] == true,
+            "\"{cmd}\" ends or replaces something in use. Send \"confirm\": true"
+        );
+        let mut out = v.clone();
+        if let Some(o) = out.as_object_mut() {
+            o.remove("confirm");
+        }
+        return Ok(out);
+    }
+    let full = "it needs Full. Choose Full under Settings > Privacy > Agent control";
     match cmd {
         "phones" => {
             let op = v["op"].as_str().unwrap_or_default();
@@ -1305,33 +1636,39 @@ fn named(cmd: &str, v: &Value) -> Result<Value> {
         }
         "midi_view" => Ok(json!({"cmd": "midi_view", "side": v["side"], "quant": v["quant"]})),
         "dual" => Ok(json!({"cmd": "dual", "side": v["side"]})),
-        "cues" | "pads" | "bank" | "playlist" | "privacy" | "edit" | "link" | "moment"
-        | "record_flag" | "import" | "prepare_local" | "xml" | "analysis" => {
-            refuse("it saves library data, which agents cannot change yet")
-        }
-        "audio" | "local_audio" | "desktop_cue" | "desktop_cue_level" | "speakers" | "devices"
-        | "headset" | "midi_patch" | "learn" | "unbind" | "binding" | "midi_options"
-        | "calibrate" | "midi_check" => refuse("it touches audio or MIDI devices or mappings"),
-        "updates" | "usage_set" | "feature_set" | "deck_setting" => {
-            refuse("it changes app settings or updates")
-        }
-        "beatport" | "selecta" | "selecta_apply" | "vrdex" | "vrdex_sets" => {
-            refuse("it uses an account")
-        }
-        "join" | "host" | "room" | "offline" | "manage" | "lead" | "react" | "preview"
-        | "cancel_room" => refuse("it changes rooms"),
-        c if c.starts_with("qa_") => refuse("it is for tests only"),
-        _ => refuse("it is not on the agent allowlist"),
+        "deck_setting" => refuse("use POST /settings"),
+        _ => refuse(full),
     }
 }
 
 // --- HTTP ---------------------------------------------------------------
 
+/// `PER_SECOND` requests a second, and at most that many at once.
+struct Bucket {
+    at: Instant,
+    left: f64,
+}
+impl Bucket {
+    fn new(at: Instant) -> Self {
+        Self {
+            at,
+            left: PER_SECOND,
+        }
+    }
+    fn take(&mut self, now: Instant) -> bool {
+        let passed = now.saturating_duration_since(self.at).as_secs_f64();
+        self.left = (self.left + passed * PER_SECOND).min(PER_SECOND);
+        self.at = self.at.max(now);
+        let ok = self.left >= 1.;
+        self.left -= f64::from(u8::from(ok));
+        ok
+    }
+}
 struct Shared {
     stop: AtomicBool,
     clients: AtomicUsize,
     token: String,
-    bucket: Mutex<(Instant, f64)>,
+    bucket: Mutex<Bucket>,
 }
 pub(super) struct Link {
     url: String,
@@ -1445,20 +1782,13 @@ fn serve(mut stream: TcpStream, shared: &Shared, desk: &Weak<Desk>) -> Result<()
     else {
         return reply(&mut stream, 404, &json!({"error": "Not found"}));
     };
-    {
-        let mut b = shared.bucket.lock();
-        let now = Instant::now();
-        b.1 = (b.1 + now.duration_since(b.0).as_secs_f64() * PER_SECOND).min(PER_SECOND);
-        b.0 = now;
-        if b.1 < 1. {
-            drop(b);
-            return reply(
-                &mut stream,
-                429,
-                &json!({"error": "Slow down: about 50 requests a second"}),
-            );
-        }
-        b.1 -= 1.;
+    let allowed = shared.bucket.lock().take(Instant::now());
+    if !allowed {
+        return reply(
+            &mut stream,
+            429,
+            &json!({"error": "Slow down: about 50 requests a second"}),
+        );
     }
     let Some(desk) = desk.upgrade() else {
         return reply(&mut stream, 503, &json!({"error": "Closing"}));
@@ -1510,7 +1840,7 @@ impl Link {
             stop: AtomicBool::new(false),
             clients: AtomicUsize::new(0),
             token,
-            bucket: Mutex::new((Instant::now(), PER_SECOND)),
+            bucket: Mutex::new(Bucket::new(Instant::now())),
         });
         let worker = shared.clone();
         let task = thread::Builder::new()
@@ -1615,6 +1945,7 @@ impl Desk {
             "Agent control is not available in this build"
         );
         let mut inner = self.agent.inner.lock();
+        let before = inner.level;
         if v["stop"] == true && inner.level != Level::Off {
             inner.pending = None;
             inner.link = None;
@@ -1623,10 +1954,6 @@ impl Desk {
             crate::logs::line("agent: stopped by the DJ, now Watch with a new address");
         } else if let Some(level) = v.get("level") {
             let level: Level = serde_json::from_value(level.clone())?;
-            ensure!(
-                level != Level::Edit,
-                "Library editing for agents is not available yet"
-            );
             if level == Level::Off {
                 if inner.link.take().is_some() {
                     // Rotate the token so the old address stops working for good.
@@ -1642,14 +1969,87 @@ impl Desk {
             }
             inner.level = level;
         }
+        if v.get("level").is_some() || v["stop"] == true {
+            save_level(&self.root, inner.level)?;
+        }
         self.agent
             .on
             .store(inner.level != Level::Off, Ordering::Relaxed);
+        if inner.level != before {
+            self.agent.revision.fetch_add(1, Ordering::Relaxed);
+        }
         Ok(json!({
             "level": inner.level,
             "url": inner.link.as_ref().map(|l| &l.url),
             "last_ms": inner.last.map(|t| t.elapsed().as_millis() as u64),
         }))
+    }
+
+    /// Before the window opens: the level from the command line
+    /// (`launch_access`, remembered as if chosen in Agent control), or the
+    /// one saved in this profile. A fresh profile stays Off.
+    pub(crate) fn agent_start(self: &Arc<Self>, args: &[String]) -> Result<()> {
+        if let Some(level) = launch_access(args)? {
+            let before = saved_level(&self.root);
+            self.agent(&json!({ "level": level }))?;
+            crate::logs::line(&format!("agent: {} set at launch", level.name()));
+            self.raised(before, level);
+        } else {
+            let level = saved_level(&self.root);
+            if level != Level::Off
+                && let Err(e) = self.agent(&json!({ "level": level }))
+            {
+                crate::logs::line(&format!("agent: could not restore {}. {e:#}", level.name()));
+            }
+        }
+        Ok(())
+    }
+
+    /// A level left by a second launch (`handoff`), applied like a choice
+    /// in Agent control. Polled by the window's own thread.
+    pub(crate) fn agent_handoff(self: &Arc<Self>) {
+        let file = self.root.join(HANDOFF);
+        let Ok(data) = fs::read(&file) else { return };
+        let before = self.agent.level();
+        match serde_json::from_slice::<Level>(&data) {
+            Ok(level) => match self.agent(&json!({ "level": level })) {
+                Ok(_) => {
+                    crate::logs::line(&format!("agent: {} set by a second launch", level.name()));
+                    self.raised(before, level);
+                }
+                Err(e) => crate::logs::line(&format!("agent: hand-off failed. {e:#}")),
+            },
+            Err(_) => crate::logs::line("agent: unreadable hand-off ignored"),
+        }
+        let _ = fs::remove_file(file);
+    }
+
+    /// Says so on screen when a launch or a second launch raised access,
+    /// so the DJ never finds it raised without being told.
+    fn raised(&self, before: Level, now: Level) {
+        if now > before {
+            self.warn(format!(
+                "Agent access is now {}. Change it in Settings > Privacy",
+                now.name()
+            ));
+        }
+    }
+
+    /// `POST /access {level}`: an agent may lower its own access, never
+    /// raise it. Lowering to Off ends this address.
+    fn agent_access(self: &Arc<Self>, v: &Value, level: Level) -> Result<(Value, String)> {
+        let want: Level = serde_json::from_value(v["level"].clone())
+            .context("Send {\"level\": \"off\", \"watch\" or \"play\"}")?;
+        // Checked against the level now, not when the request arrived: a
+        // DJ's Off in between is never undone.
+        let now = self.agent.level();
+        ensure!(
+            want <= level && want <= now,
+            "Refused: an agent never raises its own access. The DJ chooses {} in Agent control",
+            want.name()
+        );
+        let out = self.agent_act(json!({"cmd": "agent", "level": want}))?;
+        Ok((json!({"level": out["level"]}), want.name().to_owned()))
     }
 
     fn agent_route(
@@ -1668,36 +2068,11 @@ impl Desk {
         let query: HashMap<String, String> = url::form_urlencoded::parse(query.as_bytes())
             .into_owned()
             .collect();
-        let (need, post) = match path {
-            "state" | "controls" | "library" | "events" | "ui" | "visuals" => (Level::Watch, false),
-            p if p.starts_with("track/") => (Level::Watch, false),
-            "wait" => (Level::Watch, true),
-            "do" | "load" | "click" | "scene" => (Level::Play, true),
-            _ => return (404, json!({"error": "Not found"}), String::new()),
+        let Some((mut need, post)) = route_level(method, path) else {
+            return (404, json!({"error": "Not found"}), String::new());
         };
         if (method == "POST") != post {
             return (405, json!({"error": "Wrong method"}), String::new());
-        }
-        if level < need {
-            return (
-                403,
-                json!({
-                    "error": format!(
-                        "Agent control is set to {}. Choose {} under Audio outputs > OBS > Agent control to allow this.",
-                        level.name(),
-                        need.name()
-                    ),
-                    "need": need,
-                }),
-                String::new(),
-            );
-        }
-        if shared.stop.load(Ordering::Acquire) {
-            return (
-                403,
-                json!({"error": "Agent access was stopped"}),
-                String::new(),
-            );
         }
         let input = if post {
             match serde_json::from_slice::<Value>(body) {
@@ -1713,11 +2088,73 @@ impl Desk {
         } else {
             Value::Null
         };
+        // Room buttons start network sessions or change people, "host." ones
+        // leave a room or finish a recording the DJ started, and keys reach
+        // library shortcuts: Full only.
+        if matches!(path, "click" | "act")
+            && (input["action"] == "key"
+                || input["selector"]
+                    .as_str()
+                    .is_some_and(|s| s.starts_with("room.") || s.starts_with("host.")))
+        {
+            need = Level::Full;
+        }
+        if level < need {
+            return (
+                403,
+                json!({
+                    "error": format!(
+                        "Agent control is set to {}. Choose {} under Settings > Privacy > Agent control to allow this.",
+                        level.name(),
+                        need.name()
+                    ),
+                    "need": need,
+                }),
+                String::new(),
+            );
+        }
+        if shared.stop.load(Ordering::Acquire) {
+            return (
+                403,
+                json!({"error": "Agent access was stopped"}),
+                String::new(),
+            );
+        }
         let num = |k: &str| query.get(k).and_then(|v| v.parse::<u64>().ok());
         let result = match path {
-            "scene" | "click" | "ui" | "visuals" => {
+            "scene" | "click" | "act" | "ui" | "visuals" => {
+                let mut input = input;
+                if matches!(path, "ui" | "act" | "click") {
+                    // The window offers every control at Full, tagged ones below.
+                    input = if input.is_object() { input } else { json!({}) };
+                    input["level"] = json!(level);
+                }
                 self.agent.app_action(shared, need, path, input)
             }
+            "room" => self
+                .room_view(level >= Level::Full)
+                .map(|v| (v, String::new())),
+            "room/host" => self.agent_host(&input),
+            "room/settings" => self.agent_room_settings(&input),
+            "room/person" => self.agent_person(&input),
+            "room/leave" => self.agent_leave(&input),
+            "sharing" if post => self.agent_sharing_save(&input),
+            "sharing" => self
+                .sharing
+                .lock()
+                .agent_view(self)
+                .map(|v| (v, String::new())),
+            "playlists" if post => self.agent_lists_edit(&input),
+            "playlists" => self
+                .agent_lists(query.get("key").map(String::as_str))
+                .map(|v| (v, String::new())),
+            "dialog" if post => self.agent_answer(&input, shared),
+            "dialog" => self.agent_dialog(level, shared),
+            "record" => self.agent_record(&input),
+            "quit" => self.agent_quit(&input),
+            "access" => self.agent_access(&input, level),
+            "settings" if post => self.agent_set(&input, level, shared),
+            "settings" => self.agent_settings(shared),
             "state" => self.agent_state().map(|v| (v, String::new())),
             "controls" => Ok((controls(), String::new())),
             "library" => self
@@ -1734,8 +2171,11 @@ impl Desk {
         match result {
             Ok((v, summary)) => (200, v, summary),
             Err(e) => {
-                let status = if format!("{e}").starts_with("Too many") {
+                let text = format!("{e}");
+                let status = if text.starts_with("Too many") {
                     429
+                } else if text.starts_with("Refused") {
+                    403
                 } else {
                     400
                 };
@@ -1997,10 +2437,10 @@ impl Desk {
         let i = deck.unwrap_or(1) - 1;
         let start = Instant::now();
         loop {
-            let (frame, board) = {
+            let (frame, board, plan) = {
                 let mode = self.mode.lock();
                 let live = mode.session()?.live.lock();
-                (live.mix.frame, live.mix.board)
+                (live.mix.frame, live.mix.board, live.mix.forecast().2)
             };
             let d = *board.decks.get(i).context("Unknown deck")?;
             let clock = musical(&d);
@@ -2010,7 +2450,9 @@ impl Desk {
                     .is_some_and(|want| have.as_f64().is_some_and(|h| h >= want))
             };
             let met = match kind.as_str() {
-                "deck_ready" => d.ready(),
+                // A load just accepted is in the plan before it is on the
+                // deck: the track it replaces must not count as ready.
+                "deck_ready" => d.ready() && (plan.decks[i].id, plan.decks[i].rev) == (d.id, d.rev),
                 "deck_at" => {
                     ensure!(
                         ["bar", "beat", "pos"].iter().any(|k| arg[k].is_number()),
@@ -2052,7 +2494,13 @@ impl Desk {
         }
         ACTING.set(true);
         let _reset = Reset;
-        self.dispatch(request)
+        let computers = request["cmd"] == "computers";
+        let mut answer = self.dispatch(request)?;
+        // A pairing code is for the DJ's eyes only.
+        if computers && let Some(offer) = answer["offer"].as_object_mut() {
+            offer.remove("code");
+        }
+        Ok(answer)
     }
 
     fn agent_do(self: &Arc<Self>, v: &Value) -> Result<(Value, String)> {
@@ -2066,16 +2514,12 @@ impl Desk {
         );
         let tint = match v["tint"].as_str() {
             Some(t) => {
-                ensure!(
-                    t.len() == 7
-                        && t.starts_with('#')
-                        && t[1..].bytes().all(|b| b.is_ascii_hexdigit()),
-                    "tint must look like #rrggbb"
-                );
+                ensure!(tint_ok(t), "tint must look like #rrggbb");
                 Some(t)
             }
             None => None,
         };
+        let level = self.agent.level();
         // Parse and check everything first: refuse the whole request on a
         // refusal, a bad field or a change the engine would reject.
         enum Plan {
@@ -2092,7 +2536,7 @@ impl Desk {
         for (n, a) in actions.iter().enumerate() {
             let fail = |e: anyhow::Error| anyhow!("Action {}: {e:#}. Nothing was done.", n + 1);
             if let Some(cmd) = a["cmd"].as_str() {
-                let request = named(cmd, a).map_err(fail)?;
+                let request = named(cmd, a, level).map_err(fail)?;
                 let side = a["side"].as_u64().map(|s| s as usize);
                 let target = match (cmd, a["op"].as_str(), side) {
                     ("phones", Some("cue"), Some(i)) if i < 26 => {
@@ -2111,7 +2555,7 @@ impl Desk {
             let mut m: Change = serde_json::from_value(a.clone())
                 .map_err(|e| fail(anyhow!("not an engine change ({e})")))?;
             m.input = InputSource::Unknown;
-            if let Some(why) = not_for_agents(m.op) {
+            if let Some(why) = not_for_agents(m.op, level) {
                 return Err(fail(anyhow!("{:?} {why}", m.op)));
             }
             ensure!(m.side < trial.decks.len(), "Action {}: unknown deck", n + 1);
@@ -2161,10 +2605,10 @@ impl Desk {
                 }
             };
             match outcome {
-                Ok(_) => {
+                Ok(answer) => {
                     self.agent.flash(target, tint);
                     changed += usize::from(matches!(plan, Plan::Change(_)));
-                    results.push(json!({"accepted": true}));
+                    results.push(json!({"accepted": true, "value": answer}));
                 }
                 Err(e) => {
                     failed = true;
@@ -2174,9 +2618,23 @@ impl Desk {
         }
         // The coordinator queues accepted changes on its own thread. Read
         // back once they are all in the plan (or after a second).
-        let until = Instant::now() + Duration::from_secs(1);
-        while sequence()? < before + changed as u64 && Instant::now() < until {
+        let from = Instant::now();
+        while sequence()? < before + changed as u64 && from.elapsed() < Duration::from_secs(1) {
             thread::sleep(Duration::from_millis(2));
+        }
+        // Other DJs' moves count in that number too, and the room clock has
+        // the last word on an eject: wait for the deck itself.
+        let kept = |m: &Change, board: &Board| {
+            m.op == Op::Unload && (board.decks[m.side].id, board.decks[m.side].rev) == (m.id, m.rev)
+        };
+        while from.elapsed() < Duration::from_secs(2) {
+            let board = self.mode.lock().session()?.planned();
+            if !plans.iter().zip(&results).any(|(plan, result)| {
+                result["accepted"] == true && matches!(plan, Plan::Change(m) if kept(m, &board))
+            }) {
+                break;
+            }
+            thread::sleep(Duration::from_millis(5));
         }
         let (board, phones) = {
             let mode = self.mode.lock();
@@ -2188,12 +2646,29 @@ impl Desk {
             if result["accepted"] != true {
                 continue;
             }
+            if let Plan::Change(m) = plan
+                && kept(m, &board)
+            {
+                failed = true;
+                *result = json!({"accepted": false, "error": "The room has not ejected this deck. Read /state before retrying"});
+                continue;
+            }
             result["value"] = match plan {
                 Plan::Change(m) => readback(m, &board),
                 Plan::Named(r, _) => match r["cmd"].as_str() {
                     Some("phones") => json!(phones),
                     Some("midi_view") => json!(self.pads.lock().quant),
-                    _ => json!(self.pads.lock().dual),
+                    Some("dual") => json!(self.pads.lock().dual),
+                    // The feed address carries its token.
+                    Some("obs") => {
+                        let mut x = result["value"].take();
+                        if let Some(o) = x.as_object_mut() {
+                            o.remove("url");
+                        }
+                        x
+                    }
+                    // Any other command answers for itself.
+                    _ => result["value"].take(),
                 },
             };
         }
@@ -2205,11 +2680,12 @@ impl Desk {
 
     fn agent_load(self: &Arc<Self>, v: &Value) -> Result<(Value, String)> {
         let id: Id = field(v, "id")?;
-        let side = {
+        let (side, before) = {
             let mode = self.mode.lock();
             let s = mode.session()?;
-            let count = s.planned().decks.len();
-            match v["deck"].as_u64() {
+            let decks = s.planned().decks;
+            let count = decks.len();
+            let side = match v["deck"].as_u64() {
                 Some(n) => {
                     ensure!(
                         n >= 1 && (n as usize) <= count,
@@ -2218,27 +2694,30 @@ impl Desk {
                     n as usize - 1
                 }
                 None => self.first_free_deck(s)?.0,
-            }
+            };
+            (side, decks[side].rev)
         };
         let mut m = Change::new(side, Op::Select, 0.);
         m.id = id;
         m.empty_only = v["deck"].is_null();
         self.agent_act(json!({"cmd": "control", "change": m}))?;
         // The selection is numbered and queued; it reaches the plan shortly.
+        // The deck may already hold this track: only a new revision counts.
         let until = Instant::now() + Duration::from_secs(2);
         let d = loop {
             let d = self.mode.lock().session()?.planned().decks[side];
-            if d.id == id || Instant::now() > until {
+            if (d.id == id && d.rev != before) || Instant::now() > until {
                 break d;
             }
             thread::sleep(Duration::from_millis(5));
         };
-        ensure!(d.id == id, "The deck changed before the track loaded");
+        ensure!(
+            d.id == id && d.rev != before,
+            "The deck changed before the track loaded"
+        );
         self.agent.flash(
             flash_target(Op::Select, side, 0.),
-            v["tint"]
-                .as_str()
-                .filter(|t| t.len() == 7 && t.starts_with('#')),
+            v["tint"].as_str().filter(|t| tint_ok(t)),
         );
         Ok((
             json!({"deck": side + 1, "rev": d.rev, "ready": d.ready()}),
@@ -2248,4 +2727,4 @@ impl Desk {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

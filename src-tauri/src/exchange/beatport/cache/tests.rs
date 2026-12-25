@@ -277,7 +277,32 @@ fn account_copy_wins_and_only_unlisted_cache_lists_are_removed() {
     assert_eq!(plain["bp-playlist-1"].listed, None);
 }
 
+/// Processor time this thread has used. Unlike a clock on the wall it stands
+/// still while other programs have the processor or the disk is slow.
+#[cfg(windows)]
+fn cpu_time() -> std::time::Duration {
+    use windows_sys::Win32::{
+        Foundation::FILETIME,
+        System::Threading::{GetCurrentThread, GetThreadTimes},
+    };
+    let [mut created, mut ended, mut kernel, mut user] = [FILETIME::default(); 4];
+    // SAFETY: the pseudo handle is this thread and all four outputs are valid.
+    let ok = unsafe {
+        GetThreadTimes(
+            GetCurrentThread(),
+            &mut created,
+            &mut ended,
+            &mut kernel,
+            &mut user,
+        )
+    };
+    assert_ne!(ok, 0);
+    let ticks = |t: FILETIME| (u64::from(t.dwHighDateTime) << 32) | u64::from(t.dwLowDateTime);
+    std::time::Duration::from_nanos((ticks(kernel) + ticks(user)) * 100)
+}
+
 // About 150 playlists and 11,000 rows, the size of a large account.
+#[cfg(windows)]
 #[test]
 fn large_cache_reads_quickly() {
     let dir = tempfile::tempdir().unwrap();
@@ -308,17 +333,17 @@ fn large_cache_reads_quickly() {
         .unwrap();
     }
     fs::write(dir.path().join("upl"), upl + "</rekordbox>").unwrap();
-    let started = std::time::Instant::now();
+    let started = cpu_time();
     let lists = read(dir.path()).unwrap();
-    let read_time = started.elapsed();
+    let read_time = cpu_time() - started;
     let mut sets = BTreeMap::new();
     assert!(apply(&mut sets, lists));
     let bytes = serde_json::to_vec(&sets).unwrap();
-    let total = started.elapsed();
+    let total = cpu_time() - started;
     let parsed: usize = sets.values().map(|s| s.items.len()).sum();
     assert_eq!((sets.len(), parsed), (152, rows));
     println!(
-        "Rekordbox Beatport cache: {} lists, {rows} rows, read {read_time:?}, read+apply+serialize {total:?}, {} KB",
+        "Rekordbox Beatport cache: {} lists, {rows} rows, processor time: read {read_time:?}, read+apply+serialize {total:?}, {} KB",
         sets.len(),
         bytes.len() / 1024
     );

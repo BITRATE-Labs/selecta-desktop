@@ -82,7 +82,12 @@ impl Port {
     }
     pub fn bytes(&self, data: Bytes) -> Result<()> {
         if self.tx.try_send(data).is_err() {
-            self.close.store(true, Ordering::Release);
+            // Not when the link had already ended by itself.
+            let full = self.tx.is_full();
+            if !self.close.swap(true, Ordering::AcqRel) && full {
+                let what = if self.bulk { "audio" } else { "controls" };
+                crate::log(format!("room: a link's {what} queue is full, closing it"));
+            }
             self.outbound.wake();
             bail!("A link is too far behind. Reconnecting")
         }
@@ -166,7 +171,7 @@ pub(super) fn accept(
     listener.set_nonblocking(true)?;
     thread::Builder::new()
         .name("room-listen".into())
-        .spawn(move || {
+        .spawn(crate::tagged(move || {
             while !stop.load(Ordering::Acquire) {
                 let Ok((s, addr)) = listener.accept() else {
                     thread::sleep(Duration::from_millis(5));
@@ -178,11 +183,11 @@ pub(super) fn accept(
                 let incoming = tx.clone();
                 let _ = thread::Builder::new()
                     .name("room-peer".into())
-                    .spawn(move || {
+                    .spawn(crate::tagged(move || {
                         let _ = server(s, route, incoming);
-                    });
+                    }));
             }
-        })?;
+        }))?;
     Ok(())
 }
 fn lane(
@@ -222,7 +227,13 @@ fn server(s: TcpStream, route: Route, tx: Sender<Input>) -> Result<()> {
     let keys = [route.key, edge::listen_key(route.admission)];
     accept_lane(connect_version(s, true, route.addr, &keys, &offered)?, tx)
 }
-pub(super) fn accept_relay(ws: edge::Socket, admission: Cookie, tx: Sender<Input>) -> Result<()> {
+/// The accept step of a room's door.
+pub(super) fn relayed(tx: Sender<Input>) -> impl Fn(edge::Socket, Cookie) + Clone + Send + 'static {
+    move |ws, admission| {
+        let _ = accept_relay(ws, admission, tx.clone());
+    }
+}
+fn accept_relay(ws: edge::Socket, admission: Cookie, tx: Sender<Input>) -> Result<()> {
     let keys = [edge::secret(admission), edge::listen_key(admission)];
     accept_lane(authenticate_any(ws, true, &keys, &Build::default())?, tx)
 }
@@ -245,6 +256,7 @@ fn accept_lane<S: Transport>(
     let outbound = port.outbound.clone();
     let close = port.close.clone();
     let pair = hello.pair;
+    let what = if hello.bulk { "audio" } else { "controls" };
     tx.try_send(Input::Open {
         pair,
         cookie: hello.cookie,
@@ -263,6 +275,7 @@ fn accept_lane<S: Transport>(
         delay: Duration::ZERO,
     }
     .run(ws, cipher)
+    .inspect_err(|e| crate::log(format!("room: a guest's {what} link failed. {e}")))
 }
 pub(super) fn dial(
     route: Route,

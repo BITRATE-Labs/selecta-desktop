@@ -1,6 +1,6 @@
 use super::*;
 mod audio;
-mod catalogue;
+pub(super) mod catalogue;
 mod identity;
 mod policy;
 #[cfg(test)]
@@ -373,6 +373,42 @@ impl Sharing {
     }
 }
 impl Sharing {
+    /// Whether the whole library is shared with this room's DJs. Reads
+    /// without draining messages, which belong to the screen's poll.
+    /// Rules, friends and the DJs in the room with their verified devices,
+    /// without draining messages (agent `GET /sharing`).
+    pub(super) fn agent_view(&mut self, desk: &Desk) -> Result<Value> {
+        self.open(desk)?;
+        let people: Vec<Value> = self
+            .peers
+            .iter()
+            .map(|(role, p)| json!({"role": role, "device": p.device}))
+            .collect();
+        Ok(json!({
+            "epoch": self.epoch, "rules": self.policy.rules, "friends": self.policy.friends,
+            "people": people, "room_share": self.room_share,
+        }))
+    }
+    /// The panel's Save with the current epoch, without draining messages.
+    pub(super) fn agent_save(&mut self, desk: &Desk, policy: Value) -> Result<()> {
+        self.open(desk)?;
+        self.save(desk, &json!({"epoch": self.epoch, "policy": policy}))
+    }
+    pub(super) fn room_share_in(&self, room: u64) -> bool {
+        room != 0 && self.room == room && self.room_share
+    }
+    /// Share the whole library with this room's DJs, like the panel's
+    /// switch, but without draining messages: the screen's poll answers.
+    pub(super) fn share_room(&mut self, desk: &Desk, room: u64, on: bool) -> Result<()> {
+        ensure!(room != 0, "Not in a room");
+        self.open(desk)?;
+        self.enter_room(room);
+        if self.room_share != on {
+            self.room_share = on;
+            self.invalidate();
+        }
+        Ok(())
+    }
     pub(super) fn request(&mut self, desk: &Arc<Desk>, v: &Value) -> Result<Value> {
         if v["action"] == "voice" {
             return desk.mode.lock().session()?.voice_request(v);
@@ -550,7 +586,10 @@ impl Sharing {
                     let mode = desk.mode.lock();
                     let s = mode.session()?;
                     ensure!(s.library_generation() == room, "Room changed");
-                    s.request_library_load(who, field(v, "side")?, field(v, "id")?)?;
+                    let side = field(v, "side")?;
+                    s.request_library_load(who, side, field(v, "id")?)?;
+                    // Never `noted`: end an earlier smart load's catch here.
+                    desk.midi.catch_at_zero(side, false);
                     return Ok(json!({"events":events,"room":room,"people":participants}));
                 }
                 _ => bail!("Unknown sharing action"),

@@ -225,6 +225,18 @@ pub extern "C" fn view() {
         text(s, v.to_string())
     })
 }
+/// A track's overview in `out`, four bytes a bin; empty when unknown.
+/// # Safety
+/// `id` is a slice passed with `alloc`: a track ID in hex.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn picture(id: *const u8, len: usize) {
+    // SAFETY: see the function contract.
+    let id = String::from_utf8_lossy(unsafe { slice(id, len) });
+    with(|s| {
+        let p = s.ear.as_ref().and_then(|e| e.picture(&id));
+        text(s, p.unwrap_or_default())
+    })
+}
 /// Drain the per-second mixer digests into `out` as JSON.
 #[unsafe(no_mangle)]
 pub extern "C" fn proofs() {

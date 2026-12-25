@@ -44,6 +44,20 @@ export async function controllerPlus(
       () => "",
       (e) => String(e),
     );
+  // One choice opens the driver with its last or default pairs.
+  const openVirtual = async () => {
+    const driver = "Virtual 8-channel interface • isolated";
+    await wait(
+      () => document.querySelector(`option[value="${driver}"]`),
+      "driver list",
+    );
+    select("audio-driver", driver);
+    await wait(() => el("asio-master"), "virtual ASIO open");
+    check(
+      (await snap()).audio.choice.asio?.device.driver === driver,
+      "One step did not open ASIO",
+    );
+  };
   if (name === "flx10-restart") {
     const state = await snap();
     check(
@@ -54,13 +68,7 @@ export async function controllerPlus(
     );
     notes.audioDisarmed = true;
     await click("audio-settings");
-    select("audio-driver", "asio");
-    await wait(
-      () => el("asio-inspect") && !el("asio-inspect").matches(":disabled"),
-      "driver list",
-    );
-    await click("asio-inspect");
-    await wait(() => el("asio-recalled"), "review last output pairs");
+    await openVirtual();
     const output = (key: string) =>
       (el("asio-" + key) as HTMLSelectElement).value;
     check(
@@ -69,11 +77,10 @@ export async function controllerPlus(
         output("booth") === "0" &&
         ["mic", "line-0", "line-1", "line-2", "line-3"].every(
           (key) => output(key) === "",
-        ) &&
-        !(await snap()).audio.choice.asio,
+        ),
       "Recalled an input or a mismatched output",
     );
-    await click("asio-inspect");
+    await click("asio-reset");
     await wait(
       () =>
         output("master") === "0" &&
@@ -216,9 +223,7 @@ export async function controllerPlus(
       "output bus " + expected.join(","),
     );
   await click("audio-settings");
-  select("audio-driver", "asio");
-  await click("asio-inspect");
-  await wait(() => el("asio-master"), "inspected");
+  await openVirtual();
   await change("asio-master", "1");
   await change("asio-phones", "1");
   check(el("asio-apply").matches(":disabled"), "Duplicate cue not blocked");

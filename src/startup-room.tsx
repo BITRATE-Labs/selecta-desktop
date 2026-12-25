@@ -194,12 +194,7 @@ function Editor({
 }
 export function StartupSettings() {
   const [saved] = useState(stored);
-  return (
-    <>
-      <h3>On startup</h3>
-      <Editor initial={saved ?? defaults()} enabled={!!saved} />
-    </>
-  );
+  return <Editor initial={saved ?? defaults()} enabled={!!saved} />;
 }
 export function SaveStartupRoom({
   listing,

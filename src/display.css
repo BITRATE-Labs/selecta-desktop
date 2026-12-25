@@ -265,8 +265,14 @@ footer {
 :root:not([data-text="normal"]) .timingLine .ownership {
   font-size: min(1.15rem, 10cqh, 4.5cqw);
 }
+:root:not([data-text="normal"]) .timingLine .deckSilence,
 :root:not([data-text="normal"]) .timingLine .ownership :is(button, select) {
   font-size: min(1.05rem, 9cqh, 3.5cqw);
+}
+@container deck (max-width:445px) {
+  :root[data-text="largest"] .timingLine:has(.deckSilence) .trackStatus {
+    display: none;
+  }
 }
 :root:not([data-text="normal"]) .deck .tempo small {
   font-size: min(0.95rem, 7.5cqh);

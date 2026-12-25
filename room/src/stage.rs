@@ -5,6 +5,8 @@ use bridge::{Bridge, Epoch};
 pub use bridge::{Lead, Leadership, Proposal, Step};
 mod client;
 mod clock;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod computers;
 mod edge;
 mod guest;
 pub mod listen;
@@ -126,6 +128,7 @@ use selecta_engine::phrases::{Kind as PhraseKind, Origin, PhraseMarker};
 use selecta_engine::rhythm::Kind as CueKind;
 const PHRASE_MINOR: u16 = 14;
 const FOUR_PART_MINOR: u16 = 15;
+const OWN_COPY_MINOR: u16 = 16;
 fn has_split_bass(board: &Board) -> bool {
     board.beat_fx.parts > 7 || board.decks.iter().any(|d| d.parts > 7)
 }
@@ -297,6 +300,11 @@ pub struct View {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub interruption: Option<Interruption>,
     pub misses: u64,
+    /// Time the room's clock has been out of reach, in all. No move of this
+    /// desk could show on the board meanwhile, so a controller's own wait for
+    /// the board does not count it.
+    #[serde(default, skip_deserializing)]
+    pub stalled_ms: u64,
     pub buffer_ms: f64,
     pub correction: f64,
     pub prefetch: bool,
@@ -332,6 +340,10 @@ struct Spec {
     id: Id,
     frames: usize,
     peaks: Vec<[u8; 4]>,
+    /// `Clip::fingerprint` of the supplier's decode, once it is known. Older
+    /// peers ignore it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    audio: Option<Id>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct Move {
@@ -415,6 +427,9 @@ enum Msg {
     Forget(Key),
     Pull(Key, usize),
     Have(Key, usize, Id),
+    /// The supplier's `Spec::audio`, sent on to everyone else. The same hash
+    /// back means "I have this whole track". Only between 2.16 peers.
+    Decoded(Key, Id),
     Failed(Key, String),
     Commit(Box<Move>),
     // A late joiner warms the same DSP from the active edits' event history.

@@ -210,17 +210,14 @@ impl Desk {
                         && folder.is_dir(),
                     "Choose a local downloads folder"
                 );
-                let prior = self
-                    .data
-                    .lock()
-                    .catalog
-                    .beatport
-                    .folder
-                    .replace(folder.clone());
-                if let Err(e) = self.persist_library() {
-                    self.data.lock().catalog.beatport.folder = prior;
+                let _writer = self.files.lock();
+                let mut data = self.data.lock();
+                let prior = data.catalog.beatport.folder.replace(folder.clone());
+                if let Err(e) = self.store_collection(&mut data) {
+                    data.catalog.beatport.folder = prior;
                     return Err(e);
                 }
+                self.generation.fetch_add(1, Ordering::Relaxed);
                 Ok(json!(folder))
             }
             "scan" => self.bp_scan(&self.bp_folder()),
@@ -284,10 +281,7 @@ impl Desk {
         } else {
             sets.remove(&key);
         }
-        if let Err(e) = self
-            .collection_bytes(&mut data)
-            .and_then(|b| self.store_collection(b))
-        {
+        if let Err(e) = self.store_collection(&mut data) {
             data.catalog.beatport.sets = before;
             return Err(e);
         }
@@ -321,10 +315,7 @@ impl Desk {
             if !beatport::cache::apply(&mut data.catalog.beatport.sets, lists) {
                 return Ok(());
             }
-            if let Err(e) = self
-                .collection_bytes(&mut data)
-                .and_then(|b| self.store_collection(b))
-            {
+            if let Err(e) = self.store_collection(&mut data) {
                 data.catalog.beatport.sets = before;
                 return Err(e);
             }

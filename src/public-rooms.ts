@@ -59,6 +59,8 @@ let joined = "";
 export const joinedWith = (invite: string) => void (joined = invite);
 let after: (() => void) | undefined;
 let askedAt = 0;
+/** Between leaving without a name and coming back with one. */
+export const rejoining = () => !!after;
 
 // Call with every snapshot's room.
 export function roomSnapshot(r: Room | undefined) {

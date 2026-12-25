@@ -27,10 +27,7 @@ impl Desk {
                 let mut data = self.data.lock();
                 let added = data.catalog.private_tracks.insert(id.to_string());
                 self.lib.entries.write().insert(id, row);
-                if let Err(e) = self
-                    .collection_bytes(&mut data)
-                    .and_then(|bytes| self.store_collection(bytes))
-                {
+                if let Err(e) = self.store_collection(&mut data) {
                     self.lib.entries.write().remove(&id);
                     if added {
                         data.catalog.private_tracks.remove(&id.to_string());

@@ -301,10 +301,7 @@ impl Desk {
         if !changed && !done {
             return Ok(());
         }
-        if let Err(e) = self
-            .collection_bytes(&mut data)
-            .and_then(|b| self.store_collection(b))
-        {
+        if let Err(e) = self.store_collection(&mut data) {
             (data.catalog.beatport.sets, data.catalog.beatport.synced) = before;
             return Err(e);
         }

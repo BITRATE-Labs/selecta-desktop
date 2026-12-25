@@ -1,6 +1,8 @@
 mod agent;
+pub(crate) use agent::handoff as agent_handoff;
 mod catalog;
 mod clips;
+mod computers;
 mod cuts;
 mod diagnostics;
 mod hardware;
@@ -24,9 +26,11 @@ use crate::{
 };
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use catalog::{Catalog, Importing, Plays};
-use parking_lot::Mutex;
+use parking_lot::{Mutex, MutexGuard};
 pub(crate) use selecta_desk::motion;
-use selecta_desk::{Bank, Core, Mode, Monitor, Pads, Platform, ReviewConsent, field};
+use selecta_desk::{
+    Bank, Core, FINISH_RECORDING, Mode, Monitor, Pads, Platform, ReviewConsent, STOP_DECKS, field,
+};
 use selecta_engine::{take::*, *};
 use selecta_room::{Faults, Library, Session};
 use serde::{Deserialize, Serialize};
@@ -37,7 +41,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -156,6 +160,7 @@ impl Data {
 }
 pub struct Desk {
     core: Core,
+    computers: computers::Computers,
     sharing: Mutex<sharing::Sharing>,
     pub root: PathBuf,
     pub app_dir: PathBuf,
@@ -171,8 +176,12 @@ pub struct Desk {
     pub midi: Arc<Midi>,
     data: Mutex<Data>,
     room_attempt: AtomicU64,
-    startup_claimed: std::sync::atomic::AtomicBool,
+    startup_claimed: AtomicBool,
     files: Mutex<()>,
+    unsaved: AtomicBool,
+    saver: crossbeam_channel::Sender<()>,
+    #[cfg(test)]
+    disk: Mutex<()>,
     _writer: fs::File,
     stems: stems::Jobs,
     recordings: takes::Recordings,
@@ -182,6 +191,9 @@ pub struct Desk {
     visuals: visuals::Store,
     stage: Mutex<Option<stage::Link>>,
     agent: agent::Agent,
+    /// The answer to the tray prompt, for the close it starts.
+    pub closing: Mutex<Option<crate::tray::Answer>>,
+    start_with_windows: std::sync::atomic::AtomicBool,
     rack: Mutex<cuts::Rack>,
     clip: Mutex<Option<Arc<clips::SelectionSource>>>,
     set_clip: Mutex<Option<Arc<clips::SelectionSource>>>,
@@ -194,9 +206,12 @@ pub struct Desk {
     discovery: crate::exchange::Discovery,
     native: catalog::rekordbox::Source,
     beatport: catalog::beatport::Runtime,
+    sounds: catalog::sounds::Sounds,
     generation: AtomicU64,
     last_placement: Mutex<Option<(u64, String)>>,
 }
+const REVIEW_INPUTS: &str =
+    "Disconnect your microphone and line inputs in Audio before opening a recording";
 // QueryPerformanceCounter spans processes. The isolated recorder reads the
 // same counter via Python's perf_counter_ns on Windows.
 fn counter_ms() -> f64 {
@@ -226,19 +241,25 @@ fn simple(name: &str) -> Result<&str> {
 
 impl Desk {
     pub fn new(root: PathBuf, app_dir: PathBuf, qa: String) -> Result<Arc<Self>> {
+        Self::open(root, app_dir, qa, false)
+    }
+    /// `tray` holds the library only: no audio device, analysis, stems,
+    /// sampler or usage events.
+    pub fn open(root: PathBuf, app_dir: PathBuf, qa: String, tray: bool) -> Result<Arc<Self>> {
         fs::create_dir_all(root.join("Takes"))?;
         fs::create_dir_all(root.join("Exports"))?;
-        let writer = selecta_room::playlists::writer(&root)?;
-        let mut data: Data = if root.join("collection.json").exists() {
-            serde_json::from_slice(&fs::read(root.join("collection.json"))?)?
-        } else {
-            Data::default()
-        };
+        // A closing window or tray may hold the library a moment longer.
+        let writer = crate::tray::patiently(|| selecta_room::playlists::writer(&root))?;
+        // The tray never repairs a damaged library: the next window does, and
+        // tells the DJ.
+        let (data, mut error) = selecta_room::playlists::open::<Data>(&root, !tray)?;
+        let mut data = data.unwrap_or_default();
         let lib = Library::default();
         for e in data.entries.drain(..) {
             lib.entries.write().insert(e.id, e);
         }
-        let mut error = String::new();
+        // An earlier version may have let a tag edit lift a mark.
+        data.catalog.settle_privacy(&lib.entries.read(), &[]);
         let mut discovery = crate::exchange::discover(&app_dir, &root, !qa.is_empty());
         let personal = qa.is_empty()
             || qa.starts_with("auto-")
@@ -287,11 +308,18 @@ impl Desk {
         let preferences = preferences::open(&root)?;
         let session = Session::solo(lib.clone(), preferences.get().offline());
         let plays = Plays::open(&root)?;
+        plays.follow(data.catalog.replaced());
         session.live.lock().on_air = Some(plays.tx.clone());
         let route = Arc::new(Mutex::new(Source::Live(session.live.clone())));
-        let audio = Audio::new(route.clone(), &qa, preferences.get().speakers);
+        let audio = Audio::new(
+            route.clone(),
+            if tray { audio::TRAY } else { &qa },
+            preferences.get().speakers,
+        );
         let midi = Arc::new(Midi::new(root.join("midi.json")));
+        let (saver, saves) = crossbeam_channel::bounded(1);
         let desk = Arc::new(Self {
+            computers: Default::default(),
             sharing: Default::default(),
             headset: Default::default(),
             rack: Mutex::new(cuts::Rack::new(&data.samples)),
@@ -300,7 +328,7 @@ impl Desk {
             updates: crate::updates::Updates::new(&root, &qa, &app_dir),
             diagnostic_preview: Mutex::new(None),
             activity: input::Activity::default(),
-            usage: Usage::new(&root, &app_dir, !qa.is_empty()),
+            usage: Usage::new(&root, &app_dir, tray || !qa.is_empty()),
             services: crate::services::Services::new(&root, &qa),
             stems: stems::Jobs::new(&app_dir),
             recordings: takes::Recordings::open(&root),
@@ -310,6 +338,11 @@ impl Desk {
             visuals: visuals::Store::open(&root),
             stage: Mutex::default(),
             agent: Default::default(),
+            closing: Mutex::default(),
+            start_with_windows: std::sync::atomic::AtomicBool::new(
+                qa.is_empty() && crate::tray::starts_with_windows(&app_dir),
+            ),
+            sounds: catalog::sounds::Sounds::open(&root, &lib),
             root,
             plays,
             #[cfg(windows)]
@@ -322,7 +355,7 @@ impl Desk {
             beatport: Default::default(),
             generation: AtomicU64::new(0),
             last_placement: Mutex::new(None),
-            startup_claimed: std::sync::atomic::AtomicBool::new(
+            startup_claimed: AtomicBool::new(
                 !cfg!(windows)
                     || !qa.is_empty()
                     || std::env::args_os().len() != 1
@@ -340,14 +373,44 @@ impl Desk {
             data: Mutex::new(data),
             room_attempt: AtomicU64::new(0),
             files: Mutex::new(()),
+            unsaved: AtomicBool::new(false),
+            saver,
+            #[cfg(test)]
+            disk: Mutex::new(()),
             _writer: writer,
         });
+        if tray {
+            return Ok(desk);
+        }
+        let weak = Arc::downgrade(&desk);
+        desk.lib
+            .use_own_copies(move |e| weak.upgrade().is_some_and(|desk| desk.may_own_copy(e)));
+        let weak = Arc::downgrade(&desk);
+        std::thread::Builder::new()
+            .name("library-saves".into())
+            .spawn(move || {
+                while saves.recv().is_ok() {
+                    let Some(desk) = weak.upgrade() else { break };
+                    if let Err(e) = desk.flush_library() {
+                        desk.warn(format!("Could not save your library. {e}"));
+                    }
+                }
+            })?;
         desk.prepare_samples();
         desk.stem_workers()?;
         if desk.qa.is_empty() {
             desk.resume_keys();
+            if let Err(e) = desk.start_computers() {
+                desk.warn(format!("{e}"));
+            }
         }
         Ok(desk)
+    }
+    /// Playing this DJ's own copy of a friend's track tells the room that it
+    /// is here. Never for a private one, and never wake a network drive or
+    /// fetch from a cloud folder for it.
+    fn may_own_copy(&self, e: &Entry) -> bool {
+        preload::local_file(&e.path) && !self.data.lock().catalog.protected(e.id)
     }
     pub(crate) fn flx_fixture(&self) -> bool {
         self.qa.starts_with("mapping-")
@@ -362,8 +425,36 @@ impl Desk {
     }
     fn save(&self) -> Result<()> {
         let _serialize = self.files.lock();
-        let bytes = self.collection_bytes(&mut self.data.lock())?;
-        self.store_collection(bytes)
+        self.store_collection(&mut self.data.lock())
+    }
+    /// Change the library and save it. Taking `files` first keeps the change
+    /// out of the way of another save that may have to roll back.
+    fn change<T>(&self, edit: impl FnOnce(&mut Data) -> Result<T>) -> Result<T> {
+        let _serialize = self.files.lock();
+        let mut data = self.data.lock();
+        let result = edit(&mut data)?;
+        self.store_collection(&mut data)?;
+        Ok(result)
+    }
+    /// Save an edit made on the MIDI thread, which must never wait for a disk.
+    fn save_soon(&self) {
+        self.generation.fetch_add(1, Ordering::Relaxed);
+        self.unsaved.store(true, Ordering::Release);
+        // A full queue already holds a save that will include this edit.
+        let _ = self.saver.try_send(());
+    }
+    /// Finish the saves left by `save_soon`. A failed one is tried again later.
+    pub fn flush_library(&self) -> Result<()> {
+        let _serialize = self.files.lock();
+        if !self.unsaved.swap(false, Ordering::AcqRel) {
+            return Ok(());
+        }
+        // Cues and marks only: no track can have come in, so privacy holds.
+        let result = self.write_collection(&mut self.data.lock(), false);
+        if result.is_err() {
+            self.unsaved.store(true, Ordering::Release);
+        }
+        result
     }
     fn collection_bytes(&self, data: &mut Data) -> Result<Vec<u8>> {
         data.entries = self.lib.list();
@@ -372,20 +463,19 @@ impl Desk {
         data.entries.clear();
         Ok(bytes?)
     }
-    fn store_collection(&self, bytes: Vec<u8>) -> Result<()> {
-        self.write_collection(bytes, false)
+    fn store_collection(&self, data: &mut MutexGuard<Data>) -> Result<()> {
+        self.settle_privacy(data);
+        self.write_collection(data, false)
     }
-    fn write_collection(&self, bytes: Vec<u8>, verify: bool) -> Result<()> {
-        let tmp = self.root.join("collection.tmp");
-        fs::write(&tmp, &bytes)?;
-        if verify {
-            ensure!(
-                fs::read(&tmp)? == bytes,
-                "Couldn't verify saved phrase edits"
-            );
-        }
-        fs::rename(tmp, self.root.join("collection.json"))?;
-        Ok(())
+    /// The caller holds `files`, so saves stay in order. Controller input needs
+    /// `data`, so it is unlocked during the disk write and locked again after.
+    fn write_collection(&self, data: &mut MutexGuard<Data>, verify: bool) -> Result<()> {
+        let bytes = self.collection_bytes(data)?;
+        MutexGuard::unlocked(data, || {
+            #[cfg(test)]
+            let _disk = self.disk.lock();
+            selecta_room::playlists::save(&self.root, &bytes, verify)
+        })
     }
     fn take_dir(&self, key: &str) -> Result<PathBuf> {
         if key == "example" && !self.qa.is_empty() && !self.demo_ids.is_empty() {
@@ -512,14 +602,46 @@ impl Desk {
         }
         Ok(key)
     }
+    /// What closing would interrupt, for the tray prompt.
+    pub fn active(&self) -> Vec<&'static str> {
+        let mut found = vec![];
+        let mut room = selecta_room::stage::keeping_time_for_others();
+        // Runs on the window thread: a busy lock counts as active, never waits.
+        let mode = self
+            .mode
+            .try_lock_for(std::time::Duration::from_millis(100));
+        room |= mode.is_none();
+        if let Some(Ok(s)) = mode.as_ref().map(|m| m.session()) {
+            room |= s.status.lock().role != Actor::Solo;
+            let live = s.live.lock();
+            if live.mix.board.decks.iter().any(|d| d.playing) {
+                found.push("a deck is playing");
+            }
+            // Selecta's own recording never asks: closing saves it.
+            if live.recorder.as_ref().is_some_and(|r| !r.automatic) {
+                found.push("a recording is running");
+            }
+        }
+        if self.audio.input_live() {
+            found.push("a microphone or line input is on");
+        }
+        if room {
+            found.push("you are in a room");
+        }
+        if self.obs.try_lock().is_none_or(|o| o.is_some())
+            || self.stage.try_lock().is_none_or(|s| s.is_some())
+        {
+            found.push("OBS output is on");
+        }
+        found
+    }
+    /// Whether the window is reading the desk, so it can show the prompt.
+    pub fn window_answers(&self) -> bool {
+        self.agent.window_answers()
+    }
     pub fn finish(&self) -> Result<Option<String>> {
         let rec = match &*self.mode.lock() {
-            Mode::Active(s) => {
-                let mut live = s.live.lock();
-                live.at_boundary();
-                live.armed = None;
-                live.recorder.take()
-            }
+            Mode::Active(s) => takes::detach(&mut s.live.lock()),
             _ => None,
         };
         if let Some(rec) = rec {
@@ -532,13 +654,23 @@ impl Desk {
     }
     fn review_open(&self, key: &str, consent: Option<ReviewConsent>) -> Result<Value> {
         // The current session plays until the history, exact clips and player
-        // are ready and we know the same session is still ours.
-        let previous = {
-            let mode = self.mode.lock();
-            mode.check_review(consent.as_ref())?;
-            mode.session().ok().map(|s| Arc::downgrade(&s.live))
-        };
+        // are ready and we know the same session is still ours. Its recording
+        // goes on until then too, unless it is the one to open.
         let root = self.take_dir(key)?;
+        let (previous, current) = {
+            let mode = self.mode.lock();
+            mode.check_review(consent.as_ref(), &root)?;
+            ensure!(!self.audio.armed(), REVIEW_INPUTS);
+            let live = mode.session().ok().map(|s| &s.live);
+            (
+                live.map(Arc::downgrade),
+                live.is_some_and(|l| l.lock().recorder.as_ref().is_some_and(|r| r.root == root)),
+            )
+        };
+        if current {
+            self.finish()?;
+        }
+        let mut saving = takes::Saving(self, None);
         let history = Arc::new(History::open(&root)?);
         // Missing sources must only be tried once, even if a deck was
         // present for thousands of automation events.
@@ -579,7 +711,7 @@ impl Desk {
         let player = Arc::new(Mutex::new(p));
         {
             let mut mode = self.mode.lock();
-            mode.check_review(consent.as_ref())?;
+            mode.check_review(consent.as_ref(), &root)?;
             if let Some(old) = previous {
                 ensure!(
                     old.upgrade().is_some_and(|prior| mode
@@ -588,10 +720,10 @@ impl Desk {
                     "The session changed. Open the recording again."
                 );
             }
-            ensure!(
-                !self.audio.armed(),
-                "Disconnect external inputs before opening a replay"
-            );
+            ensure!(!self.audio.armed(), REVIEW_INPUTS);
+            if let Ok(s) = mode.session() {
+                saving.1 = takes::detach(&mut s.live.lock());
+            }
             self.obs.lock().take();
             *self.route.lock() = Source::Review(player.clone());
             self.midi.drain(false);
@@ -648,6 +780,7 @@ impl Desk {
             }
             result["stems"] = self.stems.view(&board);
             let local = *self.audio.local.lock();
+            self.midi.follow_room(&room);
             self.midi.telemetry(&mut result, &board, &local);
         }
         self.panel(&mut result);
@@ -670,15 +803,21 @@ impl Desk {
         result["audio"]["local"] = json!(*self.audio.local.lock());
         result["warning"] = self.take_warning();
         result["learning"] = self.midi.focus();
+        result["controller"] = json!(self.midi.model());
+        // Also records that the window is alive, with agent control off.
+        let pending = navigation.then(|| self.agent.pending_id()).flatten();
         if self.agent.enabled() {
             result["agent_enabled"] = json!(true);
-            if navigation && let Some(id) = self.agent.pending_id() {
+            if let Some(id) = pending {
                 result["agent_request"] = json!(id);
             }
         }
         if let Some(flashes) = self.agent.flashes() {
             result["agent_flash"] = flashes;
         }
+        // Settings and rooms changed by anyone: the window re-reads.
+        result["settings_rev"] = json!(self.agent.revision());
+        result["start_with_windows"] = json!(self.start_with_windows.load(Ordering::Relaxed));
         if navigation {
             result["navigation"] = json!(self.midi.drain(result["review"].is_null()));
         }
@@ -758,10 +897,7 @@ impl Desk {
             edit.apply(e, data.catalog.local.entry(id).or_default(), v);
             before
         };
-        if let Err(error) = self
-            .collection_bytes(&mut data)
-            .and_then(|b| self.write_collection(b, verify))
-        {
+        if let Err(error) = self.write_collection(&mut data, verify) {
             self.lib.entries.write().insert(id, before);
             if let Some(notes) = old_notes {
                 data.catalog.local.insert(id, notes);
@@ -773,7 +909,31 @@ impl Desk {
         self.generation.fetch_add(1, Ordering::Relaxed);
         Ok(())
     }
+    /// A cue or drop mark set from the controller.
+    fn mark_soon(&self, v: &Value) -> Result<()> {
+        let edit = self.regrid(v)?;
+        {
+            let mut data = self.data.lock();
+            let mut entries = self.lib.entries.write();
+            let id = edit.id;
+            let e = entries.get_mut(&id).context("Missing file")?;
+            edit.apply(e, data.catalog.local.entry(id).or_default(), v);
+        }
+        self.save_soon();
+        Ok(())
+    }
     pub fn dispatch(self: &Arc<Self>, v: Value) -> Result<Value> {
+        // Setting and room changes, kept for agents' `/events`.
+        let noted = agent::noted(&v).then(|| v.clone());
+        let result = self.dispatch_input(v);
+        if result.is_ok()
+            && let Some(v) = noted
+        {
+            self.agent.note_command(&v);
+        }
+        result
+    }
+    fn dispatch_input(self: &Arc<Self>, v: Value) -> Result<Value> {
         let source = input::source(&v);
         if source == InputSource::Unknown {
             return self.command(v);
@@ -822,6 +982,7 @@ impl Desk {
         }
         match cmd {
             "sharing" => return self.sharing.lock().request(self, &v),
+            "computers" => return self.computers_request(&v),
             "buffer_hints" => {
                 let side = field(&v, "side")?;
                 let id = field(&v, "id")?;
@@ -901,7 +1062,7 @@ impl Desk {
                         return false;
                     }
                     let l = s.live.lock();
-                    l.recorder.is_none() && l.mix.board.decks.iter().all(|d| !d.playing)
+                    l.mix.board.decks.iter().all(|d| !d.playing)
                 });
                 let action = v["action"].as_str().unwrap_or("status");
                 if action != "status" {
@@ -973,6 +1134,12 @@ impl Desk {
             }
             "selecta_apply" => return self.apply_selecta(&v),
             "selecta_download" => return self.get_group_file(&v),
+            "deck_setting" if v["setting"] == "start_with_windows" => {
+                ensure!(self.qa.is_empty(), "Not available in a rehearsal");
+                let on = field(&v, "on")?;
+                crate::tray::start_with_windows(&self.app_dir, on)?;
+                self.start_with_windows.store(on, Ordering::Relaxed);
+            }
             "deck_setting" => {
                 self.preferences.deck_setting(&v)?;
             }
@@ -1091,7 +1258,8 @@ impl Desk {
                 let approval = v["allowRoom"]
                     .as_str()
                     .zip(field::<Id>(&v, "allowEdit").ok());
-                self.control_in(field(&v, "change")?, approval)?
+                let change = field(&v, "change")?;
+                self.smart_load(&v, || self.control_in(change, approval))?
             }
             "phones" => self.phones(v)?,
             "edit" => self.edit(&v)?,
@@ -1294,6 +1462,7 @@ impl Desk {
                 ));
             }
             "offline" | "host" | "room" | "join" => {
+                let mut saving = takes::Saving(self, None);
                 let mut mode = self.mode.lock();
                 let startup = cmd == "room" && v["startup"] == true;
                 if startup {
@@ -1302,10 +1471,6 @@ impl Desk {
                 if cmd == "offline" && v["endShared"] == true {
                     let session = mode.session()?;
                     ensure!(session.status.lock().role != Actor::Solo, "No shared set");
-                    ensure!(
-                        session.live.lock().recorder.is_none(),
-                        "Stop recording first"
-                    );
                 } else if matches!(cmd, "room" | "join") {
                     mode.room_switch(&v)?;
                 } else {
@@ -1416,6 +1581,9 @@ impl Desk {
                     } else {
                         None
                     };
+                if let Ok(s) = mode.session() {
+                    saving.1 = takes::detach(&mut s.live.lock());
+                }
                 self.practice(&mut mode, session);
                 if startup {
                     return Ok(json!(mode.session()?.status.lock().invite));
@@ -1450,22 +1618,58 @@ impl Desk {
             "audio" => {
                 let c: audio::Choice = field(&v, "choice")?;
                 ensure!(c.pair <= 32, "Invalid channel pair");
+                let mut saving = takes::Saving(self, None);
                 // Output-only driver checks can take seconds. Keep transport
                 // available while the existing device is still playing.
-                let mode = c.armed().then(|| self.mode.lock());
-                if let Some(mode) = &mode {
+                // Inputs that are armed now would come back after a failed switch,
+                // so no room or replay may start meanwhile.
+                let mode = (c.armed() || self.audio.armed()).then(|| self.mode.lock());
+                if let Some(mode) = &mode
+                    && c.armed()
+                {
                     let s = mode.session()?;
                     ensure!(
                         s.status.lock().role == Actor::Solo,
                         "Use external audio only during offline practice"
                     );
+                    // A replay can't contain a live input. The next recording can.
                     ensure!(
-                        s.live.lock().recorder.as_ref().is_none_or(|r| !r.replay),
-                        "Finish the replay before connecting external inputs"
+                        s.live
+                            .lock()
+                            .recorder
+                            .as_ref()
+                            .is_none_or(|r| r.automatic || !r.replay),
+                        FINISH_RECORDING
                     );
                 }
-                self.audio.change(c)?;
+                let unless = v["unless"].as_str();
+                let strict = unless == Some("busy");
+                self.audio.change(c, || {
+                    if unless.is_none() {
+                        return Ok(());
+                    }
+                    if let Some(mode) = &mode {
+                        return self.interruptible(mode.session()?, strict);
+                    }
+                    // Audio access is held here, and others take it after the mode.
+                    let mode = self
+                        .mode
+                        .try_lock_for(std::time::Duration::from_secs(1))
+                        .context("Selecta is busy. Audio unchanged.")?;
+                    self.interruptible(mode.session()?, strict)
+                })?;
                 let mode = mode.unwrap_or_else(|| self.mode.lock());
+                // Only now: a refused or failed change keeps the recording whole.
+                // The mic opens muted. A line already selected on the mixer can
+                // reach the last few milliseconds of this recording's WAV.
+                if self.audio.armed()
+                    && let Ok(s) = mode.session()
+                {
+                    let mut live = s.live.lock();
+                    if live.recorder.as_ref().is_some_and(|r| r.replay) {
+                        saving.1 = takes::detach(&mut live);
+                    }
+                }
                 if !self.audio.mic_enabled()
                     && let Ok(s) = mode.session()
                     && s.planned().beat_fx.target == MIC
@@ -1724,11 +1928,15 @@ impl std::ops::Deref for Desk {
     }
 }
 impl Platform for Desk {
+    fn copying(&self, side: usize) -> bool {
+        self.native.pending.lock()[side].is_none() && self.awaits_copy(side)
+    }
     fn checking(&self, side: usize) -> bool {
-        self.native.pending.lock()[side].is_some()
+        self.native.pending.lock()[side].is_some() || self.awaits_copy(side)
     }
     fn settle(&self, side: usize) {
         self.native.pending.lock()[side] = None;
+        self.drop_copy(side);
     }
     fn line(&self, side: usize) -> bool {
         self.audio.input_enabled(side) && self.audio.local.lock().input[side] == 1
@@ -1760,6 +1968,7 @@ impl Platform for Desk {
         self.hot_pad(i, d, pad, shift)
     }
     fn noted(&self, m: &Change) {
+        self.pickup_noted(m);
         self.agent.note(m);
     }
 }

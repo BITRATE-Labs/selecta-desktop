@@ -26,7 +26,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::{cell::Cell, sync::Arc};
+use std::{cell::Cell, path::PathBuf, sync::Arc};
 mod pairs;
 mod sampler;
 mod sharing;
@@ -58,6 +58,10 @@ struct Shelf {
     jumps2: [i16; 8],
     /// Tracks never sent to a room without asking, as on the desktop.
     private: HashSet<Id>,
+    /// Unlocked although another version of the file is private.
+    unlocked: HashSet<Id>,
+    /// Other paths where a track's exact file was seen.
+    copies: HashMap<Id, HashSet<PathBuf>>,
     previews_off: bool,
 }
 impl Default for Shelf {
@@ -71,14 +75,50 @@ impl Default for Shelf {
             jumps: JUMPS[0],
             jumps2: JUMPS[1],
             private: HashSet::new(),
+            unlocked: HashSet::new(),
+            copies: HashMap::new(),
             previews_off: false,
         }
     }
 }
 impl Shelf {
+    /// A mark names one exact file. It also covers every path that file was
+    /// seen at, so a tag edit can't lift it, and so on for later versions.
+    /// Every question about privacy comes here.
+    fn hidden(&self, lib: &Library) -> HashSet<Id> {
+        let mut ids = self.private.clone();
+        if ids.is_empty() {
+            return ids;
+        }
+        let entries = lib.entries.read();
+        let places = |id: &Id| {
+            let now = entries.get(id).map(|e| e.path.as_path());
+            let others = self.copies.get(id).into_iter().flatten();
+            now.into_iter().chain(others.map(|p| p.as_path()))
+        };
+        let mut paths: HashSet<_> = ids.iter().flat_map(places).collect();
+        loop {
+            let new: Vec<_> = entries
+                .keys()
+                .filter(|id| !ids.contains(*id) && !self.unlocked.contains(*id))
+                .filter(|id| places(id).any(|p| paths.contains(p)))
+                .copied()
+                .collect();
+            if new.is_empty() {
+                break;
+            }
+            paths.extend(new.iter().flat_map(places));
+            ids.extend(new);
+        }
+        drop(entries);
+        ids
+    }
+    fn protected(&self, lib: &Library, id: Id) -> bool {
+        self.hidden(lib).contains(&id)
+    }
     /// May the room preview this edit without asking?
-    fn automatic(&self, id: Id) -> bool {
-        !self.previews_off && !self.private.contains(&id)
+    fn automatic(&self, lib: &Library, id: Id) -> bool {
+        !self.previews_off && !self.protected(lib, id)
     }
 }
 
@@ -135,7 +175,7 @@ impl Platform for Desk {
         true
     }
     fn private(&self, id: Id) -> bool {
-        self.shelf.lock().private.contains(&id)
+        self.shelf.lock().protected(&self.core.lib, id)
     }
     fn sample(&self, s: &Session, m: &mut Change) -> Result<()> {
         self.resolve_sample(s, m)
@@ -566,7 +606,9 @@ impl Desk {
                     bail!(HOSTING)
                 }
                 let shelf = self.shelf.lock();
-                self.session(|s| session::request(s, cmd, v, |id| shelf.automatic(id)))??;
+                self.session(|s| {
+                    session::request(s, cmd, v, |id| shelf.automatic(&core.lib, id))
+                })??;
                 Value::Null
             }
             "sharing" => self.sharing.request(self.core.mode.lock().session()?, v)?,
@@ -600,8 +642,12 @@ impl Desk {
                 let mut shelf = self.shelf.lock();
                 if private {
                     shelf.private.insert(id);
+                    shelf.unlocked.remove(&id);
                 } else {
                     shelf.private.remove(&id);
+                    if shelf.protected(&core.lib, id) {
+                        shelf.unlocked.insert(id);
+                    }
                 }
                 drop(shelf);
                 self.changed();
@@ -720,9 +766,13 @@ impl Desk {
         let mut new = 0;
         let mut untagged = vec![];
         {
+            let mut shelf = self.shelf.lock();
             let mut entries = self.core.lib.entries.write();
             for row in rows {
                 let id = row.id;
+                if let Some(old) = entries.get(&id).filter(|old| old.path != row.path) {
+                    shelf.copies.entry(id).or_default().insert(old.path.clone());
+                }
                 if catalog::admit(&mut entries, row) {
                     new += 1;
                 }
@@ -931,7 +981,7 @@ impl Desk {
             "generation": self.generation,
             "totals": self.play_counts,
             "catalog": {"local": shelf.local, "playlists": shelf.playlists, "jumps": shelf.jumps, "jumps2": shelf.jumps2,
-                "private_tracks": shelf.private, "previews_off": shelf.previews_off},
+                "private_tracks": shelf.hidden(&core.lib), "previews_off": shelf.previews_off},
             "discovery": {"installed": false, "files": [], "personal": false},
         })
     }
@@ -1102,6 +1152,58 @@ impl Desk {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_private_file_stays_private_after_its_tags_change() -> Result<()> {
+        let mut desk = Desk::open(b"", b"", b"", b"[]")?;
+        let row = |n: u8, path: &str| Entry {
+            id: Id([n; 32]),
+            path: path.into(),
+            title: "Tide".into(),
+            artist: "".into(),
+            key: "".into(),
+            marks: Marks::default(),
+            tagged: true,
+            has_grid: true,
+            meta: Default::default(),
+        };
+        let [old, new, other] = [1, 2, 3].map(|n| Id([n; 32]));
+        let mark = |desk: &mut Desk, id: Id, on: bool| {
+            desk.request(json!({"cmd":"privacy","id":id,"private":on}))
+        };
+        desk.add_rows(&json!({"rows":[row(1, "Music/a.wav"), row(3, "Music/b.wav")]}))?;
+        mark(&mut desk, old, true)?;
+        // The same file again, with other tags and so another hash.
+        desk.add_rows(&json!({"rows":[row(2, "Music/a.wav")]}))?;
+        let shown = |desk: &Desk| {
+            let listed = desk.collection()["catalog"]["private_tracks"].clone();
+            [old, new, other].map(|id| {
+                let private = desk.private(id);
+                assert_eq!(listed.as_array().unwrap().contains(&json!(id)), private);
+                assert_eq!(desk.shelf.lock().automatic(&desk.core.lib, id), !private);
+                private
+            })
+        };
+        assert_eq!(shown(&desk), [true, true, false]);
+        mark(&mut desk, new, false)?;
+        assert_eq!(shown(&desk), [true, false, false]);
+        mark(&mut desk, new, true)?;
+        mark(&mut desk, old, false)?;
+        assert_eq!(shown(&desk), [false, true, false]);
+        // An identical copy in another folder, then an edit of the first
+        // file. That version is copied and edited in turn.
+        mark(&mut desk, other, true)?;
+        let [edit, later] = [4, 5].map(|n| Id([n; 32]));
+        desk.add_rows(&json!({"rows":[row(3, "Copy/b.wav")]}))?;
+        desk.add_rows(&json!({"rows":[row(4, "Music/b.wav")]}))?;
+        assert!(desk.private(edit));
+        desk.add_rows(&json!({"rows":[row(4, "Third/b.wav")]}))?;
+        desk.add_rows(&json!({"rows":[row(5, "Third/b.wav")]}))?;
+        assert!(desk.private(later));
+        mark(&mut desk, later, false)?;
+        assert!(!desk.private(later) && desk.private(edit) && desk.private(other));
+        Ok(())
+    }
 
     #[test]
     fn private_cue_isolated_from_speakers_and_clean_master() {

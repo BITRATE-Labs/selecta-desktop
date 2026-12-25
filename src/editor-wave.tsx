@@ -150,7 +150,7 @@ function pins(song: Song, marks: Marks): Pin[] {
     ...cues.map((c): Pin => ({
       at: c.at,
       end: c.end,
-      art: song.mine?.styles?.[c.key],
+      art: song.mine?.styles?.[c.key] ?? c.art,
       type: c.slot == null ? "memory" : "hot",
       label: c.name || (c.slot == null ? "Memory cue" : "Pad " + (c.slot + 1)),
     })),
@@ -203,7 +203,7 @@ function Plot({
           w,
           h - 2 * inset,
           "#53aaff",
-          true,
+          "3band",
           overview,
         );
       ctx.restore();

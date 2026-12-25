@@ -1,5 +1,5 @@
 use selecta_engine::{
-    take::{Audition, CuePreview, Live},
+    take::{Audition, CuePreview, Live, Recorder},
     *,
 };
 use std::sync::Arc;
@@ -260,6 +260,19 @@ fn auto_cue_preview_stays_private_and_expires_with_its_deck() {
     live.listen_to_cue(stereo).unwrap();
     live.render(&mut out);
     assert!(out[300].master[1] < 0.);
+    // A recording left open between plays neither blocks nor hears a preview.
+    let folder = std::env::temp_dir().join(format!("selecta-preview-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    live.recorder =
+        Some(Recorder::start(folder.clone(), true, true, Actor::Solo, &live.mix).unwrap());
+    live.listen_to_cue(stereo).unwrap();
+    live.render(&mut out);
+    assert!(out[300].master[1] < 0.);
+    live.recorder.take().unwrap().close().unwrap();
+    let wav = std::fs::read(folder.join("master.wav")).unwrap();
+    let data = wav.windows(4).position(|w| w == b"data").unwrap() + 8;
+    assert!(wav.len() > data && wav[data..].iter().all(|b| *b == 0));
+    std::fs::remove_dir_all(folder).unwrap();
     live.mix.board.decks[2].playing = true;
     live.mix.board.decks[2].fader = 0.;
     assert!(live.listen_to_cue(stereo).is_err());

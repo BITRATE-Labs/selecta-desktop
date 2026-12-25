@@ -548,6 +548,180 @@ fn pickup_tracks_the_physical_fader_without_moving_the_mix_until_crossing() -> R
     Ok(())
 }
 
+#[test]
+fn another_dj_in_the_room_makes_the_crossfader_catch_and_shows_it_waiting() -> Result<()> {
+    use selecta_room::stage::{Access, Person, View};
+    let desk = flx_decks(480_000)?;
+    let cross = |value: f64| {
+        let g = crate::midi::Gesture {
+            target: "mix.cross".into(),
+            value,
+            down: true,
+            bank: None,
+            fine: true,
+        };
+        desk.midi_gesture("lab-flx", g)
+    };
+    let shown = || desk.snapshot(false)["midi_positions"]["mix.cross"].clone();
+    let (live, status) = {
+        let mode = desk.mode.lock();
+        let s = mode.session()?;
+        (s.live.clone(), s.status.clone())
+    };
+    cross(0.5)?;
+    wait_for_midi(&desk, 1);
+    // The room moved it away from this controller.
+    live.lock().mix.board.cross = 0.66;
+    let person = |role, access| Person {
+        role,
+        access,
+        ..Default::default()
+    };
+    let people = |access| {
+        status.lock().group = Some(View {
+            people: vec![
+                person(Actor::Solo, Access::Owner),
+                person(Actor::Dj(2), access),
+            ],
+            ..Default::default()
+        });
+    };
+    people(Access::Member);
+    let waiting = shown();
+    assert_eq!(waiting["waiting"], true, "{waiting}");
+    assert_eq!(waiting["moving"], false, "{waiting}");
+    cross(0.4)?;
+    thread::sleep(std::time::Duration::from_millis(100));
+    assert_eq!(live.lock().mix.board.cross, 0.66);
+    assert_eq!(shown()["value"], 0.4, "the mark follows the controller");
+    // A listener is not a DJ, so the DJ's own Instant applies again.
+    people(Access::Listener);
+    assert_eq!(shown()["waiting"], false);
+    cross(0.3)?;
+    assert!(wait_for_midi(&desk, 2).cross < 0.);
+    Ok(())
+}
+
+/// Fast 14-bit crossfader sweeps, a move about every millisecond. The red
+/// mark is drawn by the rule in `src/pickup-rules.ts`, from one snapshot. A
+/// loaded computer can hold the board back for longer than pickup allows (600
+/// ms). Marks count until that happens; `pickup.rs` has the strict clock.
+fn fast_sweep(desk: &Arc<Desk>, mode: &str) -> Result<()> {
+    use std::time::{Duration, Instant};
+    desk.dispatch(json!({"cmd":"midi_pickup","mode":mode,"overrides":{}}))?;
+    let live = |shot: &Value| (shot["view"]["board"]["cross"].as_f64().unwrap() + 1.) / 2.;
+    let red = |shot: &Value| {
+        let p = &shot["midi_positions"]["mix.cross"];
+        p["moving"] != true && (p["value"].as_f64().unwrap() - live(shot)).abs() >= 1. / 127.
+    };
+    let path = (0..150)
+        .map(|i| 0.5 + f64::from(i) / 300.)
+        .chain((0..=300).map(|i| 1. - f64::from(i) / 300.))
+        .chain((0..=240).map(|i| f64::from(i) / 300.));
+    let mut sent: Vec<(Instant, f64)> = vec![];
+    // The newest move the board has reached, and whether it fell too far back.
+    let (mut reached, mut late, mut marks) = (0, false, vec![]);
+    let mut look = |sent: &[(Instant, f64)]| {
+        let shot = desk.snapshot(false);
+        let x = live(&shot);
+        let next = sent[reached..].iter().position(|s| (s.1 - x).abs() < 0.001);
+        reached += next.unwrap_or(0);
+        let lag = sent.get(reached + 1).map(|s| s.0.elapsed());
+        late |= lag.is_some_and(|t| t >= Duration::from_millis(600));
+        if !late && red(&shot) {
+            marks.push((x, lag, shot["midi_positions"]["mix.cross"].clone()));
+        }
+    };
+    for (n, value) in path.enumerate() {
+        sent.push((Instant::now(), value));
+        let g = crate::midi::Gesture {
+            target: "mix.cross".into(),
+            value,
+            down: true,
+            bank: None,
+            fine: true,
+        };
+        desk.midi_gesture("lab-flx", g)?;
+        if n % 8 == 0 {
+            look(&sent);
+        }
+        thread::sleep(Duration::from_millis(1));
+    }
+    let last = sent.last().unwrap().1;
+    let until = Instant::now() + Duration::from_secs(10);
+    let cross = || {
+        (desk
+            .mode
+            .lock()
+            .session()
+            .unwrap()
+            .live
+            .lock()
+            .mix
+            .board
+            .cross
+            + 1.)
+            / 2.
+    };
+    while (f64::from(cross()) - last).abs() > 0.001 && Instant::now() < until {
+        look(&sent);
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert!(marks.is_empty(), "{mode}: red marks in a sweep {marks:?}");
+    assert!((f64::from(cross()) - last).abs() < 0.001, "{mode}: lost");
+    assert!(!red(&desk.snapshot(false)), "{mode}: red at rest");
+    // Moved on screen, back onto the path the controller just took.
+    desk.dispatch(
+        json!({"cmd":"control","via":"mouse","change":{"op":"cross","side":0,
+        "value":-0.5,"id":Id::default(),"rev":0}}),
+    )?;
+    let until = Instant::now() + Duration::from_secs(10);
+    let mut shot = desk.snapshot(false);
+    while live(&shot) != 0.25 {
+        assert!(Instant::now() < until, "{mode}: the screen move was lost");
+        thread::sleep(Duration::from_millis(5));
+        shot = desk.snapshot(false);
+    }
+    assert!(red(&shot), "{mode}: a screen move stayed hidden");
+    // Reach the board again for the next sweep.
+    desk.release_hardware();
+    desk.dispatch(
+        json!({"cmd":"control","via":"mouse","change":{"op":"cross","side":0,
+        "value":0.,"id":Id::default(),"rev":0}}),
+    )?;
+    let until = Instant::now() + Duration::from_secs(10);
+    while cross() != 0.5 && Instant::now() < until {
+        thread::sleep(Duration::from_millis(5));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_fast_sweep_alone_never_shows_the_controller_mark() -> Result<()> {
+    let desk = flx_decks(480_000)?;
+    fast_sweep(&desk, "instant")?;
+    fast_sweep(&desk, "catch")
+}
+
+#[test]
+#[ignore = "bench check: a loaded computer makes the room resync mid-sweep"]
+fn a_fast_sweep_in_a_room_never_shows_the_controller_mark() -> Result<()> {
+    use selecta_room::stage::{Playout, Relay};
+    use std::time::{Duration, Instant};
+    let desk = flx_decks(480_000)?;
+    let relay = Relay::bind(std::net::Ipv4Addr::LOCALHOST, 0)?.with_playout(Playout::Internet);
+    let invite = relay.invite();
+    thread::spawn(move || relay.run(Duration::from_secs(1)));
+    desk.dispatch(json!({"cmd":"join","invite":invite,"name":"Sweep","replaceDecks":null}))?;
+    let until = Instant::now() + Duration::from_secs(10);
+    while !desk.mode.lock().session()?.status.lock().online {
+        assert!(Instant::now() < until, "the room never went live");
+        thread::sleep(Duration::from_millis(10));
+    }
+    fast_sweep(&desk, "instant")?;
+    fast_sweep(&desk, "catch")
+}
+
 fn wait_for_midi(desk: &Desk, need: u64) -> Board {
     use std::time::{Duration, Instant};
     let live = desk.mode.lock().session().unwrap().live.clone();
@@ -696,14 +870,14 @@ fn private_crates_block_the_same_edit_from_any_view_and_survive_restart() {
         });
     }
     assert!(c.automatic(x));
-    c.privacy(&json!({"key":"mine-one","private":true}), &library)
+    c.privacy(&json!({"key":"mine-one","private":true}), &library, &[])
         .unwrap();
     let mut c: Catalog = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
     assert!(!c.automatic(x) && c.protected(x) && c.automatic(y));
     c.playlists[0].ids.push(y.to_string());
     assert!(!c.automatic(y));
     c.private_tracks.insert(x.to_string());
-    c.privacy(&json!({"key":"mine-one","private":false}), &library)
+    c.privacy(&json!({"key":"mine-one","private":false}), &library, &[])
         .unwrap();
     assert!(!c.automatic(x) && c.automatic(y));
     c.previews_off = true;
@@ -1037,5 +1211,314 @@ fn portable_playlist_round_trip_uses_exact_files_and_preserves_private_edits() -
     fs::copy(small, full)?;
     assert!(import(&stale).is_err());
     assert_eq!(dest.data.lock().catalog.playlists.len(), 1);
+    Ok(())
+}
+
+// Each case starts from a profile saved twice: "Older" is in the good copy,
+// "Older" and "Newer" are in the current file.
+fn twice_saved() -> Result<(tempfile::TempDir, PathBuf)> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path().join("Data");
+    let desk = reopen(&dir)?;
+    for name in ["Older", "Newer"] {
+        desk.library_request("playlist", &json!({"action":"create","name":name}))?;
+    }
+    Ok((dir, root))
+}
+fn reopen(dir: &tempfile::TempDir) -> Result<Arc<Desk>> {
+    let base = dir.path().to_owned();
+    // A background worker can hold the previous desk, and its lock, a moment longer.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        match Desk::new(base.join("Data"), base.clone(), "auto-saves".into()) {
+            Err(e) if e.to_string().contains("in use") && std::time::Instant::now() < deadline => {
+                thread::sleep(std::time::Duration::from_millis(5));
+            }
+            result => return result,
+        }
+    }
+}
+fn names(desk: &Desk) -> Vec<String> {
+    let data = desk.data.lock();
+    let mut names: Vec<_> = data.catalog.playlists.iter().map(|l| &l.name).collect();
+    names.sort();
+    names.into_iter().cloned().collect()
+}
+fn files(root: &std::path::Path) -> Result<Vec<String>> {
+    let mut found = vec![];
+    for f in fs::read_dir(root)? {
+        let name = f?.file_name().to_string_lossy().into_owned();
+        if name.starts_with("collection.") && name != "collection.lock" {
+            found.push(name);
+        }
+    }
+    found.sort();
+    Ok(found)
+}
+
+#[test]
+fn a_new_profile_starts_empty_and_each_save_keeps_the_previous_contents() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path().join("Data");
+    let desk = reopen(&dir)?;
+    assert!(names(&desk).is_empty() && files(&root)?.is_empty());
+    assert_eq!(desk.take_warning(), "");
+    let mut previous = None;
+    for name in ["A", "B", "C"] {
+        desk.library_request("playlist", &json!({"action":"create","name":name}))?;
+        assert_eq!(fs::read(root.join("collection.good.json")).ok(), previous);
+        previous = Some(fs::read(root.join("collection.json"))?);
+    }
+    assert_eq!(files(&root)?, ["collection.good.json", "collection.json"]);
+    // Damage behind the app's back must not reach the good copy.
+    let good = fs::read(root.join("collection.good.json"))?;
+    fs::write(root.join("collection.json"), b"{\"entries\":[")?;
+    desk.library_request("playlist", &json!({"action":"create","name":"D"}))?;
+    assert_eq!(fs::read(root.join("collection.good.json"))?, good);
+    drop(desk);
+    let desk = reopen(&dir)?;
+    assert_eq!(names(&desk), ["A", "B", "C", "D"]);
+    assert_eq!(desk.take_warning(), "");
+    Ok(())
+}
+
+#[test]
+fn a_damaged_or_missing_library_opens_from_the_good_copy() -> Result<()> {
+    let whole = {
+        let (_dir, root) = twice_saved()?;
+        fs::read(root.join("collection.json"))?
+    };
+    let half = whole[..whole.len() / 2].to_vec();
+    let zeros = vec![0; whole.len()];
+    for damage in [Some(half), Some(vec![]), Some(zeros), None] {
+        let (dir, root) = twice_saved()?;
+        let main = root.join("collection.json");
+        let good = fs::read(root.join("collection.good.json"))?;
+        match &damage {
+            Some(bytes) => fs::write(&main, bytes)?,
+            None => fs::remove_file(&main)?,
+        }
+        let desk = reopen(&dir)?;
+        assert_eq!(names(&desk), ["Older"]);
+        let warning = desk.take_warning().as_str().unwrap().to_owned();
+        assert!(warning.contains("last good copy"), "{warning}");
+        assert_eq!(fs::read(&main)?, good);
+        assert_eq!(fs::read(root.join("collection.good.json"))?, good);
+        let kept = root.join("collection.damaged-1.json");
+        assert_eq!(fs::read(&kept).ok(), damage);
+        assert_eq!(
+            warning.contains("collection.damaged-1.json"),
+            damage.is_some()
+        );
+        drop(desk);
+        // The repaired profile opens normally. A second accident keeps both files.
+        assert_eq!(reopen(&dir)?.take_warning(), "");
+        fs::write(&main, b"again")?;
+        reopen(&dir)?;
+        assert_eq!(fs::read(&kept).ok(), damage.or(Some(b"again".into())));
+    }
+    Ok(())
+}
+
+#[test]
+fn an_unusable_library_is_refused_without_changing_any_file() -> Result<()> {
+    let newer = br#"{"entries":{"format":2},"links":[],"favorites":{}}"#.as_slice();
+    // (current file, good copy, expected words). None leaves the good copy alone.
+    for (main, copy, words) in [
+        (b"{".as_slice(), Some(b"".as_slice()), "damaged"),
+        (newer, None, "newer version"),
+        (b"{", Some(newer), "newer version"),
+    ] {
+        let (dir, root) = twice_saved()?;
+        fs::write(root.join("collection.json"), main)?;
+        if let Some(copy) = copy {
+            fs::write(root.join("collection.good.json"), copy)?;
+        }
+        let good = fs::read(root.join("collection.good.json"))?;
+        let error = format!("{:#}", reopen(&dir).err().context("Opened")?);
+        assert!(error.contains(words), "{error}");
+        assert_eq!(files(&root)?, ["collection.good.json", "collection.json"]);
+        assert_eq!(fs::read(root.join("collection.json"))?, main);
+        assert_eq!(fs::read(root.join("collection.good.json"))?, good);
+    }
+    // Damaged with no copy at all, and only a damaged copy left.
+    for name in ["collection.json", "collection.good.json"] {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path().join("Data");
+        fs::create_dir(&root)?;
+        fs::write(root.join(name), b"{")?;
+        assert!(reopen(&dir).is_err());
+        assert_eq!(files(&root)?, [name]);
+        assert_eq!(fs::read(root.join(name))?, b"{");
+    }
+    Ok(())
+}
+
+/// Run `work` elsewhere, so a blocked controller fails the test and not the run.
+fn promptly(desk: &Arc<Desk>, what: &str, work: impl FnOnce(&Desk) -> Result<()> + Send + 'static) {
+    let (tx, rx) = crossbeam_channel::bounded(1);
+    let desk = desk.clone();
+    thread::spawn(move || tx.send(work(&desk)));
+    rx.recv_timeout(std::time::Duration::from_secs(30))
+        .unwrap_or_else(|_| panic!("{what} waited for the disk"))
+        .unwrap();
+}
+
+#[test]
+fn controller_input_never_waits_for_a_library_save() -> Result<()> {
+    let desk = flx_decks(480_000)?;
+    let live = desk.mode.lock().session()?.live.clone();
+    let clip = live.lock().mix.clips[0].clone().unwrap();
+    let id = clip.id;
+    desk.lib.remember(clip);
+    desk.lib.entries.write().insert(
+        id,
+        Entry {
+            id,
+            path: "Generated/slow.wav".into(),
+            title: "Slow disk".into(),
+            artist: String::new(),
+            key: String::new(),
+            marks: live.lock().mix.board.decks[0].marks,
+            tagged: true,
+            has_grid: true,
+            meta: Default::default(),
+        },
+    );
+    let marks = |cue: f64| {
+        let mut marks = live.lock().mix.board.decks[0].marks;
+        marks.cue = cue;
+        json!({"side":0,"id":id,"rev":1,"marks":marks})
+    };
+    type Save = (&'static str, Value, fn(&Desk, &Value) -> Result<()>);
+    let saves: [Save; 3] = [
+        ("a grid edit", marks(4_800.), |d, v| d.edit(v)),
+        (
+            "a sampler pad",
+            json!({"index":2,"name":"Horn","cut":{"source":id,"start":0,"end":4800}}),
+            |d, v| d.sample_command("sample_edit", v).map(drop),
+        ),
+        (
+            "a new playlist",
+            json!({"action":"create","name":"Slow"}),
+            |d, v| d.library_request("playlist", v).map(drop),
+        ),
+    ];
+    for (n, (what, request, save)) in saves.into_iter().enumerate() {
+        desk.flush_library()?;
+        let disk = desk.disk.lock();
+        let worker = desk.clone();
+        let saving = thread::spawn(move || save(&worker, &request));
+        // The edit shows only once its save has let go of the library.
+        promptly(&desk, what, move |d| {
+            loop {
+                let done = match n {
+                    0 => d.lib.lookup(id)?.marks.cue == 4_800. && d.data.try_lock().is_some(),
+                    1 => d.data.lock().samples[2].is_some(),
+                    _ => !d.data.lock().catalog.playlists.is_empty(),
+                };
+                if done {
+                    return Ok(());
+                }
+                thread::sleep(std::time::Duration::from_millis(1));
+            }
+        });
+        assert!(!saving.is_finished());
+        // Hot cue pad, mark cue and memory cue, as the MIDI thread runs them.
+        promptly(&desk, what, move |d| {
+            let note = n as u8;
+            d.midi
+                .test_message(d, "lab-flx", vec![[0x97, note, 127], [0x97, note, 0]])?;
+            d.midi
+                .test_message(d, "lab-flx", vec![[0x90, 73, 127], [0x90, 73, 0]])?;
+            d.remember_beat(0, id, 1)
+        });
+        drop(disk);
+        saving.join().unwrap()?;
+    }
+    desk.flush_library()?;
+    let saved: Data = serde_json::from_slice(&fs::read(desk.root.join("collection.json"))?)?;
+    let mut slots: Vec<_> = saved.catalog.local[&id]
+        .cues
+        .iter()
+        .map(|c| c.slot)
+        .collect();
+    slots.sort();
+    assert_eq!(slots, [None, Some(0), Some(1), Some(2)]);
+    assert_eq!(saved.entries[0].marks.cue, 240_000.);
+    assert!(saved.samples[2].is_some());
+    assert_eq!(saved.catalog.playlists[0].name, "Slow");
+    Ok(())
+}
+
+#[test]
+fn a_failed_controller_save_warns_and_is_tried_again() -> Result<()> {
+    let desk = flx_decks(480_000)?;
+    let id = Id([42; 32]);
+    let blocker = desk.root.join("collection.tmp");
+    fs::create_dir(&blocker)?;
+    desk.take_warning();
+    desk.remember_beat(0, id, 1)?;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        let warning = desk.take_warning();
+        if warning.as_str().unwrap().contains("save your library") {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "No warning");
+        thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert!(!desk.root.join("collection.json").exists());
+    fs::remove_dir(blocker)?;
+    // Closing the app takes this path.
+    desk.flush_library()?;
+    let saved: Data = serde_json::from_slice(&fs::read(desk.root.join("collection.json"))?)?;
+    assert_eq!(saved.catalog.local[&id].cues.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn a_failed_restore_leaves_the_damaged_file_and_says_the_copy_is_safe() -> Result<()> {
+    let (dir, root) = twice_saved()?;
+    fs::write(root.join("collection.json"), b"{")?;
+    let good = fs::read(root.join("collection.good.json"))?;
+    // Stands in for a full disk.
+    fs::create_dir(root.join("collection.tmp"))?;
+    let error = format!("{:#}", reopen(&dir).err().context("Opened")?);
+    assert!(error.contains("last good copy is safe"), "{error}");
+    assert_eq!(fs::read(root.join("collection.json"))?, b"{");
+    assert_eq!(fs::read(root.join("collection.good.json"))?, good);
+    fs::remove_dir(root.join("collection.tmp"))?;
+    let warning = reopen(&dir)?.take_warning();
+    assert!(
+        warning
+            .as_str()
+            .unwrap()
+            .contains("collection.damaged-1.json")
+    );
+    Ok(())
+}
+
+#[cfg(windows)]
+#[test]
+fn a_blocked_save_keeps_the_older_good_copy() -> Result<()> {
+    use std::os::windows::fs::OpenOptionsExt;
+    let (dir, root) = twice_saved()?;
+    let desk = reopen(&dir)?;
+    let before =
+        ["collection.good.json", "collection.json"].map(|n| fs::read(root.join(n)).unwrap());
+    assert_ne!(before[0], before[1]);
+    // Read and write sharing without delete, as a backup tool may hold it.
+    let held = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(3)
+        .open(root.join("collection.json"))?;
+    let edit = json!({"action":"create","name":"Blocked"});
+    assert!(desk.library_request("playlist", &edit).is_err());
+    drop(held);
+    assert_eq!(files(&root)?, ["collection.good.json", "collection.json"]);
+    let after =
+        ["collection.good.json", "collection.json"].map(|n| fs::read(root.join(n)).unwrap());
+    assert_eq!(before, after);
     Ok(())
 }

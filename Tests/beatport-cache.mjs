@@ -142,14 +142,19 @@ for (let i = 0; songs.length < 18556; i++)
     meta: { TotalTime: "1" },
   });
 const slots = playlists.reduce((n, p) => n + p.ids.length, 0);
-const started = performance.now();
+// Processor time: other programs on a busy computer do not count.
+const spent = () => {
+  const { user, system } = process.cpuUsage();
+  return (user + system) / 1000;
+};
+const started = spent();
 const lib = attachBeatport({ songs, catalog: { beatport: shelf(sets) } });
-const attached = performance.now();
+const attached = spent();
 const counts = localBeatportLists(
   lib,
   new Map(lib.songs.map((s) => [s.id, s])),
 );
-const done = performance.now();
+const done = spent();
 const ready = counts.reduce((n, l) => n + l.ready, 0);
 assert.equal(counts.length, 152);
 assert.equal(

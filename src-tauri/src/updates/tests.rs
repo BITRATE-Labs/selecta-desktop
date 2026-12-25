@@ -207,30 +207,35 @@ fn failed_boot_recovers_and_active_release_is_verified_on_every_start() {
     let (first, a) = f.report("39.0.1", None);
     let (next, b) = f.report("40.1.3", None);
     f.prepare(&first, &a).unwrap();
-    let one = f.store.next(&base).unwrap();
+    let one = f.store.next(&base, false).unwrap();
     assert_eq!(selecta_room::version::portable_base(&one), f.dir.path());
     assert!(f.store.installed(&one, &first.release).is_ok());
     assert!(f.store.installed(&one, &next.release).is_err());
     assert!(
-        f.store.next(&base).is_none(),
+        f.store.next(&base, false).is_none(),
         "failed first boot must fall back"
     );
     f.store.started(&one, &first.release).unwrap();
-    assert_eq!(f.store.next(&base), Some(one.clone()));
+    assert_eq!(f.store.next(&base, false), Some(one.clone()));
     f.prepare(&next, &b).unwrap();
-    let two = f.store.next(&base).unwrap();
+    assert_eq!(f.store.next(&base, true), Some(one.clone()));
+    assert!(
+        f.store.pending().is_some(),
+        "the tray leaves the update waiting"
+    );
+    let two = f.store.next(&base, false).unwrap();
     assert_ne!(one, two);
-    assert_eq!(f.store.next(&base), Some(one.clone()));
+    assert_eq!(f.store.next(&base, false), Some(one.clone()));
     f.store.started(&two, &next.release).unwrap();
-    assert_eq!(f.store.next(&base), Some(two.clone()));
+    assert_eq!(f.store.next(&base, false), Some(two.clone()));
     assert!(f.prepare(&first, &a).is_err());
     fs::write(two.join("more.dll"), b"extra").unwrap();
-    assert_eq!(f.store.next(&base), Some(one.clone()));
+    assert_eq!(f.store.next(&base, false), Some(one.clone()));
     fs::remove_file(two.join("more.dll")).unwrap();
     fs::write(two.join("Selecta.exe"), b"damaged").unwrap();
-    assert_eq!(f.store.next(&base), Some(one.clone()));
+    assert_eq!(f.store.next(&base, false), Some(one.clone()));
     fs::write(one.join("LICENSE"), b"wrong").unwrap();
-    assert!(f.store.next(&base).is_none());
+    assert!(f.store.next(&base, false).is_none());
     assert_eq!(
         fs::read(f.dir.path().join("Selecta.exe")).unwrap(),
         b"original"

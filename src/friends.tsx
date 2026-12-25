@@ -182,6 +182,7 @@ function SignIn() {
         <button
           className="primary"
           disabled={busy}
+          data-agent-secret
           onClick={async () => {
             wait(true);
             warn("");

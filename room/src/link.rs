@@ -201,6 +201,16 @@ pub(crate) fn authenticate_any<S: std::io::Read + std::io::Write>(
     keys: &[[u8; 32]],
     build: &Build,
 ) -> Result<(WebSocket<S>, Cipher, Build, usize)> {
+    let (mut auth, used) = prove(&mut ws, host, keys)?;
+    let other = agree(&mut ws, &mut auth, build)?;
+    Ok((ws, auth, other, used))
+}
+/// Prove both ends hold a key. Each protocol then checks its own version.
+pub(crate) fn prove<S: std::io::Read + std::io::Write>(
+    ws: &mut WebSocket<S>,
+    host: bool,
+    keys: &[[u8; 32]],
+) -> Result<(Cipher, usize)> {
     let challenge = random();
     let cipher = |key: [u8; 32]| Cipher {
         handshake_ms: 0,
@@ -240,9 +250,7 @@ pub(crate) fn authenticate_any<S: std::io::Read + std::io::Write>(
         );
         auth.handshake_ms = before.elapsed().as_millis() as u64;
     }
-
-    let other = agree(&mut ws, &mut auth, build)?;
-    Ok((ws, auth, other, used))
+    Ok((auth, used))
 }
 fn agree<S: std::io::Read + std::io::Write>(
     ws: &mut WebSocket<S>,

@@ -100,3 +100,35 @@ test("an offline package row reconnects only to its exact local recording", () =
   assert.equal(found[0].path, local.path);
   assert.equal(found[0].privateList, true);
 });
+
+test("a later version of a private file shows its lock", () => {
+  const song = (id) => ({ id, title: id, artist: "", path: "", meta: {} });
+  const { songs } = decorate({
+    catalog: {
+      local: {},
+      playlists: [],
+      private_tracks: ["old"],
+      private_from: { new: "old", "rb:1": "old" },
+    },
+    songs: ["old", "new", "other"].map(song),
+  });
+  assert.deepEqual(
+    songs.map((s) => s.privateTrack),
+    [true, true, false],
+  );
+});
+
+test("a track that only its private playlist covers has no lock to remove", () => {
+  const list = { key: "dubs", name: "Dubs", folder: [], ids: ["a"] };
+  const { songs } = decorate({
+    catalog: {
+      local: {},
+      playlists: [list],
+      private_lists: ["dubs"],
+      private_from: { a: "rb:1" },
+    },
+    songs: [{ id: "a", title: "a", artist: "", path: "", meta: {} }],
+  });
+  assert.equal(songs[0].privateList, true);
+  assert.equal(songs[0].privateTrack, false);
+});

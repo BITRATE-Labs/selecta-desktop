@@ -12,6 +12,7 @@ import { Pop } from "./widgets";
 type Request =
   | "check"
   | "detected"
+  | "find"
   | "file"
   | "folder"
   | "refresh"
@@ -30,7 +31,10 @@ function describe(summary: SourceSummary, provider: Provider | "rekordbox") {
     n.toLocaleString() + " " + word + (n === 1 ? "" : "s");
   return [
     plural(summary.records, "track"),
-    plural(summary.lists, provider === "serato" ? "crate" : "playlist"),
+    provider === "serato"
+      ? summary.lists.toLocaleString() +
+        (summary.lists === 1 ? " crate" : " crates and sets")
+      : plural(summary.lists, "playlist"),
     summary.missing ? summary.missing.toLocaleString() + " unavailable" : "",
     summary.smart ? plural(summary.smart, "dynamic list") + " skipped" : "",
     summary.skipped ? plural(summary.skipped, "missing reference") : "",
@@ -40,7 +44,7 @@ function describe(summary: SourceSummary, provider: Provider | "rekordbox") {
 }
 
 const hints: Record<Provider, string> = {
-  serato: "_Serato_ folder, crate or closed library database",
+  serato: "Brings your crates, cues, loops and played sets",
   virtualdj: "database.xml beside MyLists or Playlists",
   traktor: "collection.nml in your Traktor folder",
   engine: "Engine Library / Database2 / m.db on your computer or drive",
@@ -117,6 +121,12 @@ export function LinkedLibraries({
             const pick = (
               <>
                 {serato && (
+                  <p>
+                    Choose the <b>_Serato_</b> folder. It is usually in your
+                    Music folder, or at the top of the drive with your music.
+                  </p>
+                )}
+                {serato && (
                   <label className="followSource">
                     <input
                       type="checkbox"
@@ -135,7 +145,7 @@ export function LinkedLibraries({
                       onClick={() => run(provider, "folder")}
                     >
                       <Icon name="folder" />
-                      Choose folder…
+                      Choose _Serato_ folder…
                     </button>
                   )}
                   <button
@@ -144,7 +154,7 @@ export function LinkedLibraries({
                     onClick={() => run(provider, "file")}
                   >
                     {serato
-                      ? "Choose crate or database…"
+                      ? "Choose one crate or database…"
                       : provider === "virtualdj"
                         ? "Choose database.xml…"
                         : "Choose file…"}
@@ -173,6 +183,16 @@ export function LinkedLibraries({
                     </p>
                   </div>
                   {!saved && !serato && pick}
+                  {!saved && serato && (
+                    <button
+                      className="primary"
+                      disabled={busy}
+                      data-id="serato-find"
+                      onClick={() => run(provider, "find")}
+                    >
+                      Find my crates
+                    </button>
+                  )}
                   {saved && (
                     <button
                       disabled={busy}
@@ -227,7 +247,10 @@ export function LinkedLibraries({
                     </details>
                   </div>
                 ) : serato ? (
-                  pick
+                  <details>
+                    <summary>My library is somewhere else</summary>
+                    {pick}
+                  </details>
                 ) : null}
                 {error?.provider === provider && (
                   <p role="alert" className="bad">

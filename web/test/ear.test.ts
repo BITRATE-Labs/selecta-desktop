@@ -46,6 +46,14 @@ test("the first sealed reply has the size the relay expects", () => {
   assert.match(text(r.reason), /rejected|authentication/i);
 });
 
+test("a picture the room has not sent is empty", () => {
+  const e = ear();
+  assert.equal(e.picture(bytes("ab".repeat(32))).length, 0);
+  e.open(bytes("0123-4567-89ab-cdef-ghjk"), bytes(""), 48000);
+  assert.equal(e.picture(bytes("ab".repeat(32))).length, 0);
+  assert.equal(e.picture(bytes("?")).length, 0);
+});
+
 test("silence before joining, at the device rate", () => {
   const e = ear();
   e.open(bytes("0123-4567-89ab-cdef-ghjk"), bytes(""), 44100);

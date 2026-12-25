@@ -1,6 +1,16 @@
 # Map the desk to your controller
 
-To try a spare fader, plug in both controllers. Leave the room, finish any recording, pause the decks and close live inputs. Choose **MIDI** in the top bar. You can move physical controls here without changing the mix.
+To try a spare fader, plug in both controllers. Choose **MIDI** in the top bar. You can move physical controls here without changing the mix.
+
+You can stay in a room and leave your recording running. If something has to stop first, Selecta asks and then opens MIDI Learn:
+
+| What is on | Choose | What happens |
+| --- | --- | --- |
+| Your decks or sampler pads | **Stop the decks and continue** | They pause and your tracks stay loaded. In a room only your own decks stop, and everyone hears that. |
+| A microphone or line input | **Turn off and continue** | It stays off until you turn it back on in Audio. If music is playing too, one question covers both. |
+| A review | **Back to decks and continue** | The review closes. The recording stays saved. |
+
+**Keep playing** or Escape changes nothing. **Check controls**, **Measure a turn** and **Help → Diagnostics → Listen** ask the same way.
 
 1. Pick the spare device under **Listen to**. Use the round arrow to rescan after plugging in a device.
 2. Click the dashed outline on the channel fader. Move the spare fader. Check the new device, channel and control number. If another input arrived first, choose **Try again**.

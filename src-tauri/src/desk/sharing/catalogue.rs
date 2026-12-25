@@ -5,7 +5,7 @@ pub(super) fn revision(desk: &Desk) -> u64 {
     desk.generation.load(Ordering::Acquire)
 }
 
-fn label(value: &str, limit: usize) -> String {
+pub(in crate::desk) fn label(value: &str, limit: usize) -> String {
     let value = value.trim();
     if value.contains('\\') || value.starts_with('/') || value.contains(":/") {
         return String::new();
@@ -33,7 +33,7 @@ pub(super) fn lists(desk: &Desk) -> Vec<(String, String)> {
     result
 }
 
-fn local(desk: &Desk, path: &std::path::Path) -> bool {
+pub(in crate::desk) fn local(desk: &Desk, path: &std::path::Path) -> bool {
     path.is_absolute()
         && music_file(path)
         && !(desk.discovery.personal && selecta_room::version::bundled(&desk.app_dir, path))
@@ -171,10 +171,7 @@ pub(super) fn contribute(desk: &Arc<Desk>, key: &str, ids: Vec<Id>) -> Result<()
             allow_duplicates: false,
         }
         .apply(&mut cat.playlists, &[], &desk.lib, String::new())?;
-        if let Err(err) = desk
-            .collection_bytes(&mut data)
-            .and_then(|bytes| desk.store_collection(bytes))
-        {
+        if let Err(err) = desk.store_collection(&mut data) {
             data.catalog.playlists[index].ids.truncate(previous);
             return Err(err);
         }

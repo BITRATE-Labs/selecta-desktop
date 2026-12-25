@@ -118,6 +118,7 @@ fn point(m: &Fields) -> Option<Cue> {
         end,
         slot,
         kind: kind.into(),
+        art: None,
     })
 }
 
@@ -289,6 +290,78 @@ pub fn stamp(file: &Path) -> Result<String> {
         .unwrap_or_default()
         .as_nanos();
     Ok(format!("{}-{time}", data.len()))
+}
+
+/// The date on this computer's clock at a Unix time, with the offset in force
+/// back then. DJ apps show dates this way.
+pub(crate) fn local_day(seconds: i64) -> Option<String> {
+    let at = u64::try_from(seconds).ok()?;
+    if !(1..=253_402_300_799).contains(&at) {
+        return None;
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::{
+            Foundation::{FILETIME, SYSTEMTIME},
+            System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTimeEx},
+        };
+        let ticks = (at + 11_644_473_600) * 10_000_000;
+        let file = FILETIME {
+            dwLowDateTime: ticks as u32,
+            dwHighDateTime: (ticks >> 32) as u32,
+        };
+        #[cfg(not(test))]
+        let zone = std::ptr::null();
+        #[cfg(test)]
+        let zone = &new_york();
+        let (mut utc, mut local) = (SYSTEMTIME::default(), SYSTEMTIME::default());
+        // SAFETY: every pointer is to a live local. A null zone is the
+        // computer's own.
+        let done = unsafe {
+            FileTimeToSystemTime(&file, &mut utc) != 0
+                && SystemTimeToTzSpecificLocalTimeEx(zone, &utc, &mut local) != 0
+        };
+        if done {
+            return Some(format!(
+                "{:04}-{:02}-{:02}",
+                local.wYear, local.wMonth, local.wDay
+            ));
+        }
+    }
+    Some(selecta_room::logs::day(at))
+}
+
+/// Tests run in one time zone wherever the computer is.
+#[cfg(all(test, windows))]
+fn new_york() -> windows_sys::Win32::System::Time::DYNAMIC_TIME_ZONE_INFORMATION {
+    use windows_sys::Win32::System::Time::DYNAMIC_TIME_ZONE_INFORMATION;
+    let mut zone = DYNAMIC_TIME_ZONE_INFORMATION::default();
+    for (to, from) in zone
+        .TimeZoneKeyName
+        .iter_mut()
+        .zip("Eastern Standard Time".encode_utf16())
+    {
+        *to = from;
+    }
+    zone
+}
+
+#[cfg(windows)]
+#[test]
+fn dates_follow_the_clock_on_the_wall() {
+    for (at, day) in [
+        // 02:00 UTC on 21 November is 9 pm the evening before.
+        (1_795_226_400, "2026-11-20"),
+        // In winter the day turns at 05:00 UTC, in summer at 04:00.
+        (1_795_237_199, "2026-11-20"),
+        (1_795_237_200, "2026-11-21"),
+        (1_783_828_799, "2026-07-11"),
+        (1_783_828_800, "2026-07-12"),
+    ] {
+        assert_eq!(local_day(at).as_deref(), Some(day));
+    }
+    assert_eq!(local_day(0), None);
+    assert_eq!(local_day(-5), None);
 }
 
 pub struct Prepared {

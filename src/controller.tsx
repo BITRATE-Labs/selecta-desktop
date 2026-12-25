@@ -425,8 +425,8 @@ export function ControllerProfile({
         )}
         <small>
           Higher counts make the wheel less sensitive. The starting value of
-          3600 is an estimate. Measure while paused offline. One full turn
-          should move 1.8 seconds at normal speed.
+          3600 is an estimate. One full turn should move 1.8 seconds at normal
+          speed.
         </small>
       </details>
       {!turn && <MidiPorts m={m} onApply={onPorts} />}

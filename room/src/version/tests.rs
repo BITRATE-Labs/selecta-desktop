@@ -57,7 +57,11 @@ fn invites_state_minimum_and_preserve_compatibility_on_handoff() {
         Network::invitation("invite/2.14-13"),
         Ok(("invite", Network { minor: 14, ..ROOM }))
     );
-    assert_eq!(Network::invitation("invite/2.15-13"), Ok(("invite", ROOM)));
+    assert_eq!(
+        Network::invitation("invite/2.15-13"),
+        Ok(("invite", Network { minor: 15, ..ROOM }))
+    );
+    assert_eq!(Network::invitation("invite/2.16-13"), Ok(("invite", ROOM)));
     assert_eq!(prev.negotiate(ROOM), Err(Mismatch::GuestTooOld));
     assert_eq!(ROOM.negotiate(prev), Err(Mismatch::RoomTooOld));
     for invalid in [

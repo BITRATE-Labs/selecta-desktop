@@ -43,9 +43,7 @@ function measure(n, ref) {
     for (let j = Math.floor(i * stride); j < Math.ceil((i + 1) * stride); j++)
       peak = Math.max(peak, raw[4 * j] ?? 0);
     before.push(Math.min(0.99, (peak / 200) ** 1.38));
-    after.push(
-      envelope(raw, i * stride, (i + 1) * stride, waveScale(raw)).height,
-    );
+    after.push(envelope(raw, i * stride, (i + 1) * stride, waveScale(raw)));
   }
   return {
     before: stats(before),

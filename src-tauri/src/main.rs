@@ -5,6 +5,7 @@ mod audio;
 mod caption;
 mod clock_guard;
 mod desk;
+mod dialogs;
 mod display;
 mod exchange;
 #[cfg(windows)]
@@ -13,15 +14,16 @@ mod flags;
 mod headset;
 mod https;
 mod invite;
-mod logs;
 mod midi;
 mod oauth;
 mod protected;
 mod services;
 mod soundcloud;
+mod tray;
 mod updates;
 mod usage;
 use desk::Desk;
+use selecta_room::logs;
 use serde_json::Value;
 use std::{env, fs, path::PathBuf, sync::Arc};
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
@@ -110,6 +112,14 @@ async fn request(
         let ticket = desk.reserve_native(&req).map_err(|e| e.to_string())?;
         return tauri::async_runtime::spawn_blocking(move || {
             desk.pick_native(&req, ticket).map_err(|e| e.to_string())
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+    }
+    if req["cmd"] == "pick_computer" {
+        let ticket = desk.reserve_computer(&req).map_err(|e| e.to_string())?;
+        return tauri::async_runtime::spawn_blocking(move || {
+            desk.pick_computer(&req, ticket).map_err(|e| e.to_string())
         })
         .await
         .map_err(|e| e.to_string())?;
@@ -354,6 +364,9 @@ fn launch() -> anyhow::Result<()> {
         (root, String::new())
     };
     flags::init(&root);
+    if tray::requested(&args) {
+        return tray::run(root, app_dir);
+    }
     let data = root.join("WebView");
     fs::create_dir_all(&data)?;
     let trial = !qa.is_empty();
@@ -381,6 +394,22 @@ fn launch() -> anyhow::Result<()> {
     );
     let initial = invite::argument()?;
     let inbox = root.clone();
+    // `--agent-access` sets the remembered agent level, also for a window
+    // that is already open.
+    let launch_args: Vec<String> = args
+        .iter()
+        .skip(1)
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    if !trial
+        && desk::agent_handoff(
+            &root,
+            &launch_args,
+            invite::running(&root)? && !selecta_room::playlists::in_tray(&root),
+        )?
+    {
+        return Ok(());
+    }
     let mut window_lock = if trial {
         None
     } else {
@@ -390,10 +419,35 @@ fn launch() -> anyhow::Result<()> {
         Some(lock)
     };
     let desk = Desk::new(root, app_dir.clone(), qa)?;
+    // A controller or library notice can replace the first in-app message.
+    if desk.qa.is_empty()
+        && let Some(text) = desk.take_warning().as_str().filter(|s| !s.is_empty())
+    {
+        logs::line(text);
+        rfd::MessageDialog::new()
+            .set_title("Selecta")
+            .set_description(text)
+            .show();
+    }
+    desk.agent_start(&launch_args)?;
+    if !trial {
+        tray::refresh_startup(&app_dir);
+        let weak = Arc::downgrade(&desk);
+        std::thread::Builder::new()
+            .name("agent-handoff".into())
+            .spawn(move || {
+                while let Some(desk) = weak.upgrade() {
+                    desk.agent_handoff();
+                    drop(desk);
+                    std::thread::sleep(std::time::Duration::from_millis(500));
+                }
+            })?;
+    }
     desk.start_music_index()?;
     desk.start_bp_sync()?;
     midi::Midi::start(&desk);
     let ending = desk.clone();
+    let program = app_dir.clone();
     let builder=tauri::Builder::default()
         .manage(desk)
         .invoke_handler(tauri::generate_handler![caption::caption,request,headset_pixels,transport_view,library_index,waveform,part_window])
@@ -437,12 +491,19 @@ fn launch() -> anyhow::Result<()> {
             #[cfg(windows)]
             if trial {caption::behind_desktop_work(&w)?;}
             if !trial {
+                let closing=w.clone();
+                app.state::<Arc<Desk>>().on_quit(move || {let _=closing.close();});
                 invite::listen(w.clone(),inbox)?;
                 updates::started(&app_dir)?;
             }
             Ok(())
         });
-    let app = builder.build(tauri::generate_context!())?;
+    let app = builder.build(context())?;
+    // Set once a confirmed close should leave the tray icon.
+    let mut stay = false;
+    let mut tray_lock = None;
+    // What the open tray prompt names as active.
+    let mut shown = vec![];
     app.run(move |app, event| {
         if let tauri::RunEvent::WindowEvent {
             event: tauri::WindowEvent::CloseRequested { api, .. },
@@ -450,15 +511,42 @@ fn launch() -> anyhow::Result<()> {
         } = &event
             && !trial
         {
-            let allow = if selecta_room::stage::keeping_time_for_others() {
+            let settings = ending.preferences.get();
+            let answer = ending.closing.lock().take();
+            let active = ending.active();
+            // Checked by the agent API, which named what it cuts off. It asks
+            // nothing and never leaves the tray icon.
+            let quitting = ending.agent_quitting();
+            let mut step = if quitting {
+                tray::Step::Leave { tray: false }
+            } else {
+                tray::plan(
+                    ending.updates.restarting(),
+                    &settings,
+                    &active,
+                    &shown,
+                    answer,
+                )
+            };
+            if step == tray::Step::Ask && !(ending.window_answers() && tray::ask(app, &active)) {
+                // A window that cannot show the prompt can still be closed.
+                step = tray::Step::Confirm;
+            }
+            shown = active;
+            // The room warning comes last, so its answer is always final.
+            let allow = if step == tray::Step::Ask {
+                false
+            } else if quitting {
+                true
+            } else if selecta_room::stage::keeping_time_for_others() {
                 clock_guard::confirm(app)
-            } else if ending.updates.restarting() || !ending.preferences.get().confirm_close {
+            } else if step != tray::Step::Confirm {
                 true
             } else {
                 match clock_guard::confirm_close(app) {
                     None => false,
                     Some(remember) => {
-                        if remember {
+                        if remember && !settings.keep_in_tray {
                             ending
                                 .preferences
                                 .change(selecta_desk::preferences::Choice::ConfirmClose, false);
@@ -467,18 +555,32 @@ fn launch() -> anyhow::Result<()> {
                     }
                 }
             };
+            stay = allow && step == tray::Step::Leave { tray: true };
+            if stay && answer == Some(tray::Answer::Tray { silence: true }) {
+                ending
+                    .preferences
+                    .change(selecta_desk::preferences::Choice::TrayAsk, false);
+            }
             if !allow {
                 api.prevent_close();
                 ending.updates.keep_running();
             }
         }
         if let tauri::RunEvent::ExitRequested { .. } = event {
+            stay &= !tray::shutting_down();
+            if stay {
+                // Tell a launch during the swap to wait for the tray.
+                tray_lock = tray::hold(&ending.root).ok();
+            }
             ending.stop_beatport();
             ending.cancel_grids();
             ending.headset.stop();
             ending.midi.shutdown(&ending);
             if let Err(e) = ending.finish() {
                 logs::line(&format!("Closing the session failed. {e:#}"));
+            }
+            if let Err(e) = ending.flush_library() {
+                logs::line(&format!("Saving the library failed. {e:#}"));
             }
             ending.flush_preferences();
             if let Some(w) = app.get_webview_window("main") {
@@ -489,12 +591,22 @@ fn launch() -> anyhow::Result<()> {
             drop(window_lock.take());
             match ending.updates.relaunch() {
                 Ok(true) => logs::line("updates restart: opening the staged version"),
+                Ok(false) if stay && !tray::shutting_down() => {
+                    drop(tray_lock.take());
+                    if let Err(e) = updates::open_tray(&program) {
+                        logs::line(&format!("tray: could not start. {e}"));
+                    }
+                }
                 Ok(false) => {}
                 Err(e) => logs::line(&format!("updates restart failed. {e:#}")),
             }
         }
     });
     Ok(())
+}
+/// One copy of the embedded window assets, shared with the tray.
+pub(crate) fn context() -> tauri::Context {
+    tauri::generate_context!()
 }
 fn main() {
     if env::args_os()
@@ -517,7 +629,7 @@ fn main() {
         }
         return;
     }
-    logs::start();
+    logs::start(tray::requested(&env::args_os().collect::<Vec<_>>()));
     if let Err(e) = launch() {
         let msg = format!("Could not start Selecta. {e:#}");
         logs::line(&msg);

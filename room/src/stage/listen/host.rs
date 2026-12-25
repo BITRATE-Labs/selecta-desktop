@@ -54,7 +54,8 @@ impl Host {
     }
 
     /// Another desktop DJ joining a room, with its own paced output. A
-    /// desktop DJ replays the set, so a long one takes a while (`seconds`).
+    /// desktop DJ waits for the audio already played, then replays the
+    /// last 20 s (`rejoin::SETTLE`), within `seconds`.
     pub fn join(lib: Library, invite: &str, name: &str, seconds: f64) -> Result<Self> {
         let session = Arc::new(Session::room(lib, invite, name, Faults::default())?);
         let stop = Arc::new(AtomicBool::new(false));
@@ -229,38 +230,88 @@ mod tests {
         Ok(())
     }
 
+    // A desktop guest whose room thread reads nothing for a while, then
+    // everything at once, on real sockets, threads and a paced output.
+    #[test]
+    #[ignore = "real time: a starved CI runner can't keep the clock and two mixers live; run locally with --ignored"]
+    fn a_desktop_guest_stays_through_stalls_and_mixes_the_hosts_exact_frames() -> Result<()> {
+        let _room = ONE_ROOM.lock();
+        let dir = tempfile::tempdir()?;
+        let (a, b) = (signal(dir.path(), 0), signal(dir.path(), 1));
+        let lib = Library::default();
+        lib.entries.write().insert(a.id, a.clone());
+        lib.entries.write().insert(b.id, b.clone());
+        let host = Host::start(lib, Playout::Internet, false)?;
+        let guest = Host::join(Library::default(), &host.invite, "Guest", LIVE)?;
+        host.play(&a, &b)?;
+        guest.wait("deck A playing", LIVE, |s| s.planned().decks[0].playing)?;
+        thread::sleep(Duration::from_secs(2));
+        for ms in [200, 500, 2000] {
+            let stall = stage::Local::DelayReceiver(Duration::from_millis(ms));
+            let room = guest.session.group.as_ref().unwrap();
+            room.try_send(stall)
+                .map_err(|_| anyhow!("Room thread busy"))?;
+            // This move lands in the stall.
+            thread::sleep(Duration::from_millis(100));
+            host.press(|s| s.change(0, Op::Fader, 1. - ms as f64 / 4000.))?;
+            thread::sleep(Duration::from_millis(ms + 2500));
+            let status = guest.session.status.lock();
+            assert!(status.online && status.reconnects == 0, "{ms}: {status:?}");
+        }
+        let gaps = guest.session.live.lock().clock.as_ref().unwrap().gaps;
+        assert!(gaps >= 3, "the output never stalled");
+        let host = host.witness.lock().proofs.clone();
+        let same = guest.witness.lock().proofs.iter().fold(0, |n, p| {
+            let h = host.iter().find(|h| h.window == p.window);
+            assert!(h.is_none_or(|h| h.sha256 == p.sha256), "{}", p.window);
+            n + usize::from(h.is_some())
+        });
+        assert!(same >= 5, "only {same} common seconds");
+        Ok(())
+    }
+
     // The same listener the browser runs, driven here by native sockets
     // and a paced 44.1 kHz "device". It must mix the host's exact frames.
     #[test]
     #[ignore = "real time: a starved CI runner can't keep the clock and two mixers live; run locally with --ignored"]
     fn listener_mixes_the_hosts_exact_frames() {
         let (ear, host) = listen_across_a_drop(true);
-        let mut matched = 0;
-        for p in &ear {
-            if let Some(h) = host.iter().find(|h| h.window == p.window) {
-                assert_eq!(h.sha256, p.sha256, "window {}", p.window);
-                matched += 1;
-            }
+        for (p, h, _) in common(&ear, &host) {
+            assert_eq!(h.sha256, p.sha256, "window {}", p.window);
         }
-        assert!(matched >= 4, "only {matched} common seconds");
     }
 
     // A long set joins at "now" instead of replaying it. The mix is then no
-    // longer bit-identical, but every 10 ms of it must match the host's.
+    // longer bit-identical. Auto gain is off here: a guest's starts over, so
+    // for up to 15 s it is quieter than the host by the host's lift, which
+    // `rejoin` checks offline. Everything else must match: every 10 ms once
+    // the upward compressor has settled, in the first second after a join.
     #[test]
     #[ignore = "real time: a starved CI runner can't keep the clock and two mixers live; run locally with --ignored"]
     fn a_skipped_join_mixes_what_the_host_mixes() {
         let (ear, host) = listen_across_a_drop(false);
-        let mut matched = 0;
-        for p in &ear {
-            if let Some(h) = host.iter().find(|h| h.window == p.window) {
-                for (x, y) in p.envelope.iter().zip(&h.envelope) {
-                    assert!((x - y).abs() <= 1e-3 * y.max(1e-3), "window {}", p.window);
-                }
-                matched += 1;
+        for (p, h, settled) in common(&ear, &host) {
+            let off = if settled { 1e-3 } else { 0.06 };
+            for (x, y) in p.envelope.iter().zip(&h.envelope) {
+                assert!(
+                    (x - y).abs() <= off * y.max(1e-3),
+                    "window {}, settled {settled}: {x} against {y}",
+                    p.window
+                );
             }
         }
-        assert!(matched >= 4, "only {matched} common seconds");
+    }
+
+    /// The seconds both mixed, and whether the listener also heard the whole
+    /// second before: then it did not just join.
+    fn common<'a>(ear: &'a [Proof], host: &'a [Proof]) -> Vec<(&'a Proof, &'a Proof, bool)> {
+        ear.iter()
+            .enumerate()
+            .filter_map(|(n, p)| {
+                let h = host.iter().find(|h| h.window == p.window)?;
+                Some((p, h, n > 0 && ear[n - 1].window + 1 == p.window))
+            })
+            .collect()
     }
 
     #[test]
@@ -460,6 +511,9 @@ mod tests {
         lib.entries.write().insert(a.id, a.clone());
         lib.entries.write().insert(b.id, b.clone());
         let host = Host::start(lib, Playout::Internet, false).unwrap();
+        if !exact {
+            host.press(|s| s.change(0, Op::Rider, 0.)).unwrap();
+        }
         host.play(&a, &b).unwrap();
 
         let mut ear = Listener::new(&host.invite, "Ear", 44_100).unwrap();
@@ -559,8 +613,17 @@ mod tests {
                     live_since = None;
                     step = 2
                 }
-                // Enough seconds on both sides of the drop to compare.
-                2 if heard > Duration::from_secs(2) && ear.witness.proofs.len() >= 6 => step = 3,
+                // Until there are enough seconds to compare. A busy computer
+                // breaks some off, so it listens longer.
+                2 if heard > Duration::from_secs(2)
+                    && common(&ear.witness.proofs, &host.witness.lock().proofs)
+                        .iter()
+                        .filter(|(_, _, settled)| *settled)
+                        .count()
+                        >= 4 =>
+                {
+                    step = 3
+                }
                 _ => {}
             }
             thread::sleep(Duration::from_millis(2));

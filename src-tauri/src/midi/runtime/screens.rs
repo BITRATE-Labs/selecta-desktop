@@ -23,13 +23,16 @@ fn time(dst: &mut [u8], frames: f64) {
 }
 // In HID media mode the screen reads byte 29 instead of MIDI CC 0x49.
 // E1's 1..24 codes already follow the same alternating major/minor cycle.
-fn screen_key(key: u8, semitones: i8) -> u8 {
+// Bit 7 asks for Camelot. That was measured on the DDJ-1000's jog screens, and
+// the community FLX10 mapping shows Camelot with it set. See docs/DDJ-FLX10.md.
+fn screen_key(key: u8, semitones: i8, camelot: bool) -> u8 {
     if !(1..=24).contains(&key) {
         return 0x80;
     }
-    0x81 + (i16::from(key) - 1 + 2 * i16::from(semitones)).rem_euclid(24) as u8
+    let code = 1 + (i16::from(key) - 1 + 2 * i16::from(semitones)).rem_euclid(24) as u8;
+    if camelot { 0x80 | code } else { code }
 }
-fn state(i: usize, b: &Board, key: u8) -> Packet {
+fn state(i: usize, b: &Board, key: u8, camelot: bool) -> Packet {
     let d = &b.decks[i];
     let mut p = packet(i, 0x27);
     p[2..5].copy_from_slice(&[0xb4, 0x88, 1]);
@@ -41,7 +44,7 @@ fn state(i: usize, b: &Board, key: u8) -> Packet {
     p[32..35].fill(0xff);
     if d.ready() {
         p[19] = 7;
-        p[29] = screen_key(key, d.semitones());
+        p[29] = screen_key(key, d.semitones(), camelot);
         p[32..35].copy_from_slice(&[0xad, 5, 0]);
         time(&mut p[5..9], d.pos.clamp(0., d.length as f64));
         time(&mut p[9..13], d.length as f64);
@@ -251,6 +254,12 @@ impl DeckUpload {
         Some(p)
     }
 }
+// A control check draws its own decks. An empty deck state clears that screen's
+// waveform and cover, so forget the uploads and send them again afterwards.
+fn check(decks: &mut [DeckUpload; 4], p: &feedback::Panel) -> [Packet; 4] {
+    *decks = Default::default();
+    std::array::from_fn(|i| state(i, &p.board, p.key[i], p.notation().hid))
+}
 fn enabled(desk: &Desk) -> bool {
     let prefs = desk.midi.prefs();
     let s = desk.midi.runtime.lock();
@@ -285,6 +294,15 @@ fn run(weak: &Weak<Desk>) -> Result<()> {
             port.send(HEARTBEAT).map_err(|e| anyhow::anyhow!("{e}"))?;
             next = now + Duration::from_millis(200);
         }
+        if let Some(p) = desk.midi.test_lights(&mut Default::default()) {
+            for packet in check(&mut decks, &p) {
+                write(&device, &packet)?;
+            }
+            drop(desk);
+            thread::sleep(Duration::from_millis(32).saturating_sub(now.elapsed()));
+            continue;
+        }
+        let camelot = !desk.pads.lock().classic;
         let board = desk
             .mode
             .lock()
@@ -294,7 +312,7 @@ fn run(weak: &Weak<Desk>) -> Result<()> {
             .unwrap_or_default();
         for (i, deck) in decks.iter_mut().enumerate() {
             deck.update(i, &board, &desk, refresh);
-            write(&device, &state(i, &board, deck.key))?;
+            write(&device, &state(i, &board, deck.key, camelot))?;
             if let Some(window) = deck.scroll(board.decks[i].pos) {
                 write(&device, &window)?;
             }
@@ -385,17 +403,50 @@ mod tests {
         let mut b = Board::default();
         for i in 0..4 {
             let key = feedback::key("4A");
-            assert_eq!(state(i, &b, key)[29], 0x80);
+            assert_eq!(state(i, &b, key, true)[29], 0x80);
             b.decks[i].length = 48000;
-            assert_eq!(state(i, &b, key)[29], 0x92);
-            assert_eq!(state(i, &b, feedback::key("Fm"))[29], 0x92);
+            assert_eq!(state(i, &b, key, true)[29], 0x92);
+            assert_eq!(state(i, &b, feedback::key("Fm"), true)[29], 0x92);
             b.decks[i].key_shift = 1;
-            assert_eq!(state(i, &b, key)[29], 0x94);
-            assert_eq!(state(i, &b, feedback::key("1A"))[29], 0x82);
-            assert_eq!(state(i, &b, 0)[29], 0x80);
+            assert_eq!(state(i, &b, key, true)[29], 0x94);
+            assert_eq!(state(i, &b, feedback::key("1A"), true)[29], 0x82);
+            assert_eq!(state(i, &b, 0, true)[29], 0x80);
             b.decks[i].key_shift = -1;
-            assert_eq!(state(i, &b, feedback::key("C"))[29], 0x97);
+            assert_eq!(state(i, &b, feedback::key("C"), true)[29], 0x97);
         }
+    }
+    #[test]
+    fn notation_changes_only_bit_seven_of_the_key_byte() {
+        let mut b = Board::default();
+        b.decks[0].length = 48000;
+        for key in 0..=24 {
+            for shift in -12..=12 {
+                b.decks[0].key_shift = shift;
+                let wheel = state(0, &b, key, true);
+                let mut notes = state(0, &b, key, false);
+                if key > 0 {
+                    assert!((1..=24).contains(&notes[29]));
+                    notes[29] |= 0x80;
+                }
+                assert_eq!(wheel, notes);
+            }
+        }
+    }
+    #[test]
+    fn a_control_check_makes_loaded_decks_upload_again() {
+        let mut decks: [DeckUpload; 4] = Default::default();
+        decks[1].track = Some((Id([7; 32]), 1));
+        decks[1].packets = encode(1, 48000, &[255; 8], &[]);
+        decks[1].sent = decks[1].packets.len();
+        let mut p = feedback::Panel {
+            key_step: 5,
+            ..Default::default()
+        };
+        p.board.decks[0].length = 48000;
+        p.key[0] = 18;
+        let packets = check(&mut decks, &p);
+        assert_eq!([packets[0][29], packets[1][29]], [18, 0x80]);
+        assert!(decks[1].track.is_none() && decks[1].packets.is_empty());
     }
     #[test]
     fn deck_packets_keep_waveform_phase_and_channel_order() {
@@ -477,8 +528,8 @@ mod tests {
         let mut board = Board::default();
         board.decks[0].length = 48000 * 70;
         board.decks[0].pos = HZ * 59.999;
-        assert_eq!(state(0, &board, 0)[5..9], [0, 59, 231, 3]);
+        assert_eq!(state(0, &board, 0, true)[5..9], [0, 59, 231, 3]);
         board.decks[0].pos = HZ * 60.;
-        assert_eq!(state(0, &board, 0)[5..9], [1, 0, 0, 0]);
+        assert_eq!(state(0, &board, 0, true)[5..9], [1, 0, 0, 0]);
     }
 }

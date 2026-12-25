@@ -15,6 +15,39 @@ dialog:has(.quickFind) {
   flex: 1;
   min-width: 0;
 }
+dialog .quickFind label:not(.check) {
+  flex-direction: row;
+  margin: 0;
+}
+.quickFilters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.quickFilters button {
+  padding: 5px 10px;
+}
+.quickFilters button[aria-pressed="true"] {
+  color: #bdfff4;
+  background: #213b3f;
+  border-color: #385d5f;
+}
+.quickFilters button small {
+  margin-left: 6px;
+  color: inherit;
+  opacity: 0.75;
+}
+.quickFilters span {
+  margin-left: auto;
+  color: #adbccc;
+}
+.quickFind h3 {
+  margin: 0;
+  padding: 10px 12px 5px;
+  font-size: 1.2rem;
+  color: #adbccc;
+}
 .quickFind [role="listbox"] {
   height: min(42vh, 380px);
   overflow: auto;

@@ -7,12 +7,16 @@
 import { WindowFrames } from "./stage-window";
 import { analyse, music } from "./stage-music";
 import { LiveProgram, clockFor, prepareScene, type Show } from "./stage-live";
+import { displayKey } from "./music";
 import { anchor, now, position, type Anchor } from "./transport-view";
 import { parseLayout, type Layout, type Zone } from "./stage-layout";
 import { drawScene, problem, standby, type DeckView } from "./stage-draw";
 import simple from "./stage-simple.json";
 import orbit from "./stage-orbit.json";
 import { frameGate, liveSize, rates } from "./stage-delivery";
+import { hear, saveUp, standingIn } from "./shader/stage";
+import { FlashLimiter } from "./shader/limiter";
+import type { Sound } from "./shader/signals";
 import { monitorSize, PreviewPerformance } from "./stage-resolution";
 
 type Deck = {
@@ -33,6 +37,7 @@ type Deck = {
   drop?: number;
   cue: number;
   key: string;
+  shift?: number;
   title: string;
   loaded_by?: string;
   artist?: string;
@@ -46,8 +51,11 @@ type Packet = {
   review?: boolean;
   seeks?: number;
   spectrum?: number[];
+  sound?: Sound;
+  limit_flashing?: boolean;
   master?: number;
   cross?: number;
+  camelot?: boolean;
   count: number;
   decks: Deck[];
 };
@@ -94,6 +102,7 @@ function receive(p: Packet, at: number) {
     p.review === packet.review &&
     p.seeks === packet.seeks;
   heardAt = at;
+  if (p.sound) hear(p.sound, at);
   if (!visibleMonitor) program.mix();
   if (live && p.shows) {
     const show = p.shows[venue];
@@ -149,7 +158,7 @@ function connect() {
     layout?.zones.some(
       (z) =>
         z.effects !== "off" ||
-        ["show", "spectrum", "wash", "mirror"].includes(z.content),
+        ["show", "shader", "spectrum", "wash", "mirror"].includes(z.content),
     );
   const events = new EventSource(
     embedded
@@ -290,7 +299,7 @@ function view(p: Packet, i: number, t: number, project = true): DeckView {
     phraseOffset: d.phrase_offset ?? 0,
     drop: d.drop ?? 0,
     cue: d.cue,
-    key: d.key,
+    key: displayKey(d.key, p.camelot !== false, d.shift),
     title: d.title,
     artist: d.artist,
     loadedBy: d.loaded_by,
@@ -323,13 +332,33 @@ function clearLiveOutput() {
   ctx.fillStyle = "#000";
   ctx.fillRect(0, 0, canvas.width, canvas.height);
 }
+// The switch in Visuals reaches every page with the deck state. Rehearsals
+// have no app behind them, so they take it from the address instead.
+const limiter = new FlashLimiter();
+let limiting = false;
+function limitFlashing(t: number) {
+  const on = demo
+    ? query.get("limit") !== "0"
+    : packet?.limit_flashing !== false;
+  if (!on) {
+    if (limiting) limiter.reset();
+    limiting = false;
+    return;
+  }
+  limiter.limit(ctx, t, saveUp(t));
+  limiting = true;
+}
 function paint() {
   if (!visibleMonitor) return;
   if (!frozen) animation = requestAnimationFrame(paint);
   const t = frozen ? heardAt : now();
   if (embedded && !previewDue(t)) return;
+  if (drawPicture(t)) limitFlashing(t);
+}
+/** Draws the layout. True when it is a picture of the music. */
+function drawPicture(t: number): boolean {
   const stats = preview?.tick(t);
-  if (stats && monitor) port?.postMessage(stats);
+  if (stats && monitor) port?.postMessage({ ...stats, standIn: standingIn() });
   if (live && t - heardAt > 1500) {
     // A stalled stream may resume without resending the layout. Blank it
     // while it is stale and dispose media on actual EventSource loss.
@@ -337,7 +366,7 @@ function paint() {
     ctx.resetTransform();
     ctx.fillStyle = "#000";
     ctx.fillRect(0, 0, canvas.width, canvas.height);
-    return;
+    return false;
   }
   const active = program.current;
   const scene = active?.layout ?? layout;
@@ -367,18 +396,16 @@ function paint() {
   if (!scene && (live || monitor)) {
     ctx.fillStyle = "#000";
     ctx.fillRect(0, 0, w, h);
-    return;
+    return false;
   }
-  if (failure || !scene)
-    return problem(
-      ctx,
-      w,
-      h,
-      "Stage layout “" + name + "”",
-      failure || "Loading…",
-    );
-  if (!live && !monitor && !test && (!packet || t - heardAt > 1500))
-    return standby(ctx, w, h, t, builtIn);
+  if (failure || !scene) {
+    problem(ctx, w, h, "Stage layout “" + name + "”", failure || "Loading…");
+    return false;
+  }
+  if (!live && !monitor && !test && (!packet || t - heardAt > 1500)) {
+    standby(ctx, w, h, t, builtIn);
+    return false;
+  }
   const p = packet;
   if (p && !monitor) rank(p, t);
   const views = new Map<number, DeckView>();
@@ -425,13 +452,14 @@ function paint() {
       ctx.drawImage(blend, 0, 0, w, h);
       ctx.globalAlpha = 1;
     } else drawScene(ctx, scene, { ...state, ...active });
-    return;
+    return true;
   }
   drawScene(ctx, scene, {
     ...state,
     image: (src) => picture(images, src, "image/" + src),
     clip,
   });
+  return true;
 }
 
 const blend = document.createElement("canvas");

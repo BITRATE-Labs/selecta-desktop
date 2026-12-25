@@ -8,6 +8,7 @@ You can use Selecta without an account. This page lists what leaves your compute
 - Your music files. Selecta reads them where they are and never uploads them on its own.
 - Recordings and replays.
 - Logs and crash reports.
+- A fingerprint of each track's sound, so your cues can follow a file when its tags change.
 
 All of this lives in the **Data** folder: `%LOCALAPPDATA%\Selecta\Data` for the installed copy, or **Data** beside `Selecta.exe` for a portable copy. [Installation](Installation.md#which-copy-am-i-using) has the details.
 
@@ -20,6 +21,14 @@ A B2B room connects every computer through a relay on Cloudflare at `selecta-roo
 **Public rooms** are different. When an owner lists a room, the room name, the owner's DJ name and the listener count are public, along with when it started and its app version. The listing also publishes a listener key so anyone can join. Anyone who reads the list can use that key, including the relay operator. With it they could read what the room sends to listeners: deck moves, names, track titles and audio. Don't list a room you want to keep private.
 
 [B2B rooms](Rooms.md#what-goes-through-the-service) explains the relay in more detail.
+
+## Your own computers
+
+**Settings → Library → My computers** links two computers you own. Nothing is shared until you type a one-time code and choose **Allow** on the computer with the music. After that, the other computer can read track titles, artists, keys, tempos and lengths, and copy original files with their cues and grids, whenever Selecta's window is open on the first one. It never receives file paths or anything marked private, only how many private tracks were left out.
+
+The link uses the same relay as rooms and is encrypted between the two computers with a secret only they hold. The relay and its operator can see connection addresses, timing and how much data moves, not names, titles or music. While a computer is paired, Selecta's window keeps a connection to the relay open on the one with the music. The tray icon alone doesn't connect.
+
+Windows protects the saved secret for your account. The other computer keeps the last list, unencrypted, in its Data folder so you can browse offline. **Remove** on the computer with the music deletes its secret and closes the link at once. Remove it on the other computer too to delete the saved list. Files that were already copied stay there.
 
 ## Update checks
 

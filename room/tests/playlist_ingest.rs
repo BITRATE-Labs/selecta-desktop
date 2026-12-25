@@ -220,3 +220,40 @@ fn ingest_cannot_append_to_a_non_private_list() {
     );
     assert_eq!(fs::read(book).unwrap(), before);
 }
+
+#[test]
+fn a_damaged_library_is_read_from_the_good_copy_but_never_edited() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    fs::copy(
+        env!("CARGO_BIN_EXE_selecta-tool"),
+        app.join("SelectaTool.exe"),
+    )
+    .unwrap();
+    let item = |id: &str| json!({"name":"Test","items":[{"provider":"soundcloud","id":id}]});
+    apply(app, &item("123"));
+    let main = app.join("Data/collection.json");
+    let first = fs::read(&main).unwrap();
+    apply(app, &item("456"));
+    let early = run(app, &item("789"), None, true);
+    let good = app.join("Data/collection.good.json");
+    assert_eq!(fs::read(&good).unwrap(), first);
+    fs::write(&main, "").unwrap();
+    let preview = run(app, &item("789"), None, true);
+    assert!(
+        preview["warning"]
+            .as_str()
+            .unwrap()
+            .contains("last good copy")
+    );
+    // Only the app repairs, because only the app is sure to tell the DJ. A
+    // token from before the damage and a current one must both be refused.
+    for token in [&early, &preview] {
+        let refused = run(app, &item("789"), token["preview"].as_str(), false);
+        let error = refused["error"].as_str().unwrap();
+        assert!(error.contains("Open Selecta"), "{error}");
+        assert_eq!(fs::read(&main).unwrap(), b"");
+        assert_eq!(fs::read(&good).unwrap(), first);
+        assert!(!app.join("Data/collection.damaged-1.json").exists());
+    }
+}

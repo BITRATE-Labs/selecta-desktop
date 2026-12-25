@@ -88,6 +88,33 @@ The FLX10 uses a built-in mapping. In MIDI Learn, select the button and knob tar
 
 The names come from the manufacturer’s [DDJ-FLX10 hardware control table](https://downloads.support.alphatheta.com/software_info/dj-controllers/DDJ-FLX10/DDJ-FLX10_HardwareDiagram_rekordbox_E1.pdf#page=2). Selecta implements its own sound for each effect.
 
+## When a file changes on disk
+
+Edit a tag, add artwork, rename a file or move it. Your work follows the sound, not the name. Your cues, grid, playlist places, play count, private mark and Beatport choice move to the changed file. Selecta says so in one line, such as **Kept your cues and playlists for 3 changed files**.
+
+| What you do | WAV, FLAC, AIFF | MP3 | M4A and other formats |
+| --- | --- | --- | --- |
+| Rename or move | Kept | Kept | Kept |
+| Edit tags or artwork | Kept | Kept | A new track for now |
+| Convert between WAV, FLAC and AIFF at the same bit depth and sample rate | Kept | | |
+| Encode again, trim, change the volume or use another master | A new track | A new track | A new track |
+
+- Selecta sees a change when you import the file again, or by itself in a folder under **Library → Music folders**.
+- If the old and new files are both here, each keeps its own cues. A new copy of a private track is private too, unless you unlock it. When you delete the old file, its work moves to the copy.
+- Cues you already set on the new file stay, and the old ones stay with the old version. A grid or main cue you set on the new file stays too, and the old hot cues still move over.
+- A drive that isn't connected is not a deleted file, even if another drive has its letter. Nothing moves until the same drive is back without the file.
+- A track on a deck keeps its version until you load another.
+- Two mixes with the same name are never joined. Only identical sound counts.
+- Tag edits made inside Selecta, sampler pads and prepared stems still belong to the exact old file.
+
+Selecta must read a file once before it changes. It does this in the background, only while you practice alone with nothing playing or recording. Tracks with cues, playlists or a private mark go first. A file changed before that first read can't be matched.
+
+An import also reads a few files right away, even while decks play: those with exactly the length of a private track, or that replace a file with your work. It does this at low priority. A copy that Selecta can't compare yet, such as one opened from a linked library during a room, is locked at the next quiet moment. Until then it is not private.
+
+The old version stays in the library file, out of sight. If you put the old file back and import it, it takes its place again with your latest cues, or with its own if they never moved. Before the first change of this kind Selecta saves a copy of your library as `collection.before-kept-cues.json` in the Data folder. To go back to it, close Selecta and rename that copy to `collection.json`. You lose later changes.
+
+Notes for developers: `Sounds.json` in the Data folder maps each exact file ID to its sound, the disk it was read from, and whether it still needs comparing with private tracks. You can delete it, but files changed before the next read are then new tracks, and copies not compared yet stay as they are. `engine/src/audio_id.rs` makes the value: the website's hash of the audio without tags, plus sample rate, channels, bit depth and an MP3's start and length. `src-tauri/src/desk/catalog/sounds.rs` decides what moves. The value never leaves this computer and is never logged.
+
 ## How does a library refresh work?
 
 Choose [Library → Music folders](Connections.md#find-music-on-this-computer) to follow folders and select the best local copy for Beatport entries. You can keep browsing while it checks your collection.

@@ -174,7 +174,7 @@ impl Desk {
             let mut live = s.live.lock();
             ensure!(
                 separate || (solo && live.idle_for_preview()),
-                "Preview needs separate headphones while playing, recording or in a room"
+                "Preview needs separate headphones while playing or in a room"
             );
             live.audition = Some(Audition::new(source(cut)?, cut, separate)?);
             return Ok(json!(separate));

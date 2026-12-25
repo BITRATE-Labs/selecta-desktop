@@ -101,9 +101,12 @@ export async function browse(raw: Library) {
     for (const song of original.rows) {
       const id = rebound(song.id);
       if (have.has(id)) continue;
-      lib.songs.push(
-        privateRows.has(song.id) ? { ...song, privateList: true } : song,
-      );
+      lib.songs.push({
+        ...song,
+        privateList: privateRows.has(song.id),
+        // The file changed since it was marked, or moved.
+        privateTrack: song.id in (catalog.private_from ?? {}),
+      });
       have.add(id);
     }
   }

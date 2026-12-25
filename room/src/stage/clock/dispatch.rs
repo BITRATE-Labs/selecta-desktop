@@ -92,10 +92,21 @@ impl Clock {
             }
             Msg::Pong(t) if t >= p.rtt_seen && t <= self.now => {
                 p.rtt_seen = t;
-                p.person.rtt_ms = ((self.now - t) / 48).min(30_000) as u32;
+                let ms = ((self.now - t) / 48).min(30_000) as u32;
+                p.person.rtt_ms = ms;
+                p.rtt_usual = Some(p.rtt_usual.map_or(ms, |usual| {
+                    ms.min(usual + ms.saturating_sub(usual).div_ceil(8))
+                }));
                 return Ok(());
             }
             Msg::Live(_) if p.joining => {
+                crate::log(format!(
+                    "room: {who:?} live after {:.1} s with {} pages, {}",
+                    (self.now - p.since) as f64 / HZ,
+                    p.receiving.total.0 - p.before.0,
+                    health::size(p.receiving.total.1 - p.before.1)
+                ));
+                p.live_at = self.now;
                 p.joining = false;
                 p.person.live = true;
                 p.send(&Msg::Live(self.now));
@@ -110,6 +121,10 @@ impl Clock {
             }
             Msg::Publish(spec) => return self.publish(who, spec),
             Msg::Have(key, page, digest) => return self.ack(who, key, page, digest),
+            Msg::Decoded(key, audio) => {
+                self.decoded(who, key, audio);
+                return Ok(());
+            }
             Msg::Failed(key, _) if self.cache.get(&key).is_some_and(|s| s.source == who) => {
                 self.fail(
                     key,
@@ -332,6 +347,17 @@ impl Clock {
                 .context("Choose your local track")?;
             return self.load_from(who, who, m, card, ticket);
         }
+        if m.op == Op::Unload {
+            self.trial(who, m)?;
+            self.interrupt("The track changed. Pass the clock once it’s ready.");
+            self.tracks[i] = None;
+            self.cue_maps[i] = Default::default();
+            self.loaded_by[i] = Default::default();
+            self.aims[i] = Aim::default();
+            self.commit(who, m)?;
+            self.prune();
+            return Ok(());
+        }
         if m.op == Op::Offer
             && let Some(a) = m.recipient
         {
@@ -377,6 +403,9 @@ impl Clock {
             self.aims[i].pending = None;
             self.load_changed = true;
             if !self.ready_at(key, after.pos as usize) {
+                if self.unavailable(key, after.pos as usize) {
+                    self.refused(i, after.pos as usize);
+                }
                 ensure!(
                     !self.unavailable(key, after.pos as usize),
                     "This part of the track is unavailable"
@@ -406,6 +435,9 @@ impl Clock {
                 (0.0..limit as f64).contains(&m.value),
                 "Position outside the track"
             );
+            if self.unavailable(key, m.value as usize) {
+                self.refused(i, m.value as usize);
+            }
             ensure!(
                 !self.unavailable(key, m.value as usize),
                 "That part of the track is unavailable. Choose a buffered position or reload the track"
@@ -443,11 +475,10 @@ impl Clock {
                 | Op::Scrub
                 | Op::ScrubTo
                 | Op::AlignPoint
-        ) {
-            ensure!(
-                self.aims[i].seek.is_none() && d.ready(),
-                "Preparing audio. Press again when ready"
-            );
+        ) && (self.aims[i].seek.is_some() || !d.ready())
+        {
+            self.refused(i, self.focus(i));
+            bail!("Preparing audio. Press again when ready")
         }
         let b = self.trial(who, m)?;
         // A transport gesture supersedes the old target even if its own
@@ -500,6 +531,7 @@ impl Clock {
                     .flatten()
                 {
                     if target < after.length as f64 && !self.ready_at(key, target as usize) {
+                        self.refused(if replacement { i } else { side }, target as usize);
                         ensure!(
                             !self.unavailable(key, target as usize),
                             "The supplier left before that beat arrived. Choose a buffered position"

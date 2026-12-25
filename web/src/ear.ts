@@ -20,6 +20,7 @@ type Exports = {
   next_outgoing(): number;
   render(frames: number): number;
   view(): void;
+  picture(p: number, n: number): void;
   proofs(): void;
   react(p: number, n: number, now: number): number;
   request(now: number): number;
@@ -87,6 +88,11 @@ export class Ear {
   /** JSON bytes. */
   view(): Uint8Array {
     this.x.view();
+    return this.out();
+  }
+  /** A track's overview by its ID (UTF-8), four bytes a bin, or empty. */
+  picture(id: Uint8Array): Uint8Array {
+    this.call(id, (p, n) => this.x.picture(p, n));
     return this.out();
   }
   /** A reaction's wire name, such as "fire". Failure is a message. */

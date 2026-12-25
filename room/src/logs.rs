@@ -1,6 +1,8 @@
 //! A local log and crash records in the profile's Logs folder. Every line is
 //! scrubbed before it reaches the disk. Call only from control threads, never
 //! from an audio or MIDI device callback. Nothing here is uploaded.
+//! The room clock is a second program that writes to the same files.
+use crossbeam_channel::{Sender, bounded};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 use std::{
@@ -23,9 +25,12 @@ static WRITE: Mutex<()> = Mutex::new(());
 static LAST: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
 static UI: Mutex<(u64, u32)> = Mutex::new((0, 0));
 static CRASHED: AtomicBool = AtomicBool::new(false);
+static ROOM: OnceLock<Sender<(String, String)>> = OnceLock::new();
+/// Selecta's data folder, from the app to the clock it starts.
+pub const CLOCK_ROOT: &str = "SELECTA_CLOCK_DATA";
 
 /// Open the log for this profile and record panics from now on.
-pub fn start() {
+pub fn start(tray: bool) {
     let args: Vec<_> = std::env::args_os().collect();
     let Some(app) = std::env::current_exe()
         .ok()
@@ -36,16 +41,25 @@ pub fn start() {
     let root = if args.len() == 4 && args[1] == "--lab" {
         PathBuf::from(&args[2])
     } else {
-        selecta_room::version::data_dir(&app)
+        crate::version::data_dir(&app)
     };
     init(
         root.join("Logs"),
-        &[&root, selecta_room::version::portable_base(&app)],
+        &[&root, crate::version::portable_base(&app)],
     );
+    listen();
+    // The tray shows no crash notice, so leave it for the next window.
+    if !tray {
+        CRASHED.store(
+            fs::remove_file(root.join("Logs/crash-pending")).is_ok(),
+            Ordering::Relaxed,
+        );
+    }
     line(&format!(
-        "Selecta started · {} · {} · {} {}{}",
-        serde_json::to_string(&selecta_room::version::Build::default()).unwrap_or_default(),
-        if selecta_room::version::installed(&app) {
+        "Selecta started{} · {} · {} · {} {}{}",
+        if tray { " in the tray" } else { "" },
+        serde_json::to_string(&crate::version::Build::default()).unwrap_or_default(),
+        if crate::version::installed(&app) {
             "installed"
         } else {
             "portable"
@@ -60,12 +74,37 @@ pub fn start() {
     ));
 }
 
+/// The same log for a clock that the app started. It outlives the app.
+pub fn start_clock() {
+    let Some(root) = std::env::var_os(CLOCK_ROOT).map(PathBuf::from) else {
+        return;
+    };
+    init(root.join("Logs"), &[&root]);
+    listen();
+}
+
+/// Room events come from the threads that keep time. A slow disk must not
+/// hold those up, so another thread writes. Lines beyond the queue are lost.
+fn listen() {
+    let (tx, rx) = bounded::<(String, String)>(1024);
+    let writer = std::thread::Builder::new()
+        .name("room-log".into())
+        .spawn(move || {
+            for (at, text) in rx {
+                write(&at, &text)
+            }
+        });
+    if writer.is_ok() && ROOM.set(tx).is_ok() {
+        let _ = crate::LOG.set(|text| {
+            if let Some(tx) = ROOM.get() {
+                let _ = tx.try_send((stamp(), text.to_owned()));
+            }
+        });
+    }
+}
+
 fn init(dir: PathBuf, keep: &[&Path]) {
     let _ = fs::create_dir_all(&dir);
-    CRASHED.store(
-        fs::remove_file(dir.join("crash-pending")).is_ok(),
-        Ordering::Relaxed,
-    );
     let keep = keep
         .iter()
         .map(|p| p.to_string_lossy().to_ascii_lowercase())
@@ -80,9 +119,13 @@ fn init(dir: PathBuf, keep: &[&Path]) {
 }
 
 pub fn line(text: &str) {
+    write(&stamp(), text)
+}
+
+fn write(at: &str, text: &str) {
     if let Some((dir, _)) = DIR.get() {
         let _write = WRITE.lock();
-        append(dir, &format!("{} {}\n", stamp(), scrub(text)), LIMIT);
+        append(dir, &format!("{at} {}\n", scrub(text)), LIMIT);
     }
 }
 
@@ -189,7 +232,7 @@ fn crash(info: &std::panic::PanicHookInfo) {
     let thread = std::thread::current();
     let summary = scrub(&format!(
         "Selecta {} stopped on thread {}. {info}",
-        selecta_room::version::APP,
+        crate::version::APP,
         thread.name().unwrap_or("unnamed")
     ));
     let name = format!("crash-{}.txt", stamp().replace([' ', ':', '-', 'Z'], ""));
@@ -215,6 +258,9 @@ fn crash(info: &std::panic::PanicHookInfo) {
     }
 }
 
+// ponytail: the app and the clock don't lock against each other. Appends are
+// whole, but if both rotate at once the oldest file is lost. Use a lock file
+// if that ever matters.
 fn append(dir: &Path, text: &str, limit: u64) {
     let path = dir.join("selecta.log");
     if fs::metadata(&path).is_ok_and(|m| m.len() + text.len() as u64 > limit) {
@@ -231,10 +277,8 @@ fn append(dir: &Path, text: &str, limit: u64) {
     }
 }
 
-fn stamp() -> String {
-    let s = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
+/// The UTC date of a Unix time.
+pub fn day(s: u64) -> String {
     // Civil date from days since 1970 (Howard Hinnant's algorithm), UTC.
     let z = (s / 86400) as i64 + 719468;
     let doe = z.rem_euclid(146097);
@@ -244,9 +288,17 @@ fn stamp() -> String {
     let day = doy - (153 * mp + 2) / 5 + 1;
     let month = if mp < 10 { mp + 3 } else { mp - 9 };
     let year = yoe + z.div_euclid(146097) * 400 + (month <= 2) as i64;
+    format!("{year:04}-{month:02}-{day:02}")
+}
+
+fn stamp() -> String {
+    let s = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
     let t = s % 86400;
     format!(
-        "{year}-{month:02}-{day:02} {:02}:{:02}:{:02}Z",
+        "{} {:02}:{:02}:{:02}Z",
+        day(s),
         t / 3600,
         t / 60 % 60,
         t % 60

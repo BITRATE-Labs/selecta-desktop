@@ -18,12 +18,17 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::{
     collections::VecDeque,
+    path::Path,
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
     },
 };
 
+// The interface looks for the first sentence of these three refusals to offer
+// the way out right there (src/stop-rules.ts). The third is in `Mode::session`.
+pub const STOP_DECKS: &str = "Stop the decks first";
+pub const FINISH_RECORDING: &str = "Finish your recording first. It will be saved in Recordings";
 pub enum Mode {
     Active(Session),
     Review(String, Arc<Mutex<Player>>),
@@ -34,14 +39,25 @@ pub struct ReviewConsent {
     decks: [(Id, u64, u32); DECKS],
 }
 impl Mode {
-    pub fn check_review(&self, consent: Option<&ReviewConsent>) -> Result<()> {
+    /// The review saves an open recording. Without consent, one the DJ started
+    /// only ends when it is the recording to open.
+    pub fn check_review(&self, consent: Option<&ReviewConsent>, root: &Path) -> Result<()> {
         let Some(intent) = consent else {
+            if let Self::Active(s) = self {
+                ensure!(
+                    s.live
+                        .lock()
+                        .recorder
+                        .as_ref()
+                        .is_none_or(|r| r.automatic || r.root == root),
+                    FINISH_RECORDING
+                );
+            }
             return self.replaceable();
         };
         let session = self.session()?;
         let shared = session.status.lock().role != Actor::Solo;
         let live = session.live.lock();
-        ensure!(live.recorder.is_none(), "Stop recording first");
         ensure!(
             intent.shared == shared
                 && intent.decks == live.mix.board.decks.map(|d| (d.id, d.rev, d.starts)),
@@ -53,7 +69,7 @@ impl Mode {
         if let Self::Active(s) = self {
             Ok(s)
         } else {
-            bail!("Review is read-only. Return to practice first")
+            bail!("Go back to the decks first. A review is read-only")
         }
     }
     pub fn review(&self) -> Result<&Arc<Mutex<Player>>> {
@@ -79,18 +95,14 @@ impl Mode {
             |board: &Board| board.decks.map(|d| d.ready().then_some((d.id, d.rev))) == expected;
         ensure!(matches(&s.planned()), "The decks changed. Try again.");
         let live = s.live.lock();
-        ensure!(live.recorder.is_none(), "Stop recording first");
         ensure!(matches(&live.mix.board), "The decks changed. Try again.");
         Ok(())
     }
+    /// Whoever replaces the mixer also saves an open recording.
     pub fn replaceable(&self) -> Result<()> {
         if let Self::Active(s) = self {
             let l = s.live.lock();
-            ensure!(l.recorder.is_none(), "Stop recording first");
-            ensure!(
-                l.mix.board.decks.iter().all(|d| !d.playing),
-                "Pause all playing decks before switching sessions"
-            );
+            ensure!(l.mix.board.decks.iter().all(|d| !d.playing), STOP_DECKS);
         }
         Ok(())
     }
@@ -254,6 +266,10 @@ pub const JUMPS: [[i16; 8]; 2] = [
 /// host with one stereo output and nothing else: no line inputs, microphone,
 /// file checks or private edits.
 pub trait Platform {
+    /// A deck that only waits for a copy. A newer explicit load may take it.
+    fn copying(&self, _side: usize) -> bool {
+        false
+    }
     /// A file selected from another library is still being checked.
     fn checking(&self, _side: usize) -> bool {
         false
@@ -590,10 +606,6 @@ impl Core {
             "Change stem quality from the deck"
         );
         if m.op == Op::Unload {
-            ensure!(
-                s.status.lock().role == Actor::Solo,
-                "Eject is available in solo mode"
-            );
             ensure!(!host.checking(m.side), "Wait for this selection to finish");
             // Permission is for this explicit eject only. Loads, doubles,
             // MIDI and other peers still cannot replace a playing track.
@@ -661,7 +673,8 @@ impl Core {
                 || m.mute_on_load
             {
                 ensure!(
-                    !host.checking(m.side) && !host.line(m.side),
+                    (!host.checking(m.side) || (!m.empty_only && host.copying(m.side)))
+                        && !host.line(m.side),
                     "This deck is occupied"
                 );
             }

@@ -92,7 +92,7 @@ export function FirstRun({
     return (
       <Pop title="Welcome to Selecta" close={finish}>
         <div className="firstRun setupWelcome">
-          <LiveLoadChoice />
+          <LiveLoadChoice smart={s.deck_settings.smart_load} />
           <p>Your sessions are recorded on this computer by default.</p>
           <div className="setupControls">
             <button className="bare" onClick={finish}>
@@ -135,7 +135,7 @@ export function FirstRun({
       <div className="firstRun">
         {step === 1 ? (
           <>
-            <LoadOptions wizard />
+            <LoadOptions wizard smart={s.deck_settings.smart_load} />
             <label className="check">
               <input
                 type="checkbox"
@@ -150,8 +150,8 @@ export function FirstRun({
               <span>
                 <strong>Smart Load</strong>
                 <small>
-                  Double-click to pick a deck automatically. Audible decks stay
-                  protected.
+                  Double-click to pick a deck automatically and lower its fader
+                  to zero. Audible decks stay protected.
                 </small>
               </span>
             </label>

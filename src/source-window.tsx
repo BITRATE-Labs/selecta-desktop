@@ -8,13 +8,16 @@ import {
   type Ref,
 } from "react";
 import type { Library } from "./api";
-import { providers, type Provider, type Playlist } from "./music";
+import { links, providers, type Provider, type Playlist } from "./music";
 import { useTextScale } from "./display";
 
-import { playlistRows } from "./playlist-tree";
+import { beatportFolder, parentFolders, playlistRows } from "./playlist-tree";
 import type { RoomSource } from "./shared-browser";
+import { useComputers, type Computer } from "./computers";
+import { computerSource } from "./computer-rows";
 type Entry =
   | { kind: "room"; key: string; crate: RoomSource; depth: number }
+  | { kind: "computer"; key: string; computer: Computer; depth: 0 }
   | { kind: "external"; key: Provider; depth: 0 }
   | {
       kind: "list" | "demo" | "bpSet";
@@ -35,7 +38,11 @@ type Entry =
       key: string;
       depth: 0;
     };
-export type WalkSources = (from: string, by: number) => string | undefined;
+export type WalkSources = {
+  step: (from: string, by: number) => string | undefined;
+  /** Opens the folders around a playlist and scrolls to it. */
+  reveal: (key: string) => void;
+};
 
 // The browser controller advances through the same logical rows as the
 // keyboard, independent of the small number of mounted buttons.
@@ -46,8 +53,10 @@ export function useSources(
   folders: string[],
   walk: Ref<WalkSources>,
   find: string,
+  search: (find: null) => void,
   room: Map<string, RoomSource>,
 ) {
+  const [wanted, want] = useState<string>();
   const viewport = useRef<HTMLElement>(null),
     header = useRef<HTMLDivElement>(null);
   const [offset, scroll] = useState(0),
@@ -67,9 +76,18 @@ export function useSources(
   );
   const showPractice =
     source.startsWith("practice-") || (!natives?.length && !connected);
+  const { computers } = useComputers();
   const entries = useMemo(() => {
     const out: Entry[] = [];
     const query = find.trim().toLowerCase();
+    for (const computer of computers)
+      if (!computer.serves && computer.name.toLowerCase().includes(query))
+        out.push({
+          kind: "computer",
+          key: computerSource(computer.id),
+          computer,
+          depth: 0,
+        });
     if (room.size) {
       const open = folds.get("room") ?? true;
       if (!query)
@@ -133,15 +151,8 @@ export function useSources(
       // Rekordbox's cached playlists fold like its own folders. Those it
       // has never cached stay closed so they do not bury the rest.
       const lists = lib.beatport.lists;
-      const groups = [
-        ["", lists.filter((l) => !l.key.startsWith("bp-rekordbox-"))],
-        ["From Rekordbox", lists.filter((l) => l.note)],
-        [
-          "Not cached yet",
-          lists.filter((l) => l.key.startsWith("bp-rekordbox-") && !l.note),
-        ],
-      ] as const;
-      for (const [name, group] of groups) {
+      for (const name of ["", "From Rekordbox", "Not cached yet"]) {
+        const group = lists.filter((l) => beatportFolder(l) === name);
         if (!group.length) continue;
         const key = "bp-group-" + name;
         const open = !name || (folds.get(key) ?? name === "From Rekordbox");
@@ -188,6 +199,7 @@ export function useSources(
     return out;
   }, [
     find,
+    computers,
     room,
     natives,
     connected,
@@ -227,25 +239,55 @@ export function useSources(
     onScroll();
     return () => observer.disconnect();
   }, [onScroll]);
-  useImperativeHandle(
-    walk,
-    () => (from, by) => {
-      const pos = stops.findIndex((s) => s.key === from);
-      const next = stops[Math.max(0, Math.min(stops.length - 1, pos + by))];
+  const bring = useCallback(
+    (index: number) => {
       const el = viewport.current;
-      if (!el || !next) return;
+      if (!el) return;
       const y =
-        next.index < 0
-          ? 0
-          : (header.current?.offsetHeight ?? 0) + next.index * row;
+        index < 0 ? 0 : (header.current?.offsetHeight ?? 0) + index * row;
       if (y < el.scrollTop) el.scrollTop = y;
       if (y + row > el.scrollTop + el.clientHeight)
         el.scrollTop = y + row - el.clientHeight;
       onScroll();
-      return next.key;
     },
-    [stops, row, onScroll],
+    [row, onScroll],
   );
+  useImperativeHandle(
+    walk,
+    () => ({
+      step: (from, by) => {
+        const pos = stops.findIndex((s) => s.key === from);
+        const next = stops[Math.max(0, Math.min(stops.length - 1, pos + by))];
+        if (!viewport.current || !next) return;
+        bring(next.index);
+        return next.key;
+      },
+      reveal: (key) => {
+        const parents = links(lib.catalog).flatMap(({ link }) =>
+          parentFolders(link.lists, link.outline, key),
+        );
+        if (room.has(key)) parents.push("room");
+        if (practice.some((l) => l.key === key)) parents.push("practice");
+        const set = lib.beatport?.lists.find((l) => l.key === key);
+        if (set) parents.push("bp-group-" + beatportFolder(set));
+        fold((last) => {
+          const next = new Map(last);
+          for (const parent of parents) next.set(parent, true);
+          return next;
+        });
+        search(null);
+        want(key);
+      },
+    }),
+    [stops, bring, lib, room, practice, search],
+  );
+  // After the folders above it have opened.
+  useLayoutEffect(() => {
+    if (!wanted) return;
+    want(undefined);
+    const at = entries.findIndex((entry) => entry.key === wanted);
+    if (at >= 0) bring(at);
+  }, [wanted, entries, bring]);
   const count = Math.ceil(height / row) + 16;
   const start = Math.max(0, Math.min(entries.length - count, offset - 8));
   return {

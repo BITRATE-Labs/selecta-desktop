@@ -801,11 +801,12 @@ pub struct Live {
     /// The consumer writes only to the local collection, off the audio thread.
     pub on_air: Option<Sender<Id>>,
     credited: [Option<(Id, u64, u32)>; DECKS],
+    ramp: clock::Ramp,
 }
 impl Live {
     pub fn idle_for_preview(&self) -> bool {
+        // A recording may stay open: a preview is added after it.
         self.clock.is_none()
-            && self.recorder.is_none()
             && self.mix.board.sampler.mask == 0
             && !self
                 .mix
@@ -896,6 +897,7 @@ impl Live {
         {
             clock.note_wait(&self.mix, out.len(), self.recorder.is_some());
             out.fill(Output::default());
+            self.ramp.apply(out, true);
             self.spectrum.write(out);
             if let Some(send) = &mut self.master_send {
                 send.write(out);
@@ -948,6 +950,9 @@ impl Live {
             }
             if let Some(r) = &mut self.recorder {
                 r.block(row, &out[..n])
+            }
+            if self.clock.is_some() {
+                self.ramp.apply(&mut out[..n], false);
             }
             if let Some(send) = &mut self.master_send {
                 send.write(&out[..n]);

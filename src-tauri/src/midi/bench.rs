@@ -27,6 +27,7 @@ pub(super) struct Check {
     seen: HashSet<(u8, u8)>,
     rows: VecDeque<Row>,
     lamp: Option<usize>,
+    key_step: u8,
     external: [bool; selecta_engine::DECKS],
     jumps: JumpCheck,
 }
@@ -43,12 +44,14 @@ impl Check {
             seen: HashSet::new(),
             rows: VecDeque::with_capacity(LIMIT),
             lamp: None,
+            key_step: 0,
             external: [false; selecta_engine::DECKS],
             jumps: JumpCheck::new(model, offsets),
         }
     }
     pub(super) fn disconnected(&mut self) {
         self.lamp = None;
+        self.key_step = 0;
         self.jumps.disconnect(None);
         self.decoder.down.clear();
         self.decoder.flx.insert("test".into(), self.model.decoder());
@@ -89,7 +92,7 @@ impl Check {
         json!({"model":self.model,"count":self.count,"actions":self.actions,"unique":self.seen.len(),"dropped":self.count-self.rows.len() as u64,
             "jump": self.jumps.view(),
             "last":self.rows.iter().rev().find(|r|r.target.is_some()),
-            "tail":self.rows.iter().rev().take(6).collect::<Vec<_>>(),"lamp":self.lamp})
+            "tail":self.rows.iter().rev().take(6).collect::<Vec<_>>(),"lamp":self.lamp,"key_step":self.key_step})
     }
 }
 impl Midi {
@@ -147,14 +150,26 @@ impl Midi {
                 );
                 self.out.lock().start_meters()?;
                 c.lamp = None;
+                c.key_step = 0;
             }
-            "light" => {
+            "light" | "key" => {
                 desk.check_calibration()?;
                 {
                     let mut state = self.check.lock();
                     let check = state.as_mut().context("Start the control check first")?;
                     ensure!(side.is_none_or(|i| i < check.model.decks()), "Unknown deck");
-                    check.lamp = side;
+                    if action == "key" {
+                        ensure!(
+                            check.model == Model::Flx10,
+                            "Select the FLX10 profile first"
+                        );
+                        let steps = feedback::KEY_STEPS.len() as u8;
+                        check.key_step = check.key_step % steps + 1;
+                        check.lamp = side.or(check.lamp).or(Some(0));
+                    } else {
+                        check.key_step = 0;
+                        check.lamp = side;
+                    }
                 }
                 let mut out = self.out.lock();
                 out.cancel_meters();
@@ -166,7 +181,7 @@ impl Midi {
                 c.jumps.reset(c.count);
             }
             "save" => {
-                let (model, count, actions, unique, rows, jumps) = {
+                let (model, count, actions, unique, rows, jumps, key_step) = {
                     let check = self.check.lock();
                     let c = check.as_ref().context("Start the control check first")?;
                     (
@@ -176,6 +191,7 @@ impl Midi {
                         c.seen.len(),
                         c.rows.clone(),
                         c.jumps.report(),
+                        c.key_step,
                     )
                 };
                 let meters = self.out.lock().sweep.report;
@@ -187,7 +203,7 @@ impl Midi {
                 let file = fs::File::create_new(&path)?;
                 let report = json!({"source":format!("DDJ-{model} MIDI E1"),"simulated":!desk.qa.is_empty(),
                     "version":env!("CARGO_PKG_VERSION"),"count":count,"actions":actions,"unique":unique,
-                    "dropped":count-rows.len() as u64,"rows":rows,"jumps":jumps,"meters":meters});
+                    "dropped":count-rows.len() as u64,"rows":rows,"jumps":jumps,"meters":meters,"key_step":key_step});
                 use std::io::Write;
                 let mut w = std::io::BufWriter::new(file);
                 serde_json::to_writer_pretty(&mut w, &report)?;
@@ -227,7 +243,9 @@ impl Midi {
         deck.lock = true;
         p.camelot = true;
         p.lead = Some(i);
-        p.key[i] = 2;
+        p.key_step = c.key_step;
+        // 4A, or Fm. Neither label can be mistaken for the other notation.
+        p.key[i] = 18;
         p.phones.cue[i] = true;
         p.cue_bits[i] = 255;
         p.level[i] = 0.25;
@@ -256,5 +274,21 @@ mod tests {
         assert_eq!(view["last"]["target"], "d.fader");
         assert_eq!(view["last"]["fine"], true);
         assert!((view["last"]["value"].as_f64().unwrap() - 8193. / 16383.).abs() < 1e-8);
+    }
+    #[test]
+    fn jog_key_check_shows_one_known_key_on_one_deck() {
+        let m = Midi::new(std::path::PathBuf::from("work/unopened/MIDI.json"));
+        assert!(m.test_lights(&mut Default::default()).is_none());
+        let mut c = Check::new(Model::Flx10, [[0; 8]; 2]);
+        c.lamp = Some(0);
+        c.key_step = 5;
+        *m.check.lock() = Some(c);
+        let p = m.test_lights(&mut Default::default()).unwrap();
+        assert_eq!(p.key[0], feedback::key("4A"));
+        assert_eq!(p.notation(), feedback::KEY_STEPS[4]);
+        assert!(p.board.decks[0].ready() && !p.board.decks[1].ready());
+        // A lost controller ends the step.
+        m.check.lock().as_mut().unwrap().disconnected();
+        assert!(m.test_lights(&mut Default::default()).is_none());
     }
 }

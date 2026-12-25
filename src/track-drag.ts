@@ -88,7 +88,7 @@ function dragCard(t: Song) {
 export function grabTrack(data: DataTransfer, song: Song, origin?: Origin) {
   const room = sharedOrigin(song);
   data.setData(musicType, room?.token ?? song.id);
-  if (room) data.setData(sharedType, "1");
+  if (song.remote) data.setData(sharedType, "1");
   data.effectAllowed = "copy";
   if (song.unavailable) {
     data.setData(recoveryType, "1");

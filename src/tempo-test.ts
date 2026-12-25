@@ -363,11 +363,6 @@ export async function tempoTest(
   await wait(async () => (await zoomed()) === initialSize, "restore window");
   notes.restore = true;
   await click("viewPrefs");
-  await click("all-settings");
-  check(
-    document.querySelectorAll('.settingsPage [data-id^="pref-"]').length === 43,
-    "all layout switches available once",
-  );
   const beforeVisibility = (await snap()).deck_settings;
   await click("pref-pads");
   await click("pref-pads");
@@ -375,6 +370,11 @@ export async function tempoTest(
     JSON.stringify((await snap()).deck_settings) ===
       JSON.stringify(beforeVisibility),
     "layout changes preserve deck defaults",
+  );
+  await click("all-settings");
+  check(
+    !document.querySelector('.settingsPage [data-id^="pref-"]'),
+    "layout switches stay in the Layout panel",
   );
   await click("settings-decks");
   check(

@@ -81,6 +81,13 @@ export function Logo({ levels }: { levels?: Snapshot["view"]["levels"] }) {
     </svg>
   );
 }
+/** Scrolls to a control, focuses it and outlines it for a moment. */
+export function pointOut(spot: HTMLElement) {
+  spot.scrollIntoView({ block: "center" });
+  spot.querySelector<HTMLElement>("input,select,button,summary")?.focus();
+  spot.classList.add("found");
+  setTimeout(() => spot.classList.remove("found"), 1600);
+}
 export function Pop({
   closeId,
   dismissOutside = false,
@@ -111,7 +118,10 @@ export function Pop({
   return (
     <dialog
       ref={r}
-      onCancel={close}
+      // React also reports the Escape that closes a dialog inside this one.
+      onCancel={(e) => {
+        if (e.target === e.currentTarget) close();
+      }}
       aria-label={title}
       onPointerDownCapture={(e) => {
         pressedOutside.current =

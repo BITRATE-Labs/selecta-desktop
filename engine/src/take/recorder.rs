@@ -15,6 +15,8 @@ const FRAMES: usize = 8 * BLOCK;
 const ROWS: usize = 128;
 const BATCHES: usize = 416;
 const NOTES: usize = 8192;
+// One gap a second for more than four hours.
+const GAPS: usize = 16 * 1024;
 const IO_BUFFER: usize = 128 * 1024;
 
 #[derive(Default)]
@@ -75,6 +77,9 @@ pub struct Recorder {
     worker: JoinHandle<Result<Info>>,
     holds: Vec<(u64, u64)>,
     recovered: Vec<(u64, u64)>,
+    /// The recording up to here was mixed without being heard, since the
+    /// last hold: a hold that goes on past it is still the same one.
+    unheard: u64,
     written: u64,
 }
 fn line(file: &mut BufWriter<File>, value: &impl Serialize) -> Result<()> {
@@ -325,8 +330,9 @@ impl Recorder {
             peak_notes: 0,
             fault: None,
             worker,
-            holds: Vec::with_capacity(1024),
-            recovered: Vec::with_capacity(1024),
+            holds: Vec::with_capacity(GAPS),
+            recovered: Vec::with_capacity(GAPS),
+            unheard: 0,
             written: 0,
             root,
         })
@@ -509,8 +515,8 @@ impl Recorder {
         self.peak_backlog = self.peak_backlog.max(self.backlog());
     }
     pub(super) fn hold(&mut self, n: usize) {
-        if let Some((frame, count)) = self.holds.last_mut()
-            && *frame == self.written
+        if let Some((_, count)) = self.holds.last_mut()
+            && self.unheard == self.written
         {
             *count += n as u64
         } else if self.holds.len() < self.holds.capacity() {
@@ -518,8 +524,12 @@ impl Recorder {
         } else {
             self.fail("Output interruption log full")
         }
+        self.unheard = self.written;
     }
     pub(super) fn note_recovery(&mut self, n: usize) {
+        if self.unheard == self.written {
+            self.unheard += n as u64;
+        }
         if let Some((frame, count)) = self.recovered.last_mut()
             && *frame + *count == self.written
         {

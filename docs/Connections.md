@@ -76,7 +76,7 @@ Checks pause while mixing, recording, previewing, using a room or listening to a
 
 Choose **Possible copies** to check recordings already in the collection. A catalog number can identify a candidate. Without one, look for a recording code or a title, version and artist match, with a duration within two seconds. Two edits can share those details. Compare the file and both catalog numbers before confirming. A suggestion never replaces a track or starts playback. If none fits, choose another file.
 
-Select a file and drag the preview slider to a section you recognize. Press **Preview in headphones** to hear up to 12 seconds. With one stereo output, **Preview on speakers** works in offline practice while the decks and sampler are silent and recording and external inputs are off. Starting playback stops a speaker preview. **Back** stops the preview and leaves the track unlinked. After **Link local file** or **Use this edit**, load the track when you’re ready.
+Select a file and drag the preview slider to a section you recognize. Press **Preview in headphones** to hear up to 12 seconds. With one stereo output, **Preview on speakers** works in offline practice while the decks and sampler are silent and external inputs are disconnected. Starting playback stops a speaker preview. **Back** stops the preview and leaves the track unlinked. After **Link local file** or **Use this edit**, load the track when you’re ready.
 
 ### Online options
 

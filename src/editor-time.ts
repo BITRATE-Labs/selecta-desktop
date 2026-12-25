@@ -56,18 +56,8 @@ export function compareGrids(
     detail: string,
     value: number,
     unit: string,
-    signed = true,
-  ) => ({
-    detail,
-    value,
-    unit,
-    label:
-      "Grid " +
-      (signed ? (value < 0 ? "−" : "+") : "") +
-      Math.abs(value) +
-      " " +
-      unit,
-  });
+    label = detail,
+  ) => ({ detail, value, unit, label });
   const bpm = Number((detected.bpm - current.bpm).toFixed(2));
   if (bpm)
     return difference(
@@ -81,14 +71,29 @@ export function compareGrids(
   const ms = Math.round(((offset - whole) * beat * 1000) / hz);
   const when = (n: number) => (n < 0 ? "earlier" : "later");
   if (Math.abs(ms) > 20)
-    return difference(`Beat timing ${Math.abs(ms)} ms ${when(ms)}`, ms, "ms");
+    return difference(
+      `Beat timing ${Math.abs(ms)} ms ${when(ms)}`,
+      ms,
+      "ms",
+      `Beats ${Math.abs(ms)} ms ${when(ms)}`,
+    );
   const nearest = (n: number, period: number) =>
     n - period * Math.round(n / period);
   const downbeat = nearest(whole, 4);
   if (Math.abs(downbeat) === 2)
-    return difference("Downbeats differ by 2 beats", 2, "beats", false);
+    return difference(
+      "Beat 1 of the bar falls 2 beats away",
+      2,
+      "beats",
+      "Bar starts 2 beats off",
+    );
   if (downbeat)
-    return difference(`Downbeat 1 beat ${when(downbeat)}`, downbeat, "beat");
+    return difference(
+      `Beat 1 of the bar falls 1 beat ${when(downbeat)}`,
+      downbeat,
+      "beat",
+      `Bar starts 1 beat ${when(downbeat)}`,
+    );
   if (!includePhrases) return;
   const bars = whole / 4 + phaseBars(detected) - phaseBars(current);
   for (const period of [4, 16]) {
@@ -99,7 +104,6 @@ export function compareGrids(
         `${period * 4}-beat groups differ by ${period / 2} bars`,
         shift,
         "bars",
-        false,
       );
     const unit = Math.abs(shift) === 1 ? "bar" : "bars";
     return difference(

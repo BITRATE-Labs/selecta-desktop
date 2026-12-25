@@ -35,6 +35,7 @@ test("startup yields to paused, planned and pending loads, recording, review and
     { plan: { decks: [{ length: 99 }] } },
     { view: { board: { decks: [{ length: 1 }] } } },
     { checking: [true] },
+    { copying: [false, true] },
     { record: [0] },
     { review: {} },
     { audio: { local: { input: [1] } } },

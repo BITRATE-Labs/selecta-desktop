@@ -11,10 +11,10 @@ const song = {
 const review = gridReview(song, marks, 48000);
 test("compare only the local imported grid and ignore harmless timing differences", () => {
   assert.equal(review.detail, "Beat timing 50 ms later");
-  assert.equal(review.label, "Grid +50 ms");
+  assert.equal(review.label, "Beats 50 ms later");
   assert.equal(
     gridReview(song, { ...marks, bpm: 141 }, 48000).label,
-    "Grid −1 BPM",
+    "Tempo 1 BPM slower",
   );
   for (const patch of [
     { remote: true },
@@ -200,7 +200,7 @@ test("inferred phrase groups do not block a matching imported beatgrid", () => {
       marks,
       48000,
     ).detail,
-    /Downbeat/,
+    /Beat 1 of the bar/,
   );
 });
 test("tempo tags get a half-time review even without an imported grid", () => {

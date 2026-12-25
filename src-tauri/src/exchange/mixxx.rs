@@ -35,6 +35,7 @@ fn cue(row: &[String], rate: f64) -> Option<Cue> {
             .ok()
             .filter(|n| *n < 8 && matches!(kind, "cue" | "loop")),
         kind: kind.into(),
+        art: None,
     })
 }
 

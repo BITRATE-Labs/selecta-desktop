@@ -95,6 +95,8 @@ flowchart TD
 
 **Room codes** need the new desktop on each computer. A code replaces the old address-based invitation. Relay version 1 handles pairing. Both encrypted connections then check the mixer protocol before any music moves.
 
+**Room 2.16** lets a DJ who has the same file play their own copy instead of downloading it. The supplier, the room clock and that DJ need 2.16. Everyone else downloads as before, and 2.13 to 2.15 apps can still join.
+
 **Room 2.13** supports eight decks. Every participant needs room 2.13, including the browser listener. Earlier versions use four-deck snapshots and different Beat FX target numbers.
 
 **Room 2.12** adds optional library sharing for admitted DJs. The room clock and both desktops need 2.12 for sharing. Room 2.11 clients can still join a 2.12 room.
@@ -121,7 +123,7 @@ The app checks the code, both connections, reconnects and leadership changes. A 
 
 ## How do updates work?
 
-On a build with a signed channel, **Automatic** is the default for a new profile. A few seconds after your library opens, the app checks once if you are idle, outside a room and not recording. It downloads compatible updates for the **next launch**. If you started playing right away, use **Check now** between sets. A change that could stop you playing with friends needs your approval. **Notify me** checks without downloading. **Off** cancels the pending update and leaves checks to you. You can also choose **Cancel update** before the next launch.
+On a build with a signed channel, **Automatic** is the default for a new profile. A few seconds after your library opens, the app checks once if no deck is playing and you are outside a room. It downloads compatible updates for the **next launch**. If you started playing right away, use **Check now** between sets. A change that could stop you playing with friends needs your approval. **Notify me** checks without downloading. **Off** cancels the pending update and leaves checks to you. You can also choose **Cancel update** before the next launch.
 
 Always open the original `Selecta.exe`. It checks the signature and installed files, then tries the new app alongside the old one. The new version takes over once its window opens. If a first launch fails before that, open the original again to return to the previous version. The library, MIDI settings and recordings stay in the original `Data` folder. Keep a separate backup before moving a portable installation. A rollback cannot undo edits you make to that folder.
 

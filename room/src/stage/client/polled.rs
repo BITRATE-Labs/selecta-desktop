@@ -1,8 +1,8 @@
 //! A DJ in a room for a caller without threads or blocking sockets, such as
 //! a web page: the caller opens and closes WebSockets when asked (`Action`),
 //! passes their frames in (`receive`) and calls `tick` often. Every message
-//! is handled by the same `Client` the desktop runs; only the socket pumps,
-//! the loaders and the join's warm-up are stepped here instead of threads.
+//! is handled by the same `Client` the desktop runs; only the socket pumps
+//! and the loaders are stepped here instead of threads.
 //! A load waits until the caller hands the library the decoded clip
 //! (`wanted`, `refuse`), as a polled practice session does.
 use super::*;
@@ -58,9 +58,6 @@ pub struct PolledRoom {
 }
 
 const PACE: f64 = media::RELAY_PAGE_MS as f64;
-/// Mixing per step while joining: a fraction of a quantum's budget, so a
-/// join never starves the audio callback that steps it.
-const WARM_STEP: u64 = 4800;
 
 pub(in crate::stage) fn open(
     lib: Library,
@@ -356,6 +353,7 @@ impl PolledRoom {
         while let Ok(a) = c.rx.try_recv() {
             c.local(link, a);
         }
+        c.settle(link, false);
         // Loads: a job waits for its clip from the caller, or its refusal.
         while let Ok(job) = self.work.try_recv().or_else(|_| self.background.try_recv()) {
             if job.1.claim() {
@@ -381,13 +379,7 @@ impl PolledRoom {
             c.complete(link, Done::Source(key, job, result))?;
         }
         self.refused.clear();
-        if let Some((pair, w)) = &mut c.warm {
-            w.target = w.target.max(c.buffer_at);
-            if *pair == link.pair && w.step(WARM_STEP)? && w.target >= c.buffer_at {
-                let (pair, w) = c.warm.take().unwrap();
-                c.complete(link, Done::Warm(pair, Ok(Box::new(w.mix))))?;
-            }
-        }
+        c.chase(link)?;
         while let Ok(m) = net.try_recv() {
             c.input(link, net, m)?;
             // Drain each answer before the next message, as the pump threads

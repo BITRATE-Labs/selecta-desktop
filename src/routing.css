@@ -1,5 +1,4 @@
 .audioTabs,
-.driverPick,
 .patchHeading,
 .patchHeading div,
 .livePatchLevels,
@@ -89,19 +88,10 @@
 .asioPanel select {
   min-width: 0;
 }
-.asioPanel .driverPick label,
 .asioPanel .patchGrid label,
 .livePatchLevels label {
   margin: 0;
   font-size: 1.2rem;
-}
-.driverPick {
-  align-items: end;
-  gap: 8px;
-}
-.driverPick button,
-.driverPick select {
-  height: 33px;
 }
 .patchBox,
 .livePatch {

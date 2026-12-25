@@ -259,7 +259,7 @@ export function CueList({
                 <CueStyle
                   label={label}
                   id={c.key}
-                  value={song.mine?.styles?.[c.key]}
+                  value={song.mine?.styles?.[c.key] ?? c.art}
                   hot={isHot}
                   loop={c.end != null}
                   busy={pending}

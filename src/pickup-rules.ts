@@ -28,19 +28,25 @@ export const defaults: ControlChoices = {
   start: "one",
 };
 export function mismatch(
-  position: { value: number; waiting?: boolean } | undefined,
+  position: { value: number; waiting?: boolean; moving?: boolean } | undefined,
   live: number,
   parked = false,
 ) {
   if (
     parked ||
     !position ||
+    // The board is still catching up with this control's own moves.
+    position.moving ||
     !Number.isFinite(position.value) ||
     Math.abs(position.value - live) < 1 / 127
   )
     return;
   return Math.min(1, Math.max(0, position.value));
 }
+/** Every DJ in a room hears these, so with other DJs there they always use
+ * Catch. The desktop's copy is `shared` in src-tauri/src/midi/pickup.rs. */
+export const heardByRoom = (key: string) =>
+  /^(mix\.(cross|master)|[a-h]\.(fader|trim|high|mid|low|color))$/.test(key);
 export function policyFor(p: ControlChoices, key: string) {
   return p.custom[key] ?? p.policy;
 }

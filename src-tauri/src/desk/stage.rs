@@ -48,9 +48,14 @@ pub(super) trait Source: Send + Sync + 'static {
     fn wave(&self, id: Id) -> Option<Vec<u8>>;
     fn cover(&self, id: Id) -> Option<Vec<u8>>;
     /// Master spectrum, 30 third-octave bands in dB. Only read when a page
-    /// asks for it: the engine tap has one reader at a time.
-    fn spectrum(&self) -> Option<Vec<f32>> {
+    /// asks for it: the engine tap has one reader at a time. `heard` is where
+    /// this reader stopped, so the short sound rows follow on from it.
+    fn spectrum(&self, _heard: &mut usize) -> Option<(Vec<f32>, spectrum::Sound)> {
         None
+    }
+    /// The one switch on the finished picture. On unless turned off.
+    fn limit_flashing(&self) -> bool {
+        true
     }
 }
 
@@ -315,16 +320,20 @@ fn events<S: Source>(
     stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\nretry: 1000\n\n")?;
     let mut state = Value::Null;
     let mut sent: Option<Arc<Value>> = None;
+    let mut heard = 0;
     while !shared.stop.load(Ordering::Acquire) {
         let began = Instant::now();
         let Some(desk) = source.upgrade() else { break };
         desk.state(&mut state);
         // A busy tap keeps the last bands, like the rest of the state.
-        if spectrum
-            && !state.is_null()
-            && let Some(bands) = desk.spectrum()
-        {
-            state["spectrum"] = json!(bands);
+        // Sound rows are new each time, so a skipped reading sends none.
+        if let Some(object) = state.as_object_mut() {
+            object.remove("sound");
+            object.insert("limit_flashing".into(), json!(desk.limit_flashing()));
+            if spectrum && let Some((bands, sound)) = desk.spectrum(&mut heard) {
+                object.insert("spectrum".into(), json!(bands));
+                object.insert("sound".into(), json!(sound));
+            }
         }
         let shows = desk.shows();
         drop(desk);
@@ -476,6 +485,7 @@ fn state_json(motion: &Value, board: &Board, levels: &[f32], master: f32, songs:
             v["title"] = json!(song.title);
             v["artist"] = json!(song.artist);
             v["key"] = json!(song.key);
+            v["shift"] = json!(d.semitones());
             v["private"] = json!(song.private);
             v["loaded_by"] = json!(if song.private { "" } else { &song.loaded_by });
             // Show inputs: drop mark (frames), phrase lineup, the channel's
@@ -638,7 +648,12 @@ impl Source for Desk {
             })
             .collect();
         drop((entries, data));
+        let camelot = self
+            .pads
+            .try_lock()
+            .map_or(prev["camelot"] != false, |p| !p.classic);
         *prev = state_json(&motion, &board, &levels.channels(), levels.master, &songs);
+        prev["camelot"] = json!(camelot);
     }
     fn wave(&self, id: Id) -> Option<Vec<u8>> {
         self.waveform(id).ok()
@@ -649,21 +664,20 @@ impl Source for Desk {
     }
     /// The headphone analyser takes priority. The renderer can use deck
     /// waveform data until the master tap is available again.
-    fn spectrum(&self) -> Option<Vec<f32>> {
+    fn spectrum(&self, heard: &mut usize) -> Option<(Vec<f32>, spectrum::Sound)> {
         let mut block = spectrum::buffer();
+        let mut read =
+            |tap: &mut spectrum::Tap| tap.read_master_if_available(&mut block).then(|| tap.head());
         let route = self.route.try_lock()?.clone();
-        let available = match route {
-            crate::audio::Source::Live(l) => {
-                l.try_lock()?.spectrum.read_master_if_available(&mut block)
-            }
-            crate::audio::Source::Review(r) => {
-                r.try_lock()?.spectrum.read_master_if_available(&mut block)
-            }
-        };
-        if !available {
-            return None;
-        }
-        Some(spectrum::measure(&block).bands.to_vec())
+        let head = match route {
+            crate::audio::Source::Live(l) => read(&mut l.try_lock()?.spectrum),
+            crate::audio::Source::Review(r) => read(&mut r.try_lock()?.spectrum),
+        }?;
+        let sound = spectrum::listen(&block, head, std::mem::replace(heard, head));
+        Some((spectrum::measure(&block).bands.to_vec(), sound))
+    }
+    fn limit_flashing(&self) -> bool {
+        self.visuals.limit_flashing()
     }
 }
 
@@ -695,8 +709,10 @@ mod tests {
         fn cover(&self, _: Id) -> Option<Vec<u8>> {
             None
         }
-        fn spectrum(&self) -> Option<Vec<f32>> {
-            Some(vec![-20.; 30])
+        fn spectrum(&self, heard: &mut usize) -> Option<(Vec<f32>, spectrum::Sound)> {
+            let last = std::mem::replace(heard, *heard + 1024);
+            let sound = spectrum::listen(&spectrum::buffer(), *heard, last);
+            Some((vec![-20.; 30], sound))
         }
     }
     fn assets() -> Assets {
@@ -959,6 +975,8 @@ mod tests {
             assert_eq!(e["decks"][0]["eq"], json!([1., 1., 1.]));
             assert_eq!(e["master"], 0.5);
             assert_eq!(e["spectrum"].as_array().unwrap().len(), 30);
+            assert_eq!(e["sound"]["hops"][0].as_array().unwrap().len(), 8);
+            assert_eq!(e["limit_flashing"], true);
         }
         let layout: Value = serde_json::from_str(LAYOUTS[0].1).unwrap();
         let take = fake
@@ -1031,8 +1049,10 @@ mod tests {
         let mut hidden = song.clone();
         hidden.private = true;
         let songs = [song.clone(), hidden, song];
+        board.decks[0].key_shift = -2;
         let state = state_json(&motion, &board, &board_levels(), 0., &songs);
         assert_eq!(state["decks"][0]["loaded_by"], "Ada");
+        assert_eq!(state["decks"][0]["shift"], -2);
         assert_eq!(state["decks"][1]["loaded_by"], "");
         assert_eq!(state["decks"][2]["loaded_by"], "");
     }

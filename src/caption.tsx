@@ -45,7 +45,7 @@ function UpdateButton({
   const g = room?.group;
   const warning = restartWarning(
     s.view.board.decks.some((d) => d.playing),
-    !!s.record,
+    !!s.record && !s.recordings?.automatic,
     !room
       ? "solo"
       : g?.timing.leader === room.role && g.people.length > 1

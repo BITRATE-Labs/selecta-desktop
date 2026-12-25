@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { build } from "esbuild";
 import {
   sharedControl,
   mayCloseRoom,
@@ -125,4 +126,32 @@ test("only connected, live DJs share control and mixer edits without a deck", ()
   person.access = "listener";
   assert.equal(mayEditMixer(snapshot), false);
   assert.equal(mayEditMixer({ view: snapshot.view }), true);
+});
+
+test("a notice that names a person is shown but never logged", async () => {
+  const shown = [],
+    logged = [];
+  globalThis.window = {
+    addEventListener() {},
+    dispatchEvent: (e) => shown.push(e.detail),
+    __TAURI_INTERNALS__: {
+      invoke: async (_, args) => void logged.push(JSON.stringify(args)),
+    },
+  };
+  const { outputFiles } = await build({
+    entryPoints: ["src/api.ts"],
+    bundle: true,
+    write: false,
+    format: "esm",
+  });
+  const { roomNotice } = await import(
+    "data:text/javascript;base64," +
+      Buffer.from(outputFiles[0].contents).toString("base64")
+  );
+  const slow = "The connection between you and Bea can’t keep up.";
+  roomNotice({ notice: 4, named: 4, message: slow });
+  roomNotice({ notice: 5, named: 4, message: "Deck 1 paused" });
+  assert.deepEqual(shown, [slow, "Deck 1 paused"]);
+  assert.equal(logged.length, 1);
+  assert.match(logged[0], /notice: Deck 1 paused/);
 });

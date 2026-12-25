@@ -885,9 +885,10 @@ impl Board {
                 return Ok(());
             }
             Unload => {
+                // In a room the clock decides: only the DJ who holds the deck.
                 ensure!(
-                    who == Actor::Solo && d.owner == Some(who),
-                    "Eject is available in solo mode"
+                    d.owner == Some(who),
+                    "Only the DJ who holds this deck can eject it"
                 );
                 ensure!(
                     d.id != Id::default() && d.id == m.id && d.rev == m.rev,
@@ -897,7 +898,10 @@ impl Board {
                     !d.holding && !d.jog.moving(),
                     "Release Cue and the waveform first"
                 );
-                ensure!(!d.playing || x == 1., "Pause this deck before ejecting");
+                ensure!(
+                    !d.playing || (x == 1. && who == Actor::Solo),
+                    "Pause this deck before ejecting"
+                );
                 let rev = d.rev.checked_add(1).context("Deck revision exhausted")?;
                 self.replacing(i);
                 let d = &mut self.decks[i];
@@ -1407,6 +1411,17 @@ pub struct Output {
     pub booth: Stereo,
 }
 impl Output {
+    /// Mix in `old` at this weight, on every bus.
+    pub(crate) fn blend(&mut self, old: &Self, weight: f32) {
+        macro_rules! blend {
+            ($($bus:ident)*) => {$(
+                for (x, y) in self.$bus.iter_mut().zip(old.$bus) {
+                    *x += (y - *x) * weight;
+                }
+            )*};
+        }
+        blend!(a b c d e f g h master phones sampler booth);
+    }
     pub fn peaks(&self) -> Levels {
         let p = |s: Stereo| s[0].abs().max(s[1].abs());
         Levels {

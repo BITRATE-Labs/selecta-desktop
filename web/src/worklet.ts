@@ -64,6 +64,10 @@ class Listen extends AudioWorkletProcessor {
         }
       } else if (m.type === "rename") {
         this.ear.rename(m.name);
+      } else if (m.type === "picture") {
+        // At most 32 KB, once per track.
+        const data = this.ear.picture(m.id);
+        this.post({ type: "picture", id: m.id, data }, [data.buffer]);
       } else if (m.type === "promote") {
         // The desk takes over this person's place in the room: stop
         // answering the clock and play out what has arrived.

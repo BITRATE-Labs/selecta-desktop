@@ -55,3 +55,26 @@ export function playlistRows(
   }
   return out;
 }
+/** The Beatport folder a playlist is in. Your own playlists have none. */
+export const beatportFolder = ({ key, note }: Playlist) =>
+  !key.startsWith("bp-rekordbox-")
+    ? ""
+    : note
+      ? "From Rekordbox"
+      : "Not cached yet";
+/** Keys of the folders around a playlist, outermost first. */
+export function parentFolders(
+  lists: Playlist[],
+  outline: SourceFolder[] | undefined,
+  key: string,
+) {
+  const at = lists.findIndex((l) => l.key === key);
+  if (at < 0) return [];
+  const around: string[] = [];
+  for (const folder of outline?.length ? outline : inferFolders(lists)) {
+    if (folder.at > at) break;
+    around.length = folder.depth;
+    around.push(folder.key);
+  }
+  return around.slice(0, lists[at].folder.length);
+}

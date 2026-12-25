@@ -179,10 +179,7 @@ impl Desk {
             return Ok(json!(folder));
         }
         let previous = std::mem::replace(&mut data.catalog.beatport.purchases, folder.clone());
-        if let Err(e) = self
-            .collection_bytes(&mut data)
-            .and_then(|b| self.store_collection(b))
-        {
+        if let Err(e) = self.store_collection(&mut data) {
             data.catalog.beatport.purchases = previous;
             return Err(e);
         }

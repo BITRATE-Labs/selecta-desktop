@@ -1,4 +1,5 @@
 //! Platform-independent audio, transport and take format.
+pub mod audio_id;
 pub mod beat_fx;
 pub use beat_fx::BeatFx;
 pub mod color;

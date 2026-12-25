@@ -36,6 +36,18 @@ impl Catalog {
             .flat_map(|layer| layer.rows.iter().map(|row| (layer.key.as_str(), row.id)))
     }
 
+    /// Point added rows at the new version of a file.
+    pub(super) fn move_additions(&mut self, old: Id, new: Id) -> bool {
+        let mut moved = false;
+        for row in self.additions.iter_mut().flat_map(|l| &mut l.rows) {
+            if row.id == old {
+                row.id = new;
+                moved = true;
+            }
+        }
+        moved
+    }
+
     /// Only a deliberate independent copy needs to materialize all the rows.
     /// Resolve positions against the original keys before skipping unavailable
     /// tracks. A database row can share its exact file with another row.
@@ -148,10 +160,7 @@ impl Desk {
                 data.catalog
                     .with_additions(request, !self.practice_ids.is_empty(), &self.lib)?;
             let before = std::mem::replace(&mut data.catalog.additions, next);
-            if let Err(err) = self
-                .collection_bytes(&mut data)
-                .and_then(|b| self.store_collection(b))
-            {
+            if let Err(err) = self.store_collection(&mut data) {
                 data.catalog.additions = before;
                 return Err(err);
             }

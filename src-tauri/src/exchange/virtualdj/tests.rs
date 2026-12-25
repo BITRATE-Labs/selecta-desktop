@@ -39,11 +39,11 @@ fn library() -> Result<(tempfile::TempDir, PathBuf, PathBuf, PathBuf)> {
             r#"<?xml version="1.0" encoding="UTF-8"?>
         <VirtualDJ_Database Version="8.5">
           <Song FilePath="{}" FileSize="128044">
-            <Tags Author="Hill &amp; Tide" Title="Same title" Key="Cm" Bpm="0.5" Album="Low cloud"
+            <Tags Author="Hill &amp; Tide" Title="Same title" Key="Cm" Bpm="0.4" Album="Low cloud"
                   Year="2026" Genre="Breaks" Remix="Morning" Stars="3" Label="Glass" Grouping="Pair"
                   BeatportID="999999" Location="x" User1="not metadata for this app"/>
             <Infos SongLength="8" PlayCount="12" Bitrate="128"/>
-            <Scan Bpm="0.4" Key="F"/>
+            <Scan Bpm="0.5" Key="F"/>
             <Comment>Keep &amp; trim &#x2192; <![CDATA[< and >]]></Comment>
             <Poi Type="beatgrid" Pos="0.125"/>
             <Poi Type="cue" Name="Start" Num="1"/>
@@ -58,6 +58,7 @@ fn library() -> Result<(tempfile::TempDir, PathBuf, PathBuf, PathBuf)> {
             <Infos SongLength="8"/>
             <Scan Key="1A" Bpm="0.344828"/>
             <Poi Type="cue" Num="9" Pos="1.2" Name="Over eight"/>
+            <Poi Num="16" Pos="2"/><Poi Num="17" Pos="3"/>
           </Song>
         </VirtualDJ_Database>"#,
             escaped(&a),
@@ -130,8 +131,9 @@ fn database_to_engine_keeps_seconds_pads_tags_and_edit_identity() -> Result<()> 
     assert!(other.issue.is_empty());
     assert_eq!(other.fields["Tonality"], "1A");
     assert!((number(&other.fields, "AverageBpm").unwrap() - 174.).abs() < 0.001);
-    assert_eq!(other.cues[0].slot, None);
+    assert_eq!(other.cues[0].slot, Some(8));
     assert_eq!(other.cues[0].at, 57_600);
+    assert_eq!((other.cues[1].slot, other.cues[2].slot), (Some(15), None));
     assert_eq!(before, [fs::read(&db)?, fs::read(&a)?, fs::read(&b)?]);
     Ok(())
 }
@@ -262,7 +264,6 @@ fn refuse_truncated_wrong_root_or_hostile_xml_and_changed_snapshots() -> Result<
         "<VirtualDJ_Database/><other/>",
         "<VirtualDJ_Database/>trailing",
         "<VirtualFolder/>",
-        "<VirtualDJ_Database><Song/></VirtualDJ_Database>",
         "<VirtualDJ_Database><Song FilePath=\"a\"></VirtualDJ_Database>",
     ] {
         fs::write(&db, data)?;
@@ -271,8 +272,6 @@ fn refuse_truncated_wrong_root_or_hostile_xml_and_changed_snapshots() -> Result<
     fs::write(&db, &original)?;
     let list = home.path().join("MyLists/Changing.vdjfolder");
     fs::create_dir_all(list.parent().unwrap())?;
-    fs::write(&list, "<VirtualFolder>")?;
-    assert!(load(&db).is_err());
     fs::write(&list, "<VirtualFolder/>")?;
     let result = read(&db, |i, n| {
         if i == 2 && n == 2 {
@@ -368,7 +367,8 @@ fn malformed_marks_never_become_zero_cues_or_infinite_tempos() -> Result<()> {
 }
 
 #[test]
-fn alternate_anchor_tempo_is_a_display_rate_and_complex_loops_are_left_unbound() -> Result<()> {
+fn alternate_anchor_tempo_is_a_display_rate_and_loops_follow_the_tempo_where_they_sit() -> Result<()>
+{
     let (_home, db, a, _) = library()?;
     fs::write(
         &db,
@@ -388,9 +388,10 @@ fn alternate_anchor_tempo_is_a_display_rate_and_complex_loops_are_left_unbound()
     assert_eq!(row.fields["AverageBpm"], "150");
     assert_eq!(row.tempos[0]["Inizio"], "1.35");
     assert_eq!(row.markers.len(), 4);
-    assert_eq!(row.cues.len(), 1);
-    assert_eq!(row.cues[0].end, Some(192_000));
-    assert_eq!(row.cues[0].slot, None);
+    assert_eq!(row.cues.len(), 2);
+    assert_eq!(row.cues[0].end, Some(124_800));
+    assert_eq!(row.cues[1].end, Some(192_000));
+    assert_eq!(row.cues[1].slot, None);
     Ok(())
 }
 
@@ -433,7 +434,7 @@ fn scan_phase_and_optional_filesize_bind_only_matches_after_cache_roundtrip() ->
     assert_eq!(first.tempos[0]["Inizio"], "0.75");
     assert_eq!(first.tempos[0]["Bpm"], "150");
     assert!(first.issue.is_empty());
-    assert!(index.items[&ids[1]].tempos.is_empty());
+    assert_eq!(index.items[&ids[1]].tempos[0]["Inizio"], "1.25");
     Ok(())
 }
 
@@ -469,5 +470,369 @@ fn large_import_supports_mid_database_cancellation_and_repeatable_ids() -> Resul
         assert_eq!(track.cues, second.items[key].cues);
         assert!(key.starts_with("vdj:") && key.len() < 120);
     }
+    Ok(())
+}
+
+fn one(attrs: &str, body: &str) -> Result<Exported> {
+    let (_home, db, a, _) = library()?;
+    fs::write(
+        &db,
+        format!(
+            r#"<VirtualDJ_Database><Song FilePath="{}" {attrs}>{body}</Song></VirtualDJ_Database>"#,
+            escaped(&a)
+        ),
+    )?;
+    let index = load(&db)?;
+    Ok(index.items.into_values().next().unwrap())
+}
+
+#[test]
+fn the_scanned_tempo_and_first_beat_win_over_older_copies() -> Result<()> {
+    let row = one(
+        "",
+        r#"<Tags Bpm="0.443787"/><Scan Bpm="0.78125" Phase="0.5"/>
+        <Poi Type="beatgrid" Pos="0.125"/>"#,
+    )?;
+    assert_eq!(row.fields["AverageBpm"], "76.8");
+    assert_eq!(row.tempos.len(), 1);
+    assert_eq!(row.tempos[0]["Inizio"], "0.5");
+    Ok(())
+}
+
+#[test]
+fn changing_tempo_keeps_a_steady_grid_and_every_loop() -> Result<()> {
+    let row = one(
+        "",
+        r#"<Infos SongLength="8"/>
+        <Scan Bpm="0.5" Rigid="0.48" Phase="1"
+          BeatGrid="9729[0:4,0.5][2:2][3:4,0.4,1/4][4.6:0,0.5]"/>
+        <Poi Type="loop" Pos="0" Size="4" Slot="1"/>
+        <Poi Type="loop" Pos="2" Size="4" Num="2"/>
+        <Poi Type="loop" Pos="3" Size="4" Name="Late"/>"#,
+    )?;
+    assert_eq!(row.tempos.len(), 1);
+    assert_eq!(row.tempos[0]["Bpm"], "125");
+    let ends: Vec<_> = row.cues.iter().map(|c| c.end.unwrap()).collect();
+    // The second loop runs two beats at each tempo.
+    assert_eq!(ends, [96_000, 182_400, 220_800]);
+    Ok(())
+}
+
+#[test]
+fn dates_added_and_last_played_come_over() -> Result<()> {
+    let row = one(
+        "",
+        r#"<Infos FirstSeen="1709164800" LastPlay="1767225599"/>"#,
+    )?;
+    assert_eq!(row.fields["DateAdded"], "2024-02-28");
+    assert_eq!(row.fields["LastPlayed"], "2025-12-31");
+    let row = one("", r#"<Infos FirstSeen="0" LastPlay="soon"/>"#)?;
+    assert!(!row.fields.contains_key("DateAdded") && !row.fields.contains_key("LastPlayed"));
+    Ok(())
+}
+
+fn saved(file: &Path, songs: &[(&Path, u32)]) -> Result<()> {
+    fs::create_dir_all(file.parent().unwrap())?;
+    let rows: String = songs
+        .iter()
+        .map(|(p, i)| format!(r#"<song path="{}" size="128044" idx="{i}"/>"#, escaped(p)))
+        .collect();
+    fs::write(file, format!("<VirtualFolder>{rows}</VirtualFolder>"))?;
+    Ok(())
+}
+
+#[test]
+fn sidebar_order_and_folder_names_match_virtualdj() -> Result<()> {
+    let (home, db, a, b) = library()?;
+    let my = home.path().join("MyLists");
+    saved(&my.join("Alpha.vdjfolder"), &[(&a, 0)])?;
+    saved(&my.join("Zed.vdjfolder"), &[(&b, 0)])?;
+    saved(&my.join("New.vdjfolder"), &[(&b, 0)])?;
+    // A plain folder is an empty list beside its children.
+    fs::write(my.join("Sets.vdjfolder"), "<VirtualFolder />")?;
+    saved(&my.join("Sets.subfolders/Early.vdjfolder"), &[(&a, 0)])?;
+    saved(&my.join("Sets.subfolders/Late.vdjfolder"), &[(&b, 0)])?;
+    fs::write(my.join("Sets.subfolders/order"), "Late\nEarly\n")?;
+    fs::write(my.join("order"), "Zed\nSets\nGone\nAlpha\n")?;
+    let before = fingerprint(&db)?;
+    let index = load(&db)?;
+    let names: Vec<_> = index
+        .lists
+        .iter()
+        .map(|l| format!("{}/{}", l.folder.join("/"), l.name))
+        .collect();
+    assert_eq!(names, ["/Zed", "Sets/Late", "Sets/Early", "/Alpha", "/New"]);
+    assert_eq!(index.outline.len(), 1);
+    assert_eq!(
+        (index.outline[0].name.as_str(), index.outline[0].at),
+        ("Sets", 1)
+    );
+    fs::write(my.join("order"), "Alpha\nZed\nSets\nGone")?;
+    assert_ne!(fingerprint(&db)?, before);
+    Ok(())
+}
+
+#[test]
+fn damaged_lists_and_songs_do_not_hide_the_rest() -> Result<()> {
+    let (home, db, a, _) = library()?;
+    let my = home.path().join("MyLists");
+    saved(&my.join("Good.vdjfolder"), &[(&a, 0)])?;
+    fs::write(my.join("Broken.vdjfolder"), "<VirtualFolder>")?;
+    fs::write(my.join("Empty file.vdjfolder"), "")?;
+    fs::write(my.join("Live.vdjfolder"), "<FavoriteFolder path=\"x\"/>")?;
+    let text = fs::read_to_string(&db)?;
+    fs::write(
+        &db,
+        text.replace("</VirtualDJ_Database>", "<Song/></VirtualDJ_Database>"),
+    )?;
+    let index = load(&db)?;
+    let names: Vec<_> = index.lists.iter().map(|l| l.name.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "Broken (could not be read)",
+            "Empty file (could not be read)",
+            "Good"
+        ]
+    );
+    assert_eq!(index.lists[2].ids.len(), 1);
+    assert_eq!(
+        (index.items.len(), index.smart, index.skipped_refs),
+        (2, 1, 1)
+    );
+    Ok(())
+}
+
+#[test]
+fn older_folders_are_read_without_stale_or_converted_copies() -> Result<()> {
+    let (home, db, a, b) = library()?;
+    let folders = home.path().join("Folders");
+    saved(&folders.join("Weddings/Dinner.vdjfolder"), &[(&a, 0)])?;
+    saved(&folders.join("OnlineMusic/Charts.vdjfolder"), &[(&a, 0)])?;
+    fs::create_dir_all(folders.join("Filters"))?;
+    fs::write(folders.join("Filters/Genres.vdjfolder"), "<FilterFolder/>")?;
+    let legacy = home.path().join("Playlists");
+    fs::create_dir_all(&legacy)?;
+    // An old playlist in the Windows character set.
+    let old = home.path().join("Caf\u{e9}.wav");
+    fs::rename(&b, &old)?;
+    let text = fs::read_to_string(&db)?.replace(&escaped(&b), &escaped(&old));
+    fs::write(&db, text)?;
+    fs::write(legacy.join("Dinner.m3u"), b"../Caf\xe9.wav\r\n")?;
+    let index = load(&db)?;
+    let names: Vec<_> = index.lists.iter().map(|l| (&*l.folder, &*l.name)).collect();
+    assert_eq!(
+        names,
+        [
+            (&["Weddings".to_owned()][..], "Dinner"),
+            (&[][..], "Dinner")
+        ]
+    );
+    assert_eq!(index.smart, 1);
+    assert_eq!(index.lists[1].ids, [id(&old.to_string_lossy())]);
+    // Once converted, the new copy is the one that counts.
+    let my = home.path().join("MyLists");
+    fs::create_dir_all(&my)?;
+    let index = load(&db)?;
+    assert_eq!(index.lists.len(), 1);
+    saved(
+        &my.join("Weddings.subfolders/Dinner.vdjfolder"),
+        &[(&old, 0)],
+    )?;
+    let index = load(&db)?;
+    assert_eq!(index.lists.len(), 1);
+    assert_eq!(index.lists[0].ids, [id(&old.to_string_lossy())]);
+    Ok(())
+}
+
+#[test]
+fn a_moved_file_is_found_by_its_name_and_size() -> Result<()> {
+    let (home, db, a, b) = library()?;
+    let list = home.path().join("MyLists/Moved.vdjfolder");
+    let old = home.path().join("Old place");
+    let name = a.file_name().unwrap();
+    saved(&list, &[(&old.join(name), 0), (&b, 1)])?;
+    let index = load(&db)?;
+    assert_eq!(
+        index.lists[0].ids,
+        [id(&a.to_string_lossy()), id(&b.to_string_lossy())]
+    );
+    // Two songs with that name and size leave no safe answer.
+    let twin = home.path().join("Twin");
+    fs::create_dir(&twin)?;
+    audio(&twin.join(name), 9)?;
+    let text = fs::read_to_string(&db)?;
+    let song = format!(
+        r#"<Song FilePath="{}"/></VirtualDJ_Database>"#,
+        escaped(&twin.join(name))
+    );
+    fs::write(&db, text.replace("</VirtualDJ_Database>", &song))?;
+    let index = load(&db)?;
+    assert!(!index.items[&index.lists[0].ids[0]].issue.is_empty());
+    Ok(())
+}
+
+#[test]
+fn each_drive_adds_its_songs_and_its_part_of_a_list() -> Result<()> {
+    let (home, db, a, b) = library()?;
+    let drive = home.path().join("Drive/VirtualDJ");
+    let c = home.path().join("Drive/Second drive.wav");
+    fs::create_dir_all(&drive)?;
+    audio(&c, 77)?;
+    let other = drive.join("database.xml");
+    fs::write(
+        &other,
+        format!(
+            r#"<VirtualDJ_Database><Song FilePath="{}" FileSize="128044"><Poi Num="2" Pos="1"/></Song>
+            <Song FilePath="{}"><Tags Title="Older copy"/></Song></VirtualDJ_Database>"#,
+            escaped(&c),
+            escaped(&a)
+        ),
+    )?;
+    let part = "MyLists/Sets.subfolders/Friday.vdjfolder";
+    saved(&home.path().join(part), &[(&a, 0), (&b, 2)])?;
+    saved(&drive.join(part), &[(&c, 1)])?;
+    saved(&drive.join("MyLists/Only here.vdjfolder"), &[(&c, 0)])?;
+    let alone = load(&db)?;
+    assert_eq!((alone.items.len(), alone.lists.len()), (2, 1));
+    let all = [other.clone()];
+    let index = read_all(&db, &all, |_, _| Ok(()))?;
+    assert_eq!(index.items.len(), 3);
+    assert!(index.items.values().all(|i| i.issue.is_empty()));
+    assert_eq!(
+        index.items[&id(&a.to_string_lossy())].fields["Name"],
+        "Same title"
+    );
+    assert_eq!(index.lists.len(), 2);
+    let friday = index.lists.iter().find(|l| l.name == "Friday").unwrap();
+    assert_eq!(friday.ids, [&a, &c, &b].map(|p| id(&p.to_string_lossy())));
+    // The list keeps its identity when the drive is unplugged.
+    assert_eq!(friday.key, alone.lists[0].key);
+    // Home can hold only lists.
+    fs::rename(&db, home.path().join("unused.xml"))?;
+    let index = read_all(&other, &[db], |_, _| Ok(()))?;
+    assert_eq!((index.items.len(), index.lists.len()), (3, 2));
+    Ok(())
+}
+
+#[test]
+fn a_new_drive_letter_is_followed_only_to_a_real_file() -> Result<()> {
+    let (home, _, a, _) = library()?;
+    let root = home.path();
+    let folder = root.join("Sets");
+    fs::create_dir(&folder)?;
+    fs::rename(&a, folder.join("a.wav"))?;
+    let found = folder.join("a.wav").to_string_lossy().into_owned();
+    for old in ["Q:\\Sets\\a.wav", "Q:/Sets/a.wav"] {
+        assert_eq!(relocate(old, root).as_ref(), Some(&found));
+    }
+    for other in [
+        "Q:\\Sets\\b.wav",
+        "Q:a",
+        "",
+        "é",
+        "netsearch://dz1",
+        "Q:\\..\\a.wav",
+    ] {
+        assert_eq!(relocate(other, root), None);
+    }
+    // A file that is still where VirtualDJ says stays there.
+    assert_eq!(relocate(&found, root), None);
+    Ok(())
+}
+
+#[test]
+fn each_home_keeps_its_own_kind_of_list_folder() -> Result<()> {
+    let (home, db, a, b) = library()?;
+    let drive = home.path().join("Drive/VirtualDJ");
+    let other = [drive.join("database.xml")];
+    let names = |others: &[PathBuf]| -> Result<Vec<_>> {
+        let index = read_all(&db, others, |_, _| Ok(()))?;
+        let mut names: Vec<_> = index
+            .lists
+            .into_iter()
+            .map(|l| (l.name, l.ids.len(), l.key))
+            .collect();
+        names.sort();
+        Ok(names)
+    };
+    // A newer VirtualDJ on the drive, even with no lists of its own yet.
+    fs::create_dir_all(drive.join("MyLists"))?;
+    let old = home.path().join("Playlists");
+    fs::create_dir(&old)?;
+    fs::write(old.join("Older.m3u"), a.to_string_lossy().as_bytes())?;
+    let alone = names(&[])?;
+    assert_eq!((alone.len(), alone[0].0.as_str()), (1, "Older"));
+    assert_eq!(names(&other)?, alone);
+    saved(&drive.join("MyLists/Night.vdjfolder"), &[(&b, 1)])?;
+    saved(&drive.join("MyLists/Usb.vdjfolder"), &[(&b, 0)])?;
+    assert_eq!(names(&other)?.len(), 3);
+    // Home's lists in the older folder join the parts in the newer one.
+    saved(&home.path().join("My Lists/Night.vdjfolder"), &[(&a, 0)])?;
+    let alone = names(&[])?;
+    let both = names(&other)?;
+    assert_eq!((alone.len(), both.len()), (1, 2));
+    assert_eq!((both[0].0.as_str(), both[0].1), ("Night", 2));
+    assert_eq!(both[0].2, alone[0].2);
+    // A converted copy on one drive does not replace another drive's list.
+    fs::remove_dir_all(home.path().join("My Lists"))?;
+    saved(&home.path().join("Folders/Night.vdjfolder"), &[(&a, 0)])?;
+    let both = names(&other)?;
+    assert_eq!(both.iter().filter(|l| l.0 == "Night").count(), 2);
+    Ok(())
+}
+
+#[test]
+fn a_damaged_drive_never_hides_the_chosen_library() -> Result<()> {
+    let (home, db, a, _) = library()?;
+    saved(&home.path().join("MyLists/Night.vdjfolder"), &[(&a, 0)])?;
+    let drive = home.path().join("Drive/VirtualDJ");
+    fs::create_dir_all(&drive)?;
+    let other = drive.join("database.xml");
+    let good = fs::read_to_string(&db)?;
+    let all = [other.clone()];
+    let check = |lists: usize| -> Result<()> {
+        let index = read_all(&db, &all, |_, _| Ok(()))?;
+        // Nothing from the half-read file is kept.
+        assert_eq!((index.items.len(), index.skipped_refs), (2, 0));
+        assert!(index.items.values().all(|i| i.issue.is_empty()));
+        assert_eq!(index.lists.len(), lists);
+        assert_eq!(index.lists[0].ids, [id(&a.to_string_lossy())]);
+        let last = index.lists.last().unwrap();
+        assert!(last.name.starts_with("VirtualDJ on "), "{}", last.name);
+        assert!(last.name.ends_with(" (could not be read)"));
+        Ok(())
+    };
+    // Pulled out while saving.
+    fs::write(
+        &other,
+        r#"<VirtualDJ_Database><Song FilePath="Q:\x.wav"/><Song/><Song Fi"#,
+    )?;
+    check(2)?;
+    // Too large.
+    fs::File::create(&other)?.set_len(MAX_DATABASE + 1)?;
+    check(2)?;
+    // Good songs beside a list folder that cannot be read.
+    fs::write(&other, "<VirtualDJ_Database/>")?;
+    let list = drive.join("MyLists/Huge.vdjfolder");
+    saved(&list, &[])?;
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&list)?
+        .set_len(MAX_LIST + 1)?;
+    check(2)?;
+    fs::remove_file(&list)?;
+    // Cancel is not mistaken for damage.
+    fs::write(&other, &good)?;
+    let mut calls = 0;
+    let stopped = read_all(&db, &all, |_, _| {
+        calls += 1;
+        ensure!(calls != 2, "Stop");
+        Ok(())
+    });
+    assert!(stopped.is_err());
+    // The chosen library's own damage still stops the import.
+    fs::write(&db, "<VirtualDJ_Database>")?;
+    assert!(read_all(&db, &all, |_, _| Ok(())).is_err());
     Ok(())
 }

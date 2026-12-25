@@ -1,5 +1,6 @@
 use super::*;
 mod handoff;
+mod own;
 use rejoin::Clips;
 use selecta_engine::take::RoomClock;
 use socket::{Input, Port};
@@ -9,11 +10,43 @@ enum Done {
     Source(Key, LoadJob, Result<Arc<Clip>>),
     Warm(u64, Result<Box<Mixer>>),
     Handoff(Epoch, Result<handoff::PreparedLink>),
+    Own(Key, LoadJob, Result<own::Match>),
 }
 struct SessionLink {
     pair: u64,
     control: Port,
     bulk: Port,
+}
+/// The sound stopped, or the mix fell behind the room: from the first
+/// silence until a second without one. Logged as one line, or as one every
+/// ten seconds while it lasts.
+#[derive(Default)]
+struct Stall {
+    /// When it began and when it was last seen.
+    seen: Option<(f64, f64)>,
+    /// When this catching up began.
+    since: Option<f64>,
+    /// Frames silent and frames mixed unheard, before it and as last read.
+    before: [u64; 2],
+    counts: [u64; 2],
+    behind: u64,
+}
+impl Stall {
+    fn line(&self, end: &str) -> Option<String> {
+        let (from, to) = self.seen?;
+        let [silent, skipped] = [0, 1].map(|i| (self.counts[i] - self.before[i]) / 48);
+        Some(format!(
+            "room: sound stalled, silent for {silent} ms within {:.0} ms, {} ms behind the room, skipped {skipped} ms, {end}",
+            to - from,
+            self.behind / 48
+        ))
+    }
+    fn report(&mut self, end: &str) {
+        self.line(end).into_iter().for_each(crate::log);
+        self.seen = None;
+        self.before = self.counts;
+        self.behind = 0;
+    }
 }
 struct Client {
     library_mail: Arc<Mutex<LibraryMail>>,
@@ -32,6 +65,9 @@ struct Client {
     results: Receiver<Done>,
     jobs: Sender<(Key, LoadJob)>,
     previews: Sender<(Key, LoadJob)>,
+    /// None without threads.
+    own_jobs: Option<Sender<own::Job>>,
+    own: HashMap<Key, own::Own>,
     delay: Duration,
     omit_pulse: Option<fn(u64) -> bool>,
     unreachable_first_clock: bool,
@@ -52,6 +88,12 @@ struct Client {
     buffer_at: u64,
     last_progress: f64,
     last_pulse: f64,
+    /// The last report on the control socket, which also carries the moves.
+    /// `last_pulse` can be newer: a copy may come on the audio socket.
+    heard: f64,
+    /// Silences of the control socket that are over.
+    stalled: f64,
+    stall: Stall,
     welcomed: bool,
     ended: Option<Exit>,
     transfer: handoff::Transfer,
@@ -59,11 +101,33 @@ struct Client {
     /// or the page's time (`given`) for a member without threads.
     epoch: Option<Instant>,
     given: f64,
-    /// Without threads (a web page): the caller steps the join's warm-up
+    /// Without threads (a web page): the caller drives the loaders
     /// and opens a handoff's sockets.
     polled: bool,
-    warm: Option<(u64, rejoin::Warm)>,
+    /// The join's warm-up: its pair, when it began, whether a slow join was
+    /// logged, and the mixer.
+    warm: Option<(u64, f64, bool, rejoin::Warm)>,
     dialing: Option<(Epoch, Route, Cookie)>,
+    /// Each continuous mixer control's last send and its newest unsent move.
+    settling: Vec<(Op, usize, f64, Option<Change>)>,
+}
+/// A continuous mixer control sends at most one move per this many ms. A
+/// 14-bit controller reports a fader sweep as hundreds of positions a second.
+const SETTLE_MS: f64 = 30.;
+fn continuous(m: &Change) -> bool {
+    matches!(
+        m.op,
+        Op::Fader
+            | Op::Trim
+            | Op::High
+            | Op::Mid
+            | Op::Low
+            | Op::Color
+            | Op::Cross
+            | Op::Master
+            | Op::SampleLevel
+            | Op::BeatDepth
+    )
 }
 /// "I have this whole track" (`usize::MAX`) or "send me all of it"
 /// (`usize::MAX - 1`) as a 64-bit desktop writes them, also from wasm32.
@@ -72,6 +136,18 @@ fn have_all(key: Key, local: bool, id: Id) -> Result<socket::Bytes> {
     v["Have"][1] = (u64::MAX - u64::from(!local)).into();
     Ok(Arc::from(serde_json::to_vec(&v)?))
 }
+/// Mixing per step while joining: a fraction of a quantum's budget, so a
+/// join never starves the audio callback that steps it.
+const WARM_STEP: u64 = 4800;
+/// A silent clock ends the connection when a silent socket would
+/// (`Pump::connected`). A shorter stall is caught up with.
+pub(super) const PAUSED_MS: f64 = 3000.;
+/// Reports come every few milliseconds. This long without one is a stall.
+const SILENT_MS: f64 = 100.;
+/// Catching up for this long: this computer mixes too slowly. Rejoin.
+pub(super) const CATCH_UP_MS: f64 = 10_000.;
+/// Trouble that goes on is logged this often.
+const STALL_LOG_MS: f64 = 10_000.;
 fn span(ms: f64) -> Duration {
     Duration::from_secs_f64(ms.max(0.) / 1000.)
 }
@@ -117,6 +193,7 @@ pub(super) fn open(
                 }
             })?;
     }
+    client.own_jobs = Some(own::worker(client.lib.clone(), done)?);
     thread::Builder::new()
         .name("room-member".into())
         .spawn(move || client.run())?;
@@ -181,6 +258,8 @@ impl Client {
             results,
             jobs,
             previews,
+            own_jobs: None,
+            own: Default::default(),
             delay: faults.delay,
             omit_pulse: faults.omit_pulse,
             unreachable_first_clock: faults.unreachable_first_clock,
@@ -202,6 +281,9 @@ impl Client {
             buffer_at: 0,
             last_progress: 0.,
             last_pulse: 0.,
+            heard: 0.,
+            stalled: 0.,
+            stall: Stall::default(),
             welcomed: false,
             ended: None,
             transfer: Default::default(),
@@ -210,6 +292,7 @@ impl Client {
             polled: false,
             warm: None,
             dialing: None,
+            settling: vec![],
         };
         (session, client, work, background)
     }
@@ -230,10 +313,18 @@ impl Client {
             };
             thread::sleep(wait)
         }
+        self.stall.report("left the room");
     }
     /// After a connection ends: keep the incident, finish a recording, and
     /// say whether the room ended (None) or how long to wait to rejoin.
     fn closed(&mut self, result: Result<()>, report: &mut f64) -> Option<Duration> {
+        if let Err(e) = &result {
+            let kind = e.downcast_ref::<InterruptionKind>().copied();
+            let kind = kind.unwrap_or(InterruptionKind::Link);
+            let phase = self.status.lock().group.as_ref().unwrap().phase.clone();
+            self.stall.report("not recovered");
+            crate::log(format!("room: interrupted ({kind:?}) while {phase}: {e}"));
+        }
         {
             let (recorder, incident) = {
                 let mut l = self.live.lock();
@@ -298,11 +389,14 @@ impl Client {
                 return None;
             }
             if let Some(rec) = recorder {
+                let automatic = rec.automatic;
                 let s = self.status.clone();
                 thread::spawn(move || {
                     let result = rec.close();
                     let mut s = s.lock();
-                    s.message = if result.is_ok() {
+                    s.message = if result.is_ok() && automatic {
+                        "Connection interrupted. Your recording is saved up to that point. A new one starts after you rejoin".into()
+                    } else if result.is_ok() {
                         "Connection interrupted. Your recording ended at the last verified frame. Press Record again after rejoining".into()
                     } else {
                         "Could not save the interrupted recording".into()
@@ -363,8 +457,16 @@ impl Client {
                 },
                 recv(self.results)->m=>self.complete(&link,m?)?,
                 recv(net)->m=>self.input(&mut link,&mut net,m?)?,
-                default(Duration::from_millis(20))=>{}
+                default(if self.busy() { Duration::ZERO } else { Duration::from_millis(20) })=>{}
             }
+            if self.busy() {
+                // Read every pulse and move before each step.
+                while let Ok(m) = net.try_recv() {
+                    self.input(&mut link, &mut net, m)?;
+                }
+                self.chase(&link)?;
+            }
+            self.settle(&link, false);
             self.periodic()?;
         }
         let _ = link.control.send(&Msg::Leave);
@@ -383,7 +485,20 @@ impl Client {
         self.buffer_at = 0;
         self.welcomed = false;
         self.warm = None;
+        // The clock counts silences for the whole session.
+        let counts = {
+            let l = self.live.lock();
+            let clock = l.clock.as_ref().unwrap();
+            [clock.held, clock.recovered]
+        };
+        self.stall = Stall {
+            before: counts,
+            counts,
+            ..Stall::default()
+        };
+        self.settling.clear();
         self.last_pulse = self.now();
+        self.heard = self.last_pulse;
         self.rx.try_iter().for_each(drop);
     }
     /// One press, load or room action from this desk.
@@ -394,11 +509,55 @@ impl Client {
                 self.notice("The room clock is switching. Press again in a moment.")
             }
             a if self.status.lock().online => {
+                let now = self.now();
+                match &a {
+                    // A quantised press is never merged with a move.
+                    Local::Change(m, false) if continuous(m) && !m.next_beat => {
+                        let slot = self
+                            .settling
+                            .iter_mut()
+                            .find(|s| (s.0, s.1) == (m.op, m.side));
+                        match slot {
+                            Some(s) if now - s.2 < SETTLE_MS => {
+                                s.3 = Some(**m);
+                                return;
+                            }
+                            Some(s) => *s = (m.op, m.side, now, None),
+                            None => self.settling.push((m.op, m.side, now, None)),
+                        }
+                    }
+                    Local::Pointer(_) | Local::BufferHints(..) => {}
+                    // Every other action keeps its order after the moves before it.
+                    _ => self.settle(link, true),
+                }
                 if let Err(e) = self.action(link, a) {
                     self.notice(e)
                 }
             }
             _ => self.notice("Room resynchronizing. Press again when live"),
+        }
+    }
+    /// Send each held continuous move once its control's interval is over,
+    /// or all of them. Never one held across a drop: `linked` clears them.
+    fn settle(&mut self, link: &SessionLink, all: bool) {
+        let now = self.now();
+        let live = self.status.lock().online && !self.transfer.barrier;
+        let mut due = vec![];
+        self.settling.retain_mut(|s| {
+            if !live {
+                s.3 = None
+            } else if (all || now - s.2 >= SETTLE_MS)
+                && let Some(m) = s.3.take()
+            {
+                due.push(m);
+                s.2 = now;
+            }
+            s.3.is_some() || now - s.2 < SETTLE_MS
+        });
+        for m in due {
+            if let Err(e) = self.action(link, Local::Change(Box::new(m), false)) {
+                self.notice(e)
+            }
         }
     }
     /// One message or audio page from the room, or the end of a socket.
@@ -414,7 +573,87 @@ impl Client {
         }
         Ok(())
     }
+    /// One bounded step of the join's warm-up, chasing the newest pulse. It
+    /// goes live only once at that pulse, never at a frame already behind.
+    fn chase(&mut self, link: &SessionLink) -> Result<()> {
+        let now = self.now();
+        let Some((pair, since, slow, w)) = &mut self.warm else {
+            return Ok(());
+        };
+        // A move can land after the newest pulse. Replay it too, or the
+        // next one arrives out of order.
+        let last = w.history.back().map_or(0, |m| m.event.at);
+        w.target = w.target.max(self.buffer_at).max(last);
+        if !*slow && now - *since > 15_000. {
+            // This computer may mix slower than the room plays.
+            *slow = true;
+            crate::log(format!(
+                "room: still catching up after {:.0} s, {:.1} s behind",
+                (now - *since) / 1000.,
+                w.target.saturating_sub(w.mix.frame) as f64 / f64::from(RATE)
+            ));
+        }
+        if *pair == link.pair && w.step(WARM_STEP, &self.clips)? && w.target >= self.buffer_at {
+            let (pair, since, _, w) = self.warm.take().unwrap();
+            crate::log(format!(
+                "room: caught up in {:.1} s",
+                (self.now() - since) / 1000.
+            ));
+            self.complete(link, Done::Warm(pair, Ok(Box::new(w.mix))))?;
+        }
+        Ok(())
+    }
+    /// Mixing toward the room's time, for a join or after a stall.
+    fn busy(&self) -> bool {
+        self.warm.is_some() || self.stall.since.is_some()
+    }
+    /// After a stalled link or sound device: mix what the room confirmed
+    /// meanwhile, moves and recording included, in bounded steps while the
+    /// device plays silence. Then the sound goes on at the room's time.
+    fn recover(&mut self) -> Result<()> {
+        let now = self.now();
+        let (stepped, counts, behind) = {
+            let mut l = self.live.lock();
+            let clock = l.clock.as_ref().unwrap();
+            if !clock.running {
+                return Ok(());
+            }
+            let behind = clock.through.saturating_sub(l.mix.frame + clock.target);
+            let mut left = WARM_STEP;
+            while left > 0 {
+                let n = l.recover_confirmed_chunk() as u64;
+                if n == 0 {
+                    break;
+                }
+                left = left.saturating_sub(n);
+                // Let the device acquire the mixer between small blocks.
+                parking_lot::MutexGuard::bump(&mut l);
+            }
+            let clock = l.clock.as_ref().unwrap();
+            (left < WARM_STEP, [clock.held, clock.recovered], behind)
+        };
+        let s = &mut self.stall;
+        s.since = stepped.then(|| s.since.unwrap_or(now));
+        let stalled = counts != s.counts;
+        s.counts = counts;
+        if stalled {
+            let from = s.seen.map_or(now, |(from, _)| from);
+            s.seen = Some((from, now));
+            s.behind = s.behind.max(behind);
+            if now - from >= STALL_LOG_MS {
+                s.report("not over yet");
+            }
+        } else if s.seen.is_some_and(|(_, to)| now - to >= 1000.) {
+            s.report("recovered");
+        }
+        ensure!(
+            s.since.is_none_or(|t| now - t < CATCH_UP_MS),
+            InterruptionKind::OutputBehind
+        );
+        Ok(())
+    }
     fn periodic(&mut self) -> Result<()> {
+        self.recover()?;
         if self.now() - self.last_progress >= 120. {
             self.last_progress = self.now();
             self.measure()?;
@@ -431,15 +670,14 @@ impl Client {
             status.group.as_ref().unwrap().remember(rec, now);
         }
     }
+    /// How long the control socket has been silent, once that is a stall.
+    fn silent(&self) -> f64 {
+        Some(self.now() - self.heard)
+            .filter(|ms| *ms >= SILENT_MS)
+            .unwrap_or(0.)
+    }
     fn measure(&mut self) -> Result<()> {
-        let mut l = self.live.lock();
-        // A short, proven output gap must not terminate a healthy connection
-        // or recording when ordered data resumes. Never wait for more data
-        // here, and let the device acquire the mixer between small blocks.
-        while self.now() - self.last_pulse < 500. && l.recover_confirmed_chunk() != 0 {
-            parking_lot::MutexGuard::unlock_fair(l);
-            l = self.live.lock();
-        }
+        let l = self.live.lock();
         let g = l.clock.as_ref().unwrap();
         let ahead = g.through.saturating_sub(l.mix.frame);
         let (running, gaps, held, ppm) = (g.running, g.gaps, g.held, (g.ratio() - 1.) * 1e6);
@@ -459,20 +697,13 @@ impl Client {
         v.recovered = recovered;
         v.held = held;
         v.misses = self.clips.values().map(|c| c.misses()).sum();
+        v.stalled_ms = (self.stalled + self.silent()) as u64;
         v.buffer_ms = ahead as f64 / 48.;
         v.correction = ppm;
-        if running {
-            let limit = if self.playout == Playout::Internet {
-                self.playout.frames() + 4800
-            } else {
-                4800
-            };
-            ensure!(ahead < limit, InterruptionKind::OutputBehind);
-            ensure!(
-                self.now() - self.last_pulse < 500.,
-                InterruptionKind::ClockPaused
-            )
-        }
+        ensure!(
+            !running || self.now() - self.last_pulse < PAUSED_MS,
+            InterruptionKind::ClockPaused
+        );
         Ok(())
     }
     fn action(&mut self, link: &SessionLink, a: Local) -> Result<()> {
@@ -649,6 +880,7 @@ impl Client {
     fn complete(&mut self, link: &SessionLink, d: Done) -> Result<()> {
         match d {
             Done::Handoff(id, r) => self.staged(link, id, r)?,
+            Done::Own(key, job, result) if job.current() => self.matched(link, key, result)?,
             Done::Source(key, job, c) if job.current() => {
                 let id = job.id;
                 let c = match c {
@@ -663,6 +895,7 @@ impl Client {
                     id,
                     frames: c.frames(),
                     peaks: media::overview(&c),
+                    audio: None,
                 };
                 self.sources.insert(key, c);
                 link.control.send(&Msg::Publish(spec))?
@@ -722,7 +955,10 @@ impl Client {
                     self.specs.clear();
                     self.sources.clear();
                     self.authorized.clear();
+                    self.own.clear();
                 }
+                self.own.retain(|k, _| keys.contains(k));
+                self.resend_own();
                 self.authorized.retain(|k, _| keys.contains(k));
                 self.clips.retain(|k, _| keys.contains(k));
                 self.specs.retain(|k, _| keys.contains(k));
@@ -735,6 +971,7 @@ impl Client {
                             id: c.id,
                             frames: c.frames(),
                             peaks: media::overview(c),
+                            audio: None,
                         }))?;
                     }
                 }
@@ -811,6 +1048,7 @@ impl Client {
                 v.transfers = transfers;
                 drop(s);
                 self.note_mix();
+                self.own_copies(link)?;
             }
             Msg::Reacted(role, kind) => {
                 let mut s = self.status.lock();
@@ -828,6 +1066,13 @@ impl Client {
             }
             Msg::Ping(t) => link.control.send(&Msg::Pong(t))?,
             Msg::Pulse(t) => {
+                let silent = self.silent();
+                self.heard = self.now();
+                if silent > 0. {
+                    self.stalled += silent;
+                    let mut s = self.status.lock();
+                    s.group.as_mut().unwrap().stalled_ms = self.stalled as u64;
+                }
                 if self.connected && !self.syncing && !self.transfer.barrier && !self.polled {
                     let reports = self.status.lock().studio;
                     for (sent, report) in self.studio_sent.iter_mut().zip(reports) {
@@ -862,6 +1107,7 @@ impl Client {
             Msg::Update(text) => {
                 let mut s = self.status.lock();
                 s.notice += 1;
+                s.named = s.notice;
                 s.message = text;
             }
             Msg::Admission(ticket) => {
@@ -883,6 +1129,7 @@ impl Client {
                         id,
                         frames: clip.frames(),
                         peaks: media::overview(&clip),
+                        audio: None,
                     };
                     self.sources.insert(key, clip);
                     return link.control.send(&Msg::Publish(spec));
@@ -948,7 +1195,14 @@ impl Client {
                 self.specs.insert(key, spec);
                 link.control.bytes(have_all(key, local, id)?)?
             }
+            Msg::Decoded(key, audio) => {
+                if let Some(spec) = self.specs.get_mut(&key) {
+                    spec.audio = Some(audio);
+                }
+                self.own_copies(link)?;
+            }
             Msg::Forget(key) => {
+                self.own.remove(&key);
                 self.clips.remove(&key);
                 self.live.lock().mix.keep_samples(&[]);
                 self.sources.remove(&key);
@@ -981,25 +1235,21 @@ impl Client {
             Msg::CatchUp(t) if self.syncing => {
                 let history = std::mem::take(&mut self.history);
                 self.transfer.mirror = history.iter().cloned().collect();
-                if self.polled {
-                    // Join at "now" (Hello::skip) in bounded steps: the
-                    // caller warms between reading its sockets.
-                    let mut w = rejoin::Warm::new(history, self.clips.clone(), t);
-                    w.skip(PAGE as u64)?;
-                    self.warm = Some((link.pair, w));
-                    self.phase("Catching up", false);
-                    return Ok(());
-                }
-                let done = self.done.clone();
-                let clips = self.clips.clone();
-                let pair = link.pair;
+                // Join at "now" in bounded steps between messages
+                // (`chase`). Replaying the whole set could take longer than
+                // the set itself on a slow computer. The desktop holds all
+                // played audio (it does not ask to skip), so it can settle
+                // the master bus. A page has only the audio around each
+                // playhead (Hello::skip).
+                let mut w = rejoin::Warm::new(history, t);
+                let preroll = if self.polled {
+                    PAGE as u64
+                } else {
+                    rejoin::SETTLE
+                };
+                w.skip(preroll, &self.clips)?;
+                self.warm = Some((link.pair, self.now(), false, w));
                 self.phase("Catching up", false);
-                thread::Builder::new()
-                    .name("room-warm".into())
-                    .spawn(move || {
-                        let result = rejoin::warm(history, clips, t).map(Box::new);
-                        let _ = done.send(Done::Warm(pair, result));
-                    })?;
             }
             Msg::Commit(m) => {
                 let p = rejoin::prepare(&m, &self.clips);
@@ -1026,7 +1276,7 @@ impl Client {
                 if self.syncing {
                     p.validate()?;
                     match &mut self.warm {
-                        Some((_, w)) => w.history.push_back(*m),
+                        Some((.., w)) => w.history.push_back(*m),
                         None => self.waiting.push_back(p),
                     }
                 } else {
@@ -1043,6 +1293,154 @@ impl Client {
             }
             _ => bail!("Unexpected clock response"),
         }
+        Ok(())
+    }
+}
+#[cfg(test)]
+mod stall;
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A desktop guest's client on queued sockets, and what it sends.
+    pub(super) fn guest() -> Result<(Client, SessionLink, Receiver<socket::Bytes>)> {
+        let route = Route {
+            coded: false,
+            room: None,
+            network: Network::default(),
+            addr: std::net::SocketAddrV4::new(Ipv4Addr::LOCALHOST, 1),
+            key: [0; 32],
+            admission: [0; 16],
+        };
+        let (_session, c, _, _) = Client::new(
+            Library::default(),
+            route,
+            "Guest".into(),
+            None,
+            Faults::default(),
+            [1; 16],
+        );
+        let (control, sent) = Port::queued(false, Build::default(), 0)?;
+        let (bulk, _pages) = Port::queued(true, Build::default(), 0)?;
+        let link = SessionLink {
+            pair: 1,
+            control,
+            bulk,
+        };
+        Ok((c, link, sent))
+    }
+
+    fn step(at: u64, seq: u64) -> Move {
+        Move {
+            event: Event {
+                at,
+                seq,
+                who: Actor::System,
+                change: Change::new(0, Op::Headroom, 0.),
+                board: Board::default(),
+            },
+            slots: [None; DECKS],
+        }
+    }
+
+    // Last night's set: 27 minutes of journal, and a travel PC that mixes
+    // only twice as fast as real time joins at its end. The join replays the
+    // 20 s preroll, not the set, and goes live at the newest pulse.
+    #[test]
+    fn a_late_desktop_join_mixes_the_preroll_and_goes_live_in_time() -> Result<()> {
+        let (mut c, link, _sent) = guest()?;
+        c.playout = Playout::Internet;
+        let span = 27 * 60 * u64::from(RATE);
+        let mut seq = 400;
+        let mut host = span + u64::from(RATE);
+        c.message(&link, Msg::First(host))?;
+        c.message(
+            &link,
+            Msg::History((1..=seq).map(|s| step(s * span / seq, s)).collect()),
+        )?;
+        c.message(&link, Msg::CatchUp(host))?;
+        let (.., w) = c.warm.as_ref().context("a desktop join warms in steps")?;
+        assert_eq!(
+            host - w.mix.frame,
+            rejoin::SETTLE,
+            "replays only the preroll"
+        );
+        let mut steps = 0;
+        while c.warm.is_some() {
+            // The room moves on while this computer mixes one step. A move
+            // can land between two pulses.
+            host += WARM_STEP / 2;
+            c.message(&link, Msg::Pulse(host))?;
+            seq += 1;
+            c.message(&link, Msg::Commit(Box::new(step(host + 100, seq))))?;
+            c.chase(&link)?;
+            steps += 1;
+            assert!(steps < 1000, "never caught up");
+        }
+        // The pulses that arrived during the last step.
+        host += WARM_STEP / 2;
+        c.message(&link, Msg::Pulse(host))?;
+        c.measure()?;
+        seq += 1;
+        c.message(&link, Msg::Commit(Box::new(step(host, seq))))?;
+        assert_eq!(c.live.lock().mix.accepted_sequence(), seq);
+        Ok(())
+    }
+
+    // Last night's go-live: a 14-bit crossfader sweep reached the room as 27
+    // commits in 50 ms. A sweep now sends its first and newest positions at
+    // most once per interval, and a press still follows the moves before it.
+    #[test]
+    fn a_crossfader_sweep_sends_one_move_per_interval() -> Result<()> {
+        let (mut c, link, sent) = guest()?;
+        let moves = || -> Result<Vec<(Op, f64)>> {
+            let mut out = vec![];
+            for b in sent.try_iter() {
+                if let Msg::Action { m, .. } = serde_json::from_slice(&b)? {
+                    out.push((m.op, m.value));
+                }
+            }
+            Ok(out)
+        };
+        let cross = |v: f64| Local::Change(Box::new(Change::new(0, Op::Cross, v)), false);
+        // Not live: dropped, never held for later.
+        c.local(&link, cross(0.5));
+        c.settle(&link, true);
+        assert!(moves()?.is_empty());
+        c.status.lock().online = true;
+        for i in 0..27 {
+            c.given = i as f64 * 50. / 27.;
+            c.local(&link, cross(0.826 + i as f64 * 0.174 / 26.));
+            c.settle(&link, false);
+        }
+        // Sent at 0 ms and 31 ms; the newest waits out its interval.
+        let swept = moves()?;
+        assert_eq!(swept.len(), 2, "{swept:?}");
+        assert_eq!(swept[0], (Op::Cross, 0.826));
+        c.given = 62.;
+        c.settle(&link, false);
+        let last = moves()?;
+        assert_eq!(last.len(), 1);
+        assert!((last[0].1 - 1.).abs() < 1e-9, "the last position arrives");
+        c.given = 70.;
+        c.local(&link, cross(0.2));
+        c.local(
+            &link,
+            Local::Change(Box::new(Change::new(1, Op::Pause, 0.)), false),
+        );
+        assert_eq!(moves()?, [(Op::Cross, 0.2), (Op::Pause, 0.)]);
+        // A quantised kill right after a knob move is sent, never merged.
+        let low = |v: f64, q: bool| {
+            let mut m = Change::new(0, Op::Low, v);
+            m.next_beat = q;
+            Local::Change(Box::new(m), false)
+        };
+        c.local(&link, low(0.4, false));
+        c.local(&link, low(0., true));
+        c.local(&link, low(0.3, false));
+        c.given = 200.;
+        c.settle(&link, false);
+        assert_eq!(moves()?, [(Op::Low, 0.4), (Op::Low, 0.), (Op::Low, 0.3)]);
         Ok(())
     }
 }

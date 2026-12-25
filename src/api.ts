@@ -12,6 +12,13 @@ import type {
 import { displayKey, filterKeys } from "./music";
 import { stamp } from "./input-source";
 import { invoke } from "@tauri-apps/api/core";
+/** Window event: a setting or room changed, maybe by an agent. Views that
+ * read a value only when they open listen and read again. */
+export const settingsChanged = "selecta-settings";
+export function onSettingsChanged(read: () => void) {
+  window.addEventListener(settingsChanged, read);
+  return () => window.removeEventListener(settingsChanged, read);
+}
 export const HZ = 48000;
 export const blank = "0".repeat(64);
 export type Side = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7;
@@ -180,6 +187,8 @@ export type RoomGroup = {
     writer_failed: boolean;
   };
   misses: number;
+  /** Time the room was out of reach, in all. */
+  stalled_ms?: number;
   buffer_ms: number;
   correction: number;
   prefetch: boolean;
@@ -583,6 +592,7 @@ export type Room = {
   online: boolean;
   invite: string;
   notice: number;
+  named: number;
   message: string;
   reconnects: number;
   rtt_ms: number;
@@ -601,6 +611,8 @@ export type DeckSettings = {
   smart_load: boolean;
   seek_timeout_ms?: number;
   confirm_close: boolean;
+  keep_in_tray: boolean;
+  tray_ask: boolean;
   studio: boolean;
   stem_cache: number;
   last: DeckSlots<{
@@ -629,13 +641,20 @@ export type PickupPreferences = {
   mode: PickupMode;
   overrides: Record<string, PickupMode>;
 };
-export type MidiPosition = { value: number; waiting: boolean };
+export type MidiPosition = {
+  value: number;
+  waiting: boolean;
+  moving?: boolean;
+};
 export type Snapshot = {
+  // The recognized controller on this computer. Never sent to a room.
+  controller?: "FLX4" | "FLX6" | "FLX10" | null;
   midi_positions?: Record<string, MidiPosition>;
   midi_targets?: string[];
   obs?: { connected: boolean; missed: number };
   stems?: { available: boolean; decks: DeckSlots<StemProgress | null> };
   deck_settings: DeckSettings;
+  start_with_windows?: boolean;
   headset?: boolean;
   samples?: SamplePad[];
   audition?: number | null;
@@ -657,6 +676,9 @@ export type Snapshot = {
   navigation?: { op: string; side: Side; value: number }[];
   generation: number;
   checking?: DeckSlots<boolean>;
+  // Empty decks that wait for a copy from another computer. Automatic picks
+  // skip them. A load the DJ aims at one takes it.
+  copying?: DeckSlots<boolean>;
   importing: Progress;
   grids?: { done: number; total: number; found: number; paused: boolean };
   late?: number;
@@ -666,6 +688,8 @@ export type Snapshot = {
   record?: [number, boolean, boolean, boolean, number];
   recordings?: {
     active?: string | null;
+    /** Space where the open recording goes. `free` is for the next one. */
+    active_free?: number | null;
     armed?: [boolean, boolean] | null;
     automatic?: boolean;
     folder: string;
@@ -683,6 +707,8 @@ export type Snapshot = {
   agent_enabled?: boolean;
   agent_request?: number;
   agent_flash?: { seq: number; target: string; tint?: string | null }[];
+  /** Counts setting and room changes; views that read once re-read. */
+  settings_rev?: number;
 };
 export type Info = {
   frames: number;
@@ -781,6 +807,7 @@ export type Midi = {
     last: MidiRow | null;
     tail: MidiRow[];
     lamp: Side | null;
+    key_step: number;
     meters: {
       state: "idle" | "running" | "sent" | "interrupted";
       samples: number;
@@ -874,10 +901,15 @@ window.addEventListener("error", (e) =>
 window.addEventListener("unhandledrejection", (e) =>
   note("unhandled: " + String(e.reason?.stack ?? e.reason)),
 );
-export function complain(e: unknown) {
+const show = (e: unknown) =>
   window.dispatchEvent(new CustomEvent("notice", { detail: String(e) }));
+export function complain(e: unknown) {
+  show(e);
   note("notice: " + String(e));
 }
+// The log never names people. The room clock logs these by role.
+export const roomNotice = (room: Room) =>
+  (room.named === room.notice ? show : complain)(room.message);
 export function slide(
   i: Side,
   d: Deck,
@@ -974,7 +1006,9 @@ export function filterTracks(
       if (!equivalent.get(s.key)) return false;
     }
     if (!words.length) return true;
-    const text = (s.artist + " " + s.title).toLowerCase();
+    const text = [s.artist, s.title, s.meta?.Comments ?? ""]
+      .join(" ")
+      .toLowerCase();
     return words.every((w) => text.includes(w));
   });
 }

@@ -1,5 +1,5 @@
 import { PhysicalRange } from "./physical";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import {
   issue,
   send,
@@ -8,9 +8,13 @@ import {
   type Snapshot,
   type AsioDevice,
   type AsioPatch,
+  type Audio,
+  type Choice,
 } from "./api";
+import { defaultPairs, windowsRoute } from "./asio-rules";
 import { Icon } from "./icons";
 import "./routing.css";
+import "./updates.css";
 
 function choices(device: AsioDevice) {
   const { min, max, step, preferred } = device;
@@ -27,9 +31,18 @@ function choices(device: AsioDevice) {
   ).sort((a, b) => a - b);
 }
 type Outputs = Pick<AsioPatch, "master" | "phones" | "booth" | "frames">;
-// Store no input names or assignments. A matching driver merely prefills
-// the selectors after Inspect. Opening a stream still needs confirmation.
-const outputKey = (d: AsioDevice) => "selecta.asio.output.v1." + d.driver;
+export const crashNote =
+  "This driver has crashed Selecta during setup. Test offline before a set.";
+// Store no input names or assignments. Only an unchanged driver reuses them.
+const pairsKey = "selecta.asio.output.v1.";
+const outputKey = (d: AsioDevice) => pairsKey + d.driver;
+export function hasPairs(driver: string) {
+  try {
+    return !!localStorage.getItem(pairsKey + driver);
+  } catch {
+    return false;
+  }
+}
 const signature = (d: AsioDevice) =>
   JSON.stringify([d.driver, d.version, d.rate, d.outputs]);
 function recallOutputs(d: AsioDevice): Outputs | undefined {
@@ -216,316 +229,244 @@ export function LivePanel({ s }: { s: Snapshot }) {
   );
 }
 
-export function AsioSetup({ s, close }: { s: Snapshot; close: () => void }) {
+// Windows audio is remembered while ASIO is open, to go back to the same route.
+let lastWindows: Choice | undefined;
+export const previousWindows = (a: Audio) =>
+  windowsRoute(
+    lastWindows,
+    a.devices.map((d) => d.name),
+  );
+// Still set at the next start if a driver took Selecta down while opening.
+const openingKey = "selecta.asio.opening.v1";
+export function crashedOpening(driver: string) {
+  try {
+    return localStorage.getItem(openingKey) === driver;
+  } catch {
+    return false;
+  }
+}
+const fresh = (device: AsioDevice): AsioPatch => ({
+  device,
+  ...defaultPairs(device.driver, device.outputs.length),
+  booth: null,
+  frames: device.preferred,
+  mic: null,
+  channels: [null, null, null, null],
+});
+// The desk refuses an unconfirmed switch that would cut sound, or with "busy"
+// also a recording or a room.
+type Unless = "sounding" | "busy";
+export async function sendAsio(asio: AsioPatch, unless?: Unless) {
+  await send("audio", {
+    choice: { main: "", phones: "", pair: 0, asio },
+    unless,
+  });
+  rememberOutputs(asio);
+}
+// One action: read the channels, use the last or default pairs, and go live.
+export async function openAsio(driver: string, from: Choice, unless?: Unless) {
+  try {
+    localStorage.setItem(openingKey, driver);
+  } catch {
+    // Preferences are optional here too.
+  }
+  try {
+    const device = await send<AsioDevice>("asio_inspect", { name: driver });
+    const patch = { ...fresh(device), ...recallOutputs(device) };
+    await sendAsio(patch, unless);
+    if (!from.asio && from.main) lastWindows = from;
+    return patch;
+  } finally {
+    try {
+      localStorage.removeItem(openingKey);
+    } catch {
+      // As above.
+    }
+  }
+}
+
+export function AsioSetup({
+  s,
+  current,
+  error,
+  busy,
+  open,
+}: {
+  s: Snapshot;
+  current: AsioPatch;
+  error: string;
+  busy: boolean;
+  open: (patch: AsioPatch) => void;
+}) {
   const a = s.audio;
-  const current = a.choice.asio;
-  const [drivers, setDrivers] = useState<string[]>();
-  const [driver, pick] = useState(current?.device.driver ?? "");
   const [patch, set] = useState(current);
-  const [recalled, noteRecall] = useState(false);
-  const [busy, pending] = useState("");
-  const [error, warn] = useState("");
-  const [refresh, rescan] = useState(0);
-  const offline = s.room?.role === "solo" && !s.review && !s.record?.[1];
-  useEffect(() => {
-    let gone = false;
-    send<string[]>("asio_drivers")
-      .then((rows) => {
-        if (gone) return;
-        setDrivers(rows);
-        pick((prev) =>
-          rows.includes(prev)
-            ? prev
-            : (rows.find((d) =>
-                d
-                  .replace(/[^a-z0-9]/gi, "")
-                  .toUpperCase()
-                  .includes("DDJFLX10"),
-              ) ??
-              rows[0] ??
-              ""),
-        );
-      })
-      .catch((e) => {
-        if (!gone) warn(String(e));
-      });
-    return () => {
-      gone = true;
-    };
-  }, [refresh]);
-  async function inspect() {
-    if (!driver) return;
-    pending("Reading channels…");
-    warn("");
-    try {
-      const device = await send<AsioDevice>("asio_inspect", { name: driver });
-      const previous = visible ? undefined : recallOutputs(device);
-      noteRecall(!!previous);
-      set({
-        device,
-        master: 0,
-        frames: device.preferred,
-        phones: null,
-        booth: null,
-        ...previous,
-        mic: null,
-        channels: [null, null, null, null],
-      });
-    } catch (e) {
-      warn(String(e));
-    } finally {
-      pending("");
-    }
-  }
-  async function apply() {
-    if (!patch) return;
-    pending("Opening audio…");
-    warn("");
-    try {
-      await send("audio", {
-        choice: { main: "", phones: "", pair: 0, asio: patch },
-      });
-      rememberOutputs(patch);
-      close();
-    } catch (e) {
-      warn(String(e));
-    } finally {
-      pending("");
-    }
-  }
-  const d = patch?.device;
-  const outs = pairs(d?.outputs ?? []),
-    ins = pairs(d?.inputs ?? []);
-  const used = [patch?.master, patch?.phones, patch?.booth].filter(
+  // Why line and mic inputs can't be connected now.
+  const blocked = s.review
+    ? "Go back to the decks to connect line or mic inputs."
+    : s.room?.role !== "solo"
+      ? "Line and mic inputs can’t be used in a room."
+      : "";
+  const d = patch.device;
+  const outs = pairs(d.outputs),
+    ins = pairs(d.inputs);
+  const used = [patch.master, patch.phones, patch.booth].filter(
     (v) => v != null,
   );
   const duplicate = new Set(used).size !== used.length;
-  const inputPairs = (patch?.channels ?? []).filter((n) => n != null);
+  const inputPairs = patch.channels.filter((n) => n != null);
   const doubled =
     new Set(inputPairs).size !== inputPairs.length ||
-    (patch?.mic != null && inputPairs.includes(Math.floor(patch.mic / 2)));
-  const armed = !!patch && (patch.mic != null || inputPairs.length > 0);
+    (patch.mic != null && inputPairs.includes(Math.floor(patch.mic / 2)));
+  const armed = patch.mic != null || inputPairs.length > 0;
   const issueText = duplicate
     ? "Each output needs a separate pair."
     : doubled
       ? "Use each input once."
-      : armed && !offline
-        ? "Disconnect external inputs for replay or a shared session."
+      : armed && blocked
+        ? blocked + " Clear them to open the outputs."
         : "";
-  const visible = d?.driver === driver && !!drivers?.includes(driver);
   return (
     <div className="asioPanel">
       <LivePanel s={s} />
-      <fieldset disabled={!!busy}>
-        <div className="driverPick">
+      <section className="patchBox">
+        <div className="patchHeading">
+          <strong>Outputs</strong>
+          <span>
+            {d.rate.toLocaleString()} Hz · {d.outputs.length} channels
+          </span>
+        </div>
+        <div className="patchGrid">
+          <Select
+            id="master"
+            name="Master"
+            values={outs}
+            value={patch.master}
+            off={false}
+            update={(v) => set({ ...patch, master: v! })}
+          />
+          <Select
+            id="phones"
+            name="Headphones"
+            values={outs}
+            value={patch.phones}
+            update={(phones) => set({ ...patch, phones })}
+          />
+          <Select
+            id="booth"
+            name="Booth"
+            values={outs}
+            value={patch.booth}
+            update={(booth) => set({ ...patch, booth })}
+          />
           <label>
-            Windows ASIO driver
+            Buffer
             <select
-              data-id="asio-driver"
-              value={driver}
-              onChange={(e) => {
-                pick(e.target.value);
-                warn("");
-                set(undefined);
-              }}
+              data-id="asio-buffer"
+              value={patch.frames}
+              onChange={(e) => set({ ...patch, frames: +e.target.value })}
             >
-              {!drivers?.length && (
-                <option value="">
-                  {drivers ? "No drivers found" : "Checking drivers…"}
+              {choices(d).map((n) => (
+                <option key={n} value={n}>
+                  {n} frames {n === d.preferred ? "· driver default" : ""}
                 </option>
-              )}
-              {drivers?.map((name) => (
-                <option key={name}>{name}</option>
               ))}
             </select>
           </label>
+        </div>
+      </section>
+      <details
+        className="patchBox"
+        data-id="asio-inputs"
+        open={armed || undefined}
+      >
+        <summary>
+          Local line and mic inputs{" "}
+          <span>
+            {armed ? "Selected" : d.inputs.length ? "Off" : "Unavailable"}
+          </span>
+        </summary>
+        <p>
+          {blocked ||
+            "Use isolated inputs. Avoid any master return or signal you already monitor through the hardware."}
+        </p>
+        {!blocked && s.record?.[1] && s.recordings?.automatic && (
+          <small>
+            Connecting one saves Selecta’s recording of your set so far. The
+            next one includes the input, as WAV only.
+          </small>
+        )}
+        <div className="patchGrid">
+          {sides.map((i) => (
+            <Select
+              key={i}
+              name={"Channel " + letter(i)}
+              id={"line-" + i}
+              values={ins}
+              value={patch.channels[i]}
+              disabled={!!blocked || !ins.length}
+              update={(v) => {
+                const next = structuredClone(patch);
+                next.channels[i] = v;
+                set(next);
+              }}
+            />
+          ))}
+          <Select
+            name="Microphone · mono"
+            id="mic"
+            disabled={!!blocked || !d.inputs.length}
+            values={d.inputs.map((x, i) => i + 1 + " · " + x)}
+            value={patch.mic}
+            update={(mic) => set({ ...patch, mic })}
+          />
           <button
-            className="bare"
-            aria-label="Refresh ASIO drivers"
-            onClick={() => {
-              rescan((x) => x + 1);
-              warn("");
-            }}
+            disabled={!armed}
+            data-id="asio-disarm"
+            onClick={() =>
+              set({
+                ...patch,
+                channels: [null, null, null, null],
+                mic: null,
+              })
+            }
           >
-            <Icon name="reset" />
-          </button>
-          <button data-id="asio-inspect" disabled={!driver} onClick={inspect}>
-            {visible ? "Reset patch" : "Inspect"}
+            Clear inputs
           </button>
         </div>
-        {!drivers?.length && drivers && (
-          <p>
-            Use WASAPI or connect a device with its manufacturer’s Windows ASIO
-            driver.
-          </p>
-        )}
-        {visible && patch && d ? (
-          <>
-            {recalled && !armed && (
-              <small data-id="asio-recalled">
-                Last outputs recalled for review. Inputs are off.
-              </small>
-            )}
-            {d.outputs.length === 4 && /DDJ[ -]?FLX[ -]?10/i.test(d.driver) && (
-              <div className="driverPick">
-                <button
-                  type="button"
-                  data-id="flx10-cue-pairs"
-                  onClick={() => {
-                    noteRecall(false);
-                    set({ ...patch, master: 0, phones: 1, booth: null });
-                  }}
-                >
-                  FLX10 · Master 1 + 2 · Cue 3 + 4
-                </button>
-                <small>Check both pairs at low volume before going live.</small>
-              </div>
-            )}
-            <section className="patchBox">
-              <div className="patchHeading">
-                <strong>Outputs</strong>
-                <span>
-                  {d.rate.toLocaleString()} Hz · {d.outputs.length} channels
-                </span>
-              </div>
-              <div className="patchGrid">
-                <Select
-                  id="master"
-                  name="Master"
-                  values={outs}
-                  value={patch.master}
-                  off={false}
-                  update={(v) => set({ ...patch, master: v! })}
-                />
-                <Select
-                  id="phones"
-                  name="Headphones"
-                  values={outs}
-                  value={patch.phones}
-                  update={(phones) => set({ ...patch, phones })}
-                />
-                <Select
-                  id="booth"
-                  name="Booth"
-                  values={outs}
-                  value={patch.booth}
-                  update={(booth) => set({ ...patch, booth })}
-                />
-                <label>
-                  Buffer
-                  <select
-                    data-id="asio-buffer"
-                    value={patch.frames}
-                    onChange={(e) => set({ ...patch, frames: +e.target.value })}
-                  >
-                    {choices(d).map((n) => (
-                      <option key={n} value={n}>
-                        {n} frames {n === d.preferred ? "· driver default" : ""}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-            </section>
-            <details
-              className="patchBox"
-              data-id="asio-inputs"
-              open={armed || undefined}
-            >
-              <summary>
-                Local line and mic inputs{" "}
-                <span>
-                  {armed ? "Selected" : d.inputs.length ? "Off" : "Unavailable"}
-                </span>
-              </summary>
-              <p>
-                Offline only. Use isolated inputs. Avoid any master return or
-                signal you already monitor through the hardware.
-              </p>
-              <div className="patchGrid">
-                {sides.map((i) => (
-                  <Select
-                    key={i}
-                    name={"Channel " + letter(i)}
-                    id={"line-" + i}
-                    values={ins}
-                    value={patch.channels[i]}
-                    disabled={!offline || !ins.length}
-                    update={(v) => {
-                      const next = structuredClone(patch);
-                      next.channels[i] = v;
-                      set(next);
-                    }}
-                  />
-                ))}
-                <Select
-                  name="Microphone · mono"
-                  id="mic"
-                  disabled={!offline || !d.inputs.length}
-                  values={d.inputs.map((x, i) => i + 1 + " · " + x)}
-                  value={patch.mic}
-                  update={(mic) => set({ ...patch, mic })}
-                />
-                <button
-                  disabled={!armed}
-                  data-id="asio-disarm"
-                  onClick={() =>
-                    set({
-                      ...patch,
-                      channels: [null, null, null, null],
-                      mic: null,
-                    })
-                  }
-                >
-                  Clear inputs
-                </button>
-              </div>
-              <small>
-                Choose Line on the mixer to hear a connected input. The mic
-                opens muted. WAV recording includes audible inputs. Replay
-                requires disconnected inputs.
-              </small>
-            </details>
-            <p>
-              Opening interrupts sound. Test the headphone pair with the channel
-              fader closed before playing out.
-            </p>
-          </>
-        ) : (
-          !!driver && (
-            <p>
-              Inspect the driver to see the available channels. No inputs open
-              during inspection.
-            </p>
-          )
-        )}
-        {(issueText || error || a.error) && (
-          <p role="alert" className="bad">
-            {issueText || error || a.error}
-          </p>
-        )}
-        {visible && /FLX.?10/i.test(driver) && (
-          <p className="bad">
-            This driver has crashed Selecta during setup. Test offline before a
-            set.
-          </p>
-        )}
-        {a.overloads > 0 && (
-          <p className="bad">
-            The driver reported {a.overloads} overloads. Try a larger buffer.
-          </p>
-        )}
-        {visible && (
-          <button
-            className="primary"
-            data-id="asio-apply"
-            disabled={!!issueText}
-            onClick={apply}
-          >
-            {busy || (armed ? "Open ASIO with inputs" : "Open ASIO outputs")}
-          </button>
-        )}
-      </fieldset>
+        <small>
+          Choose Line on the mixer to hear a connected input. The mic opens
+          muted. WAV recording includes audible inputs. Replay requires
+          disconnected inputs.
+        </small>
+      </details>
+      <p>
+        Opening interrupts sound. Test the headphone pair with the channel fader
+        closed before playing out.
+      </p>
+      {(issueText || error || a.error) && (
+        <p role="alert" className="bad">
+          {issueText || error || a.error}
+        </p>
+      )}
+      {/FLX.?10/i.test(d.driver) && <p className="bad">{crashNote}</p>}
+      {a.overloads > 0 && (
+        <p className="bad">
+          The driver reported {a.overloads} overloads. Try a larger buffer.
+        </p>
+      )}
+      <div className="updateActions">
+        <button data-id="asio-reset" onClick={() => set(fresh(d))}>
+          Reset patch
+        </button>
+        <button
+          className="primary"
+          data-id="asio-apply"
+          disabled={busy || !!issueText}
+          onClick={() => open(patch)}
+        >
+          {armed ? "Open ASIO with inputs" : "Open ASIO outputs"}
+        </button>
+      </div>
     </div>
   );
 }
