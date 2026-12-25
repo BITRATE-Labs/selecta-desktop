@@ -186,13 +186,14 @@ export function Wave({
     observer.observe(node.current!);
     return () => observer.disconnect();
   }, []);
-  const { frequency, ruler, fitQuiet } = view;
+  const { waveColor, ruler, fitQuiet } = view;
   const text = useTextScale();
   const scale = window.devicePixelRatio || 1;
   const fixed = drag !== undefined || preparing || !ready;
   const fallback = overview ? 0 : pos;
   const past = useRef<HTMLSpanElement>(null);
   const needle = useRef<HTMLSpanElement>(null);
+  const marks = useRef<HTMLCanvasElement>(null);
   const length = d.length,
     id = d.id,
     rev = d.rev;
@@ -215,7 +216,7 @@ export function Wave({
     });
   }, [overview, length, id, rev, pos, fixed, i, bounds]);
   useLayoutEffect(() => {
-    const s = new Screen(node.current!, overview);
+    const s = new Screen(node.current!, marks.current);
     screen.current = s;
     return () => {
       s.close();
@@ -251,7 +252,7 @@ export function Wave({
         points,
         mixTags,
         ruler,
-        frequency,
+        waveColor,
         fitQuiet,
         split: layer !== peaks,
         loopPin: d.jog?.pin,
@@ -287,7 +288,7 @@ export function Wave({
     points,
     mixTags,
     ruler,
-    frequency,
+    waveColor,
     fitQuiet,
     d.jog?.pin,
     d.loop_in,
@@ -495,6 +496,8 @@ export function Wave({
       }}
     >
       <div className="waveSurface" ref={node} />
+      {overview && ready && <span ref={past} className="past" />}
+      {overview && <canvas ref={marks} />}
       {ready ? (
         <>
           {!readonly && preparing && overview && (
@@ -574,11 +577,9 @@ export function Wave({
               <Icon name="jump" size={14} />
             </button>
           )}
-          <span
-            ref={past}
-            className="past"
-            style={{ width: overview ? "100%" : playhead * 100 + "%" }}
-          />
+          {!overview && (
+            <span className="past" style={{ width: playhead * 100 + "%" }} />
+          )}
           <span
             ref={needle}
             style={{ left: overview ? 0 : playhead * 100 + "%" }}

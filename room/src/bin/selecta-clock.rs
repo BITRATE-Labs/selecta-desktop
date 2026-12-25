@@ -6,6 +6,17 @@ use std::{
     time::Duration,
 };
 fn main() -> Result<()> {
+    selecta_room::logs::start_clock();
+    selecta_room::tag_clock();
+    let result = run();
+    let clock = selecta_room::clock_tag();
+    selecta_room::logs::line(&match &result {
+        Ok(()) => format!("{clock}: clock closed"),
+        Err(e) => format!("{clock}: clock stopped. {e:#}"),
+    });
+    result
+}
+fn run() -> Result<()> {
     let address = std::env::args()
         .nth(1)
         .unwrap_or_else(|| "127.0.0.1".into());

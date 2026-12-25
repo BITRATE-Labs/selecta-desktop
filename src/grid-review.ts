@@ -39,7 +39,8 @@ export function gridReview(song: Song, marks: Timing, hz: number) {
     comparison.value === draft.mp3_grid_shift_ms
   ) {
     comparison.detail += " · Possible MP3 encoder delay";
-    comparison.label = "MP3 −" + Math.abs(comparison.value) + " ms";
+    comparison.label =
+      "MP3 beats " + Math.abs(comparison.value) + " ms earlier";
   }
   const stamp = (m: Timing) =>
     [m.grid, m.bpm, m.bar_offset ?? 0, m.phrase_offset ?? 0].join("/");

@@ -1,7 +1,8 @@
-import { runAgentRequest } from "./agent-app";
+import { registerPrefs, runAgentRequest } from "./agent-app";
 import { applyPendingLabel } from "./session-label";
 import { DeskAnalytics, analyticsConfigured } from "./analytics-ui";
 import { StartupRoom } from "./startup-room";
+import { ControllerAudio } from "./controller-audio";
 import { PerformanceClock, usePerformanceTimer } from "./performance-clock";
 import { VoiceDock } from "./voice";
 import { SharingHost, openSharing } from "./sharing";
@@ -18,6 +19,8 @@ import { desktopSetup, FirstRun, finishSetup, setupHistory } from "./first-run";
 import { offerSetup } from "./first-run-rules";
 import "./upgrade-preferences";
 import { RoomToast } from "./room-toast";
+import { rememberSimple, simpleWanted, Visit } from "./heard";
+import { ListenDesk } from "./listen-desk";
 import { deskInvite } from "./room-link";
 import { MixHistory, loadedPick, queueKey } from "./smart-load";
 import { useAutoMix } from "./use-auto-mix";
@@ -33,7 +36,7 @@ import { AgentFlashes } from "./agent-flash";
 import { useAnalysis } from "./use-phrases";
 import { useDropAlign, armDrop } from "./use-drop-align";
 import { Visuals } from "./visuals";
-import { reconnectObs } from "./obs-connect";
+import { reconnectObs, StreamAlert } from "./obs-connect";
 import {
   Suspense,
   lazy,
@@ -49,6 +52,7 @@ import {
   type Song,
   songMap,
   HZ,
+  settingsChanged,
   hasInputs,
   timeLabel,
   sides,
@@ -63,6 +67,7 @@ import {
   db,
   send,
   complain,
+  roomNotice,
   clock,
   issue,
   letter,
@@ -77,7 +82,7 @@ import { SampleEditor, OpenSampler, type SampleStart } from "./sample-editor";
 import { DeskRefresh } from "./desk-view";
 import { followMotion, painted, wakeMotion } from "./motion";
 import { QuickFind } from "./quick-find";
-import { Logo, Pop } from "./widgets";
+import { Logo, pointOut, Pop } from "./widgets";
 import { MusicFolders } from "./music-folders";
 import {
   LiveFlag,
@@ -106,10 +111,17 @@ import { gridBrowse } from "./grid-review";
 import { Strip, Zoom, loadError, owned } from "./deck";
 import { hasFiles, useExplorer } from "./explorer";
 import { sharedOrigin } from "./shared-browser";
+import { isComputer } from "./computer-rows";
+import { ComputerCopies } from "./my-computers";
 import { acceptsTrack, musicType } from "./track-drag";
 import { LinkRecording } from "./link-recording";
 import { providerReference, deckTrack, recoveryDeck } from "./deck-drop";
-import { Settings, type SettingsSection } from "./settings";
+import {
+  layoutTab,
+  Settings,
+  type Found,
+  type SettingsSection,
+} from "./settings";
 import { browserMusic } from "./browser-music";
 import { Mixer } from "./mixer";
 import {
@@ -121,6 +133,7 @@ import {
   useLayout,
   type Pane,
   type View,
+  prefRows,
 } from "./layout";
 import { AlignmentProvider } from "./align-wave";
 import { Browser, type BrowserApi, splitNames, splits } from "./library";
@@ -161,7 +174,8 @@ import "./midi-learn.css";
 import { Caption, ProfileControl } from "./caption";
 import { RoomFaces } from "./room-people";
 import { ReactionMenu, Reactions } from "./audience";
-import { roomSnapshot } from "./public-rooms";
+import { rejoining, roomSnapshot } from "./public-rooms";
+import { TrayPrompt } from "./tray-prompt";
 import { changeScale, waveLimit } from "./visible-audio";
 import { useWaveZoom } from "./wave-gesture";
 import { ClipEditor } from "./clip-editor";
@@ -247,7 +261,7 @@ function App() {
   const [priorSetup] = useState(setupHistory);
   const [setupStep, stepSetup] = useState<1 | 2>(1);
   const returnSetup = useRef(false);
-  const checkedSetup = useRef(false);
+  const [checkedSetup, checkSetup] = useState(false);
   const [incomingRoom, setIncomingRoom] = useState("");
   useEffect(() => {
     function receive() {
@@ -257,6 +271,10 @@ function App() {
     window.addEventListener("hashchange", receive);
     return () => window.removeEventListener("hashchange", receive);
   }, []);
+  const [simple, setSimple] = useState(() => simpleWanted());
+  const [visit] = useState(() => new Visit());
+  // A six-character room link always joins as a listener.
+  const [invited] = useState(() => deskInvite(location.hash)?.length === 6);
   const [modal, show] = useState<Panel>(() =>
       deskInvite(location.hash) ? "room" : "",
     ),
@@ -300,7 +318,18 @@ function App() {
     style,
     preset,
     selectPreset,
+    setPrefs,
   } = useLayout(!!s?.review);
+  // Agents read and set window preferences as `view.<key>`, through the
+  // same state as the menus, so the screen and its saved copy move together.
+  useEffect(
+    () =>
+      registerPrefs({
+        read: () => prefRows(layout, mode, preset),
+        write: setPrefs,
+      }),
+    [layout, mode, preset, setPrefs],
+  );
   const shownCount = s
     ? visibleDeckCount(
         layout.deckCount,
@@ -308,6 +337,7 @@ function App() {
           (d, i) =>
             d.id !== blank ||
             !!s.checking?.[i] ||
+            !!s.copying?.[i] ||
             (s.plan?.decks[i]?.id ?? blank) !== blank ||
             external(s.audio, i as Side),
         ),
@@ -327,13 +357,15 @@ function App() {
   const textSize = useTextSize();
   const [customize, preferences] = useState<Pane>();
   const [settings, setSettings] = useState<SettingsSection>();
+  const [settingAt, aimSetting] = useState<string>();
   const openSettings = () => {
     if (customize)
       document
         .querySelector<HTMLButtonElement>('[data-id="viewPrefs"]')
         ?.focus();
     preferences(undefined);
-    setSettings("appearance");
+    aimSetting(undefined);
+    setSettings("general");
   };
   const [pairKey, pickPair] = useState("0,1");
   const [sample, editSample] = useState<SampleStart>();
@@ -486,7 +518,8 @@ function App() {
         return;
       }
       if (!now || !t || now.review) return;
-      const align = prepareLoad && gesture !== "paused" && !sharedOrigin(t);
+      const elsewhere = !!sharedOrigin(t) || isComputer(t.id);
+      const align = prepareLoad && gesture !== "paused" && !elsewhere;
       if (requested !== undefined) {
         const d = (now.plan ?? now.view.board).decks[requested];
         if (
@@ -497,8 +530,12 @@ function App() {
           complain(loadBlock(d, now, requested) || "Deck unavailable");
           return;
         }
-        if (d.playing && sharedOrigin(t)) {
-          complain("Pause this deck before loading a shared track");
+        if (d.playing && elsewhere) {
+          complain(
+            isComputer(t.id)
+              ? "Pause this deck before loading a track from another computer"
+              : "Pause this deck before loading a shared track",
+          );
           return;
         }
         if (d.playing) {
@@ -563,6 +600,11 @@ function App() {
       else smartPicks.current.delete(i);
       dropped.current.delete(i);
       const pending = align ? armDrop(dropped.current, i, t, now) : undefined;
+      // A smart double-click starts silent; the controller fader catches at zero.
+      const silent =
+        gesture === "double" &&
+        requested === undefined &&
+        now.deck_settings.smart_load;
       load(
         i,
         t,
@@ -570,10 +612,11 @@ function App() {
         requested === undefined && !smart,
         !!smart,
         undefined,
-        pending?.mute,
+        pending?.mute || silent,
         pending?.start === "beginning" &&
           pending.leader == null &&
           now.room?.role === "solo",
+        silent,
       )
         .then((id) => {
           if (pending && typeof id === "string") pending.id = id;
@@ -625,6 +668,7 @@ function App() {
   );
   const request = useRef(0);
   const [readingLibrary, setReadingLibrary] = useState(true);
+  const [audioSettled, settleAudio] = useState(false);
   const libraryRef = useRef(rawLibrary);
   useLayoutEffect(() => {
     libraryRef.current = rawLibrary;
@@ -675,9 +719,8 @@ function App() {
     }
   }, []);
   useEffect(() => {
-    if (checkedSetup.current || !s || readingLibrary || lib.generation == null)
-      return;
-    checkedSetup.current = true;
+    if (checkedSetup || !s || readingLibrary || lib.generation == null) return;
+    checkSetup(true);
     if (
       offerSetup({
         ...priorSetup,
@@ -694,7 +737,15 @@ function App() {
       })
     )
       show("setup");
-  }, [s, readingLibrary, lib.generation, lib.qa, modal, priorSetup]);
+  }, [
+    checkedSetup,
+    s,
+    readingLibrary,
+    lib.generation,
+    lib.qa,
+    modal,
+    priorSetup,
+  ]);
   const update = useUpdateCheck(lib.generation != null && !lib.qa);
   const autoChecked = useRef(false);
   const [openingSources, setOpeningSources] = useState(false);
@@ -771,7 +822,6 @@ function App() {
             document.hidden ||
             !state ||
             state.importing.active ||
-            state.record ||
             state.review ||
             state.view.board.decks.some((d) => d.playing)
           )
@@ -803,7 +853,6 @@ function App() {
       if (
         !x ||
         x.importing.active ||
-        x.record ||
         x.review ||
         x.view.board.decks.some((d) => d.playing) ||
         document.hidden
@@ -826,6 +875,7 @@ function App() {
     let running = true,
       id = 0;
     let generation: number | undefined,
+      settingsRev: number | undefined,
       counts = "";
     const refresh = new DeskRefresh();
     let reading = false,
@@ -850,6 +900,13 @@ function App() {
           !!x.review,
         );
         if (x.agent_request) void runAgentRequest(x.agent_request);
+        // A setting or room changed, maybe by an agent: views that read
+        // once when they open read again.
+        if (x.settings_rev !== undefined && x.settings_rev !== settingsRev) {
+          if (settingsRev !== undefined)
+            window.dispatchEvent(new Event(settingsChanged));
+          settingsRev = x.settings_rev;
+        }
         if (x.navigation?.length && !x.review) navigate.current(x);
         if (generation !== undefined && x.generation !== generation)
           void reload();
@@ -866,7 +923,7 @@ function App() {
         roomSnapshot(x.room);
         if (x.room && x.room.notice !== last.current) {
           last.current = x.room.notice;
-          if (last.current) complain(x.room.message);
+          if (last.current) roomNotice(x.room);
         }
         if (x.warning) complain(x.warning);
       } catch (e) {
@@ -972,6 +1029,31 @@ function App() {
     down: (e: KeyboardEvent) => void e,
     up: (e: KeyboardEvent) => void e,
   });
+  function openPlaylist(source: string) {
+    close();
+    if (!layout.library) patch({ library: true });
+    requestAnimationFrame(() => browser.current?.open(source));
+  }
+  function openSetting(x: Found) {
+    close();
+    if (x.pane) {
+      preferences(x.pane);
+      requestAnimationFrame(() => {
+        const label = document
+          .querySelector(`.preferences [data-id="pref-${x.field}"]`)
+          ?.closest("label");
+        if (label) pointOut(label);
+      });
+    } else if (x.open === "layout") preferences(layoutTab(x));
+    else {
+      preferences(undefined);
+      if (x.open) show(x.open);
+      else {
+        aimSetting(x.key);
+        setSettings(x.advanced ? "advanced" : x.section);
+      }
+    }
+  }
   const searchActive = () => {
     if (!layout.library) patch({ library: true });
     requestAnimationFrame(() => browser.current?.focus());
@@ -1056,8 +1138,18 @@ function App() {
       }
     };
   });
+  // Only on the website: the installed app keeps its library in view.
+  const canSimplify =
+    !desktopSetup &&
+    !!s &&
+    visit.simple(s, (invited && modal === "room") || rejoining(), simple);
+  const chooseSimple = (on: boolean) => {
+    rememberSimple(on);
+    setSimple(on);
+  };
   shortcuts.current = {
     down(e) {
+      if (canSimplify && simple) return;
       if (
         s &&
         !s.review &&
@@ -1303,11 +1395,7 @@ function App() {
             ]),
           }
         : undefined;
-      if (s?.recordings?.automatic) {
-        const saved = await send<string | null>("stop");
-        if (saved !== s.recordings.active)
-          throw Error("Recording changed. Choose it again.");
-      }
+      // The desk saves an open recording once it is sure the review opens.
       const result = await send<Review>("review", { key, consent });
       try {
         applyPendingLabel(localStorage, result);
@@ -1348,7 +1436,8 @@ function App() {
     );
   const { view, room, review, record: active } = s;
   const b = view.board;
-  const canBrowseTakes = !active || !!s.recordings?.automatic;
+  const space = s.recordings?.active_free;
+  const leftReview = () => history(undefined);
   const browseTakes = () => show("takes");
   const live = !!room && room.role !== "solo" && !review;
   const session = live ? room.group : undefined;
@@ -1387,6 +1476,22 @@ function App() {
       primary_drop: saved?.primary,
     };
   });
+  if (canSimplify && simple)
+    return (
+      <>
+        <ListenDesk s={s} songs={songs} showDecks={() => chooseSimple(false)} />
+        {modal === "room" && room && !ended && (
+          <RoomSetup close={close} s={s} lib={lib} />
+        )}
+        {live && room.online && <RoomToast room={room} hidden={!!notice} />}
+        {notice && (
+          <div className="toast" role="status" onClick={() => say("")}>
+            {notice}
+          </div>
+        )}
+        <DeskAnalytics snapshot={s} layout="listen" />
+      </>
+    );
   const focus = Number(modal.slice(-1)) as Side;
   const [x, y] = pair;
   const both = b.decks[x].playing && b.decks[y].playing;
@@ -1447,11 +1552,12 @@ function App() {
       );
       return;
     }
-    const t = id?.startsWith("room:")
-      ? browser.current?.roomDrop(id)
-      : deckTrack(id, byId, lib.catalog?.native_ids, () =>
-          browser.current?.track(),
-        );
+    const t =
+      id && (id.startsWith("room:") || isComputer(id))
+        ? browser.current?.roomDrop(id)
+        : deckTrack(id, byId, lib.catalog?.native_ids, () =>
+            browser.current?.track(),
+          );
     if (id !== undefined && !t) {
       complain("Could not find that track. Drop it again");
       return;
@@ -1704,7 +1810,6 @@ function App() {
                         name: "Open recording",
                         run: browseTakes,
                         icon: "takes",
-                        unavailable: !canBrowseTakes,
                       },
                       {
                         name: "Audio outputs",
@@ -1715,14 +1820,12 @@ function App() {
                         name: "MIDI Learn…",
                         run: () => show("mapping"),
                         icon: "midi",
-                        unavailable: !!review,
                       },
                       {
                         name: "Controller settings…",
                         id: "midi-settings",
                         run: () => show("midi"),
                         icon: "midi",
-                        unavailable: !!review,
                       },
                     ],
                     View: [
@@ -1884,7 +1987,7 @@ function App() {
                         unavailable: !!busy || !!review,
                       },
                       {
-                        name: "Find and load…",
+                        name: "Search…",
                         icon: "search",
                         key: "Ctrl+K",
                         unavailable: !!review,
@@ -1958,11 +2061,7 @@ function App() {
                         run: () => show("vrdex"),
                       },
                       {
-                        name: s.recordings?.automatic
-                          ? "Finish recording"
-                          : active
-                            ? "Stop recording"
-                            : "Record",
+                        name: active ? "Finish recording" : "Record",
                         hidden: automatic && !active,
                         icon: "rec",
                         unavailable: !!review,
@@ -1982,14 +2081,12 @@ function App() {
                         name: "Recording settings…",
                         id: "recording-settings",
                         icon: "settings",
-                        unavailable: !!active,
                         run: () => menuOpen(true),
                       },
                       {
                         name: "Recordings",
                         icon: "takes",
                         run: browseTakes,
-                        unavailable: !canBrowseTakes,
                       },
                     ],
                     Help: [
@@ -2054,24 +2151,36 @@ function App() {
                   <>
                     <span className="badge amber">Read-only</span>
                     <button
-                      className="bare"
+                      className="primary"
                       data-id="leave-review"
                       onClick={() =>
-                        send("offline")
-                          .then(() => history(undefined))
-                          .catch(complain)
+                        send("offline").then(leftReview).catch(complain)
                       }
                     >
                       <Icon name="back" />
-                      Leave review
+                      Back to decks
                     </button>
-                    <button className="primary" onClick={retry} data-id="retry">
-                      Try again · save replay
+                    <button
+                      className="bare"
+                      onClick={retry}
+                      data-id="retry"
+                      data-hint="Loads these tracks at their saved cues and starts a new replay recording"
+                    >
+                      Mix it again
                     </button>
                   </>
                 ) : (
                   <>
                     <ReactionMenu />
+                    {canSimplify && (
+                      <button
+                        data-id="simple-view"
+                        className="simpleView"
+                        onClick={() => chooseSimple(true)}
+                      >
+                        Show simple view
+                      </button>
+                    )}
                     <button
                       data-id="room"
                       aria-description={
@@ -2206,7 +2315,7 @@ function App() {
                     aria-label="Recordings"
                     data-id="takes"
                     data-agent="takes"
-                    disabled={!canBrowseTakes || !!busy}
+                    disabled={!!busy}
                     onClick={browseTakes}
                   >
                     <Icon name="takes" size={18} />
@@ -2243,7 +2352,6 @@ function App() {
                     data-id={
                       browserMusic.selectaMidi ? "browser-midi" : "map-decks"
                     }
-                    disabled={!!review}
                     onClick={() =>
                       show(browserMusic.selectaMidi ? "midi" : "mapping")
                     }
@@ -2522,7 +2630,9 @@ function App() {
                         : liveLoad
                           ? muteLoad
                             ? "Start in sync with the fader down. Alt-drag to load paused."
-                            : "Start in sync at the current fader level. Alt-drag to load paused."
+                            : s.deck_settings.smart_load
+                              ? "Start in sync. Dragging keeps the fader level, a double-click lowers it to zero. Alt-drag to load paused."
+                              : "Start in sync at the current fader level. Alt-drag to load paused."
                           : assisted
                             ? "Tracks load paused at your preferred start. Click to start in sync."
                             : "Click to start new tracks in sync with the mix."
@@ -2631,20 +2741,19 @@ function App() {
                       : "Reading music…"}
                   </button>
                 )}
+                {on("stage") && <StreamAlert />}
                 {active?.[3] ? (
                   <b className="bad" role="alert">
                     Saving interrupted recording…
                   </b>
                 ) : active &&
-                  (minutesLeft(s.recordings?.free, active[1], active[2]) ??
-                    60) < 60 ? (
+                  (minutesLeft(space, active[1], active[2]) ?? 60) < 60 ? (
                   <b
                     role="status"
                     data-id="record-space"
                     style={{ color: "var(--amber)" }}
                   >
-                    Space for{" "}
-                    {minutesLeft(s.recordings?.free, active[1], active[2])} min
+                    Space for {minutesLeft(space, active[1], active[2])} min
                     more
                   </b>
                 ) : active && active[4] >= 2 * HZ ? (
@@ -2811,12 +2920,11 @@ function App() {
                 <Settings
                   s={s}
                   section={settings}
+                  at={settingAt}
                   select={setSettings}
                   close={() => setSettings(undefined)}
-                  view={mode}
                   layout={layout}
                   patch={patch}
-                  selectView={selectView}
                   preview={(pane) => {
                     setSettings(undefined);
                     preferences(pane);
@@ -2844,9 +2952,10 @@ function App() {
                   selectView={selectView}
                 />
               )}
-              {menu && !active && (
+              {menu && (
                 <RecordingSettings
                   {...recording}
+                  open={!!active}
                   external={hasInputs(s.audio)}
                   close={() => menuOpen(false)}
                 />
@@ -2858,6 +2967,7 @@ function App() {
               {live && room.online && (
                 <RoomToast room={room} hidden={!!(busy || notice || crashed)} />
               )}
+              <ComputerCopies />
               {busy || notice ? (
                 <div className="toast" role="status" onClick={() => say("")}>
                   {busy || notice}
@@ -2953,7 +3063,8 @@ function App() {
               )}
               {modal === "quick-find" && (
                 <QuickFind
-                  songs={lib.songs}
+                  lib={lib}
+                  keepInTray={s.deck_settings.keep_in_tray}
                   shown={shown}
                   close={close}
                   camelot={layout.camelot}
@@ -2963,6 +3074,8 @@ function App() {
                     !external(s.audio, i)
                   }
                   load={(song, i) => put(i, song, "double")}
+                  openPlaylist={openPlaylist}
+                  openSetting={openSetting}
                 />
               )}
               {modal === "takes" && (
@@ -2989,10 +3102,20 @@ function App() {
                 />
               )}
               {modal === "midi" && (
-                <Learn s={s} close={close} choose={() => show("mapping")} />
+                <Learn
+                  s={s}
+                  back={leftReview}
+                  close={close}
+                  choose={() => show("mapping")}
+                />
               )}
               {modal === "mapping" && (
-                <LearnDecks close={close} settings={() => show("midi")} />
+                <LearnDecks
+                  s={s}
+                  back={leftReview}
+                  close={close}
+                  settings={() => show("midi")}
+                />
               )}
               {modal === "help" && <Help close={close} />}
               {modal === "text" && <TextSize size={textSize} close={close} />}
@@ -3000,7 +3123,17 @@ function App() {
               {modal === "updates" && (
                 <Updates close={close} installed={!!hasProfile} />
               )}
-              {modal === "diagnostics" && <Diagnostics close={close} />}
+              {modal === "diagnostics" && (
+                <Diagnostics s={s} back={leftReview} close={close} />
+              )}
+              {desktopSetup && (
+                <ControllerAudio
+                  s={s}
+                  ready={checkedSetup && !readingLibrary}
+                  blocked={!!modal}
+                  settle={settleAudio}
+                />
+              )}
               {desktopSetup && (
                 <StartupRoom
                   s={s}
@@ -3008,7 +3141,7 @@ function App() {
                   blocked={
                     !!modal || readingLibrary || !!deskInvite(location.hash)
                   }
-                  ready={!readingLibrary && lib.generation != null}
+                  ready={checkedSetup && !readingLibrary && audioSettled}
                 />
               )}
               <VoiceDock s={s} />
@@ -3072,6 +3205,7 @@ void loadFeatures().then(() => {
   createRoot(document.getElementById("root")!).render(
     <AlignmentProvider>
       <App />
+      {"__TAURI_INTERNALS__" in window && <TrayPrompt />}
     </AlignmentProvider>,
   );
 });

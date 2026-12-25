@@ -56,7 +56,279 @@ fn hardware_range_cycle_includes_wide_and_skips_the_onscreen_extra() {
     assert_eq!(next_tempo_range(12.), 16.);
 }
 
+#[test]
+fn a_controller_check_only_waits_for_this_djs_decks_and_live_inputs() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let desk = Desk::new(
+        dir.path().join("Data"),
+        dir.path().into(),
+        "controller-check".into(),
+    )?;
+    let refused = || desk.check_calibration().map_err(|e| e.to_string()).err();
+    let live = desk.mode.lock().session()?.live.clone();
+    // Paused decks with a recording still open, as after the first play of the day.
+    live.lock().recorder = Some(Recorder::prepare_session(
+        desk.take_dir("take-1000-aaaa")?,
+        true,
+        false,
+        Actor::Solo,
+        true,
+    )?);
+    assert_eq!(refused(), None);
+    desk.midi.binding(&desk, &json!({"action": "open"}))?;
+    desk.midi.binding(&desk, &json!({"action": "close"}))?;
+    assert!(live.lock().recorder.is_some(), "the recording keeps going");
+
+    live.lock().mix.board.decks[1].playing = true;
+    assert!(refused().unwrap().starts_with("Stop the decks first"));
+    live.lock().mix.board.decks[1].playing = false;
+    live.lock().mix.board.sampler.mask = 1;
+    assert!(refused().unwrap().starts_with("Stop the decks first"));
+
+    // In a room the other DJs keep playing, and so do the shared pads.
+    desk.mode.lock().session()?.status.lock().role = Actor::Host;
+    {
+        let decks = &mut live.lock().mix.board.decks;
+        decks[1].playing = true;
+        decks[1].owner = Some(Actor::Friend);
+    }
+    assert_eq!(refused(), None);
+    live.lock().mix.board.decks[1].owner = Some(Actor::Host);
+    assert!(refused().unwrap().starts_with("Stop the decks first"));
+    live.lock().mix.board.decks[1].playing = false;
+
+    // A connected input matters once it can be heard.
+    desk.audio.status.lock().choice.microphone = "Mic".into();
+    assert_eq!(refused(), None);
+    desk.audio.local.lock().mic = 1;
+    assert!(refused().unwrap().contains("microphone"));
+    Ok(())
+}
+
+#[test]
+fn a_smart_double_click_load_starts_silent_until_the_controller_fader_reaches_zero() {
+    let (_root, desk) = super::agent::tests::desk("catch");
+    desk.midi.test_ports();
+    let ids: Vec<Id> = desk.lib.entries.read().keys().copied().collect();
+    let deck = || desk.mode.lock().session().unwrap().planned().decks[0];
+    let load = |id: Id, smart: bool| {
+        // The deck can already hold this track: wait for the new load, on
+        // the deck itself, not only in the plan.
+        let before = deck().rev;
+        desk.dispatch(json!({"cmd": "control", "via": "mouse", "catch": smart,
+            "change": {"op": "select", "side": 0, "id": id, "mute_on_load": smart,
+                "smart_before": smart.then(|| deck().rev)}}))?;
+        let until = Instant::now() + Duration::from_secs(10);
+        loop {
+            let d = desk.mode.lock().session()?.live.lock().mix.board.decks[0];
+            if d.id == id && d.rev != before && d.ready() {
+                break;
+            }
+            assert!(Instant::now() < until, "deck A never loaded");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        anyhow::Ok(())
+    };
+    let ui = |op: &str, value: f64| {
+        let d = deck();
+        desk.dispatch(json!({"cmd": "control", "via": "keyboard",
+            "change": {"op": op, "side": 0, "value": value, "id": d.id, "rev": d.rev}}))
+            .unwrap();
+    };
+    let midi = |value: f64| {
+        let target = "a.fader".into();
+        let g = Gesture {
+            target,
+            value,
+            down: true,
+            bank: None,
+            fine: false,
+        };
+        desk.midi_gesture("lab-flx", g).unwrap();
+    };
+    let waiting = || {
+        let mut r = json!({});
+        let board = desk.mode.lock().session().unwrap().planned();
+        desk.midi
+            .telemetry(&mut r, &board, &LocalControls::default());
+        r["midi_positions"]["a.fader"]["waiting"] == true
+    };
+    let mode = |m: &str| {
+        let choice = json!({"mode": m, "overrides": {}});
+        desk.midi.configure_pickup(&choice).unwrap();
+    };
+    // Requests reach the planned board in order. Once a trim sent after them
+    // is there, every fader move before it has landed or was held back.
+    let trims = std::cell::Cell::new(1.);
+    let fader = |want: f32| {
+        trims.set(if trims.get() == 1. { 0.5 } else { 1. });
+        ui("trim", trims.get());
+        let until = Instant::now() + Duration::from_secs(10);
+        while f64::from(deck().trim) != trims.get() {
+            assert!(Instant::now() < until, "the trim did not land");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(deck().fader, want);
+    };
+    load(ids[0], false).unwrap();
+    ui("fader", 0.8);
+    fader(0.8);
+    midi(0.8);
+    for m in ["instant", "catch"] {
+        mode(m);
+        // (1) The load itself closes the fader.
+        load(ids[usize::from(m == "instant")], true).unwrap();
+        fader(0.);
+        // (2) In either pickup mode the controller waits for zero.
+        midi(0.7);
+        midi(0.3);
+        fader(0.);
+        assert!(waiting(), "{m}");
+        midi(0.);
+        assert!(!waiting(), "{m}");
+        midi(0.25);
+        fader(0.25);
+    }
+    // (3) Keyboard or mouse applies at once and ends the catch.
+    mode("instant");
+    load(ids[0], true).unwrap();
+    midi(0.6);
+    ui("fader", 0.4);
+    fader(0.4);
+    assert!(!waiting());
+    midi(0.9);
+    fader(0.9);
+    // (4) An audible deck is never zeroed and arms nothing.
+    let transport = |op: &str, on: bool| {
+        ui(op, 0.);
+        let until = Instant::now() + Duration::from_secs(2);
+        while deck().playing != on {
+            assert!(Instant::now() < until, "{op} did not land");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    // Loop a beat: these short tracks could otherwise end and stop first.
+    ui("loop", 0.25);
+    transport("play", true);
+    assert!(load(ids[1], true).is_err());
+    fader(0.9);
+    midi(0.5);
+    fader(0.5);
+    transport("pause", false);
+    // (5) Another load, an eject or a disconnect ends the catch.
+    load(ids[1], true).unwrap();
+    load(ids[0], false).unwrap();
+    midi(0.7);
+    fader(0.7);
+    load(ids[1], true).unwrap();
+    desk.release_hardware();
+    midi(0.6);
+    fader(0.6);
+    load(ids[0], true).unwrap();
+    assert!(waiting());
+    ui("unload", 1.);
+    assert!(!waiting());
+    // (6) A controller fader already resting at zero is caught at once.
+    load(ids[1], false).unwrap();
+    midi(0.);
+    load(ids[0], true).unwrap();
+    assert!(!waiting());
+    midi(0.3);
+    fader(0.3);
+    // (7) A shared-library smart load arms the catch with its own fader commit.
+    let d = deck();
+    desk.dispatch(json!({"cmd": "control", "via": "mouse", "catch": true,
+        "change": {"op": "fader", "side": 0, "value": 0., "id": d.id, "rev": d.rev}}))
+        .unwrap();
+    fader(0.);
+    midi(0.5);
+    fader(0.);
+    assert!(waiting());
+}
+
+thread_local! {
+    // Set only while this thread submits a smart double-click load.
+    static SMART: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn silent(live: &Live) -> bool {
+    let idle =
+        |b: &Board| b.decks.iter().all(|d| !d.playing && !d.jog.moving()) && b.sampler.mask == 0;
+    idle(&live.mix.board) && idle(&live.mix.forecast().2)
+}
+
+#[test]
+fn an_unconfirmed_audio_switch_waits_for_decks_rooms_and_inputs() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let desk = Desk::new(
+        dir.path().join("Data"),
+        dir.path().into(),
+        "audio-switch".into(),
+    )?;
+    let mode = desk.mode.lock();
+    let s = mode.session()?;
+    let check = |strict| desk.interruptible(s, strict).is_ok();
+    assert!(check(true) && check(false));
+    s.live.lock().mix.board.decks[1].playing = true;
+    assert!(!check(true) && !check(false));
+    // Nothing is cut when the output has already stopped.
+    desk.audio.status.lock().running = false;
+    assert!(check(true) && check(false));
+    desk.audio.status.lock().running = true;
+    s.live.lock().mix.board.decks[1].playing = false;
+    // An automatic recording carries on. One the DJ started is asked about.
+    for automatic in [true, false] {
+        s.live.lock().recorder = Some(Recorder::prepare_session(
+            desk.take_dir(if automatic {
+                "take-1000-aaaa"
+            } else {
+                "take-1001-aaaa"
+            })?,
+            true,
+            false,
+            Actor::Solo,
+            automatic,
+        )?);
+        assert_eq!((check(true), check(false)), (automatic, true));
+    }
+    s.live.lock().recorder = None;
+    // Settings asks about sound only. A popup or Always also protects a room.
+    s.status.lock().role = Actor::Host;
+    assert!(!check(true) && check(false));
+    s.status.lock().role = Actor::Solo;
+    desk.audio.status.lock().choice.microphone = "Mic".into();
+    assert!(check(true));
+    desk.audio.local.lock().mic = 1;
+    assert!(!check(true) && !check(false));
+    Ok(())
+}
+
 impl Desk {
+    pub(super) fn smart_load<T>(&self, v: &Value, f: impl FnOnce() -> T) -> T {
+        SMART.set(v["catch"] == true);
+        let out = f();
+        SMART.set(false);
+        out
+    }
+    /// The load already closed the fader. Keep the controller fader from
+    /// reopening it until it is at zero or the deck is moved on screen.
+    pub(super) fn pickup_noted(&self, m: &Change) {
+        match m.op {
+            // Only a free or silent deck passes these checks before queueing.
+            Op::Select => {
+                let smart = m.empty_only || m.smart_before.is_some();
+                self.midi
+                    .catch_at_zero(m.side, SMART.replace(false) && smart)
+            }
+            // A shared-library smart load closes the fader with its own commit.
+            Op::Fader if m.value == 0. && SMART.replace(false) => {
+                self.midi.catch_at_zero(m.side, true)
+            }
+            Op::Unload => self.midi.catch_at_zero(m.side, false),
+            Op::Fader if m.input != InputSource::Midi => self.midi.catch_at_zero(m.side, false),
+            _ => {}
+        }
+    }
     pub(super) fn dual(&self, i: usize) -> Result<()> {
         ensure!(i < 4, "Dual control requires a hardware deck");
         let l = i & 1;
@@ -146,24 +418,46 @@ impl Desk {
     pub fn jump_pages(&self) -> [[i16; 8]; 2] {
         self.data.lock().catalog.jumps()
     }
+    /// Testing a controller takes it out of the mix, so what this DJ plays has
+    /// to stop first. Recordings and other DJs' decks carry on.
     pub fn check_calibration(&self) -> Result<()> {
         let mode = self.mode.lock();
         let s = mode.session()?;
         ensure!(
-            s.status.lock().role == Actor::Solo,
-            "Disconnect the private room before testing the controller"
+            !self.audio.input_live(),
+            "Turn off your microphone and line inputs first. Testing a controller mutes them"
         );
-        ensure!(
-            !self.audio.armed(),
-            "Clear line and mic inputs before testing the controller"
-        );
+        let me = s.status.lock().role;
         let live = s.live.lock();
         let idle = |b: &Board| {
-            b.decks.iter().all(|d| !d.playing && !d.jog.moving()) && b.sampler.mask == 0
+            b.decks
+                .iter()
+                .filter(|d| me == Actor::Solo || d.owner == Some(me))
+                .all(|d| !d.playing && !d.jog.moving())
+                && (me != Actor::Solo || b.sampler.mask == 0)
         };
         ensure!(
-            live.recorder.is_none() && idle(&live.mix.board) && idle(&live.mix.forecast().2),
-            "Pause all decks and stop recording before testing the controller"
+            idle(&live.mix.board) && idle(&live.mix.forecast().2),
+            STOP_DECKS
+        );
+        Ok(())
+    }
+    /// An audio switch nobody confirmed must not cut sound. `strict` also
+    /// protects a room or a recording the DJ started. An automatic one carries
+    /// on through a switch. An output that already stopped loses nothing.
+    pub(super) fn interruptible(&self, s: &Session, strict: bool) -> Result<()> {
+        if !self.audio.status.lock().running {
+            return Ok(());
+        }
+        let solo = s.status.lock().role == Actor::Solo;
+        let input = self.audio.input_live();
+        let live = s.live.lock();
+        // The interface looks for this sentence to ask the DJ.
+        ensure!(
+            !input
+                && silent(&live)
+                && (!strict || (solo && live.recorder.as_ref().is_none_or(|r| r.automatic))),
+            "Something started playing or recording. Audio unchanged."
         );
         Ok(())
     }
@@ -239,6 +533,7 @@ impl Desk {
             quant: p.quant,
             lead: b.tempo_master,
             camelot: !p.classic,
+            key_step: 0,
             linked,
             bend_only: p.bend_only,
             time: p.time,
@@ -333,6 +628,7 @@ impl Desk {
         let board = {
             let mode = self.mode.lock();
             let Ok(s) = mode.session() else { return Ok(()) };
+            self.midi.follow_room(&s.status.lock());
             let local = match name {
                 "cue" => Some(Monitor::Cue { side: i }),
                 "mastercue" => Some(Monitor::Master),
@@ -661,10 +957,8 @@ impl Desk {
                 } else {
                     marks.drop = pos
                 }
-                self.edit(&serde_json::json!({"side":i,"id":d.id,"rev":d.rev,"marks":marks}))?;
-                self.generation
-                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                return Ok(());
+                return self
+                    .mark_soon(&serde_json::json!({"side":i,"id":d.id,"rev":d.rev,"marks":marks}));
             }
             "play" => (
                 if d.playing && !d.holding {

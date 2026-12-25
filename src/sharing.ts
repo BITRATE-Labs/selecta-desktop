@@ -4,7 +4,14 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { send, complain, type Role, type Side, type Song } from "./api";
+import {
+  send,
+  complain,
+  onSettingsChanged,
+  type Role,
+  type Side,
+  type Song,
+} from "./api";
 import { SharingPanel } from "./sharing-panel";
 
 type Access = {
@@ -297,8 +304,20 @@ export function SharingHost({ active }: { active: boolean }) {
       publish([]);
     };
   }, [active]);
+  // An agent saved sharing or trust while the panel is open: show its
+  // rules, not the ones read at open.
+  const scope = panel?.scope;
+  useEffect(() => {
+    if (scope === undefined) return;
+    return onSettingsChanged(() => {
+      void request("settings").then((r) => {
+        if (r.settings) set({ scope, state: r.settings });
+      }, complain);
+    });
+  }, [scope]);
   if (!panel) return null;
   return createElement(SharingPanel, {
+    key: panel.state.epoch,
     ...panel,
     close: () => set(undefined),
     save: async (rules: ShareRule[], friends: Friend[]) => {

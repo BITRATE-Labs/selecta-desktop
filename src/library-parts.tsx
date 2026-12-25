@@ -6,6 +6,7 @@ import {
   sharedDownload,
 } from "./sharing";
 import type { RoomSource } from "./shared-browser";
+import { isComputer } from "./computer-rows";
 import { addTracks } from "./track-selection";
 import { OpenTags } from "./tag-review";
 import { queueKey } from "./smart-load";
@@ -438,6 +439,32 @@ export function TrackOptions({
     )
       ? [...room.values()].filter((c) => c.contribute)
       : [];
+  if (isComputer(song.id))
+    return (
+      <Flyout at={at} label="Track actions" close={close}>
+        <div className="trackOptions">
+          <strong>{song.title}</strong>
+          <small>
+            {song.unavailable || "Copies the track here, then loads it"}
+          </small>
+          {!song.unavailable &&
+            sides.map((i) => (
+              <button
+                key={i}
+                data-load={i}
+                className={"bare " + cssSide(i)}
+                disabled={!can[i]}
+                onClick={() => {
+                  put(i, song);
+                  close();
+                }}
+              >
+                <b>{letter(i)}</b>Load on deck {letter(i)}
+              </button>
+            ))}
+        </div>
+      </Flyout>
+    );
   if (remote)
     return (
       <Flyout at={at} label="Shared track actions" close={close}>
@@ -980,6 +1007,7 @@ export const SourceTree = memo(function SourceTree({
     folders,
     walk,
     find ?? "",
+    searchLists,
     room,
   );
   const personal = lib.catalog?.playlists ?? [];
@@ -1149,6 +1177,13 @@ export const SourceTree = memo(function SourceTree({
           access || "Browse only",
         );
       }
+      case "computer":
+        return item(
+          row.key,
+          row.computer.name,
+          "library",
+          "The library of your other computer",
+        );
       case "branch":
         return (
           <button

@@ -29,14 +29,28 @@ pub fn argument() -> Result<Option<String>> {
     Ok(code)
 }
 
-pub fn claim(root: &Path, code: Option<&str>) -> Result<Option<fs::File>> {
+pub fn lock_file(root: &Path, name: &str) -> Result<fs::File> {
     fs::create_dir_all(root)?;
-    let lock = fs::File::options()
+    Ok(fs::File::options()
         .create(true)
         .truncate(false)
         .write(true)
-        .open(root.join("window.lock"))?;
+        .open(root.join(name))?)
+}
+
+/// Whether another Selecta window, or its tray icon, holds this profile now.
+pub fn running(root: &Path) -> Result<bool> {
+    let lock = lock_file(root, "window.lock")?;
     match lock.try_lock() {
+        Ok(()) => Ok(false),
+        Err(fs::TryLockError::WouldBlock) => Ok(true),
+        Err(fs::TryLockError::Error(e)) => Err(e.into()),
+    }
+}
+
+pub fn claim(root: &Path, code: Option<&str>) -> Result<Option<fs::File>> {
+    let lock = lock_file(root, "window.lock")?;
+    match crate::tray::take_over(root, &lock)? {
         Ok(()) => {
             let _ = fs::remove_file(root.join("incoming-room"));
             Ok(Some(lock))

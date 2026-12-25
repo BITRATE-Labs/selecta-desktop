@@ -48,6 +48,18 @@ for (const [mode, notes] of Object.entries(expected)) {
 }
 assert.deepEqual(keyHint("unknown"), {});
 assert.equal(displayKey("C# minor"), "12A");
+// Open Key tags name the same 24 keys and follow the notation setting too.
+for (const [open, wheel, note] of [
+  ["1m", "8A", "Am"],
+  ["1d", "8B", "C"],
+  ["9m", "4A", "Fm"],
+  ["6d", "1B", "B"],
+  ["12m", "7A", "Dm"],
+]) {
+  assert.equal(displayKey(open), wheel);
+  assert.equal(displayKey(open, false), note);
+}
+assert.equal(displayKey("13m"), "13m");
 assert.equal(displayKey("G flat"), "G flat");
 assert.equal(displayKey("E-flat draft"), "E-flat draft");
 for (let beat = -32; beat < 1000; beat++)

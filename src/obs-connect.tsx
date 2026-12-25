@@ -1,6 +1,8 @@
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useState, useRef, useSyncExternalStore } from "react";
 import { rates } from "./stage-delivery";
 import { send } from "./api";
+import { on } from "./flags";
+import { streamLine, streamProblem, type Stream } from "./stream-text";
 import "./obs-connect.css";
 
 const widths = [640, 960, 1280, 1600, 1920, 2560, 3840];
@@ -43,6 +45,89 @@ export async function reconnectObs(): Promise<void> {
   ]);
 }
 
+// One poll for the whole app, so a stream in trouble shows on the decks too.
+let stream: Stream | null = null;
+let dismissed: Stream["state"] | undefined;
+let poll = 0;
+const watchers = new Set<() => void>();
+function publish(next: Stream | null) {
+  if (next?.state !== dismissed) dismissed = undefined;
+  stream = next;
+  watchers.forEach((f) => f());
+}
+async function read() {
+  try {
+    publish(await control<Stream | null>("stream"));
+  } catch {
+    publish(null);
+  }
+  const quiet =
+    !stream || stream.state === "idle" || stream.state === "stopped";
+  // Leaving and coming back mid-request must not start a second loop.
+  window.clearTimeout(poll);
+  if (watchers.size) poll = window.setTimeout(read, quiet ? 2500 : 1000);
+}
+function watch(f: () => void) {
+  watchers.add(f);
+  if (watchers.size === 1 && on("stage")) void read();
+  return () => {
+    watchers.delete(f);
+    if (!watchers.size) window.clearTimeout(poll);
+  };
+}
+function dismiss() {
+  dismissed = stream?.state;
+  // A new object, so that every warning on screen draws again.
+  stream = stream && { ...stream };
+  watchers.forEach((f) => f());
+}
+const useStream = () => useSyncExternalStore(watch, () => stream);
+
+/** Trouble that is over stays on screen until it is dismissed. */
+function Dismiss({ state }: { state: Stream["state"] }) {
+  return state === "stopped" || state === "lost" ? (
+    <button aria-label="Dismiss stream warning" onClick={dismiss}>
+      &times;
+    </button>
+  ) : null;
+}
+/** Nothing while the stream is well. */
+export function StreamAlert() {
+  const now = useStream();
+  const problem = streamProblem(now);
+  if (!now || !problem || dismissed === now.state) return null;
+  return (
+    <b
+      className={"streamAlert" + (problem.bad ? " severe" : "")}
+      role="alert"
+      data-id="stream-alert"
+      data-hint={problem.help}
+    >
+      {problem.short}
+      <Dismiss state={now.state} />
+    </b>
+  );
+}
+function StreamReadout() {
+  const now = useStream();
+  if (!now) return null;
+  const problem = dismissed === now.state ? undefined : streamProblem(now);
+  const line = streamLine(now);
+  return (
+    <div className="obsStream" data-id="obs-stream">
+      {problem && (
+        <p className={problem.bad ? "obsBad" : "obsWarning"}>
+          <strong>{problem.short}.</strong> {problem.help}{" "}
+          <Dismiss state={now.state} />
+        </p>
+      )}
+      {line && (
+        <span className={now.state === "live" ? "obsOnline" : ""}>{line}</span>
+      )}
+    </div>
+  );
+}
+
 export function ObsConnect({ venue }: { venue: Venue }) {
   return <ConnectionPanel key={venue} venue={venue} />;
 }
@@ -82,6 +167,7 @@ function ConnectionPanel({ venue }: { venue: Venue }) {
     if (busy) return;
     let stopped = false;
     let timer: number;
+    let failed = "";
     async function refresh() {
       try {
         const [current, screen, audio] = await Promise.all([
@@ -91,6 +177,8 @@ function ConnectionPanel({ venue }: { venue: Venue }) {
         ]);
         if (stopped) return;
         setStatus(current);
+        // Selecta can reconnect by itself. Its own old error is then untrue.
+        setError((e) => (e === failed ? "" : e));
         setStage(screen);
         setMaster(audio);
         if (first.current) {
@@ -102,7 +190,7 @@ function ConnectionPanel({ venue }: { venue: Venue }) {
       } catch (e) {
         if (!stopped) {
           setStatus(undefined);
-          setError(String(e));
+          setError((failed = String(e)));
         }
       } finally {
         if (!stopped) timer = window.setTimeout(refresh, 2500);
@@ -190,6 +278,7 @@ function ConnectionPanel({ venue }: { venue: Venue }) {
               : "off"}
         </span>
       </div>
+      <StreamReadout />
       <div className="obsConnectRow">
         <label>
           OBS source
@@ -417,7 +506,7 @@ function ConnectionPanel({ venue }: { venue: Venue }) {
                   checked={reconnect}
                   onChange={(e) => setReconnect(e.target.checked)}
                 />{" "}
-                Reconnect and restore outputs on launch
+                Reconnect automatically and restore outputs on launch
               </label>
             </div>
           </form>
@@ -437,7 +526,7 @@ function ConnectionPanel({ venue }: { venue: Venue }) {
           >
             Forget password
           </button>
-          {status.reconnect && <span>Reconnect on launch enabled</span>}
+          {status.reconnect && <span>Automatic reconnect on</span>}
         </div>
       )}
       {error && (

@@ -47,6 +47,8 @@ export async function browser(profile, shots, extra = []) {
     exe,
     [
       "--headless=new",
+      // Edge otherwise restarts itself, and close() stops the wrong process.
+      "--edge-skip-compat-layer-relaunch",
       "--remote-debugging-port=0",
       `--user-data-dir=${profile}`,
       "--no-first-run",
@@ -60,6 +62,8 @@ export async function browser(profile, shots, extra = []) {
     ],
     { stdio: "ignore" },
   );
+  // A check that throws or exits early must not leave the browser running.
+  process.once("exit", () => proc.kill());
   let port;
   let tab;
   for (let i = 0; i < 200 && !tab; i++) {

@@ -204,6 +204,33 @@ button.primary {
   opacity: 0;
   will-change: transform, opacity;
 }
+.viewChoice {
+  display: flex;
+  justify-content: flex-end;
+  padding: 4px 8px;
+}
+.viewChoice button {
+  min-height: 44px;
+  font-size: 13px;
+  color: #a5b1c5;
+  background: none;
+  border-color: transparent;
+  border-radius: 9px;
+}
+/* The simple view: a short heading, so the music fits a phone screen. */
+main.room.simple {
+  .hero {
+    padding: 18px 20px 14px;
+  }
+  .hero h1 {
+    max-width: none;
+    margin: 6px 0 8px;
+    font-size: clamp(26px, 4vw, 38px);
+  }
+  .volume {
+    margin-top: 12px;
+  }
+}
 .playAsk,
 .actions {
   display: flex;

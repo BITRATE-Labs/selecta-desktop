@@ -9,12 +9,14 @@ export type RoomSource = SharedCrate & {
   source: string;
   items: Map<string, Song>;
 };
+export const roomSource = ({ owner, key }: SharedCrate) =>
+  "room:" + JSON.stringify([owner, key]);
 export function roomBrowser(crates: SharedCrate[]) {
   const sources = new Map<string, RoomSource>();
   const drops = new Map<string, Song>();
   for (const crate of crates) {
     const { owner, key } = crate;
-    const source = "room:" + JSON.stringify([owner, key]);
+    const source = roomSource(crate);
     const items = new Map<string, Song>();
     const tracks = crate.tracks.map((t) => {
       const token = "room:" + JSON.stringify([owner, key, t.id]);

@@ -35,6 +35,10 @@ Use `$app = ./Scripts/lab-app.ps1` for desktop tests that need music. This copie
 
 [Recording comparisons](../Tests/recording-variants.py) use eight-second clips from three practice tracks and a single isolated desktop launch. Run this when the decoder or timing changes. Pass a fresh directory under **work** and the folder containing the development executable and its crate.
 
+## Leave nothing running
+
+A check closes every browser, server and copy of Selecta it started, also when it fails. Start browsers with `browser()` in [cdp.mjs](../web/cdp.mjs) and call `close()` in `finally`. A script that starts Edge itself needs `--edge-skip-compat-layer-relaunch`: without it Edge restarts at launch, and stopping the process you started leaves the real browser running.
+
 ## Check Explorer drops, channel meters and replay
 
 Use an unpacked build with the files under its `Selecta` directory. These checks create fresh test profiles and generate their own audio. Run each check in a new directory.
@@ -141,7 +145,7 @@ Without `ADMIN_TOKEN` the endpoint answers 404.
 
 **Allowed browser pages.** The `ORIGINS` variable in `wrangler.jsonc` lists the pages that may open guest lanes and read the list. Requests from any other page get 403. Requests without an `Origin` header (the desktop) are unaffected.
 
-**Local relay.** `node Tests/room-directory.mjs` starts `wrangler dev` on this computer, lists a room from one process and joins it as a listener from a second process. It needs network access once to fetch Wrangler. `SELECTA_ROOMS_LOCAL=127.0.0.1:<port>` points any debug or release build at such a local relay. Only loopback addresses are accepted.
+**Local relay.** `node Tests/room-directory.mjs` starts `wrangler dev` on this computer, lists a room from one process and joins it as a listener from a second process. It needs network access once to fetch Wrangler. `SELECTA_ROOMS_LOCAL=127.0.0.1:<port>` points any debug or release build at such a local relay. Only loopback addresses are accepted. `node Tests/own-devices.mjs` uses the same kind of relay to pair two temporary libraries and copy tracks between them.
 
 ## Optional analytics
 

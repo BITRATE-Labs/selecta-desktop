@@ -8,6 +8,7 @@ import { fabric } from "./stage-fabric";
 import { drawBand, drawPlayer } from "./stage-booth";
 import { music } from "./stage-music";
 import { clipFrame, copiedFrame, mediaRect } from "./stage-live";
+import { shaderPicture } from "./shader/stage";
 import type { PreviewPerformance } from "./stage-resolution";
 import { drawMedia } from "./stage-effects";
 import { Painter, type Lane } from "./wave-painter";
@@ -161,7 +162,7 @@ function wave(
     phraseOffset: 0,
     points: [],
     ruler: false,
-    frequency: true,
+    waveColor: "3band",
     fitQuiet: true,
     loop_in: d.loop_in,
     loop_out: d.loop_out,
@@ -758,6 +759,34 @@ function content(
         (h - height) / 2,
         width,
         height,
+      );
+    }
+    case "shader": {
+      // Neighbouring screens can each show their part of one wide picture.
+      const size = s.performance ? 0.5 : ctx.canvas.width / layout.w;
+      const wide = w * zone.parts;
+      const made = shaderPicture(
+        ...([zone.scene, wide * size, h * size, s.t, music] as const),
+        zone.intensity,
+      );
+      if (!made)
+        return zone.id.startsWith("ring-")
+          ? drawBand(ctx, zone, w, h, layout)
+          : performanceView(ctx, zone, s, w, h, layout);
+      if (wide > h * 6) {
+        // Each part of a long strip wears the middle of the picture. Mirroring
+        // would hide the joins, but it would also turn the logo round.
+        const band = (made.w * h) / w;
+        return ctx.drawImage(
+          made.canvas,
+          ...([0, made.y + (made.h - band) / 2, made.w, band] as const),
+          ...([0, 0, w, h] as const),
+        );
+      }
+      const cut = made.w / zone.parts;
+      return ctx.drawImage(
+        made.canvas,
+        ...([zone.part * cut, made.y, cut, made.h, 0, 0, w, h] as const),
       );
     }
     case "show":

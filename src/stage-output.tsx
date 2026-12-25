@@ -159,6 +159,7 @@ export function StageOutput() {
       {address && stage.enabled && (
         <input
           aria-label="Stage address"
+          data-agent-secret
           value={address}
           readOnly
           onFocus={(e) => e.target.select()}

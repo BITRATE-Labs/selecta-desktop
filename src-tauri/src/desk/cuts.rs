@@ -124,14 +124,16 @@ impl Desk {
             let entry = scan(&file)?;
             let id = entry.id;
             let clip = decode(&entry)?;
-            self.lib
-                .entries
-                .write()
-                .entry(id)
-                .and_modify(|e| e.path = entry.path.clone())
-                .or_insert(entry);
+            self.change(|_| {
+                self.lib
+                    .entries
+                    .write()
+                    .entry(id)
+                    .and_modify(|e| e.path = entry.path.clone())
+                    .or_insert(entry);
+                Ok(())
+            })?;
             self.lib.remember(clip);
-            self.save()?;
             self.generation.fetch_add(1, Ordering::Relaxed);
             id
         } else {
@@ -169,7 +171,7 @@ impl Desk {
         let solo = s.status.lock().role == Actor::Solo;
         ensure!(
             separate || (solo && s.live.lock().idle_for_preview()),
-            "Preview needs separate headphones while playing, recording or in a room"
+            "Preview needs separate headphones while playing or in a room"
         );
         Ok(s.live.clone())
     }
@@ -240,39 +242,46 @@ impl Desk {
             ensure!(!name.is_empty(), "Give this pad a name");
             Some((cut, audio, name))
         };
-        let mode = self.mode.lock();
-        let s = mode.session()?;
-        s.live.lock().audition = None;
-        if v["room"] == true {
-            let previous: Option<u64> = field(v, "previous")?;
-            s.assign_sample(index, previous, sample)?;
-        } else {
+        // Controller input needs `mode` and `rack`. Release them for the save.
+        let live = {
+            let mode = self.mode.lock();
+            let s = mode.session()?;
+            s.live.lock().audition = None;
+            if v["room"] == true {
+                let previous: Option<u64> = field(v, "previous")?;
+                s.assign_sample(index, previous, sample)?;
+                return Ok(Value::Null);
+            }
             ensure!(
                 s.status.lock().role == Actor::Solo,
                 "Use the room sampler when connected"
             );
-            let mut rack = self.rack.lock();
-            let saved = sample.as_ref().map(|(cut, _, name)| Saved {
-                name: name.clone(),
-                cut: *cut,
-            });
-            let prior = std::mem::replace(&mut self.data.lock().samples[index], saved.clone());
-            if let Err(err) = self.save() {
-                self.data.lock().samples[index] = prior;
-                return Err(err);
-            }
-            rack.0[index] = Pad {
-                saved,
-                prepared: sample.map(|(_, c, _)| c),
-                failed: false,
-            };
-            let armed: Vec<_> = rack
-                .0
-                .iter()
-                .filter_map(|p| p.saved.as_ref().map(|x| x.cut))
-                .collect();
-            s.live.lock().mix.keep_samples(&armed);
+            s.live.clone()
+        };
+        let _serialize = self.files.lock();
+        let saved = sample.as_ref().map(|(cut, _, name)| Saved {
+            name: name.clone(),
+            cut: *cut,
+        });
+        let mut data = self.data.lock();
+        let prior = std::mem::replace(&mut data.samples[index], saved.clone());
+        if let Err(err) = self.store_collection(&mut data) {
+            data.samples[index] = prior;
+            return Err(err);
         }
+        drop(data);
+        let mut rack = self.rack.lock();
+        rack.0[index] = Pad {
+            saved,
+            prepared: sample.map(|(_, c, _)| c),
+            failed: false,
+        };
+        let armed: Vec<_> = rack
+            .0
+            .iter()
+            .filter_map(|p| p.saved.as_ref().map(|x| x.cut))
+            .collect();
+        live.lock().mix.keep_samples(&armed);
         Ok(Value::Null)
     }
 }

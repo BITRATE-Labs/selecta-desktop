@@ -49,7 +49,7 @@ impl Reader {
     }
 }
 impl Edition {
-    pub(super) fn validate(
+    pub(in crate::desk::catalog) fn validate(
         &self,
         key: &str,
         item: &Exported,
@@ -71,7 +71,7 @@ impl Edition {
             }
         }
     }
-    pub(super) fn apply(
+    pub(in crate::desk::catalog) fn apply(
         &self,
         key: &str,
         item: &Exported,
@@ -91,7 +91,7 @@ impl Edition {
         }
         Ok(None)
     }
-    pub(super) fn previous<'a>(
+    pub(in crate::desk::catalog) fn previous<'a>(
         &self,
         cat: &'a Catalog,
     ) -> Option<(&'a Linked, &'a HashMap<String, Binding>)> {
@@ -149,13 +149,17 @@ impl Source {
 // always wins, even if its drive is offline.
 fn serato_library(music: &Path, local: &Path) -> Option<PathBuf> {
     let legacy = music.join("_Serato_");
-    for file in [
-        local.join("Serato/Library/root.sqlite"),
-        legacy.join("Library/root.sqlite"),
-        legacy.join("root.sqlite"),
+    for dir in [
+        local.join("Serato/Library"),
+        legacy.join("Library"),
+        legacy.clone(),
     ] {
-        if available_file(&file) {
-            return Some(file);
+        // Only master.sqlite knows the songs on every drive.
+        for name in ["master.sqlite", "root.sqlite"] {
+            let file = dir.join(name);
+            if available_file(&file) {
+                return Some(file);
+            }
         }
     }
     if available_file(&legacy.join("database V2")) {
@@ -235,6 +239,8 @@ fn discover(
     candidates.into_iter().find(|p| available_file(p))
 }
 
+const NOT_FOUND: &str = "No library was found on this computer. If it is on another drive, connect it and try again, or choose it yourself.";
+
 #[cfg(windows)]
 fn removable(kind: Kind) -> Option<PathBuf> {
     use windows_sys::Win32::Storage::FileSystem::{GetDriveTypeW, GetLogicalDrives};
@@ -265,23 +271,7 @@ fn fingerprint(kind: Kind, file: &Path) -> Result<String> {
 fn installed_library(kind: Kind) -> Option<PathBuf> {
     let local = dirs::data_local_dir()?;
     match kind {
-        Kind::VirtualDj => {
-            let home = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER)
-                .open_subkey(r"Software\VirtualDJ")
-                .ok()
-                .and_then(|k| k.get_value::<std::ffi::OsString, _>("HomeFolder").ok())
-                .map(PathBuf::from)
-                .filter(|p| p.is_absolute());
-            [
-                home,
-                Some(local.join("VirtualDJ")),
-                dirs::document_dir().map(|p| p.join("VirtualDJ")),
-            ]
-            .into_iter()
-            .flatten()
-            .map(|p| p.join("database.xml"))
-            .find(|p| available_file(p))
-        }
+        Kind::VirtualDj => virtualdj::installed_library(),
         Kind::Usb => removable(kind),
         _ => discover(
             kind,
@@ -290,12 +280,10 @@ fn installed_library(kind: Kind) -> Option<PathBuf> {
             &local,
             &dirs::data_dir()?,
         )
-        .or_else(|| {
-            if kind == Kind::Engine {
-                removable(kind)
-            } else {
-                None
-            }
+        .or_else(|| match kind {
+            Kind::Engine => removable(kind),
+            Kind::Serato => serato::installed().into_iter().next(),
+            _ => None,
         }),
     }
 }
@@ -341,14 +329,23 @@ impl Desk {
                     installed_library(kind)
                 }
             }
+            // The user asked, so look again even after a link was removed.
+            (_, "find") => Some(
+                if test {
+                    discover(kind, &fixtures, &fixtures, &fixtures, &fixtures)
+                } else {
+                    installed_library(kind)
+                }
+                .context(NOT_FOUND)?,
+            ),
             (Kind::Serato, "folder") if test => Some(fixtures.join("_Serato_")),
             (Kind::Serato, "folder") => rfd::FileDialog::new()
-                .set_title("Choose _Serato_, Subcrates or Crates")
+                .set_title("Choose your _Serato_ folder")
                 .pick_folder(),
             (Kind::Serato, "file") if test => Some(fixtures.join("Single.crate")),
             (Kind::Serato, "file") => rfd::FileDialog::new()
-                .set_title("Choose a crate, database V2 or a closed Serato library")
-                .add_filter("Crates and libraries", &["crate", "sqlite"])
+                .set_title("Choose master.sqlite, database V2 or one crate")
+                .add_filter("Serato files", &["crate", "scrate", "sqlite"])
                 .add_filter("All files", &["*"])
                 .pick_file(),
             (Kind::VirtualDj, "file") if test => Some(fixtures.join("VirtualDJ/database.xml")),
@@ -382,7 +379,7 @@ impl Desk {
             Some(fixtures)
         } else if custom {
             rfd::FileDialog::new()
-                .set_title("Choose the original music drive or its backup folder")
+                .set_title("Choose the drive or folder that holds the music")
                 .pick_folder()
         } else {
             file.ancestors().last().map(Path::to_owned)
@@ -405,10 +402,7 @@ impl Desk {
                     .remove(&kind)
                     .context("Already disconnected")?;
                 let newly_removed = data.catalog.removed_sources.insert(kind);
-                if let Err(e) = self
-                    .collection_bytes(&mut data)
-                    .and_then(|b| self.store_collection(b))
-                {
+                if let Err(e) = self.store_collection(&mut data) {
                     if newly_removed {
                         data.catalog.removed_sources.remove(&kind);
                     }
@@ -592,7 +586,10 @@ mod discovery_tests {
         let modern = root.join("Serato/Library/root.sqlite");
         std::fs::create_dir_all(modern.parent().unwrap())?;
         std::fs::write(&modern, "")?;
-        assert_eq!(serato_library(root, root), Some(modern));
+        assert_eq!(serato_library(root, root), Some(modern.clone()));
+        let whole = modern.with_file_name("master.sqlite");
+        std::fs::write(&whole, "")?;
+        assert_eq!(serato_library(root, root), Some(whole));
         Ok(())
     }
 }

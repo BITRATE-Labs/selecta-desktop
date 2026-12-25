@@ -1,10 +1,10 @@
 import { useState, useEffect } from "react";
-import { type BuildInfo, send } from "./api";
+import { type BuildInfo, onSettingsChanged, send } from "./api";
 import { Icon } from "./icons";
 import { Pop } from "./widgets";
 import "./updates.css";
 
-const modes = {
+export const modes = {
   auto: [
     "Automatic",
     "Prepare compatible updates between sets. They take effect next time you open the app.",
@@ -41,6 +41,7 @@ function version({ network: n }: BuildInfo) {
 function request(action: string, fields?: object) {
   return send<UpdateState>("updates", { action, ...fields });
 }
+export const updateStatus = () => request("status");
 let publish: (s: UpdateState) => void = () => {};
 // Check 9 s after the library is available, then on focus at most every
 // 30 minutes. Native code checks the room, live playback and recording again
@@ -95,9 +96,12 @@ export function Updates({
         });
     }
     read();
+    // An agent may change the policy while this is open.
+    const stop = onSettingsChanged(read);
     return () => {
       active = false;
       window.clearTimeout(timer);
+      stop();
     };
   }, []);
   async function run(op: string, fields?: object) {

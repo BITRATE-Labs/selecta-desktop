@@ -145,7 +145,6 @@ export function SampleEditor({ s, lib, initial, close }: Props) {
     s.view.board.sampler?.mask && s.view.board.sampler.mask & (1 << index)
   );
   const idle =
-    !s.record &&
     !hasInputs(s.audio) &&
     !room &&
     !shared &&

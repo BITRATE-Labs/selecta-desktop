@@ -313,7 +313,7 @@ impl Clock {
         }
         Ok(())
     }
-    fn activate(&mut self, state: State, mut log: VecDeque<Move>) -> Result<()> {
+    pub(super) fn activate(&mut self, state: State, mut log: VecDeque<Move>) -> Result<()> {
         while log.front().is_some_and(|m| m.event.seq < state.first_seq) {
             log.pop_front();
         }
@@ -334,6 +334,10 @@ impl Clock {
             ..Default::default()
         };
         self.now = state.at;
+        // Everyone confirms their audio again to this clock.
+        for p in self.participants.values_mut() {
+            p.live_at = state.at;
+        }
         self.last = state.at;
         self.last_ping = state.at;
         self.seq = state.seq;
@@ -356,10 +360,11 @@ impl Clock {
         self.load_changed = true;
         self.roster_changed = true;
         self.broadcast(&Msg::Pulse(self.now), true);
-        self.update(&format!(
+        crate::log(format!("room: clock took over · {}", crate::version::APP));
+        self.about(
+            state.leader,
             "{} is leading. Share the new room code with anyone joining.",
-            self.name(state.leader)
-        ));
+        );
         Ok(())
     }
 }
@@ -380,6 +385,7 @@ pub(in crate::stage) fn standby(
     clips: Clips,
     specs: HashMap<Key, Spec>,
 ) -> Result<Standby> {
+    crate::tag_clock();
     let relay = if coded {
         Relay::coded()?
     } else {
@@ -424,7 +430,7 @@ pub(in crate::stage) fn standby(
     let stop = Arc::new(AtomicBool::new(false));
     clock.registration = relay
         .edge
-        .map(|listener| listener.listen(tx.clone()))
+        .map(|listener| listener.listen(socket::relayed(tx.clone())))
         .transpose()?;
     socket::accept(relay.listener, relay.route, tx, stop.clone())?;
     let cancel = stop.clone();
@@ -454,10 +460,13 @@ pub(in crate::stage) fn standby(
     };
     let spawn = thread::Builder::new()
         .name("peer-clock".into())
-        .spawn(move || {
-            let _ = run();
+        .spawn(crate::tagged(move || {
+            crate::log(match run() {
+                Ok(()) => "room: clock closed".into(),
+                Err(e) => format!("room: the clock on this computer stopped. {e:#}"),
+            });
             stop.store(true, Ordering::Release);
-        });
+        }));
     if let Err(err) = spawn {
         cancel.store(true, Ordering::Release);
         return Err(err.into());

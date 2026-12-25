@@ -472,6 +472,7 @@ function Pair({
     return (
       i !== side &&
       !s.checking?.[i] &&
+      !s.copying?.[i] &&
       !external(s.audio, i) &&
       !d.offered &&
       !now.playing &&
@@ -706,7 +707,7 @@ function Line({
           markers: true,
           ruler: true,
           color: "#247cd8",
-          frequency: true,
+          waveColor: "3band",
           fitQuiet: false,
           overview: false,
           longBars: false,

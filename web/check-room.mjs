@@ -36,7 +36,7 @@ const minutes = Number(process.argv[2] ?? 5);
 // Optionally only some steps, by letter ("de"); joining and taking deck B
 // always run.
 const only = process.argv[3] ?? "abcdefpn";
-const relayPort = 8799;
+const relayPort = Number(process.env.SELECTA_TEST_RELAY_PORT ?? 8799);
 const relay = `127.0.0.1:${relayPort}`;
 const run = join(
   root,
@@ -255,9 +255,15 @@ try {
   while (!aPlay()) await delay(50);
   const aStart = aPlay().at;
 
-  edge = await browser(join(run, "browser"), run, ["--mute-audio"]);
+  edge = await browser(join(run, "browser"), run, [
+    "--mute-audio",
+    "--disable-gpu",
+  ]);
   // The listeners are other people: another browser, its own processes.
-  other = await browser(join(run, "browser-2"), run, ["--mute-audio"]);
+  other = await browser(join(run, "browser-2"), run, [
+    "--mute-audio",
+    "--disable-gpu",
+  ]);
   const D = edge.page;
   const d = controls(D);
   await D.call("Page.enable");

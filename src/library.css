@@ -1069,7 +1069,8 @@ footer .paneCounts button svg {
   font-size: 0.93em;
   overflow-wrap: anywhere;
 }
-.followSource {
+.xmlSetup .followSource {
+  flex-direction: row;
   margin-top: 0.85rem;
 }
 .xmlSetup .sourceChoices {

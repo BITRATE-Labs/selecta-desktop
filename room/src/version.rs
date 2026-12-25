@@ -18,7 +18,8 @@ pub const ROOM: Network = Network {
     // Four-deck peers cannot decode these snapshots or replay their edits.
     // 2.14 carries resolved phrase markers. 2.13 peers receive legacy cues.
     // 2.15 can select Studio bass and other instruments separately.
-    minor: 15,
+    // 2.16 lets a DJ play their own copy of a track instead of downloading it.
+    minor: 16,
     min_minor: 13,
 };
 

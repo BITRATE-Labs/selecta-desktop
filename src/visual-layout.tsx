@@ -1,3 +1,4 @@
+import { scenes } from "./shader/scenes";
 import {
   useMemo,
   useRef,
@@ -845,6 +846,13 @@ export function VisualLayout({
             {content === "waveform" &&
               option("Scroll", "scroll", ["left", "down"], "left")}
             {content === "mirror" && option("View", "split", splits, "dj|vj")}
+            {content === "shader" &&
+              option(
+                "Scene",
+                "scene",
+                ["auto", ...Object.keys(scenes)],
+                "auto",
+              )}
             {content === "wash" && option("Band", "band", washBands, "low")}
             {content === "spectrum" && number("Bars", "bands", 30)}
             {content === "show" && (

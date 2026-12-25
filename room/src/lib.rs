@@ -1,6 +1,8 @@
 //! Both local practice and shared rooms submit changes through the same host rules.
 mod library;
 mod link;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod logs;
 pub mod playlists;
 pub mod scheduler;
 pub mod stage;
@@ -23,6 +25,38 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// The app's log, for one line per room event. Never a code, key or token.
+pub static LOG: std::sync::OnceLock<fn(&str)> = std::sync::OnceLock::new();
+fn log(text: String) {
+    if let Some(line) = LOG.get() {
+        match text.strip_prefix("room:") {
+            Some(rest) if CLOCK.get() > 0 => line(&format!("{}:{rest}", clock_tag())),
+            _ => line(&text),
+        }
+    }
+}
+// Clocks of several rooms can write to the same log, and each numbers its
+// people from 1. Its threads begin their lines with "room process.clock:".
+thread_local!(static CLOCK: std::cell::Cell<u32> = const { std::cell::Cell::new(0) });
+/// This thread works for a new clock, unless it already works for one.
+pub fn tag_clock() {
+    static CLOCKS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
+    if CLOCK.get() == 0 {
+        CLOCK.set(CLOCKS.fetch_add(1, Ordering::Relaxed));
+    }
+}
+pub fn clock_tag() -> String {
+    format!("room {}.{}", std::process::id(), CLOCK.get())
+}
+/// A thread that works for the same clock as this one.
+fn tagged<T>(job: impl FnOnce() -> T) -> impl FnOnce() -> T {
+    let clock = CLOCK.get();
+    move || {
+        CLOCK.set(clock);
+        job()
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Faults {
     pub delay: Duration,
@@ -43,6 +77,9 @@ pub struct Status {
     pub invite: String,
     pub message: String,
     pub notice: u64,
+    /// The last notice that can name a person. The app must not log it: the
+    /// clock did, by role.
+    pub named: u64,
     pub reconnects: u32,
     pub deltas: u64,
     pub blocked: u64,
@@ -64,6 +101,20 @@ struct Request {
     retry: bool,
 }
 impl Status {
+    /// Another DJ shares this mix. Listeners never count. Before the first
+    /// roster arrives, assume so.
+    pub fn with_djs(&self) -> bool {
+        self.group.as_ref().map_or(self.role != Actor::Solo, |g| {
+            g.people
+                .iter()
+                .any(|p| p.role != self.role && p.access != stage::Access::Listener)
+        })
+    }
+    /// See `stage::View::stalled_ms`.
+    pub fn stalled(&self) -> Duration {
+        let ms = self.group.as_ref().map_or(0, |g| g.stalled_ms);
+        Duration::from_millis(ms)
+    }
     pub fn shared_control(&self) -> bool {
         self.group.as_ref().is_some_and(|g| {
             g.settings.controls_all(self.role)

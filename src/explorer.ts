@@ -13,7 +13,16 @@ type Imported = {
   new: number;
   skipped: number;
   errors: string[];
+  kept?: number;
 };
+
+/** Files whose cues and playlists came along from their older version. */
+export const keptNote = (n = 0) =>
+  n
+    ? "Kept cues for " +
+      n.toLocaleString() +
+      (n === 1 ? " changed file" : " changed files")
+    : "";
 
 export const hasFiles = (data: DataTransfer) => data.types.includes("Files");
 
@@ -91,6 +100,7 @@ export function dropSummary(result: Imported, message?: string) {
         : n === 1
           ? "Added to library"
           : n + " tracks added to library")) +
+    (result.kept ? " · " + keptNote(result.kept) : "") +
     (skipped ? " · " + skipped + " skipped" : "")
   );
 }

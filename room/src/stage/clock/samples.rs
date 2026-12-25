@@ -83,12 +83,13 @@ impl Clock {
             m.cut == pad.map(|s| s.cut),
             "This pad changed. Check the new sound before playing it"
         );
-        if let Some(pad) = pad {
-            ensure!(
-                self.sample_ready(pad),
-                "Sending this sample. Press the pad again when ready"
-            );
-            self.cache.get_mut(&pad.key).unwrap().used.fill(true);
+        if let Some(key) = pad.map(|p| p.key) {
+            if !self.sample_ready(pad.unwrap()) {
+                let pages = 0..self.cache[&key].used.len();
+                self.trouble("refused pad", m.value as usize, None, key, pages);
+                bail!("Sending this sample. Press the pad again when ready")
+            }
+            self.cache.get_mut(&key).unwrap().used.fill(true);
         }
         Ok(())
     }

@@ -6,6 +6,15 @@ export function roomInterruption(room?: Room) {
   return room.group.ended ? "Disconnected" : "Reconnecting";
 }
 
+/** Another DJ shares this mix. Listeners never count. Before the first roster
+ * arrives, assume so. Matches `Status::with_djs` in room/src/lib.rs. */
+export function withDjs(room?: Room) {
+  if (!room?.group) return !!room && room.role !== "solo";
+  return room.group.people.some(
+    (p) => p.role !== room.role && p.access !== "listener",
+  );
+}
+
 function admitted(room?: Room) {
   const me = room?.group?.people.find((p) => p.role === room.role);
   return !!(

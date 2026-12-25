@@ -176,6 +176,8 @@ Every command the desktop UI can send, and what the practice page does with it. 
 | `link` | desk | Saves the selected pair and its marks in IndexedDB. |
 | `recall` | desk | Loads a saved pair onto two paused decks in solo mode. |
 | `dual` | desk | Links transport, jogs, loops and jumps on decks 1 and 3 or 2 and 4. |
+| `computers` | never | Pairing your own computers and copying tracks between them needs the desktop app and its music files. |
+| `pick_computer` | never | Pairing your own computers and copying tracks between them needs the desktop app and its music files. |
 | `sharing` | desk | Browse, preview and load desktop shares as an admitted DJ. File downloads, hosting crates and trusted device grants require desktop. |
 | `clip_open` | later | Samples and clips are not available in the browser yet. |
 | `clip_close` | later | Samples and clips are not available in the browser yet. |
@@ -305,7 +307,7 @@ Menu items that lead to a refused command. The menus show them disabled, with th
 | `selecta-open` | `selecta` |
 | `vrdex-open` | `vrdex` |
 | `Record` | `start` |
-| `Stop recording` | `start` |
+| `Finish recording` | `start` |
 | `performance-mode` | `start` |
 | `recording-settings` | `start` |
 | `Recordings` | `takes` |

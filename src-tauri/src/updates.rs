@@ -12,7 +12,7 @@ use semver::Version;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use stage::Store;
-pub(crate) use stage::{Launch, launch, started};
+pub(crate) use stage::{Launch, launch, open_tray, open_window, started};
 use std::{
     fs,
     io::{Read, Write},

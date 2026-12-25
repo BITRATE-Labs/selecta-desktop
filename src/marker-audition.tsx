@@ -20,13 +20,11 @@ export function useMarkerAudition(
   const {
     audio,
     view: { board },
-    record,
     cue_preview: playing,
   } = snapshot;
   const { id, rev } = board.decks[side];
   const { separate } = audio;
   const idle =
-    !record &&
     !hasInputs(audio) &&
     !board.sampler?.mask &&
     board.decks.every((d) => !d.playing && !d.jog?.frames);

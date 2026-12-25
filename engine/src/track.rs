@@ -275,7 +275,7 @@ fn source(
 fn probe_file(file: File, path: &Path) -> Result<symphonia::core::probe::ProbeResult> {
     probe_source(Box::new(file), path)
 }
-fn probe_source(
+pub(crate) fn probe_source(
     source: Box<dyn MediaSource>,
     path: &Path,
 ) -> Result<symphonia::core::probe::ProbeResult> {
@@ -965,6 +965,8 @@ pub const PAGE: usize = RATE as usize / 4;
 struct RoomPages {
     frames: usize,
     pages: Vec<std::sync::OnceLock<Box<[Stereo]>>>,
+    /// This computer's own decode of the same audio. See `adopt`.
+    own: std::sync::OnceLock<Arc<Clip>>,
     misses: std::sync::atomic::AtomicU64,
 }
 impl Clip {
@@ -981,6 +983,7 @@ impl Clip {
                 pages: (0..frames.div_ceil(PAGE))
                     .map(|_| Default::default())
                     .collect(),
+                own: Default::default(),
                 misses: Default::default(),
             }),
         })
@@ -993,7 +996,8 @@ impl Clip {
     }
     pub fn page(&self, i: usize) -> Option<&[Stereo]> {
         if let Some(p) = &self.pages {
-            return p.pages.get(i)?.get().map(AsRef::as_ref);
+            let sent = p.pages.get(i)?.get().map(AsRef::as_ref);
+            return sent.or_else(|| p.own.get()?.page(i));
         }
         let start = i.checked_mul(PAGE)?;
         (start < self.data.len()).then(|| &self.data[start..(start + PAGE).min(self.data.len())])
@@ -1013,6 +1017,36 @@ impl Clip {
             .set(data)
             .map_err(|_| anyhow!("Page already installed"))
     }
+    /// Fill every page still missing from a local decode. The caller has
+    /// proved with `fingerprint` that both hold the same samples.
+    pub fn adopt(&self, own: Arc<Clip>) -> Result<()> {
+        let p = self
+            .pages
+            .as_ref()
+            .ok_or_else(|| anyhow!("Cannot change a local track"))?;
+        ensure!(
+            !own.remote() && own.id == self.id && own.data.len() == p.frames,
+            "Not the same track"
+        );
+        p.own.set(own).map_err(|_| anyhow!("Already installed"))
+    }
+    /// One hash over every decoded sample, exact to the bit. Two builds that
+    /// decode a file differently get different hashes.
+    pub fn fingerprint(&self, current: &dyn Fn() -> bool) -> Result<Id> {
+        ensure!(!self.data.is_empty(), "Choose a local track");
+        let mut hash = Sha256::new();
+        let mut bytes = Vec::with_capacity(PAGE * 8);
+        for part in self.data.chunks(PAGE) {
+            ensure!(current(), "Selection changed");
+            bytes.clear();
+            for x in part.iter().flatten() {
+                ensure!(x.is_finite(), "Invalid audio samples");
+                bytes.extend(x.to_le_bytes());
+            }
+            hash.update(&bytes);
+        }
+        Ok(Id(hash.finalize().into()))
+    }
     pub fn misses(&self) -> u64 {
         self.pages
             .as_ref()
@@ -1028,6 +1062,9 @@ impl Clip {
         }
         if let Some(page) = p.pages[i / PAGE].get() {
             return page[i % PAGE];
+        }
+        if let Some(own) = p.own.get() {
+            return own.data[i];
         }
         p.misses.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         [0.; 2]

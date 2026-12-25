@@ -68,18 +68,23 @@ fn lab() -> Result<(tempfile::TempDir, Arc<Desk>, Id)> {
     desk.read_native("connect", &Value::Null)?;
     Ok((dir, desk, id))
 }
+/// Take the index worker's turns here until nothing is due. Only the test
+/// that starts the real thread waits for it, for as long as it runs.
 fn wait(desk: &Desk) -> Result<Value> {
-    let start = Instant::now();
+    let music = &desk.beatport.music;
+    let threaded = music.wake.lock().is_some();
+    if !threaded {
+        let mut worker = music.stepped.lock();
+        while worker.turn(desk) {}
+    }
     loop {
         let s = desk.music_status();
         let p = &s["progress"];
         if p["phase"] == "ready" {
             return Ok(s);
         }
-        ensure!(
-            p["phase"] != "error" && start.elapsed() < Duration::from_secs(35),
-            "Music worker {s}"
-        );
+        let running = music.wake.lock().as_ref().is_some_and(|w| !w.is_finished());
+        ensure!(p["phase"] != "error" && running, "Music worker {s}");
         thread::sleep(Duration::from_millis(25));
     }
 }
@@ -173,7 +178,6 @@ fn surviving_duplicate_is_reverified_before_switching_the_library_path() -> Resu
     let second = desk.root.join("LibraryTwo").join("Cove - Stars.wav");
     let edit = signal(&first, 24, false)?;
     desk.music_request("music_add", &Value::Null)?;
-    desk.start_music_index()?;
     wait(&desk)?;
     assert_eq!(signal(&second, 24, false)?, edit);
     trigger(&desk, "music_add", json!({"fixture":"second"}))?;
@@ -236,7 +240,6 @@ fn alternate_edit_and_manual_choice_survive_the_watcher() -> Result<()> {
     let path = desk.root.join("LibraryOne/Tracks/Cove - Still.wav");
     let edit = signal(&path, 24, true)?;
     desk.music_request("music_add", &Value::Null)?;
-    desk.start_music_index()?;
     wait(&desk)?;
     let before = desk.collection();
     let pick = &before["catalog"]["beatport"]["automatic"]["501923"];
@@ -278,7 +281,6 @@ fn conflicting_audio_stops_the_automatic_match_until_resolved() -> Result<()> {
     let path = desk.root.join("LibraryOne/Tracks/Cove - Stars.wav");
     let clean = signal(&path, 24, false)?;
     desk.music_request("music_add", &Value::Null)?;
-    desk.start_music_index()?;
     wait(&desk)?;
     let selected = || {
         desk.collection()["catalog"]["linked"]["lists"][0]["ids"]
@@ -317,7 +319,6 @@ fn a_different_number_blocks_an_unconfirmed_suggestion_without_burying_it() -> R
         false,
     )?;
     desk.music_request("music_add", &Value::Null)?;
-    desk.start_music_index()?;
     wait(&desk)?;
     {
         let data = desk.data.lock();
@@ -358,7 +359,6 @@ fn xml_rows_follow_a_local_file_after_import_and_across_refresh() -> Result<()> 
         false,
     )?;
     desk.music_request("music_add", &Value::Null)?;
-    desk.start_music_index()?;
     wait(&desk)?;
     for action in ["check", "refresh"] {
         if action == "refresh" {
@@ -387,7 +387,6 @@ fn a_title_only_wave_needs_a_full_audio_match_before_use() -> Result<()> {
     let other = signal(&tracks.join("Stars.wav"), 16, true)?;
     assert!(scan(&wave)?.artist.is_empty());
     desk.music_request("music_add", &Value::Null)?;
-    desk.start_music_index()?;
     wait(&desk)?;
     for enabled in [true, false, true] {
         trigger(&desk, "music_prefer", json!({"enabled":enabled}))?;
@@ -416,7 +415,6 @@ fn a_missing_artist_cannot_disguise_a_muted_section() -> Result<()> {
     let wave = desk.root.join("LibraryOne/Tracks/Still.wav");
     let alternative = signal(&wave, 24, true)?;
     desk.music_request("music_add", &Value::Null)?;
-    desk.start_music_index()?;
     wait(&desk)?;
     let view = desk.collection();
     let pick = &view["catalog"]["beatport"]["automatic"]["501923"];
@@ -445,7 +443,6 @@ fn verified_copy_keeps_the_reference_cue_loop_and_bar_across_rebinds() -> Result
     let path = desk.root.join("LibraryOne/Tracks/Cove - Still.wav");
     let best = padded_signal(&path, 24, false, 960)?;
     desk.music_request("music_add", &Value::Null)?;
-    desk.start_music_index()?;
     wait(&desk)?;
     for (prefer, id, lag) in [(true, best, 960), (false, original, 0), (true, best, 960)] {
         trigger(&desk, "music_prefer", json!({"enabled":prefer}))?;
@@ -490,6 +487,20 @@ fn verified_copy_keeps_the_reference_cue_loop_and_bar_across_rebinds() -> Result
 }
 
 #[test]
+fn a_library_edit_during_a_pass_restarts_it_without_an_error() -> Result<()> {
+    let (_dir, desk, _) = lab()?;
+    let pass = Pass {
+        desk: &desk,
+        epoch: desk.beatport.music.epoch.load(Ordering::Acquire),
+    };
+    let seen = desk.generation.load(Ordering::Acquire);
+    pass.commit(vec![], None, None, Some(seen))?;
+    let late = pass.commit(vec![], None, None, Some(seen)).unwrap_err();
+    assert!(worker::overtaken(&late), "{late:#}");
+    Ok(())
+}
+
+#[test]
 fn queued_work_reorders_by_id_and_embedded_title() {
     let job = |s: &str| queue::Job::new(PathBuf::from(s), String::new());
     let mut q = queue::Queue::new(vec![
@@ -520,4 +531,45 @@ fn queued_work_reorders_by_id_and_embedded_title() {
     focus.update(&json!({"rows":[{"title":"Right Now (Original Mix)"}]}));
     q.focus(&focus);
     assert!(q.next().unwrap().1);
+}
+
+#[test]
+fn a_retagged_file_in_a_watched_folder_keeps_its_cues_and_stays_shared() -> Result<()> {
+    let (_dir, desk, _) = lab()?;
+    let mut listener = sounds::Listener::default();
+    let path = desk.root.join("LibraryOne/Tracks/Cove - Rain.wav");
+    let old = signal(&path, 24, true)?;
+    desk.music_request("music_add", &Value::Null)?;
+    wait(&desk)?;
+    // Selecta locks what it finds by itself. The DJ shares this one.
+    desk.library_request("privacy", &json!({"id":old,"private":false}))?;
+    desk.library_request(
+        "playlist",
+        &json!({"action":"create","name":"Rain","id":old}),
+    )?;
+    desk.change(|data| data.catalog.local_cue(old, 4800, Some(1), "In".into()))?;
+    while listener.turn(&desk) {}
+
+    let mut bytes = fs::read(&path)?;
+    bytes.extend(b"id3 \x04\0\0\0tags");
+    let mut out = fs::File::create(&path)?;
+    out.write_all(&bytes)?;
+    out.set_times(fs::FileTimes::new().set_modified(SystemTime::now() - Duration::from_secs(9)))?;
+    drop(out);
+    let new = scan(&path)?.id;
+    assert_ne!(new, old);
+    trigger(&desk, "music_check", Value::Null)?;
+    {
+        let data = desk.data.lock();
+        let cat = &data.catalog;
+        assert_eq!(cat.local[&new].cues[0].at, 4800);
+        assert_eq!(cat.playlists[0].ids, [new.to_string()]);
+        assert!(!cat.protected(new));
+        assert!(!cat.visible_edit(old) && cat.visible_edit(new));
+    }
+    assert_eq!(
+        desk.take_warning(),
+        "Kept your cues and playlists for 1 changed file."
+    );
+    Ok(())
 }

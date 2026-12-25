@@ -242,6 +242,9 @@ impl Midi {
     pub fn prefs(&self) -> Preferences {
         *self.settings.lock()
     }
+    pub fn model(&self) -> Option<Model> {
+        self.runtime.lock().model
+    }
     pub(super) fn diagnostic_status(&self) -> (bool, bool, u64) {
         let s = self.runtime.lock();
         (s.lights, !s.notice.is_empty(), s.delays)

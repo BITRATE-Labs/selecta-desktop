@@ -19,7 +19,7 @@ const BLOCK: usize = 96;
 const WINDOW: u64 = RATE as u64;
 /// Mixing before "now" after a skip, to settle stretchers and filters.
 /// Within the page the clock keeps behind each playhead (media::LOOKBACK).
-const PREROLL: u64 = PAGE as u64;
+pub(super) const PREROLL: u64 = PAGE as u64;
 
 /// One digest per second of mixer frames, with the device frame that
 /// carried its first sample. Equal digests mean bit-identical mixes. The
@@ -38,18 +38,28 @@ const SEGMENT: u64 = WINDOW / 100;
 #[derive(Default)]
 pub struct Witness {
     open: Option<(u64, u64, Sha256, Vec<f32>)>,
+    /// The next frame if the output goes on, and where its fade after the
+    /// last stall ends.
+    next: u64,
+    clean: u64,
     pub proofs: Vec<Proof>,
 }
 impl Witness {
     /// Mixer frames `start..end` rendered into `out`, the first at `at`.
     pub fn note(&mut self, start: u64, end: u64, out: &[Output], at: u64) {
-        if end != start + out.len() as u64 {
-            self.open = None; // held or recovering: restart at the next window
+        let held = end != start + out.len() as u64;
+        if held || start != self.next {
+            // Held or caught up: restart at the next window.
+            self.open = None;
+            self.clean = end + RATE as u64 / 100;
+        }
+        self.next = end;
+        if held {
             return;
         }
         for (i, s) in out.iter().enumerate() {
             let frame = start + i as u64;
-            if frame.is_multiple_of(WINDOW) {
+            if frame.is_multiple_of(WINDOW) && frame >= self.clean {
                 self.open = Some((frame / WINDOW, at, Sha256::new(), vec![0.; 100]));
             }
             if let Some((window, at, sha, envelope)) = &mut self.open {
@@ -86,6 +96,8 @@ pub struct Listener {
     reconnects: u32,
     buffer_at: u64,
     last_pulse: f64,
+    /// Since when it catches up after a stall.
+    behind: Option<f64>,
     clips: Clips,
     specs: HashMap<Key, Spec>,
     history: Vec<Move>,
@@ -203,6 +215,7 @@ impl Listener {
             reconnects: 0,
             buffer_at: 0,
             last_pulse: 0.,
+            behind: None,
             clips: Clips::new(),
             specs: HashMap::new(),
             history: vec![],
@@ -247,6 +260,7 @@ impl Listener {
         self.online = false;
         self.history.clear();
         self.warm = None;
+        self.behind = None;
         self.buffer_at = 0;
         if let Some(clock) = &mut self.live.clock {
             clock.running = false;
@@ -501,11 +515,11 @@ impl Listener {
             Msg::History(mut part) if self.syncing => self.history.append(&mut part),
             Msg::CatchUp(t) if self.syncing => {
                 let history = std::mem::take(&mut self.history);
-                let mut w = rejoin::Warm::new(history, self.clips.clone(), t);
+                let mut w = rejoin::Warm::new(history, t);
                 // A long set would take seconds to fetch and replay on the
                 // audio thread.
                 if !self.exact {
-                    w.skip(PREROLL)?;
+                    w.skip(PREROLL, &self.clips)?;
                 }
                 self.warm = Some(w);
             }
@@ -599,32 +613,41 @@ impl Listener {
         if let Some(w) = &mut self.warm {
             w.target = w.target.max(self.buffer_at);
             // A quarter second of mixing per audio callback while joining.
-            if !w.step(12_000)? || w.target < self.buffer_at {
+            if !w.step(12_000, &self.clips)? || w.target < self.buffer_at {
                 return Ok(());
             }
             let w = self.warm.take().unwrap();
             self.start(w, now)?;
         }
-        if now - self.last_pulse < 500. {
-            self.live.recover_confirmed_chunk();
+        // After a stall: a tenth of a second of mixing per audio callback.
+        for _ in 0..20 {
+            if self.live.recover_confirmed_chunk() == 0 {
+                self.behind = None;
+                break;
+            }
+            ensure!(
+                now - *self.behind.get_or_insert(now) < client::CATCH_UP_MS,
+                InterruptionKind::OutputBehind
+            );
         }
-        let clock = self.live.clock.as_ref().unwrap();
-        if clock.running {
-            let ahead = clock.through.saturating_sub(self.live.mix.frame);
-            let limit = if self.playout == Playout::Internet {
-                self.playout.frames() + 4800
-            } else {
-                4800
-            };
-            ensure!(ahead < limit, InterruptionKind::OutputBehind);
-            ensure!(now - self.last_pulse < 500., InterruptionKind::ClockPaused);
-        }
+        ensure!(
+            !self.live.clock.as_ref().unwrap().running || now - self.last_pulse < client::PAUSED_MS,
+            InterruptionKind::ClockPaused
+        );
         Ok(())
     }
 
     /// Interleaved stereo at the device rate, as the desktop renderer does.
     pub fn render(&mut self, out: &mut [f32]) {
         self.device.render(&mut self.live, out, &mut self.witness)
+    }
+
+    /// A track's overview for the page to draw, four bytes a bin as the
+    /// desktop's `waveform` gives it. The room sent it with `Prepare`.
+    pub fn picture(&self, id: &str) -> Option<Vec<u8>> {
+        let id = Id::try_from(id.to_owned()).ok()?;
+        let clip = self.clips.values().find(|c| c.id == id)?;
+        Some(clip.peaks.as_flattened().to_vec())
     }
 
     /// The page's view: names, decks and what is reaching the master.
@@ -640,11 +663,25 @@ impl Listener {
             .map(|i| {
                 let d = &board.decks[i];
                 let card = self.decks[i].as_ref().map(|l| &l.card);
+                let playing = d.ready() && d.sounding();
+                let regular = !d.jog.touch && !d.jog.scratch && !d.jog.reverse;
                 serde_json::json!({
+                    // The desktop's `transport_view` head, at `frame`.
+                    "id": d.id,
+                    "rev": d.rev,
+                    "pos": d.pos,
+                    "speed": if playing { board.speed(i) } else { 0. },
+                    "remaining": d.jog.frames,
+                    "loop_in": if regular { d.loop_in } else { 0. },
+                    "loop_out": if regular { d.loop_out } else { 0. },
+                    "starts": d.starts,
+                    "length": d.length,
+                    // Whose title this is: the card can run ahead of the deck.
+                    "card": card.map(|c| c.id),
                     "title": card.map(|c| c.title.as_str()),
                     "artist": card.map(|c| c.artist.as_str()),
                     "dj": name(d.owner),
-                    "playing": d.ready() && d.sounding(),
+                    "playing": playing,
                     "level": channels[i],
                 })
             })
@@ -736,6 +773,40 @@ mod tests {
             .unwrap();
         ear.restart(2010.);
         assert_eq!(ear.view()["pointers"], serde_json::json!([]));
+    }
+    // The page draws a track from its id, its place in the song and the
+    // picture the room already sent.
+    #[test]
+    fn the_page_gets_each_track_its_place_and_its_picture() {
+        let link = format!("listen/{}/{}", "ab".repeat(32), "cd".repeat(32));
+        let mut ear = Listener::new(&link, "", 48000).unwrap();
+        let hex = "07".repeat(32);
+        let id = Id::try_from(hex.clone()).unwrap();
+        ear.message(
+            Msg::Prepare(Spec {
+                key: Default::default(),
+                id,
+                frames: 96_000,
+                peaks: vec![[1, 2, 3, 4], [5, 6, 7, 8]],
+                audio: None,
+            }),
+            0.,
+        )
+        .unwrap_or_default(); // no socket to answer on
+        assert_eq!(ear.picture(&hex), Some(vec![1, 2, 3, 4, 5, 6, 7, 8]));
+        assert_eq!(ear.picture(&"08".repeat(32)), None);
+        assert_eq!(ear.picture("not an id"), None);
+        let deck = &mut ear.live.mix.board.decks[1];
+        (deck.id, deck.rev, deck.pos, deck.length) = (id, 3, 4800., 96_000);
+        let view = ear.view();
+        let shown = &view["decks"][1];
+        assert_eq!(shown["id"], hex);
+        assert_eq!(shown["rev"], 3);
+        assert_eq!(shown["pos"], 4800.);
+        assert_eq!(shown["length"], 96_000);
+        assert_eq!(shown["speed"], 0.);
+        // The card can already name the next track while this one plays.
+        assert!(shown["card"].is_null());
     }
     #[test]
     fn a_promotion_keeps_the_route_and_the_person() {

@@ -55,6 +55,7 @@ import { CueButton } from "./mixer";
 import { TrackParts } from "./track-parts";
 import { external } from "./api";
 import { PassDeck } from "./pass-deck";
+import { DeckSilence } from "./deck-silence";
 import { hasFiles } from "./explorer";
 import { acceptsTrack, grabTrack, musicType } from "./track-drag";
 import { Cover } from "./cover";
@@ -515,6 +516,7 @@ export function Strip({
                     other.jog?.touch ||
                     other.jog?.reverse ||
                     s.checking?.[j] ||
+                    s.copying?.[j] ||
                     external(s.audio, j) ||
                     (!other.length && other.id !== blank) ||
                     !mayUse(other, s) ||
@@ -599,16 +601,21 @@ export function Strip({
                         {tempo(d.marks.bpm)} BPM
                       </span>
                     )}
+                    {song?.meta?.Comments?.trim() && (
+                      <span className="comment" data-hint-clip>
+                        {song.meta.Comments}
+                      </span>
+                    )}
                   </div>
                 )}
               </>
             )}
           </div>
-          {!empty && room?.role === "solo" && !s.review && (
+          {!empty && d.owner === room?.role && !s.review && (
             <button
               className="gridEdit bare eject"
               data-id={"eject" + i}
-              disabled={ejectBlocked}
+              disabled={ejectBlocked || (room?.role !== "solo" && d.playing)}
               aria-label={"Eject deck " + name}
               {...hint(
                 "Eject track",
@@ -663,7 +670,11 @@ export function Strip({
         <div
           className={
             "timingLine" +
-            (empty && !error && !s.checking?.[i] && !external(s.audio, i)
+            (empty &&
+            !error &&
+            !s.checking?.[i] &&
+            !s.copying?.[i] &&
+            !external(s.audio, i)
               ? " vacant"
               : "")
           }
@@ -680,7 +691,7 @@ export function Strip({
                 ? s.audio.local.line[i]
                   ? "Line"
                   : "Phono"
-                : s.checking?.[i]
+                : s.checking?.[i] || s.copying?.[i]
                   ? "Wait"
                   : error
                     ? "Reload"
@@ -706,6 +717,7 @@ export function Strip({
           )}
           {jumpsByTime && marks}
           <span className="grow" />
+          <DeckSilence s={s} i={i} />
           {layout.dropCount && ready && primaryDrop != null && (
             <DropDistance d={d} drop={primaryDrop} />
           )}

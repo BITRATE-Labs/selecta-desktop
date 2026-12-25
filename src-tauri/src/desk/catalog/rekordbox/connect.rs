@@ -26,8 +26,11 @@ impl Desk {
     }
     pub(in crate::desk) fn read_native(&self, method: &str, _v: &Value) -> Result<Value> {
         if matches!(method, "pause" | "resume") {
-            self.data.lock().catalog.source_paused = method == "pause";
-            self.persist_library()?;
+            self.change(|data| {
+                data.catalog.source_paused = method == "pause";
+                Ok(())
+            })?;
+            self.generation.fetch_add(1, Ordering::Relaxed);
             return Ok(Value::Null);
         }
         let (paused, prior) = {
@@ -301,7 +304,7 @@ impl Desk {
                     "There are no available local tracks in this playlist."
                 );
             }
-            self.store_collection(self.collection_bytes(&mut data)?)
+            self.store_collection(&mut data)
         })();
         if let Err(e) = result {
             data.catalog.beatport.stamps = previous_stamps;
@@ -330,6 +333,8 @@ impl Desk {
         } else {
             *self.native.state.lock() = Some(edition);
         }
+        // Private playlists of a library that just opened cover its files.
+        self.settle_privacy(&mut data);
         self.generation.fetch_add(1, Ordering::Relaxed);
         Ok(count)
     }

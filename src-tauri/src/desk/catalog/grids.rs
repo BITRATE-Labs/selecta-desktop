@@ -92,8 +92,7 @@ impl Desk {
         }
         let live = s.live.lock();
         let b = &live.mix.board;
-        live.recorder.is_none()
-            && b.sampler.mask == 0
+        b.sampler.mask == 0
             && b.decks
                 .iter()
                 .all(|d| !d.playing && !d.jog.moving() && (d.id == Id::default() || d.ready()))

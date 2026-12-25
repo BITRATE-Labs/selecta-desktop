@@ -482,3 +482,64 @@ fn linked_xml_refreshes_only_on_change_and_keeps_last_good_index() -> Result<()>
     assert!(desk.other_library(&startup)?.is_null());
     Ok(())
 }
+
+/// Serato writes each cue into the music file, so every one makes another file.
+#[test]
+fn a_cue_set_here_survives_a_cue_saved_in_serato() -> Result<()> {
+    use exchange::serato::tests::{cue, encode_points, fixture, id3, wav};
+    let (root, desk, _) = profile()?;
+    fixture(&desk.root.join("Imports"));
+    let song = desk.root.join("Imports/Discs/左.wav");
+    let save = |at: u32| {
+        let points = encode_points(&[("CUE", cue(0, at, "Serato"))]);
+        fs::write(&song, wav(1024, &id3(4, &[("Serato Markers2", &points)])))
+    };
+    let library = |method| desk.other_library(&json!({"provider":"serato","method":method}));
+    let open = |desk: &Desk| -> Result<Id> {
+        let edition = desk.native.others.lock()[&Kind::Serato].clone();
+        let mut rows = edition.index.items.iter();
+        let row = rows.find(|(_, i)| i.fields.get("Location").map(Path::new) == Some(&*song));
+        let row = desk.resolve_native(&json!({"key":row.unwrap().0,"epoch":edition.epoch}))?;
+        field(&row, "id")
+    };
+    let cues = |id| -> Vec<u64> {
+        let data = desk.data.lock();
+        let notes = data.catalog.local.get(&id);
+        notes.map_or(vec![], |n| n.cues.iter().map(|c| c.at).collect())
+    };
+    let mut listener = sounds::Listener::default();
+    save(100)?;
+    library("folder")?;
+    let first = open(&desk)?;
+    let mut old = first;
+    desk.change(|data| data.catalog.local_cue(old, 4_800, Some(1), "Mine".into()))?;
+    while listener.turn(&desk) {}
+    for at in [250, 400] {
+        save(at)?;
+        library("refresh")?;
+        let new = open(&desk)?;
+        assert_ne!(new, old);
+        // On the first load, also while music plays.
+        assert_eq!(cues(new), [4_800]);
+        {
+            let data = desk.data.lock();
+            assert!(!data.catalog.visible_edit(old) && data.catalog.visible_edit(new));
+            let bound = data.catalog.collections[&Kind::Serato].ids.values();
+            let item = bound
+                .filter(|b| b.id == new)
+                .find_map(|b| b.enriched.clone());
+            let theirs = serde_json::to_string(&item.unwrap())?;
+            assert!(theirs.contains("Serato"), "{theirs}");
+        }
+        old = new;
+    }
+    // The first file again, as from a backup.
+    save(100)?;
+    library("refresh")?;
+    assert_eq!(open(&desk)?, first);
+    assert_eq!(cues(first), [4_800]);
+    let data = desk.data.lock();
+    assert!(!data.catalog.visible_edit(old) && data.catalog.visible_edit(first));
+    drop(root);
+    Ok(())
+}

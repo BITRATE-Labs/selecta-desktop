@@ -1,7 +1,8 @@
 //! Package review is read-only. Extraction and verification happen before
 //! taking the collection lock. A failed commit drops the temporary files.
 use super::*;
-use playlist_package::{Manifest, apply_analysis, extract, review};
+use playlist_package::{Manifest, extract, review};
+use track_import::admit;
 
 impl Desk {
     pub(super) fn preview_package(&self, file: PathBuf) -> Result<Value> {
@@ -71,7 +72,7 @@ impl Desk {
             .into_iter()
             .map(|e| (e.id, e))
             .collect();
-        let mut updates = HashMap::new();
+        let mut updates = Vec::new();
         let mut seen = BTreeSet::new();
         for (i, row) in manifest.rows.iter().enumerate() {
             if i % 32 == 0 {
@@ -80,41 +81,8 @@ impl Desk {
             if row.id.starts_with("ref:") || !seen.insert(&row.id) {
                 continue;
             }
-            let id = Id::try_from(row.id.clone())?;
-            let current = self.lib.lookup(id).ok();
-            let usable = current.as_ref().is_some_and(|e| e.path.is_file());
-            let bundled = audio.remove(&id);
-            let mut entry = match (usable, bundled) {
-                (true, copy) => {
-                    if let Some(copy) = copy {
-                        fs::remove_file(copy.path)?;
-                    }
-                    if row.analysis.is_none() || self.data.lock().catalog.local.contains_key(&id) {
-                        continue;
-                    }
-                    let mut existing = current.clone().unwrap();
-                    apply_analysis(&mut existing, row)?;
-                    existing
-                }
-                (false, Some(copy)) => copy,
-                (false, None) => continue,
-            };
-            if let Some(old) = &current {
-                // A repaired path must not replace local names or manual edits.
-                entry.title.clone_from(&old.title);
-                entry.artist.clone_from(&old.artist);
-                if let Some(notes) = self.data.lock().catalog.local.get(&id) {
-                    notes.apply(old, &mut entry);
-                }
-            }
-            updates.insert(
-                id,
-                (
-                    entry,
-                    row.analysis.as_ref().map(|a| a.notes.clone()),
-                    current,
-                ),
-            );
+            let copy = audio.remove(&Id::try_from(row.id.clone())?);
+            updates.extend(self.prepare_track(row, copy, None)?);
         }
         self.advance_import(manifest.rows.len(), manifest.rows.len())?;
         self.mode.lock().session()?;
@@ -146,29 +114,8 @@ impl Desk {
         }
         let result = json!({"key":list.key,"name":list.name,"existing":reused});
         let mut entries = self.lib.entries.write();
-        for (id, (_, _, prior)) in &updates {
-            ensure!(
-                entries.get(id).map(|e| (&e.path, e.marks))
-                    == prior.as_ref().map(|e| (&e.path, e.marks)),
-                "Library changed. Review the package again."
-            );
-        }
-        let mut added_notes = Vec::new();
-        let mut offline = Vec::new();
-        let mut keep = false;
-        for (id, (entry, notes, _)) in &updates {
-            keep |= entry.path.starts_with(staging.path());
-            entries.insert(*id, entry.clone());
-            if let Some(notes) = notes
-                && let std::collections::hash_map::Entry::Vacant(slot) = c.local.entry(*id)
-            {
-                slot.insert(notes.clone());
-                added_notes.push(*id);
-            }
-            if c.beatport.unavailable.remove(id) {
-                offline.push(*id);
-            }
-        }
+        let keep = updates.iter().any(|u| u.path().starts_with(staging.path()));
+        let admitted = admit(c, &mut entries, updates)?;
         let mut added_labels = Vec::new();
         for (id, label) in labels {
             if (id.starts_with("ref:")
@@ -185,10 +132,7 @@ impl Desk {
             c.private_lists.insert(list.key.clone());
             c.playlists.insert(0, list);
         }
-        if let Err(err) = self
-            .collection_bytes(&mut data)
-            .and_then(|bytes| self.store_collection(bytes))
-        {
+        if let Err(err) = self.store_collection(&mut data) {
             let c = &mut data.catalog;
             if !reused {
                 let inserted = c.playlists.remove(0);
@@ -197,17 +141,11 @@ impl Desk {
             for id in added_labels {
                 c.playlist_references.remove(&id);
             }
-            for id in added_notes {
-                c.local.remove(&id);
-            }
-            c.beatport.unavailable.extend(offline);
             let mut entries = self.lib.entries.write();
-            for (id, (_, _, prior)) in updates {
-                if let Some(old) = prior {
-                    entries.insert(id, old);
-                } else {
-                    entries.remove(&id);
-                }
+            admitted.undo(c, &mut entries);
+            // An edit made during the save can keep its new track.
+            if entries.values().any(|e| e.path.starts_with(staging.path())) {
+                let _ = staging.keep();
             }
             return Err(err);
         }
@@ -218,7 +156,7 @@ impl Desk {
         drop(serialize);
         self.generation.fetch_add(1, Ordering::Relaxed);
         self.clear_previews();
-        self.prepare_grids(updates.into_keys().collect());
+        self.prepare_grids(admitted.ids());
         Ok(result)
     }
 }

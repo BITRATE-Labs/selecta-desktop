@@ -1,5 +1,7 @@
 //! Only the main webview can request operations on its own window.
-use tauri::WebviewWindow;
+use crate::{desk::Desk, tray::Answer};
+use std::sync::Arc;
+use tauri::{Manager, WebviewWindow};
 
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -13,6 +15,9 @@ pub enum Action {
     Menu,
     ContextMenu,
     Close,
+    /// Answers to the tray prompt. `true` stops asking when idle.
+    KeepInTray(bool),
+    Quit,
 }
 
 #[tauri::command]
@@ -50,6 +55,14 @@ pub fn caption(window: WebviewWindow, action: Action) -> Result<bool, String> {
         Drag => window.start_dragging(),
         // Go through CloseRequested, including the clock guard and recording flush.
         Close => window.close(),
+        KeepInTray(_) | Quit => {
+            // The same CloseRequested path. It reads this answer once.
+            *window.state::<Arc<Desk>>().closing.lock() = Some(match action {
+                KeepInTray(silence) => Answer::Tray { silence },
+                _ => Answer::Quit,
+            });
+            window.close()
+        }
         Menu | ContextMenu => {
             #[cfg(windows)]
             system_menu(&window, matches!(action, ContextMenu))?;

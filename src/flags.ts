@@ -1,4 +1,4 @@
-import { send, complain } from "./api";
+import { send, complain, onSettingsChanged } from "./api";
 
 // The table lives in src-tauri/src/flags.rs. See docs/Feature-flags.md.
 export type Flag =
@@ -13,22 +13,14 @@ export const on = (flag: Flag) => !!features.on[flag];
 export const buildKind = () => features.kind;
 export const loadFeatures = () =>
   send<Features>("features").then((f) => void (features = f), complain);
+// An agent may change an override: read the list again.
+if (typeof window !== "undefined") onSettingsChanged(() => void loadFeatures());
 
 // Testing builds only: overrides apply at the next start.
-export const featureOptions = () => features.list;
-const listeners = new Set<() => void>();
-export function subscribeFeatures(refresh: () => void) {
-  listeners.add(refresh);
-  return () => {
-    listeners.delete(refresh);
-  };
-}
 let saving = false;
-export const savingFeatures = () => saving;
-export async function setFeature(name: Flag, enabled: boolean) {
+async function setFeature(name: Flag, enabled: boolean) {
   if (saving) return;
   saving = true;
-  listeners.forEach((refresh) => refresh());
   try {
     await send("feature_set", { name, on: enabled });
     features.list = features.list.map((f) =>
@@ -38,7 +30,6 @@ export async function setFeature(name: Flag, enabled: boolean) {
     complain(error);
   } finally {
     saving = false;
-    listeners.forEach((refresh) => refresh());
   }
 }
 export const developmentMenu = (): Record<

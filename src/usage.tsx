@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { send, complain } from "./api";
+import { useEffect, useRef, useState } from "react";
+import { send, complain, onSettingsChanged } from "./api";
 import { Pop } from "./widgets";
 import { Icon } from "./icons";
 import { AnalyticsPreferences } from "./analytics-ui";
@@ -34,19 +34,28 @@ function DesktopUsage({ close }: { close: () => void }) {
     [region, locate] = useState<Region>("us"),
     [key, edit] = useState<string>(),
     [busy, working] = useState(false),
-    [error, warn] = useState("");
+    [error, warn] = useState(""),
+    last = useRef<Preferences>(undefined);
   useEffect(() => {
     let mounted = true;
-    send<Preferences>("usage_settings")
-      .then((value) => {
-        if (!mounted) return;
-        load(value);
-        locate(value.region);
-        share(value.enabled);
-      })
-      .catch((e) => warn(String(e)));
+    const read = () =>
+      void send<Preferences>("usage_settings")
+        .then((value) => {
+          if (!mounted) return;
+          // Keep the DJ's unsaved edits: move only fields still as read.
+          const old = last.current;
+          last.current = value;
+          load(value);
+          locate((r) => (!old || r === old.region ? value.region : r));
+          share((e) => (!old || e === old.enabled ? value.enabled : e));
+        })
+        .catch((e) => warn(String(e)));
+    read();
+    // An agent may change consent while this is open.
+    const stop = onSettingsChanged(read);
     return () => {
       mounted = false;
+      stop();
     };
   }, []);
   const configured = key === undefined ? base?.configured : !!key.trim();
@@ -100,7 +109,7 @@ function DesktopUsage({ close }: { close: () => void }) {
                 </p>
               </div>
             </div>
-            <details className="usageProject">
+            <details className="usageProject" data-agent-secret>
               <summary data-id="usage-project">
                 <Icon name="signal" size={16} />
                 {base.configured

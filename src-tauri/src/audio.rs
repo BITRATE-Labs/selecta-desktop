@@ -147,6 +147,15 @@ impl Status {
     pub fn mixing(&self) -> bool {
         self.running || self.continuing
     }
+    /// After a failed switch, keep trying the Windows output that worked before it.
+    fn keep_trying(&mut self, req: &Request) -> bool {
+        if !req.fallback || req.choice.asio.is_some() || !self.continuing {
+            return false;
+        }
+        self.choice = req.choice.clone();
+        self.error = RETRY_NOTICE.into();
+        self.retry_output().is_some()
+    }
 }
 #[derive(Default)]
 pub struct InputProbe {
@@ -246,6 +255,9 @@ impl Backup {
     }
 }
 
+/// The scenario for the tray: no audio thread and no devices.
+pub const TRAY: &str = "tray";
+
 pub struct Audio {
     test_device: Option<virtual_device::Device>,
     trial_times: Option<Receiver<[u64; 3]>>,
@@ -258,6 +270,8 @@ pub struct Audio {
 }
 struct Request {
     choice: Choice,
+    /// Reopening the previous output after a failed switch.
+    fallback: bool,
     done: Option<Sender<Result<()>>>,
 }
 impl Request {
@@ -294,6 +308,19 @@ impl Audio {
         };
         let (tx, rx) = bounded::<Request>(2);
         let status = Arc::new(Mutex::new(Status::default()));
+        if scenario == TRAY {
+            // Nothing receives a request, so no device can ever open.
+            return Self {
+                test_device,
+                trial_times,
+                probe,
+                status,
+                local: Arc::new(Mutex::new(LocalControls::default())),
+                isolated: true,
+                access: Arc::new(Mutex::new(())),
+                tx,
+            };
+        }
         let (ready, opened) = bounded(1);
         let shared = status.clone();
         let local = Arc::new(Mutex::new(LocalControls {
@@ -362,11 +389,12 @@ impl Audio {
                         }
                     };
                     recoverable = false;
-                    let switching = streams.is_some() || *backup.active.lock();
+                    // An ASIO stream has already closed itself by now. Its status has not.
+                    let switching = shared.lock().mixing();
                     drop(streams.take());
-                    if req.choice.asio.is_some() {
-                        backup.stop();
-                    } else if switching {
+                    if switching {
+                        // Hold the room, recording and decks on one clock until
+                        // the new device renders its first block.
                         backup.start();
                     }
                     {
@@ -379,9 +407,11 @@ impl Audio {
                         };
                     }
                     let result = if req.choice.asio.is_some() {
-                        asio::run(&req, &source, &shared, &controls, &rx).map(|following| {
-                            next = following;
-                        })
+                        asio::run(&req, &source, &shared, &controls, &rx, &backup).map(
+                            |following| {
+                                next = following;
+                            },
+                        )
                     } else {
                         open(
                             req.choice.clone(),
@@ -413,8 +443,9 @@ impl Audio {
                         .into();
                         x.error = format!("{e}. Cue muted. Retry in Audio.");
                         x.choice.asio = None;
+                        recoverable = x.keep_trying(&req);
                         controls.lock().mic = 0;
-                        req.answer(Err(anyhow::anyhow!("{}", x.error)));
+                        req.answer(Err(e));
                     }
                 }
             })
@@ -426,6 +457,7 @@ impl Audio {
         } else {
             let _ = tx.send(Request {
                 choice: Choice::default(),
+                fallback: false,
                 done: None,
             });
         }
@@ -446,6 +478,12 @@ impl Audio {
     pub fn mic_enabled(&self) -> bool {
         let s = self.status.lock();
         !s.choice.microphone.is_empty() || s.choice.asio.as_ref().is_some_and(|p| p.mic.is_some())
+    }
+    /// A microphone or line input that can be heard now.
+    pub fn input_live(&self) -> bool {
+        let local = *self.local.lock();
+        (local.mic > 0 && self.mic_enabled())
+            || (0..DECKS).any(|i| local.input[i] == 1 && self.input_enabled(i))
     }
     pub fn input_enabled(&self, i: usize) -> bool {
         self.status
@@ -510,7 +548,17 @@ impl Audio {
         }
         thread::spawn(move || asio::inspect(&name))
             .join()
-            .map_err(|_| anyhow::anyhow!("ASIO inspection failed"))?
+            .unwrap_or_else(|_| bail!("ASIO inspection failed"))
+            .map_err(|e| self.unchanged(e))
+    }
+    /// The new driver failed before the working output was closed.
+    fn unchanged(&self, why: anyhow::Error) -> anyhow::Error {
+        let s = self.status.lock();
+        if s.running {
+            kept(&s.choice, &why)
+        } else {
+            why
+        }
     }
     /// List the Windows outputs again, for one plugged in after launch.
     /// The open streams are untouched.
@@ -536,12 +584,18 @@ impl Audio {
         s.microphones = inputs;
         Ok(())
     }
-    pub fn change(&self, c: Choice) -> Result<()> {
+    /// `ready` runs after any driver check, just before the working output closes.
+    pub fn change(&self, c: Choice, ready: impl Fn() -> Result<()>) -> Result<()> {
         let _guard = self.access.lock();
         ensure!(
             !c.speaker_cue || (c.asio.is_none() && c.phones.is_empty() && c.pair == 0),
             "Choose one cue output"
         );
+        let previous = {
+            let s = self.status.lock();
+            // A lost Windows output that is being retried counts too.
+            (s.running || s.retry_output().is_some()).then(|| s.choice.clone())
+        };
         if let Some(ref p) = c.asio {
             ensure!(
                 crate::flags::on(crate::flags::Flag::Asio),
@@ -561,22 +615,52 @@ impl Audio {
                     .as_ref()
                     .is_none_or(|a| a.device.driver != p.device.driver)
                 {
-                    asio::check_driver(p)?;
+                    asio::check_driver(p).map_err(|e| self.unchanged(e))?;
                 }
             }
         }
+        ready()?;
         // A fresh physical switch or explicit UI action is required after
         // arming a new microphone route.
         microphone::mute(&self.local);
+        let Err(e) = self.request(c, false) else {
+            return Ok(());
+        };
+        let Some(previous) = previous else {
+            bail!("{e}. Cue muted. Retry in Audio.")
+        };
+        if let Err(again) = self.request(previous.clone(), true) {
+            if self.status.lock().retry_output().is_some() {
+                bail!("{e}. Selecta keeps trying {}.", previous.main)
+            }
+            bail!("{e}. The previous output did not reopen ({again}). Choose one in Audio.")
+        }
+        Err(kept(&previous, &e))
+    }
+    fn request(&self, choice: Choice, fallback: bool) -> Result<()> {
         let (done, rx) = bounded(1);
         self.tx
             .try_send(Request {
-                choice: c,
+                choice,
+                fallback,
                 done: Some(done),
             })
             .map_err(|_| anyhow::anyhow!("Wait for audio setup"))?;
         rx.recv().context("Audio setup stopped")?
     }
+}
+
+fn kept(previous: &Choice, why: &anyhow::Error) -> anyhow::Error {
+    let name = match &previous.asio {
+        Some(p) => &p.device.driver,
+        None if previous.main.is_empty() => "the previous output",
+        None => &previous.main,
+    };
+    let why = why.to_string();
+    anyhow::anyhow!(
+        "Still playing through {name} because the new output did not open: {}.",
+        why.trim_end_matches('.')
+    )
 }
 
 struct TrialOutput {
@@ -1062,6 +1146,174 @@ mod tests {
     }
 
     use super::*;
+    /// Control surface only. The closure stands in for the device thread.
+    fn fake(
+        choice: Choice,
+        mut open: impl FnMut(&Choice) -> Result<()> + Send + 'static,
+    ) -> (Audio, Receiver<Choice>) {
+        let (tx, rx) = bounded::<Request>(2);
+        let (seen, log) = bounded(8);
+        let status = Arc::new(Mutex::new(Status {
+            running: true,
+            choice,
+            ..Default::default()
+        }));
+        let shared = status.clone();
+        thread::spawn(move || {
+            while let Ok(req) = rx.recv() {
+                *shared.lock() = Status::default();
+                let result = open(&req.choice);
+                if result.is_ok() {
+                    let mut s = shared.lock();
+                    s.running = true;
+                    s.choice = req.choice.clone();
+                } else {
+                    let mut s = shared.lock();
+                    s.continuing = true;
+                    s.keep_trying(&req);
+                }
+                seen.send(req.choice.clone()).unwrap();
+                req.answer(result);
+            }
+        });
+        let audio = Audio {
+            test_device: None,
+            trial_times: None,
+            probe: None,
+            status,
+            local: Default::default(),
+            isolated: true,
+            access: Default::default(),
+            tx,
+        };
+        (audio, log)
+    }
+    fn windows() -> Choice {
+        Choice {
+            main: "Speakers".into(),
+            phones: "Shure".into(),
+            ..Default::default()
+        }
+    }
+    fn virtual_asio() -> Choice {
+        Choice {
+            asio: Some(asio::Patch {
+                device: asio::simulated(),
+                frames: 240,
+                master: 0,
+                phones: Some(1),
+                booth: None,
+                channels: [None; DECKS],
+                mic: None,
+            }),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn failed_asio_open_returns_to_the_previous_outputs_and_says_why() {
+        let (audio, log) = fake(windows(), |c| {
+            ensure!(c.asio.is_none(), "The driver is busy.");
+            Ok(())
+        });
+        let why = audio.change(virtual_asio(), || Ok(())).unwrap_err();
+        assert_eq!(
+            why.to_string(),
+            "Still playing through Speakers because the new output did not open: The driver is busy."
+        );
+        assert!(log.recv().unwrap().asio.is_some());
+        let back = log.recv().unwrap();
+        assert_eq!(
+            (back.main, back.phones),
+            ("Speakers".into(), "Shure".into())
+        );
+        assert!(audio.status.lock().running);
+        assert!(log.try_recv().is_err());
+    }
+
+    #[test]
+    fn failed_windows_open_returns_to_asio() {
+        let (audio, _log) = fake(virtual_asio(), |c| {
+            ensure!(c.asio.is_some(), "Output unavailable");
+            Ok(())
+        });
+        assert!(audio.change(windows(), || Ok(())).is_err());
+        assert!(audio.status.lock().choice.asio.is_some());
+    }
+
+    #[test]
+    fn a_lost_windows_output_is_still_retried_after_a_failed_asio_switch() {
+        let (audio, log) = fake(windows(), |_| bail!("Unplugged"));
+        {
+            let mut s = audio.status.lock();
+            s.running = false;
+            s.continuing = true;
+        }
+        let why = audio.change(virtual_asio(), || Ok(())).unwrap_err();
+        assert_eq!(why.to_string(), "Unplugged. Selecta keeps trying Speakers.");
+        assert!(log.recv().unwrap().asio.is_some());
+        assert_eq!(log.recv().unwrap().main, "Speakers");
+        let retry = audio.status.lock().retry_output().unwrap();
+        assert_eq!(
+            (retry.main, retry.phones),
+            ("Speakers".into(), "Shure".into())
+        );
+        // An output the DJ chose that never opened is not retried.
+        let (audio, _log) = fake(virtual_asio(), |_| bail!("Unplugged"));
+        assert!(audio.change(windows(), || Ok(())).is_err());
+        assert!(audio.status.lock().retry_output().is_none());
+    }
+
+    #[test]
+    fn a_failure_before_the_switch_says_what_still_plays() {
+        let (audio, _log) = fake(windows(), |_| Ok(()));
+        let why = || anyhow::anyhow!("Could not open DDJ-FLX10.");
+        assert_eq!(
+            audio.unchanged(why()).to_string(),
+            "Still playing through Speakers because the new output did not open: Could not open DDJ-FLX10."
+        );
+        audio.status.lock().running = false;
+        assert_eq!(
+            audio.unchanged(why()).to_string(),
+            "Could not open DDJ-FLX10."
+        );
+    }
+
+    #[test]
+    fn a_deck_started_during_the_driver_check_keeps_the_output() {
+        let (audio, log) = fake(windows(), |_| Ok(()));
+        let busy = || bail!("Decks started playing. Audio unchanged.");
+        assert!(audio.change(virtual_asio(), busy).is_err());
+        assert!(log.try_recv().is_err());
+        assert_eq!(audio.status.lock().choice.main, "Speakers");
+    }
+
+    #[test]
+    fn first_asio_block_takes_the_clock_from_the_backup() {
+        let route = two_signals();
+        let Source::Live(live) = route.lock().clone() else {
+            unreachable!()
+        };
+        let backup = Backup::new(route.clone());
+        backup.start();
+        let began = Instant::now();
+        while live.lock().mix.frame < 960 {
+            assert!(began.elapsed() < Duration::from_secs(5), "mix froze");
+            thread::sleep(Duration::from_millis(2));
+        }
+        let patch = virtual_asio().asio.unwrap();
+        let mut buffers = duplex::Simulation::new(&patch);
+        let mut pump = duplex::Pump::new(route, patch, Default::default());
+        pump.handoff = Some(backup.clone());
+        pump.run(&mut buffers);
+        assert!(!*backup.active.lock());
+        let at = live.lock().mix.frame;
+        thread::sleep(Duration::from_millis(25));
+        assert_eq!(live.lock().mix.frame, at);
+        pump.run(&mut buffers);
+        assert_eq!(live.lock().mix.frame, at + 240);
+    }
+
     fn sine(t: f64, hz: f64) -> f32 {
         (0.25 * (std::f64::consts::TAU * hz * t / HZ).sin()) as f32
     }

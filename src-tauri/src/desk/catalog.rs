@@ -5,11 +5,15 @@ mod external;
 mod folders;
 pub(super) mod grids;
 mod group;
+pub(super) mod offer;
 pub(super) mod playlist_package;
+mod privacy;
 pub(crate) mod rekordbox;
 pub(super) mod single;
+pub(super) mod sounds;
 #[cfg(test)]
 mod tests;
+mod track_import;
 use super::*;
 use crate::exchange::{self, Cue, Linked, List, Prepared};
 use crossbeam_channel::{Sender, bounded};
@@ -17,7 +21,7 @@ use selecta_desk::catalog::{self as shared, Local, cue_basis};
 #[cfg(test)]
 use selecta_desk::catalog::{CueBasis, CueStyle, Ink, Notes, Symbol, nearest_memory_beat};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet, HashSet},
     io::{BufRead, BufReader, Write},
     path::Path,
     thread,
@@ -46,6 +50,28 @@ pub(super) struct Catalog {
     playlist_references: HashMap<String, HashMap<String, String>>,
     private_lists: BTreeSet<String>,
     private_tracks: BTreeSet<String>,
+    /// Later versions of private files, and linked rows, each with the
+    /// private track or playlist that covers it. See `privacy`.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    private_from: BTreeMap<String, String>,
+    /// Versions the DJ unlocked although an earlier one is still private.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    unlocked_tracks: BTreeSet<String>,
+    /// Other paths where a track's exact file was seen, as `lookup_key`s.
+    #[serde(skip_serializing_if = "HashMap::is_empty")]
+    copies: HashMap<Id, BTreeSet<String>>,
+    /// Paths and marks as `settle_privacy` last saw them.
+    #[serde(skip)]
+    last_paths: HashMap<Id, PathBuf>,
+    #[serde(skip)]
+    last_marked: Option<HashSet<String>>,
+    /// Older versions of files that changed on disk, each with the track that
+    /// has its cues and playlists now. Their rows stay, out of sight.
+    #[serde(skip_serializing_if = "HashMap::is_empty")]
+    replaced: HashMap<Id, Id>,
+    /// Those whose own cues didn't move, because the newer file had some.
+    #[serde(skip_serializing_if = "HashSet::is_empty")]
+    apart: HashSet<Id>,
     pub(super) previews_off: bool,
     jumps: [i16; 8],
     jumps2: [i16; 8],
@@ -67,6 +93,13 @@ impl Default for Catalog {
             playlist_references: HashMap::new(),
             private_lists: BTreeSet::new(),
             private_tracks: BTreeSet::new(),
+            private_from: BTreeMap::new(),
+            unlocked_tracks: BTreeSet::new(),
+            copies: HashMap::new(),
+            last_paths: HashMap::new(),
+            last_marked: None,
+            replaced: HashMap::new(),
+            apart: HashSet::new(),
             previews_off: false,
             jumps: selecta_desk::JUMPS[0],
             jumps2: selecta_desk::JUMPS[1],
@@ -162,6 +195,21 @@ impl Catalog {
             .iter()
             .chain(self.sources().flat_map(|l| &l.lists))
     }
+    /// Every playlist, own ones first, and whether a linked library owns it.
+    pub(super) fn with_linked(&self) -> Vec<(&List, bool)> {
+        let own = self.playlists.iter().map(|l| (l, false));
+        own.chain(self.sources().flat_map(|s| &s.lists).map(|l| (l, true)))
+            .collect()
+    }
+    pub(super) fn is_private(&self, key: &str) -> bool {
+        self.private_lists.contains(key)
+    }
+    /// Title and artist of a streaming row.
+    pub(super) fn reference_label(&self, id: &str) -> (Option<String>, Option<String>) {
+        let label = self.playlist_references.get(id);
+        let get = |key: &str| label.and_then(|l| l.get(key).cloned());
+        (get("title"), get("artist"))
+    }
     pub(super) fn public_lists(&self) -> impl Iterator<Item = &List> {
         self.lists()
             .filter(|l| !self.private_lists.contains(&l.key))
@@ -191,7 +239,7 @@ impl Catalog {
         list.ids.clone()
     }
     pub(super) fn visible_edit(&self, id: Id) -> bool {
-        if self.beatport.unavailable.contains(&id) || self.protected(id) {
+        if self.beatport.unavailable.contains(&id) || self.protected(id) || self.retired(id) {
             return false;
         }
         let key = id.to_string();
@@ -204,16 +252,8 @@ impl Catalog {
     // playlist is scanned once, even when browsing the whole collection.
     pub(super) fn excluded_edits(&self) -> std::collections::HashSet<String> {
         let mut excluded = self.inactive_edits();
-        excluded.extend(self.private_tracks.iter().cloned());
+        excluded.extend(self.private_ids());
         excluded.extend(self.beatport.unavailable.iter().map(Id::to_string));
-        for list in self.lists().filter(|l| self.private_lists.contains(&l.key)) {
-            excluded.extend(list.ids.iter().cloned());
-        }
-        for (k, id) in self.added_tracks() {
-            if self.private_lists.contains(k) {
-                excluded.insert(id.to_string());
-            }
-        }
         excluded
     }
     fn inactive_edits(&self) -> std::collections::HashSet<String> {
@@ -233,46 +273,12 @@ impl Catalog {
                 }
             }
         }
+        let old = self.replaced.keys().filter(|id| self.retired(**id));
+        inactive.extend(old.map(Id::to_string));
         inactive
-    }
-    pub(super) fn protected(&self, id: Id) -> bool {
-        if self.private_lists.is_empty() && self.private_tracks.is_empty() {
-            return false;
-        }
-        if self
-            .added_tracks()
-            .any(|(key, track)| track == id && self.private_lists.contains(key))
-        {
-            return true;
-        }
-        let id = id.to_string();
-        self.private_tracks.contains(&id)
-            || self
-                .lists()
-                .any(|l| self.private_lists.contains(&l.key) && l.ids.contains(&id))
     }
     pub(super) fn automatic(&self, id: Id) -> bool {
         !self.previews_off && !self.protected(id)
-    }
-    fn privacy(&mut self, v: &Value, lib: &Library) -> Result<()> {
-        let private: bool = field(v, "private")?;
-        let (set, value) = if let Some(key) = v["key"].as_str() {
-            ensure!(
-                self.lists().any(|l| l.key == key),
-                "Select an existing playlist"
-            );
-            (&mut self.private_lists, key.to_string())
-        } else {
-            let id = field(v, "id")?;
-            lib.lookup(id)?;
-            (&mut self.private_tracks, id.to_string())
-        };
-        if private {
-            set.insert(value);
-        } else {
-            set.remove(&value);
-        }
-        Ok(())
     }
     fn list(&mut self, v: &Value, lib: &Library, originals: Option<&[List]>) -> Result<String> {
         use selecta_room::playlists::Edit;
@@ -311,6 +317,8 @@ pub(super) struct Importing {
 #[derive(Default)]
 struct Tally {
     totals: HashMap<Id, u64>,
+    /// Plays of the older versions of a file, by its current track.
+    earlier: HashMap<Id, u64>,
     // Always include recent changes. Readbacks from two windows cannot consume each other's updates.
     recent: VecDeque<(Id, u64)>,
     error: Option<String>,
@@ -348,13 +356,32 @@ impl Plays {
                     }
                     let n = ledger.totals.entry(id).or_default();
                     *n += 1;
-                    let total = *n;
+                    let mut total = *n;
+                    total += ledger.earlier.get(&id).copied().unwrap_or_default();
                     ledger.recent.retain(|(token, _)| *token != id);
                     ledger.recent.push_front((id, total));
                     ledger.recent.truncate(8);
                 }
             })?;
         Ok(Self { tx, record })
+    }
+    /// Count plays of a replaced file with the track that has its place now.
+    pub fn follow(&self, replaced: &HashMap<Id, Id>) {
+        let mut ledger = self.record.lock();
+        let mut earlier = HashMap::new();
+        for old in replaced.keys() {
+            *earlier.entry(sounds::current(replaced, *old)).or_default() +=
+                ledger.totals.get(old).copied().unwrap_or_default();
+        }
+        ledger.earlier = earlier;
+    }
+    fn totals(&self) -> HashMap<Id, u64> {
+        let ledger = self.record.lock();
+        let mut totals = ledger.totals.clone();
+        for (id, n) in ledger.earlier.iter().filter(|(_, n)| **n > 0) {
+            *totals.entry(*id).or_default() += n;
+        }
+        totals
     }
 }
 
@@ -364,6 +391,10 @@ impl Desk {
         let pending = *self.native.pending.lock();
         if pending.iter().any(Option::is_some) {
             v["checking"] = json!(pending.map(|p| p.is_some()))
+        }
+        let copying = std::array::from_fn::<_, DECKS, _>(|side| self.awaits_copy(side));
+        if copying.contains(&true) {
+            v["copying"] = json!(copying);
         }
         v["importing"] = json!(*self.importing.lock());
         if let Some(progress) = self.grid_jobs.lock().status() {
@@ -407,6 +438,10 @@ impl Desk {
             let view = json!({"links":data.links,"catalog":catalog,"generation":self.generation.load(Ordering::Relaxed)});
             (view, songs)
         };
+        // Only the privacy rule needs these.
+        if let Some(catalog) = view["catalog"].as_object_mut() {
+            catalog.remove("copies");
+        }
         if self.discovery.personal {
             // An older install may already have saved a practice take.
             // Keep those edits available to its replay, outside the browser.
@@ -419,7 +454,7 @@ impl Desk {
         view["practice"] = json!(self.practice_ids);
         view["root"] = json!(self.root);
         view["qa"] = json!(self.qa);
-        view["totals"] = json!(self.plays.record.lock().totals);
+        view["totals"] = json!(self.plays.totals());
         view["discovery"] = json!(self.discovery);
         view["changed"] =
             json!(self.data.lock().catalog.linked.as_ref().is_some_and(
@@ -602,15 +637,16 @@ impl Desk {
             import.source.missing=import.source.items.values().filter(|i|!i.issue.is_empty()).count();
             let report = json!({"items":import.source.items.len(),"lists":import.source.lists.len(),"missing":import.source.missing,"skipped":import.source.skipped_refs});
             let _guard=self.native.resolving.lock();
-            {
-                let mut data=self.data.lock();
+            let saved=self.change(|data| {
                 data.catalog.merge(&self.lib, import);
                 // Keep the previous exact identities across an XML detour.
                 // A native reconnect rechecks path and stamp before reusing them.
                 if method!="refresh" && method!="rebind" { data.catalog.source_paused=false; }
-            }
+                Ok(())
+            });
             self.native.clear();
-            self.persist_library()?;
+            saved?;
+            self.generation.fetch_add(1, Ordering::Relaxed);
             Ok(report)
         })
     }
@@ -649,7 +685,7 @@ impl Desk {
             shared::hot_pad(&mut data.catalog.local, &imported, i, d, pad, shift)?
         };
         if jump.is_none() {
-            self.persist_library()?;
+            self.save_soon();
         }
         Ok(jump)
     }
@@ -667,10 +703,9 @@ impl Desk {
         let d = self.prepared(i)?;
         ensure!(d.id == id && d.rev == rev, "Track changed. Press again.");
         if shared::memory_cue(&mut self.data.lock().catalog.local, &d)? {
-            self.persist_library()
-        } else {
-            Ok(())
+            self.save_soon();
         }
+        Ok(())
     }
     fn cue_action(&self, v: &Value) -> Result<()> {
         let i = field::<usize>(v, "side")?;
@@ -701,15 +736,31 @@ impl Desk {
             "xml" => return self.import_source(v),
             "cancel_xml" | "cancel_import" => self.importing.lock().cancel = true,
             "privacy" | "previews" => {
-                {
-                    let mut data = self.data.lock();
+                // Locking a track locks every copy of its sound. Unlocking
+                // speaks for one file only.
+                let track = (cmd == "privacy")
+                    .then(|| field::<Id>(v, "id").ok())
+                    .flatten();
+                let copies = track
+                    .filter(|_| v["private"] == true)
+                    .map_or_else(Vec::new, |id| self.same_sound(id));
+                if let Some(id) = track.filter(|_| v["private"] == false) {
+                    self.sounds.settle(&[id]);
+                    // The background reader tries again if this fails.
+                    let _ = self.sounds.save(&self.root);
+                }
+                self.change(|data| {
                     if cmd == "privacy" {
-                        data.catalog.privacy(v, &self.lib)?
+                        data.catalog
+                            .privacy(v, &self.lib, &self.native.editions())?;
+                        let copies = copies.iter().map(Id::to_string);
+                        data.catalog.private_tracks.extend(copies);
                     } else {
                         data.catalog.previews_off = !field::<bool>(v, "enabled")?;
                     }
-                }
-                self.persist_library()?;
+                    Ok(())
+                })?;
+                self.generation.fetch_add(1, Ordering::Relaxed);
                 self.clear_previews();
             }
             "playlist" => {
@@ -720,14 +771,13 @@ impl Desk {
                 {
                     return self.copy_playlist(v);
                 }
-                let key = self.data.lock().catalog.list(v, &self.lib, None)?;
+                let key = self.change(|data| data.catalog.list(v, &self.lib, None))?;
                 if v["action"] == "place" {
-                    self.save()?;
                     let mut last = self.last_placement.lock();
                     let generation = self.generation.fetch_add(1, Ordering::Release) + 1;
                     *last = Some((generation, key.clone()));
                 } else {
-                    self.persist_library()?;
+                    self.generation.fetch_add(1, Ordering::Relaxed);
                 }
                 self.clear_previews();
                 if v["action"] == "create" {

@@ -46,6 +46,8 @@ impl Buffers for Simulation {
 const CHUNK: usize = 240;
 pub(super) struct Pump {
     pub desktop: desktop_cue::Bus,
+    /// The silent clock that kept the mix running while this driver opened.
+    pub handoff: Option<Backup>,
     source: Route,
     patch: Patch,
     settings: Arc<Mutex<LocalControls>>,
@@ -64,6 +66,7 @@ impl Pump {
         let local = *settings.lock();
         Self {
             desktop: Default::default(),
+            handoff: None,
             source,
             inputs: DeviceRate::new(patch.device.rate, RATE),
             outputs: DeviceRate::new(RATE, patch.device.rate),
@@ -87,6 +90,9 @@ impl Pump {
         }
     }
     pub fn run(&mut self, buffers: &mut impl Buffers) {
+        if let Some(clock) = self.handoff.take() {
+            clock.stop();
+        }
         let frames = buffers.frames();
         for i in 0..self.patch.device.outputs.len() {
             buffers.output(i).fill(0.)

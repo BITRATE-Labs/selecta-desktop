@@ -84,8 +84,7 @@ export function ClipEditor({ name, at, s, close }: Props) {
   const previewAllowed =
     !!s.review ||
     s.audio.separate ||
-    (!s.record &&
-      (!s.room || s.room.role === "solo") &&
+    ((!s.room || s.room.role === "solo") &&
       !s.view.board.decks.some((d) => d.playing));
   function changed() {
     if (playing && source) {

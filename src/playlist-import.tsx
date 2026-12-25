@@ -73,6 +73,7 @@ export function PlaylistSource({
           </button>
           <button
             disabled={!!busy}
+            data-agent-secret
             onClick={() =>
               void load("Finish sign-in in your browser…", () => browse(true))
             }

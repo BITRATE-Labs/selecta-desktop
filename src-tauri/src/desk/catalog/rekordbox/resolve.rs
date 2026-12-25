@@ -104,7 +104,15 @@ impl Desk {
             exchange::stamp(path)? == stamp,
             "Track changed while reading its markers"
         );
-        let _select = self.native.resolving.lock();
+        // Serato writes each cue into the file. Its older version may have the
+        // DJ's own cues, which must be here for this load.
+        let changed = Entry::clone(&row);
+        let new = self.lib.lookup(row.id).is_err()
+            || self.data.lock().catalog.replaced().contains_key(&row.id);
+        if new {
+            self.listen_now(&[row.clone()], false, &|| true, |_, _| Ok(()))?;
+        }
+        let select = self.native.resolving.lock();
         self.native.by_epoch(epoch)?;
         let mut bindings = {
             let data = self.data.lock();
@@ -134,6 +142,20 @@ impl Desk {
             edition.missing,
         );
         self.commit_index(edition, bindings, linked, vec![row], false, None)?;
+        drop(select);
+        if new {
+            let kept = self.follow_sounds(sounds::Arrival {
+                files: vec![changed],
+                new: HashSet::from([id]),
+                unasked: false,
+            });
+            match kept {
+                Ok(0) => (),
+                Ok(n) => self.warn(sounds::kept_line(n)),
+                // The track is here. The background reader tries again.
+                Err(e) => self.warn(format!("Could not save your library. {e}")),
+            }
+        }
         Ok(json!(self.lib.lookup(id)?))
     }
 }
@@ -270,6 +292,7 @@ impl Desk {
             "This deck is occupied"
         );
         pending[side] = Some(ticket);
+        self.drop_copy(side);
         Ok(Reservation {
             side,
             before: rev,
@@ -312,7 +335,7 @@ impl Desk {
         change.mute_on_load = v["muteOnLoad"] == true;
         change.start_at_zero = v["startAtZero"] == true;
         change.marks = Some(row.marks);
-        self.submit_control(s, change, approval)?;
+        self.smart_load(v, || self.submit_control(s, change, approval))?;
         Ok(json!(row.id))
     }
 }

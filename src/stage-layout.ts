@@ -12,6 +12,8 @@ export const contents = [
   "clip",
   // A composed VJ picture driven by the decks; `style` picks which.
   "show",
+  // A live GPU scene from src/shader/scenes; `scene` names its file.
+  "shader",
   // Master spectrum bars, a deck-colour field, a mini DJ + VJ view.
   "spectrum",
   "wash",
@@ -85,6 +87,8 @@ export type Zone = {
   style: (typeof styles)[number];
   /** show: 0-7, shifts the look by phrase so neighbours differ. */
   variant: number;
+  /** shader: which scene, or "auto" for the director. `part` of `parts` cuts one picture across screens. */
+  scene: string;
   /** spectrum: bar count, 6-30. */
   bands: number;
   /** wash: which band drives the brightness. */
@@ -203,7 +207,7 @@ export function parseLayout(input: unknown): Layout {
       const scroll = z.scroll ?? "left";
       if (scroll !== "left" && scroll !== "down")
         at('scroll must be "left" or "down".');
-      const parts = z.parts ?? 2,
+      const parts = z.parts ?? (content === "shader" ? 1 : 2),
         part = z.part ?? 0;
       const whole = (n: unknown): n is number =>
         finite(n) && Number.isInteger(n) && n >= 0;
@@ -285,13 +289,20 @@ export function parseLayout(input: unknown): Layout {
       const effects = z.effects ?? "off";
       if (!visualEffects.includes(effects as VisualEffect))
         at("effects must be one of " + visualEffects.join(", ") + ".");
-      const intensity = z.intensity ?? defaultIntensity;
+      const intensity =
+        z.intensity ?? (content === "shader" ? 1 : defaultIntensity);
       if (!finite(intensity) || intensity < 0 || intensity > 1)
         at("intensity must be between 0 and 1.");
       const flashes = z.flashes ?? false;
       if (typeof flashes !== "boolean") at("flashes must be true or false.");
       if (!styles.includes(style as Zone["style"]))
         at("style must be one of " + styles.join(", ") + ".");
+      const scene = z.scene ?? (content === "shader" ? "auto" : "");
+      if (
+        typeof scene !== "string" ||
+        (content === "shader" && !/^[a-z0-9-]{1,40}$/.test(scene))
+      )
+        at("scene must name a shader scene.");
       const variant = z.variant ?? 0;
       if (!whole(variant) || variant > 7)
         at("variant must be a whole number 0-7.");
@@ -347,6 +358,7 @@ export function parseLayout(input: unknown): Layout {
         color: typeof color === "string" ? color : "#000000",
         style: style as Zone["style"],
         variant: whole(variant) ? variant : 0,
+        scene: typeof scene === "string" ? scene : "",
         bands: whole(bands) ? bands : 30,
         band: band as Zone["band"],
         split: split as Zone["split"],

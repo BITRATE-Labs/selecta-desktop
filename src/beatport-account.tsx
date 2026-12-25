@@ -141,6 +141,7 @@ export function BeatportSignIn({
           <button
             className="primary"
             data-id={inline ? "bp-sign-here" : "bp-connect"}
+            data-agent-secret
             disabled={busy}
             onClick={connect}
           >

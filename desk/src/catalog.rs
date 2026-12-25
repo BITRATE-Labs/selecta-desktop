@@ -22,6 +22,9 @@ pub struct Cue {
     pub end: Option<u64>,
     pub slot: Option<usize>,
     pub kind: String,
+    /// The look an imported cue arrived with. The DJ's own choice wins.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub art: Option<CueStyle>,
 }
 
 #[derive(Clone, Copy, Ord, PartialOrd, Eq, PartialEq, Debug, Serialize, Deserialize)]
@@ -65,7 +68,7 @@ pub struct CueStyle {
     pub ink: Ink,
     pub icon: Symbol,
 }
-#[derive(Clone, Default, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Notes {
     // Older profiles only recorded that an edit was made. In this case
     // keep their complete row until we can distinguish the original fields.
@@ -86,6 +89,51 @@ pub struct Notes {
     pub phrase_anchor: Option<u64>,
 }
 impl Notes {
+    /// Add what an older version of the same recording had and this one
+    /// doesn't. True if cues or phrases already here kept the older ones out.
+    pub fn inherit(&mut self, older: &Notes, old: &Entry, new: &mut Entry) -> bool {
+        let fields: BTreeSet<_> = [
+            Field::Title,
+            Field::Artist,
+            Field::Key,
+            Field::Grid,
+            Field::Phrases,
+            Field::Cue,
+            Field::Drop,
+        ]
+        .into_iter()
+        .filter(|f| older.keeps(*f) && !self.keeps(*f))
+        .collect();
+        if !fields.is_empty() {
+            let part = Notes {
+                manual: true,
+                pinned: fields,
+                ..Default::default()
+            };
+            part.apply(old, new);
+            self.manual = true;
+            self.pinned.extend(part.pinned);
+        }
+        let mut stayed = false;
+        if self.cues.is_empty() {
+            self.cues.clone_from(&older.cues);
+            self.hidden.extend(older.hidden.iter().cloned());
+            for (key, style) in &older.styles {
+                self.styles.entry(key.clone()).or_insert(*style);
+            }
+        } else {
+            stayed |= !older.cues.is_empty() && older.cues != self.cues;
+        }
+        if self.phrases.is_none() {
+            self.phrases.clone_from(&older.phrases);
+            self.primary_drop = older.primary_drop;
+            self.phrase_anchor = older.phrase_anchor;
+        } else {
+            stayed |= older.phrases.as_ref().is_some_and(|p| !p.is_empty())
+                && older.phrases != self.phrases;
+        }
+        stayed
+    }
     pub fn remember(&mut self, before: &Entry, after: &Entry) {
         if self.manual && self.pinned.is_empty() {
             return;
@@ -518,6 +566,7 @@ pub fn add_cue(
         end: None,
         slot,
         kind: "cue".into(),
+        art: None,
     });
     notes.cues.sort_by_key(|c| c.at);
     Ok(())

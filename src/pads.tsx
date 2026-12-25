@@ -215,7 +215,7 @@ export function PerformancePads({
           const n = index + page * 8;
           const jump = shifted ? -value : value;
           const hot = bank === "hot" ? hotCue(song, n) : undefined;
-          const art = hot && song?.mine?.styles?.[hot.key];
+          const art = hot && (song?.mine?.styles?.[hot.key] ?? hot.art);
           const beats = 2 ** index / (page ? 16 : 1);
           const pitch = notes[n];
           const pad = index + (bank === "fx2" ? 8 : 0);

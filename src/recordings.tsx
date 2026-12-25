@@ -277,8 +277,11 @@ export function RecordingSettings({
   setPerformance,
   close,
   external,
+  open,
 }: ReturnType<typeof useRecordingFormat> & {
   close: () => void;
+  // A recording is open now, so changes wait for the next one.
+  open: boolean;
   external: boolean;
 }) {
   const replay = format !== "audio",
@@ -296,8 +299,9 @@ export function RecordingSettings({
             : "Practice stays out of live history. Mark Mix still counts."}
         </p>
         <p>
-          Record starts immediately when you press it. Choose what this computer
-          saves.
+          {open
+            ? "Changes apply to your next recording."
+            : "Record starts immediately when you press it. Choose what this computer saves."}
         </p>
         <label className="check">
           <input

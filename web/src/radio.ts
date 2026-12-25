@@ -1,4 +1,38 @@
-import type { DeckView } from "./room";
+import type { DeckView, RoomView } from "./room";
+import type { Levels } from "../../src/api";
+import { anchor, position, type Anchor } from "../../src/transport-view.ts";
+
+// The listener's songs on the mixer clock (src/listen-waves.tsx). A view
+// arrives ten times a second; the desktop's anchor steadies them. `heard` is
+// when its frame reaches the speakers.
+type Moving = Pick<RoomView, "frame" | "master" | "decks">;
+export type Mix = Anchor & { view: Moving };
+export function follow(
+  previous: Mix | undefined,
+  view: Moving,
+  heard: number,
+): Mix {
+  const levels = { master: view.master } as Levels;
+  const packet = { at: view.frame, decks: view.decks, levels };
+  return { ...anchor(previous, packet, heard), view };
+}
+export function audible(mix: Mix | undefined, t: number) {
+  if (!mix || t - mix.when > 600) return;
+  return {
+    master: mix.view.master,
+    decks: mix.view.decks.map((d, i) => ({
+      id: d.length ? d.id : "",
+      playing: d.playing,
+      level: d.level,
+      length: d.length,
+      pos: position(d, t - mix.when, d.length, mix.history?.[i]),
+    })),
+  };
+}
+export function songOf(decks: DeckView[], id: string) {
+  const d = decks.find((d) => d.id === id && d.card === id);
+  return d && { title: trackTitle(d.title ?? "", d.artist), artist: d.artist };
+}
 
 export type RadioFrame = {
   channels: {

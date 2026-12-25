@@ -26,6 +26,9 @@ pub fn confirm(app: &tauri::AppHandle) -> bool {
 
 /// None keeps the app open. Only a confirmed quit can save the checkbox.
 pub fn confirm_close(app: &tauri::AppHandle) -> Option<bool> {
+    ask_close(app.get_webview_window("main")?.hwnd().ok()?.0)
+}
+pub(crate) fn ask_close(parent: *mut std::ffi::c_void) -> Option<bool> {
     use windows_sys::Win32::UI::{
         Controls::{
             TASKDIALOG_BUTTON, TASKDIALOGCONFIG, TDCBF_CANCEL_BUTTON,
@@ -33,20 +36,24 @@ pub fn confirm_close(app: &tauri::AppHandle) -> Option<bool> {
         },
         WindowsAndMessaging::IDCANCEL,
     };
-    let parent = app.get_webview_window("main")?.hwnd().ok()?;
+    let _told = crate::dialogs::telling(crate::dialogs::Said {
+        title: "Selecta",
+        text: "Close Selecta? Playback stops and any recording is saved. Loaded decks will be cleared.",
+        button: ("Close Selecta", 100),
+    });
     let quit = TASKDIALOG_BUTTON {
         nButtonID: 100,
         pszButtonText: windows_sys::w!("Close Selecta"),
     };
     let config = TASKDIALOGCONFIG {
         cbSize: std::mem::size_of::<TASKDIALOGCONFIG>() as u32,
-        hwndParent: parent.0,
+        hwndParent: parent,
         dwFlags: TDF_ALLOW_DIALOG_CANCELLATION | TDF_POSITION_RELATIVE_TO_WINDOW,
         dwCommonButtons: TDCBF_CANCEL_BUTTON,
         pszWindowTitle: windows_sys::w!("Selecta"),
         pszMainInstruction: windows_sys::w!("Close Selecta?"),
         pszContent: windows_sys::w!(
-            "Playback and recording will stop. Loaded decks will be cleared."
+            "Playback stops and any recording is saved. Loaded decks will be cleared."
         ),
         cButtons: 1,
         pButtons: &quit,
@@ -63,7 +70,7 @@ pub fn confirm_close(app: &tauri::AppHandle) -> Option<bool> {
         // Keep closing possible if Windows cannot create a task dialog.
         let answer = unsafe {
             MessageBoxW(
-                parent.0,
+                parent,
                 windows_sys::w!("Close Selecta?"),
                 windows_sys::w!("Selecta"),
                 MB_YESNO | MB_DEFBUTTON2,

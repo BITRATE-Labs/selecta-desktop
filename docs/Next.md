@@ -6,20 +6,20 @@ Use the [local tool](Local%20tool.md) to find passages where two exact edits rea
 
 ```mermaid
 flowchart TD
-  A[Press Record and play a set] --> B[Stop recording]
+  A[Press Record and play a set] --> B[Finish recording]
   C[Open Recordings] --> D[Review locally]
   B --> D
   D --> E[Jump to either entry]
   E --> F[Listen and note what worked]
   F --> G[Save a favorite or try again]
-  G -->|Try again| J[Press Play at the saved cues]
+  G -->|Mix it again| J[Press Play at the saved cues]
   J --> B
   G -->|Keep| H[Ask for a playlist preview]
   H -->|Revise| H
   H -->|Apply| I[Open the local playlist]
 ```
 
-The desk opens with recording off. **Record** saves both the master WAV and a replay unless you choose one format in **Session → Recording settings**. The replay shows who cut the bass. The WAV lets you listen even if you no longer have a friend’s edit. **Try again** starts a new offline replay at the saved cues and waits for Play. You need the exact local music to retry.
+The desk opens with recording off. **Record** saves both the master WAV and a replay unless you choose one format in **Session → Recording settings**. The replay shows who cut the bass. The WAV lets you listen even if you no longer have a friend’s edit. **Mix it again** starts a new offline replay at the saved cues and waits for Play. You need the exact local music to retry.
 
 The important distinction is between what happened and what sounded good. Use measured post-fader passages with the master open. Exclude cue-only play. Keep the gap if a DJ closes and reopens a channel. Describe source positions using the saved grid for that exact edit. A beat jump, loop or grid correction can put a different part of a song under the same overlap. Keep both positions and the action that changed them.
 

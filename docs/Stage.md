@@ -10,6 +10,37 @@ Open **Visuals** beside the display presets. [Run visuals during a set](manual.m
 
 The OBS panel lets you connect on this computer, add or repair the selected venue scene, or set up audio alone. Verify the source preview and audio meters before switching OBS scenes. The Program monitor shows Selecta's output and does not include OBS overlays or confirm transmission.
 
+## Live shaders
+
+Live shaders are pictures the graphics card draws from the music as it plays. Kicks, snares, bass and hats each move something different, and a breakdown looks nothing like a drop.
+
+In **Visuals**, open the clip bank menu and choose **Live shaders**. Every tile is a live preview. Click one to put it in **Preview** on the selected surfaces, then press **Take**.
+
+| Tile | What it is |
+| --- | --- |
+| **Director** | Picks the scenes itself. Start here. |
+| **Broken signal** | A picture that snares smash and kicks repair. |
+| **Liquid** | Molten metal, with a grinning face in it. |
+| **Broken mirror** | The logo in glass, chrome and stone. Every snare shatters it. |
+| **Undertow** | The picture pours into itself: ridges and worms that the drums rake, punch and turn over. |
+| **Edge of now** | An eclipse over a black sea and burning mountains. |
+| **Breakneck** | A neon road that bends, tears and turns. |
+| **The Swallow** | Creatures that sing the track and eat each other. Only on when you pick it. |
+
+**The Director** follows the playing deck. It changes on eight- and sixteen-bar lines, picks a different scene each time and keeps its biggest scenes for drops. A drop it can see coming gets its scene about four bars early, so the scene can wind up and burst. The old picture melts, tears, dissolves or opens through the logo. Drum fills and the last snares of a phrase may break the picture for a moment. The logo lands when another deck takes over. It works while **Visuals** is closed. The Program monitor and OBS each run their own Director, so they can differ for a while if one was opened later.
+
+**Next** and **Auto** also work with **Live shaders** open. Auto then takes a new scene every sixteen bars, chosen by what the music is doing.
+
+**Intensity** sets how hard a shader hits. 100% is everything it has. Lower is calmer, with softer hits and slower changes. Each surface remembers its own setting. Screens that show the same shader at the same size and intensity share one picture; at different intensities each costs its own.
+
+In Orbit the four pillars share one wide picture, the front screen gets its own, and the ring wears a band from the pillars. To use a scene on one screen, select that screen first.
+
+The first time a scene appears, the graphics card may need several seconds to prepare it. The standard show fills in until then. It also fills in on a computer without WebGL 2 or a working graphics card. If the card was only busy, the page tries again by itself, and **Visuals** says when its own preview has no card. When the card cannot keep up, the picture gets softer instead of slower. [Shader scenes](Shaders.md) explains how to write one.
+
+## Limit flashing
+
+**Limit flashing** in **Visuals** starts on. It allows at most three large flashes a second in the finished picture, in brightness and in red, and softens saturated red. The picture stays sharp: where it would flash more often, that part of it stays darker until the next flash is due. Blackouts pass, and one flash is kept for a drop. Busy scenes look clearly calmer and darker with it on. It covers every scene and clip. Leave it on for streams and mixed crowds. Turn it off when the room expects strobes: the picture then goes out untouched. Selecta remembers your choice.
+
 ## Reveal a clip on the beat
 
 In **Layout**, put a second clip above the base footage. Select it and set **Mask** to a high-contrast WebM loop. Bright shapes reveal the upper clip. **Invert mask** swaps the visible and hidden areas.
@@ -52,7 +83,7 @@ Each zone:
 | `rotate` | Degrees about the zone's centre. At 90 or 270 the content is drawn at height × width, so a `waveform` with `rotate: 270` scrolls downward. |
 | `flip` | `"h"`, `"v"` or `"hv"`, for surfaces whose UVs are mirrored. |
 | `inset` | Dark gutter inside the zone in pixels (default 6). |
-| `content` | `deck`, `waveform`, `ring`, `clip`, `text`, `image`, `blank`. `show`, `spectrum`, `wash` and `mirror` draw music-driven graphics. `video` is reserved. |
+| `content` | `deck`, `waveform`, `ring`, `clip`, `text`, `image`, `blank`. `shader` draws a live shader. `show`, `spectrum`, `wash` and `mirror` draw music-driven graphics. `video` is reserved. |
 | `deck` | `1`–`16`, `"loudest"` or `"loudest2"` (ranked by post-fader level, with a margin so zones do not flicker). A deck number beyond the decks in use draws a dim card. |
 | `beats` | Waveform length in beats (`waveform` default 16, the strip in `deck` default 8). |
 | `scroll` | `waveform` only: `"left"` (default) or `"down"` (upright zone, music moving downward). |
@@ -60,11 +91,12 @@ Each zone:
 | `titles` | `deck` only: `"audible"` (default; a title appears once that deck has been heard, so a cued track is not spoiled), `"always"` or `"never"`. Private tracks always show **ID**. |
 | `text` | `text` only: up to 80 characters. |
 | `src` | `image`: a `.png`, `.jpg` or `.webp` file in the `Stage` folder. `clip`: a video file in `Stage/media`. |
+| `scene` | `shader` only: `auto` (default, the Director) or a scene in `src/shader/scenes`. A name Selecta does not know also gives you the Director. `part` and `parts` cut one picture across screens. |
 | `effects` | For clips and images, choose `off` (default), `pulse`, `prism` or `impact`. |
 | `stack` | Up to six passes in order, chosen from `bloom`, `zoom`, `spiral`, `radial`, `mirror` and `mono`. |
 | `mask` | A PNG or WebP alpha mask, or a WebM brightness mask. Set `invertMask` to reverse a video mask. |
 | `opacity`, `opacityBand`, `opacityDepth` | Maximum opacity from 0 to 1, the band (`off`, `bass`, `mid`, `high`, `energy`) and the fraction that fades in silence. Defaults are 1, `off` and 0.75. |
-| `intensity` | Effect strength from 0 to 1. The default is 0.65. |
+| `intensity` | Effect strength from 0 to 1. The default is 0.65 for footage and 1 for `shader`. |
 | `flashes` | Set to `true` to add brief highlights. Defaults to `false`. |
 | `color` | `blank` only: fill colour, default black. |
 
@@ -92,7 +124,7 @@ In **Visuals**, select a screen or group such as **Pillars**, then choose a clip
 
 **Pulse** pushes in with the kick and drifts with the mids. **Prism** separates colors on bright hits. **Impact** pulls in during a build and sends a zoom echo out on the drop. Adjust **Intensity** in Preview, then press **Take** to update Program. Changing an effect stops Auto. Switching clips keeps the effect on that screen.
 
-**Flashes** starts off. Enabling it adds brief highlights on strong downbeats or drops, which can affect photosensitive viewers. Choose **Off** to clear the effect and disable flashes, then **Take** to send the clean picture live.
+**Beat highlights** starts off. Enabling it adds brief highlights on strong downbeats or drops, which can affect photosensitive viewers. Choose **Off** to clear the effect and the highlights, then **Take** to send the clean picture live.
 
 Use WebM (VP9). H.264 in OBS's browser source has not been checked. To convert a clip and drop its sound:
 

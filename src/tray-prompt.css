@@ -1,0 +1,19 @@
+.trayPrompt {
+  display: grid;
+  gap: 1.2rem;
+  max-width: 44rem;
+  font-size: 1.4rem;
+  line-height: 1.5;
+}
+.trayPrompt p,
+.trayPrompt ul {
+  margin: 0;
+}
+.trayPrompt [role="alert"] {
+  color: var(--amber);
+}
+.trayActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 1rem;
+}

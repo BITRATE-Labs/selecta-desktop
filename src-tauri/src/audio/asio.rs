@@ -230,6 +230,7 @@ pub(super) fn run(
     shared: &Arc<Mutex<Status>>,
     controls: &Arc<Mutex<LocalControls>>,
     rx: &Receiver<Request>,
+    backup: &Backup,
 ) -> Result<Option<Request>> {
     let patch = req.choice.asio.as_ref().context("No ASIO selection")?;
     let name = &patch.device.driver;
@@ -245,6 +246,7 @@ pub(super) fn run(
     let counter = heartbeat.clone();
     let mut pump = duplex::Pump::new(source.clone(), patch.clone(), controls.clone());
     pump.desktop = shared.lock().desktop.clone();
+    pump.handoff = Some(backup.clone());
     let mut observe = shared.lock().pulse.observer();
 
     let mut stream = driver.stream(&spec, move |mut ctx| {

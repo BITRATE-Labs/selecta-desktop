@@ -1,6 +1,6 @@
 # Use your set history
 
-Run **SelectaTool.exe** beside **Selecta.exe**. It reads the local library and recordings. It has no live transport commands or network listener. A local agent can use the same commands you run in PowerShell.
+Run **SelectaTool.exe** beside **Selecta.exe**. It reads the local library and recordings. It has no network listener. Its only live commands are in `mcp`, the [agent MCP server](Agent-control.md#mcp-server), which goes through Agent control. A local agent can use the same commands you run in PowerShell.
 
 ## Take a playlist to another computer
 

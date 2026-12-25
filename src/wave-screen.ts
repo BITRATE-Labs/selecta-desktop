@@ -75,9 +75,10 @@ export class Screen {
   private data?: Bands;
   constructor(
     private box: HTMLDivElement,
-    private overview: boolean,
+    // Only the overview has a canvas of its own for the markers.
+    private marks: HTMLCanvasElement | null,
   ) {
-    if (!overview && renderer()) {
+    if (!marks && renderer()) {
       surfaces.add(this);
       try {
         const off = this.canvas().transferControlToOffscreen();
@@ -97,9 +98,9 @@ export class Screen {
   }
   local() {
     if (this.painter) return;
-    this.painter = new Painter(this.canvas());
+    this.painter = new Painter(this.canvas(), this.marks ?? undefined);
     if (this.lane) this.painter.setup(this.lane, this.data);
-    if (!this.overview) this.stop = listen(() => this.queue());
+    if (!this.marks) this.stop = listen(() => this.queue());
     this.queue();
   }
   private queue() {

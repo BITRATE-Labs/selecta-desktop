@@ -1,13 +1,18 @@
 import { useEffect, useState } from "react";
-import { send } from "./api";
+import { onSettingsChanged, send } from "./api";
 import { Icon } from "./icons";
 
-type Level = "off" | "watch" | "play";
-type Agent = { level: Level; url?: string | null; last_ms?: number | null };
+type Level = "off" | "watch" | "play" | "full";
+type Agent = {
+  level: Level;
+  url?: string | null;
+  last_ms?: number | null;
+};
 const levels: [Level, string][] = [
   ["off", "Off"],
   ["watch", "Watch"],
   ["play", "Play"],
+  ["full", "Full"],
 ];
 
 /** Local API for AI agents. Same shape as the stage block. */
@@ -22,7 +27,11 @@ export function AgentControl() {
       void send<Agent>("agent").then(set, (e) => warn(String(e)));
     read();
     const timer = setInterval(read, 2000);
-    return () => clearInterval(timer);
+    const stop = onSettingsChanged(read);
+    return () => {
+      clearInterval(timer);
+      stop();
+    };
   }, []);
   async function change(args: Record<string, unknown>) {
     setBusy(true);
@@ -49,7 +58,9 @@ export function AgentControl() {
   }
   const recent = agent.last_ms != null && agent.last_ms < 10000;
   return (
-    <section className="obsOutput" data-id="agent-control">
+    // Kept out of agents' reach: an agent lowers its own access with
+    // POST /access, and never raises it.
+    <section className="obsOutput" data-id="agent-control" data-agent-secret>
       <div className="obsHead">
         <div>
           <h3>Agent control</h3>
@@ -84,10 +95,15 @@ export function AgentControl() {
         </li>
         <li>
           <strong>Play</strong> also lets them load tracks, move controls,
-          switch visuals and use supported buttons. You can turn off the flashes
-          for this view.
+          switch visuals, change the view and use supported buttons. You can
+          turn off the flashes.
+        </li>
+        <li>
+          <strong>Full</strong> lets them do anything you can: rooms, sharing,
+          settings, devices and the library. Never your sign-ins.
         </li>
       </ol>
+      <p>Selecta remembers your choice.</p>
       <div className="obsHead">
         <button
           data-id="agent-copy"

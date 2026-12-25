@@ -299,12 +299,17 @@ export function Pending({ r, g }: LiveRoom) {
         </div>
         {b.eligible && b.choice === null && (
           <>
-            <button data-id="vote-no" onClick={() => vote(false)}>
+            <button
+              data-id="vote-no"
+              data-agent="room.vote.no"
+              onClick={() => vote(false)}
+            >
               Keep
             </button>
             <button
               className="dangerAction"
               data-id="vote-yes"
+              data-agent="room.vote.yes"
               onClick={() => vote(true)}
             >
               Remove
@@ -340,12 +345,17 @@ export function Pending({ r, g }: LiveRoom) {
         </div>
         {target && asked ? (
           <>
-            <button data-id="decline-lead" onClick={() => lead("decline")}>
+            <button
+              data-id="decline-lead"
+              data-agent="room.lead.decline"
+              onClick={() => lead("decline")}
+            >
               Decline
             </button>
             {canHost && (
               <button
                 data-id="accept-lead"
+                data-agent="room.lead.accept"
                 className="primary"
                 onClick={() => lead("accept")}
               >
@@ -354,7 +364,11 @@ export function Pending({ r, g }: LiveRoom) {
             )}
           </>
         ) : (mine || target) && p.step !== "switching" ? (
-          <button data-id="cancel-lead" onClick={() => lead("cancel")}>
+          <button
+            data-id="cancel-lead"
+            data-agent="room.lead.cancel"
+            onClick={() => lead("cancel")}
+          >
             Cancel
           </button>
         ) : null}
@@ -381,6 +395,7 @@ export function Pending({ r, g }: LiveRoom) {
             <button
               className="primary"
               data-id="lead-here"
+              data-agent="room.lead.here"
               onClick={() => (hosting ? lead("host_here") : confirm(true))}
             >
               {hosting ? "Confirm takeover" : "Lead here"}

@@ -454,7 +454,7 @@ export async function collection(
       "show mixer values",
     );
     await click("pref-values");
-    await click("options-Library");
+    await click("all-settings");
     const notation = 'select[aria-label="Key notation"]';
     check(
       find<HTMLSelectElement>(notation).value === "wheel",
@@ -470,7 +470,7 @@ export async function collection(
     await sleep(200);
     check(find(".deck.b .trackInfo b").textContent === "Dm", "musical key");
     choose(notation, "wheel");
-    await click("doneView");
+    await click("settings-back");
     check(find(".deck.b .trackInfo b").textContent === "7A", "Camelot deck");
     await tag("FourBanks");
     await mode("loop");

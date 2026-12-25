@@ -1,74 +1,191 @@
 import { desktopSetup } from "./first-run";
 import { StartupSettings } from "./startup-room";
 import { analyticsConfigured } from "./analytics-ui";
-import { mayEditMixer } from "./room-control";
 import { DuplicateSetting } from "./playlist-duplicates";
-import { useState } from "react";
-import { clock, db, hasInputs, issue, send, slide, type Snapshot } from "./api";
-import { LoadOptions, PickupSettings } from "./pickup-settings";
-import { DeckDefaults, StemSettings } from "./deck-settings";
+import { useEffect, useState, type ReactNode } from "react";
 import {
-  ViewButtons,
-  Visibility,
+  clock,
+  db,
+  hasInputs,
+  issue,
+  onSettingsChanged,
+  send,
+  type Snapshot,
+} from "./api";
+import { LoadOptions, PickupSettings } from "./pickup-settings";
+import {
+  DeckAdvanced,
+  DeckDefaults,
+  StemCache,
+  StemSettings,
+} from "./deck-settings";
+import {
+  choices,
   panes,
+  Toggle,
+  type Layout,
   type Pane,
-  type useLayout,
+  type ToggleKey,
+  type Update,
 } from "./layout";
-import { Pop } from "./widgets";
+import { pointOut, Pop } from "./widgets";
 import { browserMusic } from "./browser-music";
 import { Icon } from "./icons";
-import { AutoGainMeter, riderStatus } from "./output";
-import { on } from "./flags";
-import { ObsSetup } from "./panels";
+import { on, type Flag } from "./flags";
 import { AgentControl } from "./agent-control";
+import { minutesLeft, type useRecordingFormat } from "./recordings";
+import { modes, updateStatus } from "./updates";
+import { labFeatures, type LabFeature } from "./lab-options";
 import {
-  minutesLeft,
-  RecordingMode,
-  type useRecordingFormat,
-} from "./recordings";
+  search,
+  sections,
+  settings,
+  type Panel,
+  type Section,
+  type Setting,
+} from "./settings-registry";
 import "./settings.css";
 import { LabSettings } from "./lab-settings";
+import { MyComputers } from "./my-computers";
 
-const sections = [
-  ["appearance", "Appearance", "settings"],
-  ["decks", "Decks", "mix"],
-  ["audio", "Audio", "speaker"],
-  ["controllers", "Controllers", "midi"],
-  ["library", "Library & storage", "library"],
-  ["recording", "Recording", "rec"],
-  ["obs", "OBS & visuals", "signal"],
-  ["privacy", "Connections & privacy", "shield"],
-  ["labs", "Labs", "flask"],
-] as const;
-export type SettingsSection = (typeof sections)[number][0];
-type Props = Omit<
-  ReturnType<typeof useLayout>,
-  "style" | "preset" | "selectPreset"
-> & {
+export type SettingsSection = Section;
+type Show = (panel: Exclude<Panel, "layout"> | "updates") => void;
+type Props = {
   s: Snapshot;
   section: SettingsSection;
+  /** The setting to show first. */
+  at?: string;
   select: (section: SettingsSection) => void;
   close: () => void;
   preview: (pane: Pane) => void;
-  show: (
-    panel:
-      | "linked-libraries"
-      | "music"
-      | "audio"
-      | "master"
-      | "midi"
-      | "mapping"
-      | "jumps"
-      | "usage"
-      | "vrdex"
-      | "text"
-      | "headset",
-  ) => void;
+  show: Show;
+  layout: Layout;
+  patch: Update;
   preload: boolean;
   onPreload: (value: boolean) => void;
   recording: ReturnType<typeof useRecordingFormat>;
   notice: string;
 };
+
+const desktop = "__TAURI_INTERNALS__" in window;
+const byKey = new Map(settings.map((x) => [x.key, x]));
+const label = (key: string) => byKey.get(key)?.label ?? key;
+// Layout switches and labs keep their labels where they are drawn.
+export type Found = Setting & { field?: ToggleKey; pane?: Pane };
+const extra: Found[] = [
+  ...panes.flatMap((pane) =>
+    choices[pane].map(([field, text]) => ({
+      key: "view." + field,
+      label: text,
+      words: pane + " layout show hide",
+      section: "general" as const,
+      field,
+      pane,
+    })),
+  ),
+  ...(Object.keys(labFeatures) as LabFeature[]).map((f) => ({
+    key: "labs." + f,
+    label: labFeatures[f].name,
+    words: labFeatures[f].description + " labs experiment",
+    section: "library" as const,
+    advanced: true,
+    desktop: labFeatures[f].desktop,
+  })),
+];
+const shown = (x: Setting) =>
+  (desktop || !x.desktop) && (!x.flag || on(x.flag as Flag));
+/** Everything a search can find. Only one close question applies at a time,
+ * so the other has no row. */
+export const findable = (keepInTray: boolean): Found[] =>
+  [...settings, ...extra].filter(
+    (x) => shown(x) && x.key !== (keepInTray ? "confirm_close" : "tray_ask"),
+  );
+export const place = (x: Found) =>
+  x.pane
+    ? "Layout › " + x.pane
+    : x.advanced
+      ? "Advanced"
+      : sections.find(([key]) => key === x.section)?.[1];
+/** The Customize tab for a setting that opens it. */
+export const layoutTab = (x: Setting): Pane =>
+  x.key === "view.waveColor" ? "Waves" : "Decks";
+
+/** One setting on the page. `id` lists its keys; the first names it for
+ * agents and every one is a search target. */
+function Row({ id, children }: { id: string; children: ReactNode }) {
+  return (
+    <div className="settingRow" data-id={id.split(" ")[0]} data-keys={id}>
+      {children}
+    </div>
+  );
+}
+/** A row that opens a dialog, with its current state. */
+function Line({
+  k,
+  status,
+  action = "Open…",
+  disabled,
+  onClick,
+}: {
+  k: string;
+  status?: ReactNode;
+  action?: string;
+  disabled?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <Row id={k}>
+      <div className="settingLine">
+        <span>
+          {label(k)}
+          {status && <small>{status}</small>}
+        </span>
+        <button disabled={disabled} onClick={onClick}>
+          {action}
+        </button>
+      </div>
+    </Row>
+  );
+}
+function Switch({
+  k,
+  id,
+  checked,
+  change,
+}: {
+  k: string;
+  id?: string;
+  checked: boolean;
+  change: (on: boolean) => void;
+}) {
+  return (
+    <Row id={k}>
+      <label>
+        {label(k)}
+        <input
+          type="checkbox"
+          data-id={id}
+          checked={checked}
+          onChange={(e) => change(e.currentTarget.checked)}
+        />
+      </label>
+    </Row>
+  );
+}
+function Updates({ show }: { show: Show }) {
+  const [policy, set] = useState<string>();
+  useEffect(() => {
+    const read = () =>
+      void updateStatus().then(
+        (u) => set(modes[u.policy][0]),
+        () => set(undefined),
+      );
+    read();
+    // An agent may change the policy.
+    return onSettingsChanged(read);
+  }, []);
+  return <Line k="updates" status={policy} onClick={() => show("updates")} />;
+}
 
 function RecordingOptions({ s, recording: r }: Pick<Props, "s" | "recording">) {
   const [error, warn] = useState("");
@@ -76,8 +193,8 @@ function RecordingOptions({ s, recording: r }: Pick<Props, "s" | "recording">) {
   const info = s.recordings;
   const minutes = minutesLeft(
     info?.free,
-    s.record?.[1] ?? r.format !== "audio",
-    s.record?.[2] ?? r.format !== "replay",
+    r.format !== "audio",
+    r.format !== "replay",
   );
   async function folder(action: "choose" | "default") {
     setBusy(true);
@@ -92,104 +209,132 @@ function RecordingOptions({ s, recording: r }: Pick<Props, "s" | "recording">) {
   }
   return (
     <>
-      {"__TAURI_INTERNALS__" in window && (
+      {desktop && (
         <>
-          <label>
-            Save sessions automatically
-            <input
-              type="checkbox"
-              checked={r.automatic}
-              onChange={(e) => r.setAutomatic(e.currentTarget.checked)}
-            />
-          </label>
-          <p>
-            Starts on first playback and keeps pauses in the same session.
-            Turning this off saves the current automatic take.
-          </p>
-        </>
-      )}
-      {"__TAURI_INTERNALS__" in window && (
-        <>
-          <RecordingMode
-            prefix="settings"
-            performance={r.performance}
-            setPerformance={r.setPerformance}
+          <Switch
+            k="record.auto"
+            checked={r.automatic}
+            change={r.setAutomatic}
           />
           <p>
-            {r.performance
-              ? "Performance starts a live set. Switch to Practice to mark its end."
-              : "Practice stays out of live history. Mark Mix still counts."}{" "}
-            {(
-              s.record
-                ? !s.record[1]
-                : hasInputs(s.audio) || r.format === "audio"
-            )
-              ? "WAV alone can’t identify tracks or doubles."
-              : "Adjust the range later in Review → Edit set."}
+            Starts on first playback. Turning this off saves your current
+            recording.
           </p>
         </>
       )}
-      <fieldset disabled={!!s.record || busy}>
-        <label>
-          Save as
-          <select
-            value={r.format}
-            onChange={(e) => {
-              const value = e.currentTarget.value;
-              if (value === "audio" || value === "both" || value === "replay")
-                r.change(value);
-            }}
-          >
-            <option value="audio">Stereo mix · WAV</option>
-            <option value="replay">Replay</option>
-            <option value="both">WAV and Replay</option>
-          </select>
-        </label>
-        <p>
-          {hasInputs(s.audio)
-            ? "Only WAV captures your line or microphone input. "
-            : ""}
-          Replay needs the original tracks. WAV excludes headphone cue.
-        </p>
+      <fieldset disabled={busy}>
+        <Row id="record.format">
+          <label>
+            {label("record.format")}
+            <select
+              value={r.format}
+              onChange={(e) => {
+                const value = e.currentTarget.value;
+                if (value === "audio" || value === "both" || value === "replay")
+                  r.change(value);
+              }}
+            >
+              <option value="audio">Stereo mix · WAV</option>
+              <option value="replay">Replay</option>
+              <option value="both">WAV and Replay</option>
+            </select>
+          </label>
+          <p>
+            {hasInputs(s.audio)
+              ? "Only WAV captures your line or microphone input. "
+              : ""}
+            Replay needs the original tracks. WAV leaves out headphone cue.
+          </p>
+        </Row>
         {info && (
-          <>
-            <h3>Save new recordings to</h3>
-            <p className="folderPath">{info.folder}</p>
-            <p>
-              {info.free == null
-                ? "Free space unknown"
-                : (info.free / 2 ** 30).toFixed(1) + " GiB free"}
-              {minutes != null && " · about " + minutes + " min left"}
-            </p>
-            <button onClick={() => void folder("choose")}>
-              Choose folder…
-            </button>
-            {info.custom && (
-              <button onClick={() => void folder("default")}>
-                Use default
-              </button>
-            )}
-          </>
+          <Row id="record.folder">
+            <div className="settingLine">
+              <span>
+                {label("record.folder")}
+                <small className="folderPath">{info.folder}</small>
+                <small>
+                  {info.free == null
+                    ? "Free space unknown"
+                    : (info.free / 2 ** 30).toFixed(1) + " GiB free"}
+                  {minutes != null && " · about " + minutes + " min left"}
+                </small>
+              </span>
+              <span className="settingsActions">
+                {info.custom && (
+                  <button onClick={() => void folder("default")}>
+                    Use default
+                  </button>
+                )}
+                <button onClick={() => void folder("choose")}>Choose…</button>
+              </span>
+            </div>
+          </Row>
         )}
       </fieldset>
-      {s.record && !info?.automatic && (
-        <p>Stop recording to change these settings.</p>
-      )}
+      {s.record && <p>Changes apply to your next recording.</p>}
       {error && <p role="alert">{error}</p>}
     </>
   );
 }
+
+function Results({
+  query,
+  keepInTray,
+  layout,
+  patch,
+  go,
+}: {
+  query: string;
+  keepInTray: boolean;
+  layout: Layout;
+  patch: Update;
+  go: (x: Setting) => void;
+}) {
+  const found = search(query, findable(keepInTray));
+  if (!found.length) return <p>No setting matches.</p>;
+  return (
+    <ul className="settingsResults">
+      {found.map((x) => (
+        <li key={x.key}>
+          {x.field ? (
+            <Toggle
+              k={x.field}
+              label={x.label}
+              note="This view"
+              layout={layout}
+              patch={patch}
+            />
+          ) : (
+            <button
+              className="bare"
+              data-id={"find-" + x.key}
+              onClick={() => go(x)}
+            >
+              {x.open ? (
+                x.label + "…"
+              ) : (
+                <>
+                  <small>{place(x)} ›</small> {x.label}
+                </>
+              )}
+            </button>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 export function Settings({
   s,
   section,
+  at,
   select,
   close,
   show,
   preview,
   layout,
   patch,
-  view,
-  selectView,
   preload,
   onPreload,
   recording,
@@ -200,7 +345,47 @@ export function Settings({
     .flatMap((d, i) => (d.playing ? [i + 1] : []))
     .join(", ");
   const output = board.output;
-  const readOnly = !!s.review || !mayEditMixer(s);
+  const [query, find] = useState("");
+  const [target, aim] = useState(at);
+  // Focus goes back where it was when Settings closes.
+  const [back] = useState(() => document.activeElement as HTMLElement | null);
+  useEffect(() => () => back?.focus(), [back]);
+  useEffect(() => {
+    // Ctrl+F searches settings instead of opening the page find bar.
+    const key = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        document.querySelector<HTMLInputElement>(".settingsFind")?.focus();
+      }
+    };
+    window.addEventListener("keydown", key, true);
+    return () => window.removeEventListener("keydown", key, true);
+  }, []);
+  useEffect(() => {
+    if (!target) return;
+    aim(undefined);
+    const row = document.querySelector<HTMLElement>(
+      `.settingsBody [data-keys~="${target}"]`,
+    );
+    if (!row) return;
+    // A row can hold several settings: find this one by its label.
+    const name = [...settings, ...extra].find((x) => x.key === target)?.label;
+    const spot =
+      Array.from(row.querySelectorAll<HTMLElement>("label")).find(
+        (l) => name && l.textContent?.includes(name),
+      ) ?? row;
+    pointOut(spot);
+  }, [target, section]);
+  function go(x: Setting) {
+    if (x.open === "layout") preview(layoutTab(x));
+    else if (x.open) show(x.open);
+    else {
+      find("");
+      select(x.advanced ? "advanced" : x.section);
+      aim(x.key);
+    }
+  }
+  const has = (key: string) => shown(byKey.get(key)!);
   return (
     <Pop
       title="Settings"
@@ -222,272 +407,293 @@ export function Settings({
       <div className="settingsPage">
         <nav aria-label="Settings sections">
           <h2>Settings</h2>
-          {sections.map(([key, label, icon]) => (
+          <input
+            type="search"
+            className="settingsFind"
+            data-id="settings-search"
+            aria-label="Search settings"
+            placeholder="Search"
+            value={query}
+            onChange={(e) => find(e.currentTarget.value)}
+            onKeyDown={(e) => {
+              // Escape clears the search first, then closes Settings.
+              if (e.key === "Escape" && query) {
+                e.preventDefault();
+                find("");
+              }
+            }}
+          />
+          {sections.map(([key, name, icon]) => (
             <button
               key={key}
               data-id={"settings-" + key}
               className="bare"
-              aria-current={section === key ? "page" : undefined}
-              onClick={() => select(key)}
+              aria-current={section === key && !query ? "page" : undefined}
+              onClick={() => {
+                find("");
+                select(key);
+              }}
             >
               <Icon name={icon} size={18} />
-              {label}
+              {name}
             </button>
           ))}
         </nav>
         <section
-          key={section}
+          key={query ? "search" : section}
           className="settingsBody"
           aria-labelledby="sectionTitle"
         >
           <h2 id="sectionTitle">
-            {sections.find(([key]) => section === key)?.[1]}
+            {query ? "Search" : sections.find(([key]) => section === key)?.[1]}
           </h2>
-          {section === "labs" && <LabSettings />}
-          {section === "appearance" && (
+          {query && (
+            <Results
+              query={query}
+              keepInTray={s.deck_settings.keep_in_tray}
+              layout={layout}
+              patch={patch}
+              go={go}
+            />
+          )}
+          {!query && section === "general" && (
             <>
-              <ViewButtons view={view} selectView={selectView} />
-              {"__TAURI_INTERNALS__" in window && (
+              <Line k="display.textSize" onClick={() => show("text")} />
+              <Row id="view.camelot">
                 <label>
-                  Ask before closing Selecta
-                  <input
-                    type="checkbox"
-                    checked={s.deck_settings.confirm_close}
+                  {label("view.camelot")}
+                  <select
+                    aria-label="Key notation"
+                    value={layout.camelot ? "wheel" : "musical"}
                     onChange={(e) =>
+                      patch({ camelot: e.currentTarget.value === "wheel" })
+                    }
+                  >
+                    <option value="wheel">Camelot · 7A</option>
+                    <option value="musical">Musical · Dm</option>
+                  </select>
+                </label>
+              </Row>
+              {desktop && (
+                <>
+                  <Switch
+                    k="start_with_windows"
+                    checked={!!s.start_with_windows}
+                    change={(on) =>
                       void issue("deck_setting", {
-                        setting: "confirm_close",
-                        on: e.currentTarget.checked,
+                        setting: "start_with_windows",
+                        on,
                       })
                     }
                   />
-                </label>
-              )}
-              <div className="settingsActions">
-                <button onClick={() => preview("Decks")}>
-                  Customize on decks
-                </button>
-                <button onClick={() => show("text")}>Text size…</button>
-                {on("steamvr") && (
-                  <button onClick={() => show("headset")}>
-                    Headset display…
-                  </button>
-                )}
-              </div>
-              <h3>Show in this view</h3>
-              <Visibility layout={layout} patch={patch} />
-              <details>
-                <summary>Advanced · more layout controls</summary>
-                {panes.map((tab) => (
-                  <div key={tab}>
-                    <h3>{tab}</h3>
-                    <Visibility
-                      advanced
-                      layout={layout}
-                      patch={patch}
-                      tab={tab}
+                  <p>Opens in the tray, without sound.</p>
+                  <Switch
+                    k="keep_in_tray"
+                    checked={s.deck_settings.keep_in_tray}
+                    change={(on) =>
+                      void issue("deck_setting", {
+                        setting: "keep_in_tray",
+                        on,
+                      })
+                    }
+                  />
+                  {s.deck_settings.keep_in_tray ? (
+                    <Switch
+                      k="tray_ask"
+                      checked={s.deck_settings.tray_ask}
+                      change={(on) =>
+                        void issue("deck_setting", { setting: "tray_ask", on })
+                      }
                     />
-                    <button onClick={() => preview(tab)}>
-                      Adjust {tab.toLowerCase()} on screen
-                    </button>
-                  </div>
-                ))}
-              </details>
-            </>
-          )}
-          {section === "decks" && (
-            <>
-              <h3>When loading a track</h3>
-              <LoadOptions />
-              <DeckDefaults settings={s.deck_settings} />
-              <button onClick={() => show("jumps")}>Beat jump pads…</button>
-            </>
-          )}
-          {section === "audio" && (
-            <>
-              <h3>Master and headphones</h3>
-              <p>{s.audio.detail}</p>
-              <p>
-                {s.audio.choice.main || "System default"} ·{" "}
-                {s.audio.separate
-                  ? "Separate cue"
-                  : s.audio.choice.speaker_cue
-                    ? "Speaker cue"
-                    : "Shared output"}
-              </p>
-              <button onClick={() => show("audio")}>Configure outputs…</button>
-              {output && !output.legacy && (
-                <>
-                  <h3>Master processing</h3>
-                  <p>
-                    Headroom {output.headroom} dB · Auto gain{" "}
-                    {output.rider ? "on" : "off"} · Upward compression{" "}
-                    {output.upward ? "on" : "off"} · Limiter{" "}
-                    {output.limiter ? "on" : "off"}
-                  </p>
-                  <details>
-                    <summary>Advanced · sound processing</summary>
-                    <label className="riderLimit">
-                      Max boost
-                      <input
-                        type="range"
-                        data-id="bus-rider-max"
-                        min={0}
-                        max={12}
-                        step={0.5}
-                        disabled={readOnly}
-                        value={output.rider_max}
-                        aria-label="Max boost"
-                        aria-valuetext={
-                          output.rider_max === 0
-                            ? "Cut only"
-                            : "+" + output.rider_max + " dB"
-                        }
-                        onChange={(e) =>
-                          slide(
-                            0,
-                            board.decks[0],
-                            "rider_max",
-                            e.currentTarget.valueAsNumber,
-                          )
-                        }
-                        onDoubleClick={() =>
-                          slide(0, board.decks[0], "rider_max", 6)
-                        }
-                      />
-                      <output>
-                        {output.rider_max === 0
-                          ? "Cut only"
-                          : "+" + output.rider_max + " dB"}
-                      </output>
-                    </label>
-                    {output.rider && output.limiter && (
-                      <>
-                        <AutoGainMeter
-                          reduction={levels.rider ?? 0}
-                          cap={output.rider_max}
-                        />
-                        <p>{riderStatus(levels, output.rider_max)}</p>
-                      </>
-                    )}
-                    <p>
-                      {output.upward && output.rider && output.limiter
-                        ? "Auto gain boosts first. Upward compression can add the rest."
-                        : "Default +6 dB. Set to 0 for cuts only."}
-                    </p>
-                    <button onClick={() => show("master")}>
-                      Master EQ and dynamics
-                    </button>
-                  </details>
+                  ) : (
+                    <Switch
+                      k="confirm_close"
+                      checked={s.deck_settings.confirm_close}
+                      change={(on) =>
+                        void issue("deck_setting", {
+                          setting: "confirm_close",
+                          on,
+                        })
+                      }
+                    />
+                  )}
                 </>
               )}
+              <Line
+                k="app.layout"
+                status="Opens beside the desk"
+                action="Customize…"
+                onClick={() => preview("Decks")}
+              />
+              {desktop && <Updates show={show} />}
             </>
           )}
-          {section === "controllers" && (
+          {!query && section === "decks" && (
             <>
-              <h3>MIDI devices</h3>
-              {!s.review && <PickupSettings />}
-              <p>
-                {s.review
-                  ? "Return to the decks to edit controller settings."
-                  : "Check ports, reconnect a controller or adjust deck lights."}
-              </p>
-              <button disabled={!!s.review} onClick={() => show("midi")}>
-                Controller settings…
-              </button>
-              {!browserMusic.selectaMidi && (
-                <details>
-                  <summary>Advanced · mapping</summary>
-                  <button disabled={!!s.review} onClick={() => show("mapping")}>
-                    MIDI Learn…
-                  </button>
-                </details>
+              <Row id="load.mode load.start load.firstAtZero load.muted">
+                <LoadOptions smart={s.deck_settings.smart_load} />
+              </Row>
+              <Row id="sync lock remember smart_load">
+                <DeckDefaults settings={s.deck_settings} />
+              </Row>
+              {has("studio") && (
+                <Row id="studio">
+                  <StemSettings settings={s.deck_settings} />
+                </Row>
+              )}
+              <Line
+                k="decks.jumpPads"
+                action="Edit…"
+                onClick={() => show("jumps")}
+              />
+            </>
+          )}
+          {!query && section === "audio" && (
+            <>
+              <Row id="audio_outputs">
+                <div className="settingLine">
+                  <span>
+                    {label("audio_outputs")}
+                    <small>{s.audio.detail}</small>
+                    <small>
+                      {s.audio.choice.main || "System default"} ·{" "}
+                      {s.audio.separate
+                        ? "Separate cue"
+                        : s.audio.choice.speaker_cue
+                          ? "Speaker cue"
+                          : "Shared output"}
+                    </small>
+                  </span>
+                  <button onClick={() => show("audio")}>Configure…</button>
+                </div>
+              </Row>
+              {output && !output.legacy && (
+                <Line k="audio.master" onClick={() => show("master")} />
               )}
             </>
           )}
-          {section === "library" && (
+          {!query && section === "controller" && (
             <>
-              <button
+              <Row id="controller.policy controller.ghosts controller.pickup">
+                <PickupSettings />
+              </Row>
+              <Line
+                k="controller.settings"
+                status="Ports, lights and jog"
+                onClick={() => show("midi")}
+              />
+            </>
+          )}
+          {!query && section === "library" && (
+            <>
+              <Line
+                k="library.folders"
+                disabled={!!s.review}
+                onClick={() => show("music")}
+              />
+              <Line
+                k="library.linked"
                 disabled={!!s.review}
                 onClick={() => show("linked-libraries")}
-              >
-                Music libraries…
-              </button>
-              <button disabled={!!s.review} onClick={() => show("music")}>
-                Music folders…
-              </button>
-              <label>
-                Key notation
-                <select
-                  value={layout.camelot ? "wheel" : "musical"}
-                  onChange={(e) =>
-                    patch({ camelot: e.currentTarget.value === "wheel" })
-                  }
-                >
-                  <option value="wheel">Camelot · 7A</option>
-                  <option value="musical">Musical · Dm</option>
-                </select>
-              </label>
-              <label>
-                Preload local tracks
-                <input
-                  type="checkbox"
-                  data-id="local-preload"
-                  checked={layout.readAhead}
-                  onChange={(e) => patch({ readAhead: e.target.checked })}
-                />
-              </label>
-              <p>
-                Prepare selected and nearby tracks in solo mode for this view.
-              </p>
-              <DuplicateSetting />
-              {on("stems") && <StemSettings settings={s.deck_settings} />}
+              />
+              <Row id="library.duplicates">
+                <DuplicateSetting />
+              </Row>
+              {desktop && (
+                <Row id="library.computers">
+                  <MyComputers />
+                </Row>
+              )}
             </>
           )}
-          {section === "recording" && (
+          {!query && section === "recording" && (
             <RecordingOptions s={s} recording={recording} />
           )}
-          {section === "obs" && (
+          {!query && section === "rooms" && (
             <>
-              <ObsSetup s={s} />
+              <Switch
+                k="previews"
+                id="auto-preview"
+                checked={preload}
+                change={onPreload}
+              />
+              <p>
+                Hovering a track shares a short preview. Private tracks stay
+                locked.
+              </p>
+              {desktopSetup && (
+                <Row id="room.startup">
+                  <StartupSettings />
+                </Row>
+              )}
+              <Line k="vrdex.profile" onClick={() => show("vrdex")} />
             </>
           )}
-          {section === "privacy" && (
+          {!query && section === "privacy" && (
             <>
-              {desktopSetup && <StartupSettings />}
-              <label>
-                Share previews in B2B
-                <input
-                  data-id="auto-preview"
-                  type="checkbox"
-                  checked={preload}
-                  onChange={(e) => onPreload(e.target.checked)}
-                />
-              </label>
-              <p>
-                Hovering a track in a room shares a short preview. Private
-                tracks stay locked.
-              </p>
-              <div className="settingsActions">
-                <button onClick={() => show("vrdex")}>VRDex profile…</button>
-                {(desktopSetup || analyticsConfigured) && (
-                  <button onClick={() => show("usage")}>
-                    Usage analytics…
-                  </button>
-                )}
-              </div>
-              {on("agent") && (
+              {(desktopSetup || analyticsConfigured) && (
+                <Line k="usage_analytics" onClick={() => show("usage")} />
+              )}
+              {has("agent") && (
                 <>
-                  <AgentControl />
-                  <label>
-                    Show agent moves in this view
-                    <input
-                      type="checkbox"
-                      checked={layout.agentMoves}
-                      onChange={(e) => patch({ agentMoves: e.target.checked })}
-                    />
-                  </label>
+                  <Row id="agent">
+                    <AgentControl />
+                  </Row>
+                  <Switch
+                    k="view.agentMoves"
+                    checked={layout.agentMoves}
+                    change={(agentMoves) => patch({ agentMoves })}
+                  />
                 </>
               )}
+            </>
+          )}
+          {!query && section === "advanced" && (
+            <>
+              <h3>Decks</h3>
+              <Row id="seek_timeout_ms live_eject">
+                <DeckAdvanced settings={s.deck_settings} />
+              </Row>
+              {has("stem_cache") && (
+                <Row id="stem_cache">
+                  <StemCache settings={s.deck_settings} />
+                </Row>
+              )}
+              {!browserMusic.selectaMidi && (
+                <>
+                  <h3>Controller</h3>
+                  <Line
+                    k="controller.midiLearn"
+                    onClick={() => show("mapping")}
+                  />
+                </>
+              )}
+              <h3>Library</h3>
+              <Switch
+                k="view.readAhead"
+                id="local-preload"
+                checked={layout.readAhead}
+                change={(readAhead) => patch({ readAhead })}
+              />
+              <p>Prepares selected and nearby tracks in solo mode.</p>
+              {(has("display.headset") || has("app.setup")) && <h3>General</h3>}
+              {has("display.headset") && (
+                <Line k="display.headset" onClick={() => show("headset")} />
+              )}
+              {has("app.setup") && (
+                <Line
+                  k="app.setup"
+                  action="Start…"
+                  onClick={() => show("setup")}
+                />
+              )}
+              <Row
+                id={(Object.keys(labFeatures) as LabFeature[])
+                  .map((f) => "labs." + f)
+                  .join(" ")}
+              >
+                <LabSettings />
+              </Row>
             </>
           )}
         </section>
