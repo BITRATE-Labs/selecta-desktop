@@ -41,6 +41,7 @@ impl Clock {
         }
     }
     pub(super) fn lead(&mut self, who: Actor, cmd: Lead) -> Result<()> {
+        ensure!(!self.turn.timing.hosted, "Selecta keeps time for this room");
         self.expire_handoff();
         ensure!(self.live(who), "Reconnect to the room first");
         let t = self.turn.timing;
@@ -137,6 +138,7 @@ impl Clock {
         }
         self.turn.timing.proposal = proposal;
         self.settings.listing = None;
+        self.clear_owner_permissions();
         ensure!(
             self.participants
                 .values()
@@ -253,7 +255,18 @@ impl Clock {
             self.tracks == plan.tracks && self.aims.iter().all(|a| a.seek.is_none()),
             "The decks changed. Try again when ready."
         );
+        let mut cue_maps = self.cue_maps.clone();
+        if self.participants[&p.target].person.build.network.minor < PHRASE_MINOR {
+            for points in cue_maps
+                .iter_mut()
+                .filter_map(|(_, points)| points.as_mut())
+            {
+                points.downgrade();
+            }
+        }
         let state = State {
+            loaded_by: self.loaded_by.clone(),
+            cue_maps,
             at: self.now,
             seq: self.seq,
             board: self.board,
@@ -300,7 +313,7 @@ impl Clock {
         }
         Ok(())
     }
-    fn activate(&mut self, state: State, mut log: VecDeque<Move>) -> Result<()> {
+    pub(super) fn activate(&mut self, state: State, mut log: VecDeque<Move>) -> Result<()> {
         while log.front().is_some_and(|m| m.event.seq < state.first_seq) {
             log.pop_front();
         }
@@ -312,6 +325,7 @@ impl Clock {
         self.journal = log;
         self.turn = Turn {
             timing: Leadership {
+                hosted: false,
                 leader: Some(state.leader),
                 generation: state.generation,
                 switched_at: Some(state.at),
@@ -320,10 +334,16 @@ impl Clock {
             ..Default::default()
         };
         self.now = state.at;
+        // Everyone confirms their audio again to this clock.
+        for p in self.participants.values_mut() {
+            p.live_at = state.at;
+        }
         self.last = state.at;
         self.last_ping = state.at;
         self.seq = state.seq;
         self.board = state.board;
+        self.loaded_by = state.loaded_by;
+        self.cue_maps = state.cue_maps;
         self.next = state.next;
         self.next_key = state.next_key;
         self.order = state.order;
@@ -340,10 +360,11 @@ impl Clock {
         self.load_changed = true;
         self.roster_changed = true;
         self.broadcast(&Msg::Pulse(self.now), true);
-        self.update(&format!(
+        crate::log(format!("room: clock took over · {}", crate::version::APP));
+        self.about(
+            state.leader,
             "{} is leading. Share the new room code with anyone joining.",
-            self.name(state.leader)
-        ));
+        );
         Ok(())
     }
 }
@@ -364,6 +385,7 @@ pub(in crate::stage) fn standby(
     clips: Clips,
     specs: HashMap<Key, Spec>,
 ) -> Result<Standby> {
+    crate::tag_clock();
     let relay = if coded {
         Relay::coded()?
     } else {
@@ -408,7 +430,7 @@ pub(in crate::stage) fn standby(
     let stop = Arc::new(AtomicBool::new(false));
     clock.registration = relay
         .edge
-        .map(|listener| listener.listen(tx.clone()))
+        .map(|listener| listener.listen(socket::relayed(tx.clone())))
         .transpose()?;
     socket::accept(relay.listener, relay.route, tx, stop.clone())?;
     let cancel = stop.clone();
@@ -438,10 +460,13 @@ pub(in crate::stage) fn standby(
     };
     let spawn = thread::Builder::new()
         .name("peer-clock".into())
-        .spawn(move || {
-            let _ = run();
+        .spawn(crate::tagged(move || {
+            crate::log(match run() {
+                Ok(()) => "room: clock closed".into(),
+                Err(e) => format!("room: the clock on this computer stopped. {e:#}"),
+            });
             stop.store(true, Ordering::Release);
-        });
+        }));
     if let Err(err) = spawn {
         cancel.store(true, Ordering::Release);
         return Err(err.into());

@@ -22,6 +22,7 @@ pub struct Preferences {
     pub automatic: bool,
     pub feedback: bool,
     pub remaining: bool,
+    pub jog_media: bool,
     pub fader_start: bool,
     pub ticks: u32,
 }
@@ -33,6 +34,7 @@ pub(crate) enum Setting {
     Automatic(bool),
     Feedback(bool),
     Remaining(bool),
+    JogMedia(bool),
     FaderStart(bool),
     Ticks(u32),
 }
@@ -42,6 +44,7 @@ impl Setting {
             Self::Automatic(on) => current.automatic = on,
             Self::Feedback(on) => current.feedback = on,
             Self::Remaining(on) => current.remaining = on,
+            Self::JogMedia(on) => current.jog_media = on,
             Self::FaderStart(on) => current.fader_start = on,
             Self::Ticks(n) => {
                 ensure!(
@@ -60,6 +63,7 @@ impl Default for Preferences {
             automatic: true,
             feedback: true,
             remaining: false,
+            jog_media: false,
             fader_start: false,
             ticks: 3600,
         }
@@ -71,6 +75,10 @@ pub struct Nav {
     pub side: usize,
     pub value: i32,
 }
+#[cfg(windows)]
+mod screens;
+/// How long a controller screen may go without asking for news.
+const QUIET: Duration = Duration::from_secs(10);
 type Wire = (Instant, Arc<str>, u64, [u8; 3]);
 struct Input {
     _connection: MidiInputConnection<()>,
@@ -89,7 +97,7 @@ pub(super) struct Output {
     connection: Option<(String, MidiOutputConnection)>,
     pub(super) lights: profile::Lights,
     pub(super) sweep: sweep::Runner,
-    external: [bool; 4],
+    external: [bool; selecta_engine::DECKS],
 }
 impl Output {
     pub(super) fn start_meters(&mut self) -> Result<()> {
@@ -119,7 +127,7 @@ impl Output {
     }
     fn close(&mut self) {
         self.cancel_meters();
-        self.external = [false; 4];
+        self.external = [false; selecta_engine::DECKS];
         if let Some((_, mut conn)) = self.connection.take() {
             self.lights.dark();
             for packet in self.lights.packets() {
@@ -192,6 +200,7 @@ pub(super) struct Status {
     model: Option<Model>,
     lights: bool,
     notice: String,
+    screen_error: bool,
     last: String,
     #[serde(skip)]
     delays: u64,
@@ -231,20 +240,38 @@ impl Status {
         }
     }
 }
+/// Two supported controllers: the one in use keeps its profile, so a second one
+/// can be plugged in and mapped mid-set. False if neither is in use yet.
+fn keep_in_use(found: &mut [(String, &mut Option<Model>)], in_use: impl Fn(&str) -> bool) -> bool {
+    let mut using = false;
+    for (id, profile) in found {
+        if profile.is_some() && !using && in_use(id) {
+            using = true;
+        } else {
+            **profile = None;
+        }
+    }
+    using
+}
 impl Midi {
     pub fn prefs(&self) -> Preferences {
         *self.settings.lock()
+    }
+    pub fn model(&self) -> Option<Model> {
+        self.runtime.lock().model
     }
     pub(super) fn diagnostic_status(&self) -> (bool, bool, u64) {
         let s = self.runtime.lock();
         (s.lights, !s.notice.is_empty(), s.delays)
     }
     pub fn report(&self) -> Value {
+        *self.asked.lock() = Instant::now();
         let status = self.runtime.lock().clone();
         let ports = self.ports.lock().clone();
         let settings = self.prefs();
         let check = self.inspection();
-        json!({"ports":ports,"mapping":&*self.state.lock(),"profile":status,"settings":settings,"check":check,"pinned":self.patch.lock().manual()})
+        let pickup = self.pickup.lock().preferences.clone();
+        json!({"ports":ports,"mapping":&*self.state.lock(),"profile":status,"settings":settings,"pickup":pickup,"check":check,"pinned":self.patch.lock().manual()})
     }
     pub(crate) fn configure(&self, desk: &Arc<Desk>, change: Setting) -> Result<()> {
         {
@@ -268,7 +295,6 @@ impl Midi {
         let mut s = self.serial.lock();
         match action {
             "start" => {
-                desk.check_calibration()?;
                 ensure!(!self.checking(), "Finish checking controls first");
                 let state = self.state.lock();
                 ensure!(
@@ -280,7 +306,7 @@ impl Midi {
                     "End MIDI Learn before measuring a turn"
                 );
                 drop(state);
-                self.reset_input(desk);
+                self.set_aside(desk);
                 self.runtime.lock().turn = Some(Turn::default());
             }
             "use" => {
@@ -295,18 +321,17 @@ impl Midi {
                     (120..=24000).contains(&measured),
                     "Measure one complete turn on one wheel"
                 );
-                self.reset_input(desk);
+                self.give_back(desk);
                 *s = Instant::now();
                 drop(s);
                 return self.configure(desk, Setting::Ticks(measured));
             }
             "cancel" => {
-                // The MIDI panel sends cancel on every close. Preserve live
-                // buttons, input routing and dual control outside calibration.
+                // The MIDI panel sends cancel on every close.
                 if !self.measuring() {
                     return Ok(());
                 }
-                self.reset_input(desk);
+                self.give_back(desk);
             }
             _ => anyhow::bail!("Unknown calibration step"),
         }
@@ -318,6 +343,17 @@ impl Midi {
     }
     pub fn navigate(&self, op: &str, side: usize, value: i32) {
         let mut q = self.navigation.lock();
+        // Combine consecutive detents, keeping the original stale-input deadline.
+        // Reversals must clamp separately at the ends of the list.
+        if op == "browse"
+            && let Some((_, last)) = q.back_mut()
+            && last.op == op
+            && last.side == side
+            && last.value.signum() == value.signum()
+        {
+            last.value = last.value.saturating_add(value);
+            return;
+        }
         if q.len() == 64 {
             q.clear();
             return;
@@ -350,37 +386,113 @@ impl Midi {
         if matches!(msg, [0x93 | 0x83, 13, _])
             && let Some(d) = self.state.lock().flx.get_mut(port)
         {
+            let sampler = d.sampler();
             d.layer(msg);
+            if sampler != d.sampler() {
+                self.pickup.lock().sampler_changed();
+            }
         }
-        if self.trace.lock().read(at, port, msg) {
-            return Ok(());
-        }
-        if let Some(check) = self.check.lock().as_mut() {
-            if self
+        let aside = self.aside();
+        self.trace.lock().read(at, port, msg);
+        if let Some(check) = self.check.lock().as_mut()
+            && self
                 .state
                 .lock()
                 .flx
                 .get(port)
                 .is_some_and(|d| d.model() == check.model)
-            {
-                check.read(msg)
-            }
+        {
+            check.read(msg)
+        }
+        if self.state.lock().flx.contains_key(port)
+            && let Some(turn) = self.runtime.lock().turn.as_mut()
+        {
+            turn.read(msg);
+        }
+        // A controller that connects reports every position. Nobody moved them.
+        let offer = !self.pickup.lock().dumping(at);
+        let Some(g) = self.state.lock().read(port, msg, offer) else {
             return Ok(());
+        };
+        if aside {
+            self.pickup.lock().observe(port, &g);
         }
-        if self.measuring() {
-            if self.state.lock().flx.contains_key(port)
-                && let Some(turn) = self.runtime.lock().turn.as_mut()
-            {
-                turn.read(msg);
+        // The controller reports where its switches are when it connects.
+        // That is nobody turning on a microphone. An Off after an On is a
+        // hand on the switch, whenever it comes.
+        if g.target == "mix.mic" {
+            let mut pickup = self.pickup.lock();
+            let was_on = std::mem::replace(&mut pickup.mic_on, g.value > 0.);
+            let report = pickup.reporting(at);
+            drop(pickup);
+            if report && g.value > 0. && !aside {
+                desk.mic_switch_waits();
             }
-            return Ok(());
+            if report && (g.value > 0. || !was_on) {
+                return Ok(());
+            }
         }
-        let gesture = self.state.lock().parse(port, msg);
-        if let Some(g) = gesture {
-            self.runtime.lock().last = g.target.clone();
-            desk.midi_gesture(g)?
+        if aside {
+            // Turning the microphone off always works. The switch says it once.
+            let off = match g.target.as_str() {
+                "mix.mic" => g.value == 0.,
+                "mix.micbutton" => desk.mic_on_air(),
+                _ => false,
+            };
+            if !off && !matches!(g.target.split_once('.'), Some((_, "layer" | "leave"))) {
+                return Ok(());
+            }
         }
-        Ok(())
+        self.runtime.lock().last = g.target.clone();
+        desk.midi_gesture(port, g)
+    }
+    /// MIDI Learn, a check, a measured turn or Diagnostics has the controller.
+    /// The music plays on and nothing here moves it, except to let go.
+    pub(crate) fn aside(&self) -> bool {
+        self.measuring() || self.checking() || self.state.lock().learn.is_some()
+    }
+    pub(super) fn set_aside(&self, desk: &Desk) {
+        *self.asked.lock() = Instant::now();
+        self.pickup.lock().switches.clear();
+        self.boundary(desk);
+    }
+    /// Whichever tool had the controller is done. Call with `serial` held and
+    /// drop what arrived before.
+    pub(super) fn give_back(&self, desk: &Desk) {
+        self.state.lock().learn = None;
+        self.trace.lock().stop();
+        self.runtime.lock().turn = None;
+        if self.check.lock().take().is_some() {
+            let mut out = self.out.lock();
+            out.cancel_meters();
+            out.lights.invalidate();
+        }
+        self.boundary(desk);
+        let live = desk.on_air();
+        let (waits, switches) = {
+            let mut p = self.pickup.lock();
+            (p.rejoin(live), std::mem::take(&mut p.switches))
+        };
+        // Applying a switch now could change the sound, so the DJ does it.
+        let missed = switches
+            .iter()
+            .any(|(target, x)| desk.switch(target, *x).is_some_and(|now| now != *x));
+        let mut news = String::from("Your controller is back.");
+        if waits {
+            news += " Move a fader or knob to its place on screen to pick it up.";
+        }
+        if missed {
+            news += " If you moved a switch or selector, move it away and back to use it.";
+        }
+        if waits || missed {
+            desk.warn(news);
+        }
+    }
+    fn boundary(&self, desk: &Desk) {
+        self.state.lock().boundary();
+        self.runtime.lock().last.clear();
+        self.navigation.lock().clear();
+        desk.let_go();
     }
     pub fn test_packets(&self, panel: Option<feedback::Panel>) -> Vec<[u8; 3]> {
         let Some(panel) = panel else { return vec![] };
@@ -418,6 +530,17 @@ impl Midi {
             },
         ];
     }
+    /// Connected again, and about to report every position.
+    #[cfg(test)]
+    pub(crate) fn test_replug(&self) {
+        self.test_ports();
+        self.pickup.lock().begin_dump();
+    }
+    /// The controller screen stopped asking.
+    #[cfg(test)]
+    pub(crate) fn test_quiet(&self) {
+        *self.asked.lock() -= QUIET;
+    }
     pub fn test_message(&self, desk: &Desk, port: &str, packets: Vec<[u8; 3]>) -> Result<()> {
         ensure!(
             matches!(port, "lab-flx" | "lab-alt" | "lab-spare") && packets.len() <= 1024,
@@ -429,7 +552,7 @@ impl Midi {
         }
         Ok(())
     }
-    pub(super) fn isolated(desk: &Desk) -> bool {
+    pub(crate) fn isolated(desk: &Desk) -> bool {
         !desk.qa.is_empty() || desk.root.join(".isolated").is_file()
     }
     pub fn start(desk: &Arc<Desk>) {
@@ -448,6 +571,8 @@ impl Midi {
             return;
         }
         let weak = Arc::downgrade(desk);
+        #[cfg(windows)]
+        screens::start(desk);
         let (tx, rx) = crossbeam_channel::bounded::<Wire>(1024);
         desk.midi.open.lock().sender = Some(tx);
         // No disk IO, MIDI sends, audio locks or UI calls in a device callback.
@@ -549,18 +674,28 @@ impl Midi {
         });
     }
     fn tick(&self, desk: &Desk) {
-        if let Some(_s) = self.serial.try_lock()
-            && !self.measuring()
-            && !self.checking()
-        {
+        let Some(mut serial) = self.serial.try_lock() else {
+            return;
+        };
+        if !self.aside() {
             desk.repeat_jumps(Instant::now())
+        } else if self.asked.lock().elapsed() > QUIET {
+            // The screen is gone. The DJ needs the controller back.
+            self.give_back(desk);
+            *serial = Instant::now();
+            crate::logs::line("midi: the controller screen stopped, so its controller is back");
         }
     }
-    pub(super) fn reset_input(&self, desk: &Desk) {
-        {
+    /// The controller is gone, or its messages were lost.
+    pub(crate) fn reset_input(&self, desk: &Desk) {
+        let measuring = {
             let mut runtime = self.runtime.lock();
-            runtime.turn = None;
             runtime.last.clear();
+            runtime.turn.take().is_some()
+        };
+        if measuring {
+            let live = desk.on_air();
+            self.pickup.lock().rejoin(live);
         }
         let mut s = self.state.lock();
         s.down.clear();
@@ -578,6 +713,19 @@ impl Midi {
         }
         self.out.lock().cancel_meters();
         desk.release_hardware();
+    }
+    /// Only learned inputs are gone. The controller still has the mix, its
+    /// microphone switch and its layers.
+    pub(crate) fn lost_spares(&self, desk: &Desk, gone: &[String]) {
+        let mut s = self.state.lock();
+        s.down.retain(|k| !gone.contains(&k.port));
+        s.suppressed.retain(|k| !gone.contains(&k.port));
+        if let Some(m) = s.learn.as_mut() {
+            m.interrupted();
+        }
+        drop(s);
+        self.pickup.lock().lost(gone);
+        desk.let_go();
     }
     pub fn shutdown(&self, desk: &Desk) {
         let _guard = self.guard.lock();
@@ -645,11 +793,22 @@ impl Midi {
             notice = "Waiting for the selected input. Use MIDI ports to change it.".into();
         }
         if matches > 1 {
-            notice = "Multiple supported controllers. Choose one in MIDI ports.".into();
-            for (_, _, profile) in &mut wanted {
-                *profile = None
+            let using = {
+                let links = self.open.lock();
+                let mut found: Vec<_> = wanted.iter_mut().map(|(p, _, m)| (p.id(), m)).collect();
+                keep_in_use(&mut found, |id| {
+                    links.ins.get(id).is_some_and(|open| open.profile.is_some())
+                })
+            };
+            notice = if using {
+                "Another supported controller is connected. To switch, choose it in MIDI ports."
+            } else {
+                "Multiple supported controllers. Choose one in MIDI ports."
             }
-            wanted.retain(|(p, _, _)| run.manual || remembered.contains(&p.id()));
+            .into();
+            wanted.retain(|(p, _, profile)| {
+                profile.is_some() || run.manual || remembered.contains(&p.id())
+            });
         }
         let mut ports = vec![];
         let mut device = None;
@@ -658,19 +817,28 @@ impl Midi {
         {
             let mut since = self.serial.lock();
             let mut links = self.open.lock();
-            let before = links.ins.len();
+            let (mut gone, mut main) = (vec![], false);
             links.ins.retain(|id, open| {
-                wanted
+                let keep = wanted
                     .iter()
-                    .any(|(p, _, pro)| p.id() == *id && open.profile == *pro)
+                    .any(|(p, _, pro)| p.id() == *id && open.profile == *pro);
+                if !keep {
+                    gone.push(id.clone());
+                    main |= open.profile.is_some();
+                }
+                keep
             });
-            if before != links.ins.len() {
+            if main {
                 let mut state = self.state.lock();
                 state
                     .flx
                     .retain(|k, _| links.ins.get(k).is_some_and(|v| v.profile.is_some()));
                 drop(state);
                 self.reset_input(desk);
+            } else if !gone.is_empty() {
+                self.lost_spares(desk, &gone);
+            }
+            if !gone.is_empty() {
                 *since = Instant::now();
             }
             for (port, label, profile) in wanted {
@@ -774,6 +942,7 @@ impl Midi {
         // A new input or output: adopt the hardware's switch and fader positions.
         // The reply is ordinary input and goes through the usual mapping.
         if fresh && let Some(request) = active_model.and_then(Model::state_request) {
+            self.pickup.lock().begin_dump();
             let sent = if let Some((_, conn)) = out.connection.as_mut() {
                 conn.send(request).is_ok()
             } else if let Some((scan, port, _)) = desired
@@ -796,4 +965,17 @@ impl Midi {
         status.seen = seen;
         Ok(())
     }
+}
+#[cfg(test)]
+#[test]
+fn a_second_supported_controller_leaves_the_one_in_use_alone() {
+    let mut pair = [Some(Model::Flx4), Some(Model::Flx10)];
+    let ids = ["new", "used"].map(str::to_owned);
+    let mut settle = |used: &str| {
+        let mut found: Vec<_> = ids.iter().cloned().zip(pair.iter_mut()).collect();
+        let using = keep_in_use(&mut found, |id| id == used);
+        (using, pair)
+    };
+    assert_eq!(settle("used"), (true, [None, Some(Model::Flx10)]));
+    assert_eq!(settle("neither"), (false, [None, None]));
 }

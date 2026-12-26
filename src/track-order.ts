@@ -36,12 +36,15 @@ export function retained<T extends { id: string }>(
   previous: T[],
   current: T[],
   byId: Map<string, T>,
+  bindings?: Record<string, { id: string }>,
 ) {
   const remaining = new Map<string, number>();
   for (const row of current)
     remaining.set(row.id, (remaining.get(row.id) ?? 0) + 1);
   const rows: T[] = [];
-  for (const { id } of previous) {
+  for (const row of previous) {
+    // Linked tracks can acquire a local ID between two library snapshots.
+    const id = bindings?.[row.id]?.id ?? row.id;
     const count = remaining.get(id);
     if (!count) continue;
     remaining.set(id, count - 1);

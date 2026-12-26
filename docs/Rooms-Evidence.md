@@ -46,10 +46,6 @@ python -B Tests/clock-faults.py work/practice-rates
 
 The compressor changes the shape of a kick. The test counts kick envelopes, checks the first sample and follows the test tones through zero to compare processed output with uncompressed headphone cue. The last command delays cue by about half a millisecond and one master channel by 12 frames in memory. Both changes must fail the timing check. The captures stay intact.
 
-## Earlier 0.5 evidence
-
-Start with the test build (`outputs/v0.5.7/RESULTS.md`) and [the room guide](Rooms.md). The recordings use original music and generated signals. Personal library checks retain only aggregate counts, including the format summary (`outputs/v0.5.4/Evidence/Formats/PROFILE.md`).
-
 ## What counts as a match?
 
 **The recorded mix** has one 48 kHz timeline. Controls are ordered at specific sample frames. Both room clients execute the same Rust mixer on the same audio. Each starts its own recording. Tests trim only the different recording lead-ins, use a known start or a saved room clock origin and compare the overlapping stereo floats byte for byte. There is no waveform search, time stretching or tolerance in this comparison. A separate test calculates the expected signals and levels from the original PCM and recorded control times. It would catch an identical wrong mix on both machines.
@@ -60,18 +56,9 @@ Start with the test build (`outputs/v0.5.7/RESULTS.md`) and [the room guide](Roo
 
 ## Check a delivered copy
 
-From the project root use PowerShell 7 and Node 24. These commands read local evidence without starting an audio device. The complete cross-check reads several GB and repeats the independent signal comparison on all twelve short room masters.
+**./Scripts/verify-archive.ps1** compares the ZIP to the unpacked inventory and rejects an unexpected profile. The scripts that copied finished runs into **outputs/<version>/Evidence** and checked them again are gone. Git history has them up to 0.8.0. Each test below checks its own run.
 
-~~~powershell
-./Scripts/verify-archive.ps1
-node Tests/room.mjs formats doubles RoomDouble
-node Tests/room.mjs group busy membership membershipExtra crowd presses shortPresses extraPresses full manual short extra
-./Scripts/verify-v5.ps1
-~~~
-
-**Verify-archive** compares the ZIP to the unpacked inventory and rejects an unexpected profile. **Verify-v5** uses Python 3.12 and Node 24. It checks the separate practice copy, original edits, examples, measured controls, recorded windows, replay, local commands and room tests. Full recordings are directly accessible in **outputs/v0.5.4/Evidence**. Large immutable evidence files can be hard-linked to the matching capture in **work**. The ZIP and Practice files are independent copies.
-
-To rebuild the illustrated guide (`outputs/v0.5.7/Guide.html`) from the staged player, sampler, room, folder and Beatport screenshots, run `node Scripts/guide.mjs`. It checks every image and local link before writing the page.
+A raw **.f32** capture is 48,000 rows per second. Each little-endian row is four float32 values: master left, master right, phones left, phones right. `node Tests/signal.mjs <crate> <run folder> Friend` checks one against its source tracks.
 
 ## Run fresh tests
 
@@ -88,7 +75,7 @@ The room script extracts a fresh ZIP. Keep the clock computer awake.
 
 | Option | What runs |
 | --- | --- |
-| Default | Generated formats and long edits, four clients reconnecting with and without a fifth copy under load, five clients with clock transfer and moderation at both 20 and 40 ms, 20 software participants, sampler, displays, headset graphics and analytics preferences. Also checks library discovery, faders, MIDI Learn, diagnostics, mixed device rates, motion under load, service fixtures and a simulated signed update. |
+| Default | Generated formats and long edits, four clients reconnecting with and without a fifth copy under load, five clients with clock transfer and moderation at both 20 and 40 ms, 21 software participants, sampler, displays, headset graphics and analytics preferences. Also checks library discovery, faders, MIDI Learn, diagnostics, mixed device rates, motion under load, service fixtures and a simulated signed update. |
 | **-Doubles** | Six more runs with manual controls, beat-timed buttons and simulated DDJ-FLX10 input. The DJs take turns starting their own recorders first. |
 | **-Sets** | Two solo and two shared 20-minute rehearsals, first with manual Play and then with optional beat timing. The last two repeat the shared set using Short and Extra. Allow about 130 minutes with analysis. |
 | **-SessionsOnly** | Skip the default tests and run just the selected doubles or sets. |
@@ -120,10 +107,8 @@ python -B Tests/midi-learn.py work/assign $stage
 python -B Tests/diagnostics.py work/device-report $stage
 python -B Tests/services.py work/connections $stage
 python -B Tests/music-folders.py work/music-folders $stage
-node Scripts/evidence.mjs music-folders music-folders
 python -B Tests/beatport.py work/beatport $stage
 python -B Tests/beatport-scale.py work/beatport-scale $stage
-node Scripts/evidence.mjs beatport beatport beatport-scale
 python -B Tests/group.py work/group-preview $stage
 python -B Tests/tracklist.py work/tracklist $stage
 python -B Tests/tempo.py work/tempo $stage
@@ -151,7 +136,7 @@ python -B Tests/long-set.py work/solo-beat $stage --solo --beats
 python -B Tests/long-set.py work/room-beat $stage --room --beats
 ~~~
 
-- **Formats** compares generated tones and decoded stereo channels with an independent FFmpeg decode. AIFF includes 16-bit, 24-bit, alternate extensions, trailing ID3 fields and AIFC cases. **Sample-rate** generates 14 tones in separate stereo channels. Each 0.2-second measurement spans whole cycles inside a longer recording. It compares the actual result with the mathematical signal at 48 kHz, expecting silence for input above 24 kHz. Tests also drive 44.1 kHz WASAPI and ASIO callback code with virtual signals in different channels of the master and cue. Compare both with their expected 15 kHz and 9 kHz tones after accounting for the known filter delay. The long-file check compares known samples at three positions and hashes the inputs before and after. The personal collection was scanned separately with **music-profile.exe**. It reads file headers and tags and prints counts. It never plays a track.
+- **Formats** compares generated tones and decoded stereo channels with an independent FFmpeg decode. AIFF includes 16-bit, 24-bit, alternate extensions, trailing ID3 fields and AIFC cases. **Sample-rate** generates 14 tones in separate stereo channels. Each 0.2-second measurement spans whole cycles inside a longer recording. It compares the actual result with the mathematical signal at 48 kHz, expecting silence for input above 24 kHz. Tests also drive 44.1 kHz WASAPI and ASIO callback code with virtual signals in different channels of the master and cue. Compare both with their expected 15 kHz and 9 kHz tones after accounting for the known filter delay. The long-file check compares known samples at three positions and hashes the inputs before and after.
 - **Four DJs** supplies one different edit per client with the same title. It checks preview and privacy, loading beyond the first page, a private first kick, an interruption and catch-up, handoffs, the first DJ leaving, independent masters, restart and review without a friend's file. Only after all four copies close, **room-audio.mjs** checks each source against FFmpeg at the same sample positions. It reconstructs the four-channel mix independently in JavaScript and compares both channels of every master frame from the second DJ plus all six peak meters. As a negative control, the test must reject a leaked cue, a missing attack, a repeated start, the wrong edit under the same title and a 100 ms shift of deck 3. Each change happens in memory. The room trial also replays each DJ's own log through the Rust engine. The **Room/Reference** folder includes the generated edits and stereo reference data. **room-check** adds 14 observers to a six-person scenario using real private loopback connections in one process. One person joins after the first attack. The press times therefore have 19 measurements. They measure simulated callbacks. The 30-second extension keeps all four decks playing after a reconnect. The test compares every common stereo frame for each person against the reference and reads the audio thread’s wait counters directly.
 - **Membership** runs five separate copies with asymmetric delays. Transfer ownership, assign a moderator, remove by decision and by vote, move the running clock three times, close the original app and admit a late DJ. Recording starts and ends independently. Compare every overlap by the saved room frames. A one-frame slip must fail. **handoff** also simulates an unreachable new clock and checks stale offers with each buffer.
 - **Sampler** puts the edges on a known grid, compares the resulting cut with source PCM, records and restarts, exercises preview in headphones and shares one cut with a friend who lacks the edit. It moves the clock with an active sampler and empty decks. **Usage** saves opt-in and opt-out settings with network delivery disabled.
@@ -175,8 +160,6 @@ This test deliberately interrupts the receiver. The regular 20-minute test still
 ~~~powershell
 python -B Tests/long-set.py work/receiver-delay $stage --room --pilot --beats --recovery
 if ($LASTEXITCODE) { throw 'Keep the failed run for inspection' }
-node Scripts/evidence.mjs recovery receiver-delay
-node Tests/room.mjs recovery
 ~~~
 
 The offline check reads both WAVs from each first Play. It verifies each launch against the playing deck’s grid and finds the other DJ’s fader moves during both pauses. If a press misses a beat, **faults.json** lists the observed clock, read time, intended frame and recorded frame. A zero difference between the two DJs can still mean that both missed the intended beat.
@@ -193,11 +176,8 @@ $prior = 'work/previous/Selecta'
 $current = Join-Path (& ./Scripts/release-path.ps1) 'Selecta'
 ./Scripts/ui.ps1 -RunName upgrade-replay -UpgradeFrom $prior -App $current
 python -B Tests/profile-upgrade.py work/upgrade-controls $prior $current
-node Scripts/evidence.mjs upgrade upgrade-replay upgrade-controls
-node Scripts/evidence.mjs screen upgrade-replay
 ./Tests/installer-payload.ps1 -Run setup-files
 if ($LASTEXITCODE) { throw 'Setup files differ' }
-Copy-Item work/setup-files/receipt.json (Join-Path (& ./Scripts/release-path.ps1) 'Evidence/Checks/payload.json')
 ~~~
 
 The first command records in the earlier build, reviews the two entries in the new one, retries at the saved cue and checks the original event and level files for changes. The second checks personal cues through an XML refresh, the controller replacement, saved mixer settings and the layout lock. The payload check uses 7-Zip to extract Setup under **work** and compare every application file to the verified portable ZIP. The [installer rehearsal](Installation.md#verify-a-build) checks the program, shortcut and backup separately.
@@ -232,9 +212,8 @@ When an authorized local evaluation cache is available, **python -B Tests/cue-co
 
 - **Window and waveform.** The motion test records animation callbacks and the drawing worker’s submissions. The motion trial sends a sequence of channel fader positions. The fader test separately exercises pointer moves. Five 96 ms pauses block the window while the mixer and waveform worker continue. Four track replacements on decks 3 and 4 check that the first two decks keep playing. The replay is rebuilt from the local moves and source audio, including seeks to individual entries. These measurements exclude the monitor and physical controls.
 - **Browsing.** The pressure test adds a synthetic 18,539-track library, 24 searches, three sorts, a 2048 × 1024 offscreen graphics workload, a generated 1080p60 encode and about 80 Mbps of local traffic. A 240-frame block at 48 kHz gives the mixer 5 ms. The report separates render time from the interval between calls. A delayed callback can miss its deadline even if the mixer only takes a fraction of a millisecond.
-- **Reconnect under load.** Run **Tests/room.py** with **--loaded** for the four-person trial with a fifth copy running the pressure test. Each room participant has a separate music folder. The fourth reconnects while the music continues. The test checks that recording finishes while graphics, network and encoder work are active. Compare the common audio, the first three participants’ earlier audio, the private cue, replay and the clock waits. Compare **Evidence/BusyRoom** against **Evidence/Room** for the separate pass without this load. Run `node Scripts/evidence.mjs room complete/circle-busy loaded` after the default trial to collect this evidence.
+- **Reconnect under load.** Run **Tests/room.py** with **--loaded** for the four-person trial with a fifth copy running the pressure test. Each room participant has a separate music folder. The fourth reconnects while the music continues. The test checks that recording finishes while graphics, network and encoder work are active. Compare the common audio, the first three participants’ earlier audio, the private cue, replay and the clock waits.
 - **Two rates.** With **--loaded**, two additional processes run a room while a separate copy performs the pressure test. One virtual output runs at 44.1 kHz, the other at 48 kHz. The next pass exchanges rates. Channels carry distinct continuous tones with pulses every half second. The check measures the first kick, gaps, timing, cue isolation and agreement between local masters. Use **--check-only** to remeasure the saved files without launching another app. A wrong build hash fails before the recheck.
-- **Player evidence.** `node Scripts/evidence.mjs player complete` copies the approved reports, traces, audio and window images from the complete test run into **Evidence/Player**. The checker compares the executable, ZIP, screenshots, overlapping audio and device data with those reports. Synthetic service tests use local fixtures. They cannot verify account access or a production connection.
 
 ## Other desktop and controller trials
 
@@ -255,23 +234,14 @@ The **Matching files** regression uses two different edits of the same title, a 
 
 The controller check uses generated MIDI. **-Paced** measures eight 12-second workloads, including four-deck playback through 44.1, 48 and 96 kHz virtual interfaces. It separates callback processing time from how late Windows woke the test thread. Add **-Spec** with a local copy of the [manufacturer's E1 list](https://downloads.support.alphatheta.com/software_info/dj-controllers/DDJ-FLX10/DDJ-FLX10_MIDI_Message_List_E1.pdf) and put Poppler's pdftotext on PATH to compare MIDI addresses. The PDF is never packaged. A message address in the list is separate from implementing an exact hardware interaction. See [the controller guide](DDJ-FLX10.md) for limits.
 
-## Open saved recordings in a clean program
+## Open a large collection in a clean program
 
-With the staged evidence in place, the following commands build new disposable profiles. The local tool test for a shared recording removes the audio, keeps only the friend's subset of the crate metadata and changes a current title. Saved labels and DJ names must still match the recording.
+The commands below build a new disposable profile.
 
 ~~~powershell
 . ./init.ps1
-node Tests/room-history.mjs check-names
 node Tests/playlist-scale.mjs check-order --collection
 ./Tests/collection-window.ps1 -Run check-desktop -Fixture check-order
-./Tests/long-review.ps1 -Run retry-example -Case Example
-./Tests/long-review.ps1 -Run retry-shared -Case Shared -LinkTestAudio
-./Tests/long-review.ps1 -Run retry-solo -Case Solo -LinkTestAudio
-./Tests/long-review.ps1 -Run retry-practice -Case Practice -LinkTestAudio
 ~~~
 
 The playlist check creates 23,047 synthetic records, exercises title and exact edit search, replaces the full playlist order and simulates competing writes. **Collection-window** then opens another copy of the ZIP and searches that generated collection by title and artist, including two tracks with the same title and non-Latin artist names. The measured waits include Windows accessibility queries and polling. It checks that all four pane searches and the complete playlist order survive restart.
-
-Each desktop review trial checks a known return, closes and reopens the desktop, verifies the favorite, compares the exported entry with the first measured frame and retries at the saved cues. The new recording must be offline, separate and paused. Older recordings must keep their original hashes. The practice trial also checks all three annotations for the return and three controller notes.
-
-The release stores the verified overlap data and a CSV of pairs (`outputs/v0.5.4/Evidence/LocalTool/overlaps.csv`). Run **./Scripts/plot.ps1 -Plot Set** or **-Plot Double** to render the charts from that local evidence using a disposable browser profile.

@@ -46,6 +46,9 @@ def setup(home):
 
 def model(files, changed=False):
     items = {}
+    # All tracks shows a file once, so every other row needs its own file.
+    rows = files[0].with_name("Rows")
+    rows.mkdir(exist_ok=True)
     for i in range(1, 18540):
         # Several paths can be on the same drive. Keep all examples test-owned.
         title = (
@@ -54,12 +57,16 @@ def model(files, changed=False):
             else f"Signal {i:05d}"
         )
         file = (
-            files[(i - 1) % 3]
+            files[i - 1]
+            if i <= 3
+            else rows / f"{i}.wav"
             if i <= 9967
             else files[0].with_name("detached.wav")
             if i <= 10021
             else ""
         )
+        if 3 < i <= 9967:
+            file.touch()
         fields = dict(
             Name=title,
             Artist="Night line" if changed else "Line",

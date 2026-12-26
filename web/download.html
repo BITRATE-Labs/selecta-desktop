@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta http-equiv="Content-Security-Policy" content="%SELECTA_CSP%" />
+    <meta name="referrer" content="no-referrer" />
+    <meta
+      name="description"
+      content="Download Selecta for Windows. Mix your own music on two or four decks and play back to back with friends online."
+    />
+    <link rel="icon" href="/selecta.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/src/web.css" />
+    <link rel="stylesheet" href="/src/download.css" />
+    <title>Download Selecta for Windows</title>
+  </head>
+  <body>
+    <main class="download">
+      <nav aria-label="Selecta">
+        <a href="/" class="brand"
+          ><img src="/selecta.svg" alt="" width="33" height="24" />Selecta</a
+        >
+        <a href="/">Listen in</a>
+        <a href="/app">Open DJ app</a>
+      </nav>
+      <section class="hero">
+        <div>
+          <h1>Selecta for Windows</h1>
+          <p>
+            Mix your own tracks on two or four decks. Invite a friend to play
+            back to back online, each from your own library.
+          </p>
+          <a
+            class="setup"
+            href="https://github.com/BITRATE-Labs/selecta-desktop/releases/download/v%WINDOWS_RELEASE%/Selecta-%WINDOWS_RELEASE%-x64-Setup.exe"
+          >
+            <svg
+              aria-hidden="true"
+              width="22"
+              height="22"
+              viewBox="0 0 24 24"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              fill="none"
+            >
+              <path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4" />
+            </svg>
+            Download for Windows
+          </a>
+          <small>Version %WINDOWS_RELEASE% · Windows 10 or 11 (x64)</small>
+          <p class="handoff">
+            On your phone? Open
+            <a href="/download">selecta.basicbit.net/download</a> on your PC.
+          </p>
+          <div class="alternatives">
+            <a
+              href="https://github.com/BITRATE-Labs/selecta-desktop/releases/download/v%WINDOWS_RELEASE%/Selecta-win-x64.zip"
+              >Portable ZIP</a
+            >
+            <a
+              href="https://github.com/BITRATE-Labs/selecta-desktop/releases/tag/v%WINDOWS_RELEASE%"
+              >Release notes</a
+            >
+          </div>
+        </div>
+        <img
+          class="preview"
+          src="../Design/selecta.png"
+          alt="Selecta’s four decks, mixer and music library on Windows"
+        />
+      </section>
+      <section class="guide" aria-label="Setup">
+        <div>
+          <h2>First launch</h2>
+          <p>
+            Run <strong>Selecta-%WINDOWS_RELEASE%-x64-Setup.exe</strong>, then
+            open <strong>Selecta</strong> from the Start menu.
+          </p>
+          <details>
+            <summary>Why does Windows show an unknown publisher?</summary>
+            <p>
+              The installer is unsigned. Compare its SHA-256 hash with
+              <a
+                href="https://github.com/BITRATE-Labs/selecta-desktop/releases/download/v%WINDOWS_RELEASE%/SHA256SUMS"
+                >SHA256SUMS</a
+              >
+              before continuing. If the hashes differ, delete the file.
+            </p>
+          </details>
+        </div>
+        <div>
+          <h2>Using a DDJ-FLX4?</h2>
+          <p>
+            Connect it by USB. With the decks paused, open
+            <strong>File → Controller settings → Check controls</strong> and tap
+            a pad. Choose your outputs separately in <strong>Audio</strong>.
+          </p>
+          <details>
+            <summary>What if the controller doesn’t respond?</summary>
+            <p>
+              In <strong>Controller settings → MIDI ports</strong>, choose the
+              input and FLX4 profile, then select <strong>Apply ports</strong>.
+              The mapping follows Pioneer’s MIDI chart and still needs testing
+              on a physical FLX4.
+            </p>
+          </details>
+        </div>
+      </section>
+    <div id="usage-preferences"></div>
+    </main>
+    <script type="module" src="/src/analytics-download.tsx"></script>
+  </body>
+</html>

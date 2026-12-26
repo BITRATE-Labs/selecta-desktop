@@ -12,12 +12,15 @@ use std::{
 use tauri::WebviewWindow;
 use webview2_com::{
     Microsoft::Web::WebView2::Win32::{
-        ICoreWebView2File, ICoreWebView2WebMessageReceivedEventArgs,
-        ICoreWebView2WebMessageReceivedEventArgs2,
+        COREWEBVIEW2_PERMISSION_KIND_MICROPHONE, COREWEBVIEW2_PERMISSION_STATE_ALLOW,
+        COREWEBVIEW2_PROCESS_FAILED_KIND, ICoreWebView2_13, ICoreWebView2File,
+        ICoreWebView2ProcessFailedEventArgs2, ICoreWebView2Profile4,
+        ICoreWebView2WebMessageReceivedEventArgs, ICoreWebView2WebMessageReceivedEventArgs2,
     },
-    WebMessageReceivedEventHandler, take_pwstr,
+    ProcessFailedEventHandler, SetPermissionStateCompletedHandler, WebMessageReceivedEventHandler,
+    take_pwstr,
 };
-use windows::core::{Interface, PWSTR};
+use windows::core::{HSTRING, Interface, PWSTR};
 
 const TTL: Duration = Duration::from_secs(15);
 const MAX_FILES: u32 = 512;
@@ -143,6 +146,42 @@ fn stage(
     }
 }
 
+/// A crashed or restarted graphics or page process blanks the window for a
+/// moment, and nothing else would say so.
+pub fn watch_processes(w: &WebviewWindow) -> tauri::Result<()> {
+    w.with_webview(|platform| unsafe {
+        let Ok(core) = platform.controller().CoreWebView2() else {
+            return;
+        };
+        let handler = ProcessFailedEventHandler::create(Box::new(|_, args| {
+            if let Some(args) = args {
+                let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
+                args.ProcessFailedKind(&mut kind)?;
+                let mut code = 0;
+                if let Ok(more) = args.cast::<ICoreWebView2ProcessFailedEventArgs2>() {
+                    more.ExitCode(&mut code)?;
+                }
+                selecta_room::logs::line(&format!(
+                    "window: {} process failed, exit code {code}",
+                    process_name(kind)
+                ));
+            }
+            Ok(())
+        }));
+        let mut token = 0;
+        let _ = core.add_ProcessFailed(&handler, &mut token);
+    })
+}
+fn process_name(kind: COREWEBVIEW2_PROCESS_FAILED_KIND) -> String {
+    match kind.0 {
+        0 => "browser".into(),
+        1 => "page".into(),
+        2 => "unresponsive page".into(),
+        6 => "graphics".into(),
+        n => format!("helper {n}"),
+    }
+}
+
 pub fn attach(w: &WebviewWindow, drops: Arc<Drops>) -> tauri::Result<()> {
     w.with_webview(move |platform| unsafe {
         let Ok(core) = platform.controller().CoreWebView2() else {
@@ -157,6 +196,34 @@ pub fn attach(w: &WebviewWindow, drops: Arc<Drops>) -> tauri::Result<()> {
         let mut token = 0;
         // The WebView owns this listener. Dropping it also drops outstanding selections.
         let _ = core.add_WebMessageReceived(&handler, &mut token);
+    })
+}
+
+/// Selecta's own page may use a microphone for voice chat, so the DJ never
+/// meets a browser prompt whose "Block" has no way back. Embedded pages have
+/// other addresses and gain nothing. The page still opens one only on a press.
+pub fn allow_microphone(w: &WebviewWindow) -> tauri::Result<()> {
+    w.with_webview(|platform| unsafe {
+        let set = || -> windows::core::Result<()> {
+            let profile = platform
+                .controller()
+                .CoreWebView2()?
+                .cast::<ICoreWebView2_13>()?
+                .Profile()?
+                .cast::<ICoreWebView2Profile4>()?;
+            for origin in ORIGINS {
+                profile.SetPermissionState(
+                    COREWEBVIEW2_PERMISSION_KIND_MICROPHONE,
+                    &HSTRING::from(*origin),
+                    COREWEBVIEW2_PERMISSION_STATE_ALLOW,
+                    &SetPermissionStateCompletedHandler::create(Box::new(|_| Ok(()))),
+                )?;
+            }
+            Ok(())
+        };
+        if let Err(e) = set() {
+            selecta_room::logs::line(&format!("voice: microphone permission not set. {e}"));
+        }
     })
 }
 

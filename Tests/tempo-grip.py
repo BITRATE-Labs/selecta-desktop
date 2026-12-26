@@ -18,7 +18,7 @@ def main(root, app):
     assert info["version"] == 5 and info["wav"] and info["replay"]
     moves = [json.loads(line) for line in (recording / "moves.jsonl").read_text().splitlines()]
     # Check the recorded control state independently from the UI snapshots.
-    # A dragged master must land exactly where the pointer was released.
+    # A dragged master stays at the frame reached by the audio clock.
     # An untouched master can only have advanced by elapsed output frames.
     releases = [(prev, row) for prev, row in zip(moves, moves[1:])
                 if row["change"]["op"] in ("seek", "end_scrub")]
@@ -29,10 +29,14 @@ def main(root, app):
         assert row["change"]["side"] == dragged
         decks = row["board"]["decks"]
         assert all(deck["playing"] and deck["starts"] == 1 for deck in decks)
-        if observation["target"] is not None:
-            assert abs(row["change"]["value"] - observation["target"]) <= 1
-            if dragged == master:
-                assert decks[master]["pos"] == row["change"]["value"]
+        assert row["change"]["op"] == "end_scrub"
+        if dragged == master:
+            held = prev["board"]["decks"][master]
+            elapsed = row["at"] - prev["at"]
+            jog = held.get("jog", {})
+            leased = min(elapsed, jog.get("frames", 0))
+            reached = held["pos"] + leased * jog.get("velocity", 0) + elapsed - leased
+            assert abs(decks[master]["pos"] - reached) < 0.01
         if master != dragged:
             diff = decks[master]["pos"] - prev["board"]["decks"][master]["pos"]
             assert abs(diff - (row["at"] - prev["at"])) < 0.01

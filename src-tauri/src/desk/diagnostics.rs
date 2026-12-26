@@ -70,6 +70,7 @@ impl Desk {
             "audio":self.audio.diagnostic(),
             "midi":self.midi.diagnostic(),
             "session":self.diagnostic_session(),
+            "health":self.health.report(),
             "headset_active":self.headset.status().active,
             "usage_enabled":self.usage.settings()["enabled"],
             "controls":self.activity.snapshot(),

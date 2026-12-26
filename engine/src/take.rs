@@ -2,6 +2,7 @@
 use super::*;
 mod clock;
 pub mod excerpt;
+mod sparse;
 use crate::mix::continuation::Pointer;
 use anyhow::{Context, Result, anyhow, ensure};
 pub use clock::{ClockWait, Playout, RoomClock};
@@ -10,12 +11,22 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
     collections::HashMap,
     fs::{self, File},
-    io::{BufRead, BufReader, BufWriter, Write},
+    io::{BufRead, BufReader, BufWriter, Read, Write},
     path::Path,
     sync::Arc,
 };
 
-const REPLAY_VERSION: u32 = 5;
+/// From version 7 the writer joins level rows, writes nothing while nothing
+/// plays, and leaves out screens that only show the decks playing on.
+const REPLAY_VERSION: u32 = 7;
+/// The most one WAV file holds, a little under 4 GiB.
+const PIECE_FRAMES: u64 = (u32::MAX as u64 - 4096) / 8;
+/// The longest a level row of sound lasts: 50 ms.
+const ROW_FRAMES: u32 = 2400;
+/// The longest a changing board goes without a screen: 250 ms.
+pub const SCREEN_FRAMES: u64 = 12_000;
+/// A master peak above this is sound (-100 dBFS).
+const AUDIBLE: f32 = 1e-5;
 
 #[derive(Debug, Copy, Clone, Serialize, Deserialize)]
 pub struct Screen {
@@ -47,6 +58,50 @@ impl Row {
             phones: m.phones,
         }
     }
+    /// Nothing plays and every bus is exactly silent.
+    pub fn idle(&self) -> bool {
+        let l = &self.levels;
+        !self.play.contains(&true)
+            && l.channels() == [0.; DECKS]
+            && l.pre_fader.is_none_or(|p| p == [0.; DECKS])
+            && (l.master, l.phones, l.sampler) == (0., 0., 0.)
+    }
+    /// Take in the next row if this one can stand for both: any length of
+    /// silence, or up to 50 ms of the same decks in the same state. False
+    /// leaves both as they were.
+    fn absorb(&mut self, next: &Self) -> bool {
+        let Some(n) = self.n.checked_add(next.n) else {
+            return false;
+        };
+        let audible = |r: &Self| r.levels.channels().map(|x| x > 0.);
+        if next.at != self.at + u64::from(self.n)
+            || (next.seq, next.play, next.phones) != (self.seq, self.play, self.phones)
+            || audible(next) != audible(self)
+        {
+            return false;
+        }
+        // A playing deck moves on. After a loop wraps it is back near the start.
+        let straight = (0..DECKS).all(|i| {
+            let moved = next.pos[i] - self.pos[i];
+            if self.play[i] {
+                moved > 0.1 * f64::from(self.n)
+            } else {
+                moved == 0.
+            }
+        });
+        let idle = self.idle();
+        if !straight || idle != next.idle() || (!idle && n > ROW_FRAMES) {
+            return false;
+        }
+        if idle {
+            // Every peak is zero. What is left is where the meters settled.
+            self.levels = next.levels;
+        } else {
+            self.levels.merge(next.levels);
+        }
+        self.n = n;
+        true
+    }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Info {
@@ -59,6 +114,10 @@ pub struct Info {
     /// Older take files also deserialize. Their obsolete output field is ignored.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub room_frame: Option<u64>,
+    /// When the first frame was recorded, in Unix milliseconds. The folder is
+    /// named when an automatic recording is armed, which can be hours before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started: Option<u64>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Passage {
@@ -75,6 +134,41 @@ pub struct RoomNotes {
     pub tracks: Vec<TrackLabel>,
     #[serde(default)]
     pub leaders: Vec<(u64, Option<Actor>)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub phrases: Vec<PhraseSnapshot>,
+}
+#[derive(Clone, Serialize, Deserialize)]
+pub struct PhraseSnapshot {
+    /// Time in the take. Marker and primary positions are source frames.
+    pub at: u64,
+    pub side: usize,
+    pub id: Id,
+    pub rev: u64,
+    pub markers: Vec<phrases::PhraseMarker>,
+    pub primary: Option<u64>,
+}
+impl RoomNotes {
+    // Analysis can arrive after a load. Anchor only the first result for each
+    // deck revision to its recorded load, leaving later edits at their own time.
+    fn align_phrases(&mut self, events: &[Event]) {
+        let mut first = HashMap::new();
+        for (index, p) in self.phrases.iter().enumerate() {
+            first.entry((p.side, p.id, p.rev)).or_insert(index);
+        }
+        for event in events {
+            if first.is_empty() {
+                break;
+            }
+            for (side, d) in event.board.decks.iter().enumerate() {
+                if d.ready()
+                    && let Some(index) = first.remove(&(side, d.id, d.rev))
+                {
+                    self.phrases[index].at = event.at;
+                }
+            }
+        }
+        self.phrases.sort_by_key(|p| p.at);
+    }
 }
 #[derive(Serialize, Deserialize)]
 pub struct Credit {
@@ -109,11 +203,135 @@ pub struct Inspection {
     pub last: Event,
 }
 
-fn lines<T: DeserializeOwned>(file: &Path) -> Result<Vec<T>> {
-    BufReader::new(File::open(file)?)
-        .lines()
-        .map(|l| Ok(serde_json::from_str(&l?)?))
-        .collect()
+#[derive(Serialize, Deserialize)]
+struct Checkpoint {
+    info: Info,
+    bytes: [u64; 4],
+    /// Absent on older takes. A zero length means no confirmed journal rows.
+    #[serde(default)]
+    phrase_bytes: Option<u64>,
+    /// The level row still open at this point, not yet in the journal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tail: Option<Row>,
+}
+
+// Keep the wire protocol strict. Only old recordings may contain four strips,
+// and their master, sampler and microphone occupied FX destinations 4 to 6.
+fn expand_legacy_row(row: &mut serde_json::Value) -> Result<()> {
+    use serde_json::{Value, json};
+    for (path, fill) in [
+        ("/pos", json!(0)),
+        ("/play", json!(false)),
+        ("/phones/cue", json!(false)),
+        ("/levels/pre_fader", json!(0)),
+        ("/levels/pre_rms", json!(0)),
+        ("/Initial", json!([])),
+        ("/At/heads", Value::Null),
+    ] {
+        if let Some(a) = row.pointer_mut(path).and_then(Value::as_array_mut)
+            && a.len() == 4
+        {
+            a.resize(DECKS, fill);
+        }
+    }
+    if let Some(decks) = row
+        .pointer_mut("/board/decks")
+        .and_then(Value::as_array_mut)
+        && decks.len() == 4
+    {
+        for deck in &Board::default().decks[4..] {
+            decks.push(serde_json::to_value(deck)?);
+        }
+    }
+    if let Some(target) = row.pointer_mut("/board/beat_fx/target")
+        && let Some(old @ 4..=6) = target.as_u64()
+    {
+        *target = json!(old + (DECKS - 4) as u64);
+    }
+    if row.pointer("/change/op").and_then(Value::as_str) == Some("beat_target")
+        && let Some(target) = row.pointer_mut("/change/value")
+        && let Some(old) = target.as_f64()
+        && (4.0..=6.0).contains(&old)
+    {
+        *target = json!(old + (DECKS - 4) as f64);
+    }
+    Ok(())
+}
+
+fn lines<T: DeserializeOwned + Send>(file: &Path, bytes: u64, version: u32) -> Result<Vec<T>> {
+    lines_into(file, bytes, version, Vec::push)
+}
+/// `add` may join a row to the one before it, so that a long take from an
+/// older version never has to fit in memory row by row.
+fn lines_into<T: DeserializeOwned + Send>(
+    file: &Path,
+    bytes: u64,
+    version: u32,
+    add: fn(&mut Vec<T>, T),
+) -> Result<Vec<T>> {
+    use std::io::{Seek, SeekFrom};
+    let len = File::open(file)?.metadata()?.len().min(bytes);
+    let workers = std::thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(6)
+        .min(len.div_ceil(2 << 20) as usize)
+        .max(1);
+    // Each reader owns rows whose first byte falls in its partition. Finish
+    // the last row across a split, but never read past a recovery checkpoint.
+    let read = |i: usize| -> Result<Vec<T>> {
+        let start = len * i as u64 / workers as u64;
+        let end = len * (i + 1) as u64 / workers as u64;
+        let offset = start.saturating_sub(1);
+        let mut input = File::open(file)?;
+        input.seek(SeekFrom::Start(offset))?;
+        let mut reader = BufReader::with_capacity(128 << 10, input.take(len - offset));
+        let mut pos = offset;
+        if start > 0 {
+            pos += reader.skip_until(b'\n')? as u64;
+        }
+        let mut rows = Vec::new();
+        let mut line = String::new();
+        while pos < end {
+            line.clear();
+            let count = reader.read_line(&mut line)?;
+            ensure!(count > 0, "Recording changed during replay load");
+            pos += count as u64;
+            let row = if version >= 6 {
+                serde_json::from_str(&line)?
+            } else {
+                let mut row = serde_json::from_str(&line)?;
+                expand_legacy_row(&mut row)?;
+                serde_json::from_value(row)?
+            };
+            add(&mut rows, row);
+        }
+        Ok(rows)
+    };
+    if workers == 1 {
+        return read(0);
+    }
+    std::thread::scope(|scope| {
+        let parts: Vec<_> = (1..workers).map(|i| scope.spawn(move || read(i))).collect();
+        let mut rows = read(0)?;
+        for part in parts {
+            for row in part.join().map_err(|_| anyhow!("Replay reader failed"))?? {
+                add(&mut rows, row);
+            }
+        }
+        Ok(rows)
+    })
+}
+/// How many events apply to this row. After a dropout two events can share
+/// a sequence number, so their time decides. In older takes only the number
+/// is certain.
+fn before(version: u32, events: &[Event], row: &Row) -> usize {
+    events.partition_point(|e| {
+        if version >= 7 {
+            e.at <= row.at
+        } else {
+            e.seq <= row.seq
+        }
+    })
 }
 impl History {
     pub fn sample_cuts(&self) -> impl Iterator<Item = SampleCut> + '_ {
@@ -122,22 +340,67 @@ impl History {
             .flat_map(|e| e.board.sampler.cuts.iter().flatten().copied())
     }
     pub fn open(root: &Path) -> Result<Self> {
-        let info: Info = serde_json::from_slice(&fs::read(root.join("take.json"))?)?;
+        let (info, limits, phrase_bytes, tail): (Info, _, _, _) =
+            if root.join("take.json").is_file() {
+                (
+                    serde_json::from_slice(&fs::read(root.join("take.json"))?)?,
+                    [u64::MAX; 4],
+                    None,
+                    None,
+                )
+            } else {
+                let checkpoint: Checkpoint =
+                    serde_json::from_slice(&fs::read(root.join("checkpoint.json"))?)?;
+                (
+                    checkpoint.info,
+                    checkpoint.bytes,
+                    checkpoint.phrase_bytes,
+                    checkpoint.tail,
+                )
+            };
         ensure!(
             info.replay && matches!(info.version, 2..=REPLAY_VERSION),
             "No compatible replay"
         );
-        let events: Vec<Event> = lines(&root.join("moves.jsonl"))?;
-        let rows: Vec<Row> = lines(&root.join("levels.jsonl"))?;
-        let screens: Vec<Screen> = lines(&root.join("display.jsonl"))?;
+        let mut events: Vec<Event> = lines(&root.join("moves.jsonl"), limits[0], info.version)?;
+        let joined = info.version >= 7;
+        let mut rows: Vec<Row> = lines_into(
+            &root.join("levels.jsonl"),
+            limits[1],
+            info.version,
+            // Older versions wrote a row for every block, silent or not.
+            if joined {
+                Vec::push
+            } else {
+                |rows: &mut Vec<Row>, row| {
+                    if !rows.last_mut().is_some_and(|last| last.absorb(&row)) {
+                        rows.push(row)
+                    }
+                }
+            },
+        )?;
+        rows.extend(tail);
+        let mut screens: Vec<Screen> = lines(&root.join("display.jsonl"), limits[2], info.version)?;
+        // Past the last checkpoint, or past a silent end that was left out.
+        let trimmed = joined || limits[0] != u64::MAX;
+        if trimmed {
+            events.retain(|e| e.at <= info.frames);
+            screens.retain(|s| s.at <= info.frames);
+            rows.truncate(rows.partition_point(|r| r.at < info.frames));
+            if let Some(last) = rows.last_mut() {
+                last.n = last
+                    .n
+                    .min((info.frames - last.at).min(u32::MAX.into()) as u32);
+            }
+        }
         ensure!(
             !events.is_empty() && !rows.is_empty() && events[0].at == 0 && rows[0].at == 0,
             "Empty take"
         );
         ensure!(
-            events
-                .windows(2)
-                .all(|w| w[1].seq > w[0].seq && w[1].at >= w[0].at),
+            events.windows(2).all(|w| w[1].at >= w[0].at
+                && (w[1].seq > w[0].seq
+                    || (joined && w[1].change.op == Op::Resume && w[1].seq == w[0].seq))),
             "Event order"
         );
         ensure!(
@@ -148,7 +411,7 @@ impl History {
                 && e.change.destination.is_none_or(|i| i < DECKS)
                 && e.board.beat_fx.valid()
                 && e.board.decks.iter().all(|d| d.leader < DECKS
-                    && d.parts <= 7
+                    && parts::valid(d.parts)
                     && d.detail.is_none_or(|s| s.valid(d.length)))
                 && e.at <= info.frames),
             "Invalid event outside the take"
@@ -159,7 +422,11 @@ impl History {
         );
         let pointer_file = root.join("readers.jsonl");
         let pointers: Vec<Pointer> = if pointer_file.is_file() {
-            lines(&pointer_file)?
+            let mut saved: Vec<Pointer> = lines(&pointer_file, limits[3], info.version)?;
+            if trimmed {
+                saved.retain(|p| p.at() <= info.frames);
+            }
+            saved
         } else {
             vec![]
         };
@@ -177,12 +444,14 @@ impl History {
         let mut pos = 0;
         for row in &rows {
             ensure!(
-                row.at == pos && row.n > 0 && row.n as usize <= BLOCK,
+                row.at == pos && row.n > 0,
                 "Gap in captured levels at {pos}"
             );
-            let e = &events[events
-                .binary_search_by_key(&row.seq, |e| e.seq)
-                .map_err(|_| anyhow!("Missing event"))?];
+            let e = before(info.version, &events, row)
+                .checked_sub(1)
+                .map(|i| &events[i])
+                .filter(|e| e.seq == row.seq)
+                .context("Missing event")?;
             for (i, last) in prev.iter_mut().enumerate() {
                 let id = e.board.decks[i].id;
                 let audible = row.levels.channels()[i] > 0. && e.board.master > 0.;
@@ -205,7 +474,24 @@ impl History {
         entries.extend(prev.into_iter().flatten());
         entries.sort_by_key(|p| p.start);
         let read_extra = |name: &str| fs::read(root.join(name)).ok();
-        let notes = read_extra("room.json").and_then(|b| serde_json::from_slice(&b).ok());
+        let mut notes =
+            read_extra("room.json").and_then(|b| serde_json::from_slice::<RoomNotes>(&b).ok());
+        if let Some(bytes) = phrase_bytes {
+            // A crash during close can leave a newer room.json. Only expose
+            // the journal prefix committed alongside the rest of this replay.
+            let mut phrases: Vec<PhraseSnapshot> = if bytes > 0 {
+                lines(&root.join("phrases.jsonl"), bytes, info.version).unwrap_or_default()
+            } else {
+                Vec::new()
+            };
+            phrases.retain(|p| p.at <= info.frames && p.side < DECKS);
+            if !phrases.is_empty() || notes.is_some() {
+                notes.get_or_insert_default().phrases = phrases;
+            }
+        }
+        if let Some(notes) = &mut notes {
+            notes.align_phrases(&events);
+        }
         let previews = read_extra("overviews.json")
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
@@ -223,7 +509,7 @@ impl History {
     pub fn inspect(&self, t: u64) -> Inspection {
         let t = t.min(self.info.frames - 1);
         let row = self.rows[self.rows.partition_point(|r| r.at <= t) - 1];
-        let last = self.events[self.events.partition_point(|e| e.seq <= row.seq) - 1];
+        let last = self.events[before(self.info.version, &self.events, &row) - 1];
         let mut sound = last.board;
         sound.advance(row.at.saturating_sub(last.at));
         for i in 0..DECKS {
@@ -255,9 +541,23 @@ impl History {
                 ",Deck{name}_SHA256,Deck{name}_position,Deck{name}_play,Deck{name}_low,Deck{name}_mid,Deck{name}_high,Deck{name}_fader,Deck{name}_trim,Deck{name}_assign,Deck{name}_color"
             )?;
         }
+        for (columns, field) in [
+            ("color_fx,cross,master_gain", "peak_post"),
+            ("master_peak,visible_frame", "on_air"),
+            (
+                "beat_fx,beat_target,beat_enabled,beat_length,beat_depth,sampler_level,sampler_mask,sampler_peak_post",
+                "parts",
+            ),
+            ("fx_parts", "part_eq"),
+        ] {
+            write!(f, ",{columns}")?;
+            for name in NAMES {
+                write!(f, ",Deck{name}_{field}")?;
+            }
+        }
         writeln!(
             f,
-            ",color_fx,cross,master_gain,Deck1_peak_post,Deck2_peak_post,Deck3_peak_post,Deck4_peak_post,master_peak,visible_frame,Deck1_on_air,Deck2_on_air,Deck3_on_air,Deck4_on_air,beat_fx,beat_target,beat_enabled,beat_length,beat_depth,sampler_level,sampler_mask,sampler_peak_post,Deck1_parts,Deck2_parts,Deck3_parts,Deck4_parts,fx_parts,Deck1_part_eq,Deck2_part_eq,Deck3_part_eq,Deck4_part_eq,tempo_master,limiter_reduction_db,compressor_reduction_db,limiter_ceiling_dbfs,master_low_db,master_mid_db,master_high_db,compressor_enabled,threshold_db,ratio,attack_ms,release_ms,makeup_db,recovery_ms"
+            ",tempo_master,limiter_reduction_db,compressor_reduction_db,limiter_ceiling_dbfs,master_low_db,master_mid_db,master_high_db,compressor_enabled,threshold_db,ratio,attack_ms,release_ms,makeup_db,recovery_ms"
         )?;
         for r in &self.rows {
             let view = self.inspect(r.at);
@@ -279,16 +579,13 @@ impl History {
                     d.color
                 )?;
             }
+            write!(f, ",{},{},{}", b.fx.name(), b.cross, b.master)?;
+            for peak in r.levels.channels() {
+                write!(f, ",{peak}")?;
+            }
             write!(
                 f,
-                ",{},{},{},{},{},{},{},{},{}",
-                b.fx.name(),
-                b.cross,
-                b.master,
-                r.levels.a,
-                r.levels.b,
-                r.levels.c,
-                r.levels.d,
+                ",{},{}",
                 r.levels.master,
                 view.displayed
                     .map_or_else(String::new, |s| s.at.to_string())
@@ -299,7 +596,7 @@ impl History {
             let fx = b.beat_fx;
             write!(
                 f,
-                ",{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
+                ",{},{},{},{},{},{},{},{}",
                 fx.name(),
                 fx.destination(),
                 fx.on,
@@ -307,17 +604,15 @@ impl History {
                 fx.depth,
                 b.sampler.level,
                 b.sampler.mask,
-                r.levels.sampler,
-                b.decks[0].parts,
-                b.decks[1].parts,
-                b.decks[2].parts,
-                b.decks[3].parts,
-                fx.parts,
-                b.decks[0].part_eq,
-                b.decks[1].part_eq,
-                b.decks[2].part_eq,
-                b.decks[3].part_eq
+                r.levels.sampler
             )?;
+            for d in b.decks {
+                write!(f, ",{}", d.parts)?;
+            }
+            write!(f, ",{}", fx.parts)?;
+            for d in b.decks {
+                write!(f, ",{}", d.part_eq)?;
+            }
             let m = b.output;
             writeln!(
                 f,
@@ -449,6 +744,8 @@ pub struct CuePreview {
     pub id: Id,
     pub rev: u64,
     pub at: u32,
+    #[serde(default)]
+    pub from_cursor: bool,
     pub bpm: f64,
     pub token: u64,
     pub separate: bool,
@@ -603,25 +900,51 @@ impl MasterSend {
 
 #[derive(Default)]
 pub struct Live {
+    /// Local device copy after monitor EQ, independent of Stage's master tap.
+    pub monitor_spectrum: crate::spectrum::Tap,
     pub spectrum: crate::spectrum::Tap,
     pub master_send: Option<MasterSend>,
     /// Local editor preview sits after the recorder. A headphone preview
     /// never follows the master when the device disappears.
     pub audition: Option<Audition>,
+    pub drop_preview: Option<Box<DropPreview>>,
+    pub pending_drop: Option<u64>,
+    pub drop_token: u64,
     /// Independent read-and-reset peak meter for a second display.
     pub monitor_levels: Levels,
     pub mix: Mixer,
     pub clock: Option<RoomClock>,
     pub recorder: Option<Recorder>,
+    /// Prepared off the audio thread. No silence is written before playback.
+    pub armed: Option<Recorder>,
+    /// The last block had sound on the master.
+    loud: bool,
     /// One count per actual transport start, once exposed on a non-muted bus.
     /// The consumer writes only to the local collection, off the audio thread.
     pub on_air: Option<Sender<Id>>,
     credited: [Option<(Id, u64, u32)>; DECKS],
+    ramp: clock::Ramp,
+    over: clock::Over,
+    /// In a room: the frame from which this mix is the room's, sample for
+    /// sample. None while a late join still plays its settled copy.
+    pub exact: Option<u64>,
 }
 impl Live {
+    /// Whether this block can be heard on the master: a deck with its channel
+    /// open, a sample pad, or a mic or line that was heard in the last block.
+    fn reaches_master(&self) -> bool {
+        let b = &self.mix.board;
+        let deck = |i: usize| {
+            let d = &b.decks[i];
+            (d.playing || d.sounding()) && d.trim > 0. && b.channel_gain(i) > 0.
+        };
+        self.loud
+            || b.master > 0.
+                && ((0..DECKS).any(deck) || b.sampler.mask != 0 && b.sampler.level > 0.)
+    }
     pub fn idle_for_preview(&self) -> bool {
+        // A recording may stay open: a preview is added after it.
         self.clock.is_none()
-            && self.recorder.is_none()
             && self.mix.board.sampler.mask == 0
             && !self
                 .mix
@@ -653,6 +976,23 @@ impl Live {
             .filter(|c| c.id == p.id && c.data.len() == d.length)
             .context("Wait for the local track to load")?
             .clone();
+        // Cursor playback reads the loaded clip directly. It has no pre-roll
+        // or sampler duration limit and cannot change the deck transport.
+        if p.from_cursor {
+            self.audition = Some(Audition {
+                kind: ListenSource::Cue(p),
+                source: clip,
+                cut: SampleCut {
+                    source: p.id,
+                    start: p.at,
+                    end: u32::try_from(d.length).context("Track is too long to preview")?,
+                },
+                at: p.at,
+                headphones: p.separate,
+                stopped: false,
+            });
+            return Ok(());
+        }
         // One bar before, three after. Include an audible bar even when
         // bass enters eight beats after the selected phrase.
         let bar = (beat(p.bpm) * 4.).round() as u32;
@@ -669,15 +1009,11 @@ impl Live {
         self.audition = Some(a);
         Ok(())
     }
-    pub fn stop_cue_preview(&mut self, token: u64) {
-        if self
-            .audition
-            .as_ref()
-            .and_then(Audition::cue)
-            .is_some_and(|p| p.token == token)
-        {
-            self.audition = None;
+    pub fn stop_cue_preview(&mut self, token: u64) -> Option<u32> {
+        if self.audition.as_ref()?.cue()?.token != token {
+            return None;
         }
+        self.audition.take()?.position()
     }
     /// Commit controls due at a render boundary, including a stop at the
     /// exclusive end of a finite take. This never advances the sample clock.
@@ -699,6 +1035,7 @@ impl Live {
         {
             clock.note_wait(&self.mix, out.len(), self.recorder.is_some());
             out.fill(Output::default());
+            self.ramp.apply(out, true);
             self.spectrum.write(out);
             if let Some(send) = &mut self.master_send {
                 send.write(out);
@@ -710,6 +1047,14 @@ impl Live {
         }
         while !out.is_empty() {
             self.at_boundary();
+            if self.armed.is_some()
+                && self.recorder.is_none()
+                && self.reaches_master()
+                && let Some(mut rec) = self.armed.take()
+            {
+                rec.attach(&self.mix);
+                self.recorder = Some(rec);
+            }
             let n = self.mix.slice_len(out.len());
             if let Some(rec) = &mut self.recorder {
                 rec.mark(&self.mix);
@@ -718,9 +1063,11 @@ impl Live {
             let held = std::array::from_fn::<_, DECKS, _>(|i| self.mix.board.decks[i].holding);
             let idle = self.audition.is_some()
                 && self.idle_for_preview()
-                && !input.mic
+                && !self.mix.mic_wanted(&input)
                 && !input.channels.iter().any(|enabled| *enabled);
             row.levels = self.mix.render_local(&mut out[..n], input);
+            self.over.apply(&mut out[..n]);
+            self.loud = row.levels.master > AUDIBLE;
             self.monitor_levels.merge(row.levels);
             self.spectrum.write(&out[..n]);
             if let Some(tx) = &self.on_air
@@ -742,7 +1089,12 @@ impl Live {
                 }
             }
             if let Some(r) = &mut self.recorder {
+                r.open_input =
+                    input.mic && input.controls.mic != 0 || (0..DECKS).any(|i| input.replacing(i));
                 r.block(row, &out[..n])
+            }
+            if self.clock.is_some() {
+                self.ramp.apply(&mut out[..n], false);
             }
             if let Some(send) = &mut self.master_send {
                 send.write(&out[..n]);
@@ -761,6 +1113,10 @@ impl Live {
                     self.mix.board.master,
                 );
             }
+            // Audition audio stays local, downstream of the recorder and master send.
+            if let Some(preview) = &mut self.drop_preview {
+                preview.render(&self.mix, &mut out[..n]);
+            }
             out = &mut out[n..];
             input = input.offset(n);
         }
@@ -769,6 +1125,7 @@ impl Live {
 
 /// An independent, offline renderer. It has no handle to a room, MIDI sender or live mixer.
 pub struct Player {
+    pub set_range: Option<std::ops::Range<u64>>,
     pub excerpt: Option<Audition>,
     pub spectrum: crate::spectrum::Tap,
     master: Option<Box<[Stereo]>>,
@@ -785,6 +1142,7 @@ pub struct Player {
 impl Player {
     pub fn new(history: Arc<History>, clips: HashMap<Id, Arc<Clip>>) -> Self {
         let mut p = Self {
+            set_range: None,
             excerpt: None,
             spectrum: Default::default(),
             master: None,
@@ -812,24 +1170,15 @@ impl Player {
     /// Load and validate on the desktop worker, never in the audio callback.
     pub fn use_master(&mut self, path: &Path) -> Result<()> {
         ensure!(self.history.info.wav, "Master recording was disabled");
-        let mut file = hound::WavReader::open(path)?;
-        let spec = file.spec();
-        ensure!(
-            spec.sample_rate == RATE
-                && spec.channels == 2
-                && spec.sample_format == hound::SampleFormat::Float
-                && spec.bits_per_sample == 32
-                && u64::from(file.duration()) == self.history.info.frames,
-            "Master does not match the take"
-        );
+        let mut file = excerpt::RecordingAudio::from_path(path, self.history.info.frames)?;
+        // Silence after the last saved piece is not worth memory.
+        let frames = file.saved().max(1);
         let mut audio = Vec::new();
-        audio.try_reserve_exact(file.duration() as usize)?;
-        let mut samples = file.samples::<f32>();
-        while let Some(x) = samples.next() {
-            let frame = [x?, samples.next().context("Missing right channel")??];
-            ensure!(frame.iter().all(|f| f.is_finite()), "Invalid master sample");
+        audio.try_reserve_exact(frames as usize)?;
+        file.scan(0, frames, |_, frame| {
             audio.push(frame);
-        }
+            Ok(())
+        })?;
         self.master = Some(audio.into_boxed_slice());
         Ok(())
     }
@@ -846,7 +1195,10 @@ impl Player {
                     e.board.decks.iter().all(|d| {
                         !d.ready()
                             || self.clips.get(&d.id).is_some_and(|c| {
-                                c.data.len() == d.length && d.detail.is_none_or(|s| s.available(c))
+                                c.data.len() == d.length
+                                    && d.detail.is_none_or(|s| {
+                                        s.available_for(c, d.parts, e.board.beat_fx.parts)
+                                    })
                             })
                     })
                 })
@@ -858,7 +1210,11 @@ impl Player {
         let clips = e.board.decks.map(|d| {
             self.clips
                 .get(&d.id)
-                .filter(|c| c.data.len() == d.length && d.detail.is_none_or(|s| s.available(c)))
+                .filter(|c| {
+                    c.data.len() == d.length
+                        && d.detail
+                            .is_none_or(|s| s.available_for(c, d.parts, e.board.beat_fx.parts))
+                })
                 .cloned()
         });
         self.mix.install(Prepared { event: e, clips });
@@ -888,13 +1244,16 @@ impl Player {
         } else {
             4800
         };
-        self.cursor = self.history.inspect(t.saturating_sub(warm)).row.at;
+        let early = t.saturating_sub(warm);
+        let row = self.history.inspect(early).row;
+        // A silent row can last for hours. There is nothing in it to render.
+        self.cursor = if row.idle() { early } else { row.at };
         self.mark = self
             .history
             .pointers
             .partition_point(|p| p.at() < self.cursor);
         let s = self.history.inspect(self.cursor);
-        self.next = self.history.events.partition_point(|e| e.seq <= s.last.seq);
+        self.next = before(self.history.info.version, &self.history.events, &s.row);
         self.mix.reset();
         self.mix.frame = self.cursor;
         if self.cursor == 0 && matches!(self.history.pointers.first(), Some(Pointer::Initial(_))) {
@@ -951,23 +1310,38 @@ impl Player {
             a.listen(out, true, 1., 1.);
             return;
         }
+        // A seek outside the selected set still allows review of the original.
+        let stop = self
+            .set_range
+            .as_ref()
+            .map(|range| range.end)
+            .filter(|&end| self.cursor < end)
+            .unwrap_or(self.history.info.frames);
+        let count = out.len().min(stop.saturating_sub(self.cursor) as usize);
+        let (block, tail) = out.split_at_mut(count);
+        tail.fill(Output::default());
         if self.playing
             && let Some(audio) = &self.master
         {
             let start = self.cursor as usize;
-            let count = out.len().min(audio.len().saturating_sub(start));
-            out.fill(Output::default());
-            for (row, &s) in out.iter_mut().zip(&audio[start..start + count]) {
-                row.master = s;
+            let saved = audio.get(start..).unwrap_or_default().iter().copied();
+            for (row, s) in block
+                .iter_mut()
+                .zip(saved.chain(std::iter::repeat([0.; 2])))
+            {
+                *row = Output {
+                    master: s,
+                    ..Output::default()
+                };
             }
             self.cursor += count as u64;
-            if self.cursor == self.history.info.frames {
-                self.playing = false
-            }
         } else if self.playing {
-            self.generate(out)
+            self.generate(block)
         } else {
-            out.fill(Output::default())
+            block.fill(Output::default())
+        }
+        if self.cursor >= stop {
+            self.playing = false;
         }
         self.spectrum.write(out);
     }
@@ -995,4 +1369,20 @@ impl Player {
         );
         Ok(live)
     }
+}
+
+#[test]
+fn parallel_log_preserves_order_and_checkpoint_boundary() {
+    let path = std::env::temp_dir().join(format!("selecta-log-{}.jsonl", std::process::id()));
+    let mut log = String::new();
+    for i in 0..600_000 {
+        log.push_str(&format!("{i}\r\n"));
+    }
+    let limit = log.len() as u64;
+    log.push_str("broken");
+    fs::write(&path, log).unwrap();
+    let values = lines::<usize>(&path, limit, 6).unwrap();
+    assert!(values.into_iter().eq(0..600_000));
+    assert!(lines::<usize>(&path, u64::MAX, 6).is_err());
+    fs::remove_file(path).unwrap();
 }

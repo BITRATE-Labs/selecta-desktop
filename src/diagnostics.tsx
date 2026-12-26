@@ -1,8 +1,16 @@
 import { useEffect, useRef, useState } from "react";
-import { send, complain, type BuildInfo } from "./api";
+import {
+  send,
+  complain,
+  type BuildInfo,
+  type Health,
+  type Snapshot,
+} from "./api";
+import { LiveStrip, type TitleOf } from "./live-strip";
 import { Pop } from "./widgets";
 import { buildKind } from "./flags";
 import { Icon } from "./icons";
+import { Performance } from "./health";
 import { ControlMap, type Counts, type CountAction } from "./control-map";
 import "./diagnostics.css";
 type Packet = {
@@ -44,6 +52,7 @@ export type Report = {
     clock?: { held_while_playing_frames: number };
     writer_failed?: boolean;
   };
+  health: Health;
   usage_enabled: boolean;
   controls: Counts;
 };
@@ -137,7 +146,15 @@ function Activity({ report: s }: { report: Report }) {
     </>
   );
 }
-export function Diagnostics({ close }: { close: () => void }) {
+export function Diagnostics({
+  s,
+  title,
+  close,
+}: {
+  s: Snapshot;
+  title: TitleOf;
+  close: () => void;
+}) {
   const [state, show] = useState<Report>();
   const [preview, review] = useState<ReportPreview>();
   const [error, warn] = useState("");
@@ -197,9 +214,13 @@ export function Diagnostics({ close }: { close: () => void }) {
   }
   const m = state?.midi;
   const count = m?.messages ?? 0;
-  const canListen = state?.session.kind === "solo" && !state.session.playing;
   return (
     <Pop title={preview ? "Review diagnostics" : "Diagnostics"} close={close}>
+      {state?.midi.listening && (
+        <LiveStrip s={s} title={title}>
+          Your controller can’t move the mix while Selecta listens.
+        </LiveStrip>
+      )}
       <section className="diagPanel">
         {preview ? (
           <>
@@ -260,6 +281,7 @@ export function Diagnostics({ close }: { close: () => void }) {
         ) : state && m ? (
           <>
             <Activity report={state} />
+            <Performance health={state.health} />
             <ControlMap counts={state.controls} act={act} busy={busy} />
             <section className="diagInput">
               <div className="diagTitle">
@@ -281,7 +303,7 @@ export function Diagnostics({ close }: { close: () => void }) {
                   </button>
                 ) : (
                   <button
-                    disabled={busy || !canListen || !m.inputs}
+                    disabled={busy || !m.inputs}
                     data-id="diagnostic-listen"
                     onClick={() => void act("listen")}
                   >
@@ -292,13 +314,11 @@ export function Diagnostics({ close }: { close: () => void }) {
               <p>
                 {m.listening
                   ? "Move one control at a time. MIDI stays out of the mix until you stop."
-                  : !canListen
-                    ? "Pause the decks in offline practice to test a controller."
-                    : !m.inputs
-                      ? "Open MIDI Learn and choose Connect / rescan MIDI."
-                      : count
-                        ? "Listening stopped. Controller input goes to the decks again."
-                        : "Test a pad or fader without moving the decks. Any connected MIDI input works."}
+                  : !m.inputs
+                    ? "Open MIDI Learn and choose Connect / rescan MIDI."
+                    : count
+                      ? "Listening stopped. Controller input goes to the decks again."
+                      : "Test a pad or fader without moving the decks. Any connected MIDI input works."}
               </p>
               {m.listening || count ? (
                 <div className="diagEvents" data-id="diagnostic-events">

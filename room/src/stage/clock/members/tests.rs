@@ -3,6 +3,113 @@ const OWNER: Actor = Actor::Dj(1);
 const DJ: Actor = Actor::Dj(2);
 const MOD: Actor = Actor::Dj(3);
 const EXTRA: Actor = Actor::Dj(4);
+
+#[test]
+fn only_live_owner_or_current_dj_leader_can_end_the_room() -> Result<()> {
+    let mut c = setup(4);
+    c.turn.timing.leader = Some(DJ);
+    c.turn.timing.generation = 2;
+    c.manage(OWNER, Manage::Grant { target: MOD })?;
+    let close = |generation| Msg::Manage(Manage::CloseRoom { generation });
+    for who in [EXTRA, MOD] {
+        assert!(c.command(who, close(2)).is_err());
+    }
+    assert!(c.command(DJ, close(1)).is_err());
+    c.participants.get_mut(&DJ).unwrap().person.access = Access::Listener;
+    assert!(c.command(DJ, close(2)).is_err());
+    c.participants.get_mut(&DJ).unwrap().person.access = Access::Member;
+    c.participants.get_mut(&DJ).unwrap().person.connected = false;
+    assert!(c.manage(DJ, Manage::CloseRoom { generation: 2 }).is_err());
+    c.participants.get_mut(&DJ).unwrap().person.connected = true;
+    assert!(!c.turn.finished);
+    let (door, rx) = edge::Registration::fixture();
+    c.registration = Some(door);
+    c.command(DJ, close(2))?;
+    assert!(c.turn.finished);
+    assert!(matches!(rx.try_recv()?, edge::Door::List(None)));
+    assert!(matches!(
+        rx.try_recv(),
+        Err(crossbeam_channel::TryRecvError::Disconnected)
+    ));
+
+    let mut hosted = setup(2);
+    hosted.turn.timing.hosted = true;
+    hosted.turn.timing.leader = Some(DJ);
+    assert!(hosted.command(DJ, close(0)).is_err());
+    hosted.command(OWNER, close(0))?;
+    assert!(hosted.turn.finished);
+    Ok(())
+}
+
+#[test]
+fn hosted_room_reserves_its_owner_and_keeps_time_after_they_go() -> Result<()> {
+    let mut c = setup(0);
+    c.turn.timing.hosted = true;
+    c.owner_claim = Some([1; 16]);
+    let admission = c.members.admission;
+    assert_eq!(c.deny([2; 16], admission, false), Some(Exit::Expired));
+    assert_eq!(c.deny([1; 16], admission, true), Some(Exit::Expired));
+    assert_eq!(c.deny([1; 16], admission, false), None);
+    add(&mut c, 1);
+    c.owner_claim = None;
+    assert_eq!(c.deny([2; 16], admission, false), None);
+    add(&mut c, 2);
+    assert!(c.lead(OWNER, Lead::HostHere).is_err());
+    assert!(c.lead(OWNER, Lead::Offer { target: DJ }).is_err());
+    c.depart(OWNER);
+    assert_eq!(c.access(DJ), Access::Owner);
+    assert!(c.turn.timing.hosted && c.turn.timing.leader.is_none());
+    assert!(c.lead(DJ, Lead::HostHere).is_err());
+    c.depart(DJ);
+    assert_eq!(c.deny([1; 16], admission, false), Some(Exit::Expired));
+    Ok(())
+}
+#[test]
+fn unlisted_listener_sharing_is_owner_only_and_expires_on_owner_change() -> Result<()> {
+    let mut c = setup(3);
+    let share = || Manage::ListenerCode {
+        name: Some("Private set".into()),
+    };
+    assert!(c.manage(OWNER, share()).is_err());
+    let (door, rx) = edge::Registration::fixture();
+    assert_eq!(door.report(true, false), "Listener code off");
+    c.registration = Some(door);
+    c.roster();
+    assert!(matches!(rx.try_recv()?, edge::Door::List(None)));
+    c.manage(OWNER, Manage::Grant { target: MOD })?;
+    for who in [DJ, MOD] {
+        assert!(c.manage(who, share()).is_err());
+    }
+    c.manage(OWNER, share())?;
+    assert!(c.settings.listing.is_none());
+    c.roster();
+    assert!(
+        matches!(rx.try_recv()?,edge::Door::List(Some(l)) if l.unlisted&&l.name=="Private set")
+    );
+    let registration = c.registration.as_ref().unwrap();
+    assert_eq!(registration.report(true, true), "Starting listener code");
+    *registration.status.lock() = "Listener code active".into();
+    assert_eq!(registration.report(true, true), "Listener code active");
+    c.manage(OWNER, Manage::ListenerCode { name: None })?;
+    c.roster();
+    assert!(matches!(rx.try_recv()?, edge::Door::List(None)));
+    c.manage(OWNER, share())?;
+    c.manage(
+        OWNER,
+        Manage::Listing {
+            name: Some("Public".into()),
+        },
+    )?;
+    assert!(c.listener_name.is_none());
+    assert!(c.manage(OWNER, share()).is_err());
+    c.roster();
+    assert!(matches!(rx.try_recv()?,edge::Door::List(Some(l)) if !l.unlisted));
+    c.manage(OWNER, Manage::Listing { name: None })?;
+    c.manage(OWNER, share())?;
+    c.manage(OWNER, Manage::Transfer { target: DJ })?;
+    assert!(c.listener_name.is_none());
+    Ok(())
+}
 fn setup(count: u32) -> Clock {
     let mut c = Clock::new();
     c.members.admission = random();
@@ -269,6 +376,84 @@ fn listeners_cannot_steer_the_room_until_a_deck_is_passed_to_them() -> Result<()
 }
 
 #[test]
+fn owner_can_admit_one_named_listener_and_grant_decks_without_opening_the_room() -> Result<()> {
+    let mut c = setup(3);
+    c.manage(OWNER, Manage::OpenControl { enabled: false })?;
+    listen(&mut c, 9, "Sam");
+    listen(&mut c, 10, "");
+    let grant = |target, enabled| Manage::DeckAccess { target, enabled };
+    assert!(c.manage(DJ, grant(LISTENER, true)).is_err());
+    assert!(c.manage(OWNER, grant(QUIET, true)).is_err());
+    assert!(c.manage(OWNER, grant(LISTENER, false)).is_err());
+    c.manage(OWNER, grant(LISTENER, true))?;
+    assert_eq!(c.access(LISTENER), Access::Member);
+    assert!(c.shared_control(LISTENER) && c.may_edit_mixer(LISTENER));
+    assert!(!c.shared_control(DJ));
+    c.manage(OWNER, grant(LISTENER, false))?;
+    assert!(!c.shared_control(LISTENER));
+    assert_eq!(c.access(LISTENER), Access::Member);
+    c.manage(OWNER, grant(LISTENER, true))?;
+    c.depart(LISTENER);
+    assert!(c.settings.deck_grants.unwrap().is_empty());
+    Ok(())
+}
+
+#[test]
+fn automatic_answers_need_owner_consent_and_an_eligible_new_request() -> Result<()> {
+    let mut c = setup(3);
+    let enable = || Manage::AutoApprove { enabled: true };
+    assert_eq!(c.settings.auto_approve, Some(false));
+    let old: Settings = serde_json::from_value(serde_json::json!({
+        "listing":null,"listed":"","requests":true,"reactions":true
+    }))?;
+    assert!(serde_json::to_value(old)?.get("auto_approve").is_none());
+    c.manage(OWNER, Manage::Grant { target: MOD })?;
+    listen(&mut c, 9, "Sam");
+    listen(&mut c, 10, "");
+    for actor in [DJ, MOD, LISTENER] {
+        assert!(c.command(actor, Msg::Manage(enable())).is_err());
+    }
+    c.command(LISTENER, Msg::Manage(Manage::Request))?;
+    c.manage(OWNER, enable())?;
+    assert_eq!(c.access(LISTENER), Access::Listener);
+    assert_eq!(c.asks, vec![LISTENER]);
+    assert!(c.command(QUIET, Msg::Manage(Manage::Request)).is_err());
+    c.manage(
+        OWNER,
+        Manage::Answer {
+            target: LISTENER,
+            accept: false,
+        },
+    )?;
+    assert!(c.command(LISTENER, Msg::Manage(Manage::Request)).is_err());
+    c.now += COOLDOWN;
+    c.command(LISTENER, Msg::Manage(Manage::Request))?;
+    assert_eq!(c.access(LISTENER), Access::Member);
+    assert!(c.asks.is_empty());
+    assert!(c.command(LISTENER, Msg::Manage(Manage::Request)).is_err());
+    c.manage(
+        MOD,
+        Manage::Settings {
+            requests: false,
+            reactions: true,
+        },
+    )?;
+    assert_eq!(c.settings.auto_approve, Some(false));
+    assert!(c.manage(OWNER, enable()).is_err());
+    c.manage(
+        OWNER,
+        Manage::Settings {
+            requests: true,
+            reactions: true,
+        },
+    )?;
+    assert_eq!(c.settings.auto_approve, Some(false));
+    c.manage(OWNER, enable())?;
+    c.manage(OWNER, Manage::Transfer { target: DJ })?;
+    assert_eq!(c.settings.auto_approve, Some(false));
+    Ok(())
+}
+#[test]
 fn named_listeners_ask_to_play_and_a_decline_changes_nothing_on_the_decks() -> Result<()> {
     let mut c = setup(3);
     c.manage(OWNER, Manage::Grant { target: MOD })?;
@@ -389,5 +574,120 @@ fn passing_the_clock_sends_listeners_away_and_keeps_the_room() -> Result<()> {
     assert!(!c.participants.contains_key(&LISTENER));
     let p = c.turn.timing.proposal.context("still moving")?;
     assert_eq!(p.step, Step::Connecting);
+    Ok(())
+}
+
+#[test]
+fn open_control_covers_fx_routed_to_another_djs_deck() -> Result<()> {
+    let mut c = setup(2);
+    let d = &mut c.board.decks[2];
+    d.owner = Some(OWNER);
+    d.playing = true;
+    d.color = 0.4;
+    for (op, value) in [(Op::BeatTarget, 2.), (Op::SelectFx, 1.), (Op::FxParts, 1.)] {
+        let change = Change::new(0, op, value);
+        c.manage(OWNER, Manage::OpenControl { enabled: false })?;
+        assert!(c.commit(DJ, change).is_err());
+        c.manage(OWNER, Manage::OpenControl { enabled: true })?;
+        c.commit(DJ, change)?;
+        assert_eq!(c.board.decks[2].owner, Some(OWNER));
+    }
+    Ok(())
+}
+
+#[test]
+fn open_control_allows_room_sampler_edits_without_taking_a_deck() -> Result<()> {
+    let mut c = setup(2);
+    listen(&mut c, 9, "Audience");
+    let clear = || Msg::Assign {
+        ticket: 1,
+        index: 0,
+        previous: None,
+        sample: None,
+    };
+    assert!(c.command(LISTENER, clear()).is_err());
+    c.board.decks[0].owner = Some(LISTENER);
+    assert!(!c.may_edit_mixer(LISTENER));
+    c.command(DJ, clear())?;
+    c.manage(OWNER, Manage::OpenControl { enabled: false })?;
+    assert!(c.assign_sample(DJ, 2, 0, None, None).is_err());
+    Ok(())
+}
+
+#[test]
+fn open_control_defaults_on_only_owner_can_disable_and_listeners_are_excluded() -> Result<()> {
+    let mut c = setup(3);
+    c.board.decks[0].owner = Some(OWNER);
+    let m = Change::new(0, Op::Fader, 0.25).on(&c.board.decks[0]);
+    assert!(c.settings.open_control);
+    c.commit(DJ, m)?;
+    assert!(
+        c.manage(DJ, Manage::OpenControl { enabled: false })
+            .is_err()
+    );
+    c.manage(OWNER, Manage::OpenControl { enabled: false })?;
+    assert!(c.commit(DJ, m).is_err());
+    c.manage(OWNER, Manage::OpenControl { enabled: true })?;
+    c.commit(DJ, m)?;
+    assert_eq!(c.board.decks[0].owner, Some(OWNER));
+    assert_eq!(c.board.decks[0].fader, 0.25);
+    assert_eq!(c.journal.back().unwrap().event.who, DJ);
+    c.participants.get_mut(&MOD).unwrap().person.access = Access::Listener;
+    assert!(c.commit(MOD, m).is_err());
+    assert!(
+        c.commit(DJ, Change::new(0, Op::Release, 0.).on(&c.board.decks[0]))
+            .is_err()
+    );
+    c.manage(OWNER, Manage::OpenControl { enabled: false })?;
+    assert!(c.commit(DJ, m).is_err());
+    Ok(())
+}
+
+#[test]
+fn listening_desk_can_point_without_owning_or_controlling_a_deck() -> Result<()> {
+    let mut c = setup(1);
+    listen(&mut c, 9, "Web guest");
+    let point = Pointer {
+        target: 42,
+        x: 250,
+        y: 500,
+        click: true,
+    };
+    c.command(LISTENER, Msg::Pointer(point))?;
+    assert_eq!(c.pointers.take(0), Some(vec![(LISTENER, point)]));
+    let claim = Change::new(0, Op::Claim, 1.).on(&c.board.decks[0]);
+    assert!(act(&mut c, LISTENER, 1, claim).is_err());
+    assert!(c.board.decks[0].owner.is_none());
+    c.command(LISTENER, Msg::Pointer(Pointer::default()))?;
+    assert_eq!(
+        c.pointers.take(1920),
+        Some(vec![(LISTENER, Pointer::default())])
+    );
+    c.participants.get_mut(&LISTENER).unwrap().person.connected = false;
+    c.command(LISTENER, Msg::Pointer(point))?;
+    assert!(c.pointers.take(3840).is_none());
+    Ok(())
+}
+
+#[test]
+fn split_bass_requires_compatible_peers_without_blocking_grouped_controls() -> Result<()> {
+    let mut c = setup(2);
+    c.participants
+        .get_mut(&DJ)
+        .unwrap()
+        .person
+        .build
+        .network
+        .minor = 14;
+    c.commit(OWNER, Change::new(0, Op::FxParts, 4.))?;
+    assert!(c.commit(OWNER, Change::new(0, Op::FxParts, 8.)).is_err());
+    c.participants
+        .get_mut(&DJ)
+        .unwrap()
+        .person
+        .build
+        .network
+        .minor = 15;
+    c.commit(OWNER, Change::new(0, Op::FxParts, 8.))?;
     Ok(())
 }

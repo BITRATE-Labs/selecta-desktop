@@ -2,7 +2,10 @@
 
 import ctypes as C
 from ctypes import wintypes as W
+from pathlib import Path
 import struct
+import sys
+import time
 import zlib
 
 api = C.WinDLL("user32", use_last_error=True)
@@ -121,3 +124,76 @@ def picture(proc, path):
     with path.open("xb") as target:
         target.write(encode_window(w, y, data.raw))
     return True
+
+
+def owned(pid, part):
+    """The visible top-level window of one process whose title contains `part`."""
+    result = []
+
+    @cb
+    def visit(h, arg):
+        p = W.DWORD()
+        getpid(h, C.byref(p))
+        if p.value == pid and api.IsWindowVisible(W.HWND(h)):
+            title = C.create_unicode_buffer(300)
+            gettitle(h, title, 300)
+            if part in title.value:
+                result.append((h, title.value))
+        return True
+
+    api.EnumWindows(visit, 0)
+    return result[0] if result else (None, "")
+
+
+def scene(pid, part, path):
+    """The main window at 1440 x 900 display units with the owned window in
+    its middle, frames included, both as Windows draws them. Works behind
+    other windows. A scaled display gives a larger picture."""
+    main, _ = owned(pid, "isolated rehearsal")
+    dpi = api.GetDpiForWindow(W.HWND(main))
+    api.SetWindowPos(
+        W.HWND(main), None, 0, 0, 1440 * dpi // 96, 900 * dpi // 96, 0x0016
+    )
+    time.sleep(0.6)
+    canvas = None
+    for h in (main, owned(pid, part)[0]):
+        box = W.RECT()
+        api.GetWindowRect(W.HWND(h), C.byref(box))
+        w, y = box.right - box.left, box.bottom - box.top
+        dc = getdc(h)
+        mem = newdc(dc)
+        bmp = bitmap(dc, w, y)
+        prev = select(mem, bmp)
+        data = C.create_string_buffer(w * y * 4)
+        info = Info(C.sizeof(Info), w, -y, 1, 32)
+        assert capture(h, mem, 2)
+        select(mem, prev)
+        assert getbits(mem, bmp, 0, y, data, C.byref(info), 0) == y
+        freeobj(bmp)
+        deldc(mem)
+        freedc(h, dc)
+        if canvas is None:
+            canvas, width, height = bytearray(data.raw), w, y
+            continue
+        # The invisible resize border prints black. Leave it out.
+        edge = 8 * dpi // 96
+        for row in range(min(y - edge, height)):
+            left = (width - w) // 2
+            at = (((height - y) // 2 + row) * width + left + edge) * 4
+            if at >= 0:
+                canvas[at:at + (w - 2 * edge) * 4] = data.raw[
+                    (row * w + edge) * 4:((row + 1) * w - edge) * 4
+                ]
+    path.write_bytes(encode_window(width, height, bytes(canvas)))
+
+
+# python Tests/lab_window.py <pid> <part of title> title|close|<picture.png>
+# For a check that isn't in Python. `close` is what the X button sends.
+if __name__ == "__main__":
+    pid, part, action = int(sys.argv[1]), sys.argv[2], sys.argv[3]
+    handle, name = owned(pid, part)
+    if action == "close" and handle:
+        api.PostMessageW(W.HWND(handle), 0x0010, 0, 0)
+    elif action.endswith(".png"):
+        scene(pid, part, Path(action))
+    sys.stdout.buffer.write(name.encode("utf8"))

@@ -1,0 +1,72 @@
+.friendsPanel {
+  width: min(480px, 78vw);
+  max-height: 70vh;
+  overflow: auto;
+  padding: 2px 5px 4px 1px;
+}
+.friendsPanel fieldset {
+  border: 0;
+  padding: 0;
+  min-width: 0;
+  margin: 0;
+}
+.friendsPanel form:not(.friendActions),
+.friendsPanel form > label {
+  display: grid;
+  gap: 8px;
+}
+.friendsPanel small,
+.friendsPanel p {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.friendsPanel [role="alert"] {
+  color: #ffbc89;
+}
+.friendsPanel [role="status"] {
+  color: var(--accent);
+}
+.friendsPanel .friendCode {
+  display: block;
+  font-size: 2.2rem;
+  letter-spacing: 0.12em;
+  font-variant-numeric: tabular-nums;
+}
+.friendsPanel .friendActions,
+.friendsPanel .friendRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  padding: 9px 0;
+}
+.friendsPanel .friendRow {
+  border-top: 1px solid #354354;
+}
+.friendsPanel .friendRow > div,
+.friendsPanel .friendRow > strong,
+.friendsPanel .friendActions > label,
+.friendsPanel .friendActions > strong,
+.friendsPanel .friendActions > input {
+  flex: 1;
+  min-width: 100px;
+  overflow-wrap: anywhere;
+}
+.friendsPanel .friendRow small {
+  display: block;
+}
+.friendsPanel .friendActions > small {
+  flex: 1;
+  min-width: 170px;
+}
+.friendToast {
+  position: fixed;
+  right: 14px;
+  top: 58px;
+  z-index: 120;
+  background: #16342f;
+  color: #9ef5e9;
+  border: 1px solid #4fb9ae;
+  padding: 10px 14px;
+  box-shadow: 0 4px 12px #0005;
+}

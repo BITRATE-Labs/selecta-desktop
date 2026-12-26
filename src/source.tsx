@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { send, complain, type Library } from "./api";
+import { keptNote } from "./explorer";
 import { type Progress } from "./music";
 import { Pop } from "./widgets";
 import { Icon } from "./icons";
@@ -234,6 +235,7 @@ type ImportReport = {
   skipped: number;
   missing: number;
   errors: string[];
+  kept?: number;
 };
 export async function readFolder(
   options: {
@@ -259,6 +261,7 @@ function folderSummary(r: ImportReport) {
       ? r.lists.toLocaleString() +
         (r.lists === 1 ? " new playlist" : " new playlists")
       : "",
+    keptNote(r.kept),
     r.missing
       ? r.missing.toLocaleString() +
         (r.missing === 1 ? " unmatched entry" : " unmatched entries")
@@ -335,7 +338,7 @@ export function FolderSetup({
               checked={analyze}
               onChange={(e) => prepare(e.target.checked)}
             />
-            Find missing tempos while the decks are idle
+            Find missing keys and tempos while the decks are idle
           </label>
           <label className="check">
             <input

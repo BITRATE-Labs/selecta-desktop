@@ -1,3 +1,6 @@
+import { sharedOrigin } from "./shared-browser";
+import { uniqueAdds } from "./library-drop";
+import { confirmAdditions } from "./playlist-duplicates";
 import { complain, send, type Song } from "./api";
 import { hasFiles, importDrop, dropSummary } from "./explorer";
 import { exactId } from "./rekordbox";
@@ -5,6 +8,8 @@ import type { Playlist } from "./music";
 import { changeAdditions, type Placement } from "./playlist-additions";
 
 export const musicType = "application/x-selecta-desktop-track";
+const recoveryType = "application/x-selecta-missing-audio";
+const sharedType = "application/x-selecta-room-track";
 const positionType = "application/x-selecta-desktop-occurrence";
 const deckType = (i: number) => "application/x-selecta-desktop-deck-" + i;
 // Native drag types are ASCII and case-insensitive, while XML list keys are not.
@@ -29,6 +34,8 @@ export function acceptsPlaylist(data: DataTransfer, list: Playlist) {
   return (
     (list.overlay != null || list.key.startsWith("mine-")) &&
     (hasFiles(data) || data.types.includes(musicType)) &&
+    !data.types.includes(recoveryType) &&
+    !data.types.includes(sharedType) &&
     !data.types.includes(fixedType(list.key))
   );
 }
@@ -79,9 +86,13 @@ function dragCard(t: Song) {
 }
 
 export function grabTrack(data: DataTransfer, song: Song, origin?: Origin) {
-  data.setData(musicType, song.id);
+  const room = sharedOrigin(song);
+  data.setData(musicType, room?.token ?? song.id);
+  if (song.remote) data.setData(sharedType, "1");
   data.effectAllowed = "copy";
-  if (origin && "deck" in origin) {
+  if (song.unavailable) {
+    data.setData(recoveryType, "1");
+  } else if (origin && "deck" in origin) {
     data.setData(deckType(origin.deck), "1");
   } else if (origin?.fixed) {
     data.setData(fixedType(origin.list.key), "1");
@@ -92,6 +103,7 @@ export function grabTrack(data: DataTransfer, song: Song, origin?: Origin) {
   }
   const card = dragCard(song);
   if (card) data.setDragImage(card, 8, 8);
+  return card;
 }
 
 export async function saveAddition(
@@ -121,12 +133,14 @@ export async function placeTrack(
   if (!acceptsPlaylist(data, list)) return;
   if (hasFiles(data)) {
     const result = await importDrop(data);
-    const ids = result.ids;
+    const ids = await confirmAdditions(list, result.ids);
+    if (!ids.length) return;
     try {
       if (list.overlay) await saveAddition(list, ids, undefined, anchor);
       else
         await send("playlist", {
           action: "insert",
+          allow_duplicates: uniqueAdds(list.ids, ids).length !== ids.length,
           key: list.key,
           ids,
           anchor,
@@ -156,10 +170,13 @@ export async function placeTrack(
   // Dropped back on itself.
   if (from !== undefined && anchor?.index === from) return;
   const id = await exactId(track);
+  if (from === undefined && !(await confirmAdditions(list, [id], track)).length)
+    return;
   if (list.overlay) await saveAddition(list, id, from, anchor);
   else
     await send("playlist", {
       action: "place",
+      allow_duplicates: from === undefined && list.ids.includes(id),
       key: list.key,
       id,
       anchor,

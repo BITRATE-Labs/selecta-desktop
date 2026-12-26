@@ -1,3 +1,4 @@
+import { controlId } from "./room-link";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { roleName, send, type Room, type RoomPointer } from "./api";
 import "./pointers.css";
@@ -28,7 +29,7 @@ export function PointerToggle() {
       data-hint={
         on
           ? "Hide room cursors and stop sharing yours"
-          : "Show and share cursors on the decks and mixer"
+          : "Show and share cursors on the decks, mixer and library"
       }
       onClick={() => {
         localStorage.setItem(key, on ? "off" : "on");
@@ -54,21 +55,19 @@ const leave: Point = { target: 0, x: 0, y: 0, click: false };
 const interactive = "[data-midi],[data-point]";
 const root = "[data-point]";
 const privateControl =
-  /^(?:[abcd]\.cue|mix\.(?:blend|phones|mastercue|samplecue))$/;
+  /^(?:[abcdefgh]\.cue|mix\.(?:blend|phones|mastercue|samplecue))$/;
 function code(el: HTMLElement) {
   const token = el.dataset.point || el.dataset.midi;
   if (!token || privateControl.test(token)) return 0;
-  // Map the same control on different layouts. Only a number crosses the wire.
-  let n = 2166136261;
-  for (let i = 0; i < token.length; i++)
-    n = Math.imul(n ^ token.charCodeAt(i), 16777619);
-  return n >>> 0 || 1;
+  return controlId(token);
 }
 function anchor(target: EventTarget | null) {
   if (
     !(target instanceof Element) ||
     !target.closest(root) ||
-    target.closest("dialog,[popover],.headphones")
+    target.closest(
+      "dialog,[popover],.headphones,input:not([type=range]),textarea,[contenteditable=true]",
+    )
   )
     return;
   return target.closest<HTMLElement>(interactive);
@@ -91,6 +90,7 @@ export function sharePointer() {
     busy = false,
     inside = false,
     ended = false,
+    settle = 0,
     timer = 0;
   let tap: Point | undefined, move: Point | undefined;
   function flush() {
@@ -116,6 +116,7 @@ export function sharePointer() {
   function hide() {
     if (!inside) return;
     inside = false;
+    window.clearTimeout(settle);
     move = leave;
     flush();
   }
@@ -141,10 +142,20 @@ export function sharePointer() {
       y: normalize((e.clientY - rect.top) / rect.height),
       click: e.type === "pointerdown",
     };
+    window.clearTimeout(settle);
     if (point.click) {
       tap = point;
       move = undefined;
-    } else move = point;
+    } else {
+      move = point;
+      // A busy control channel may drop the last sample in a burst. Reassert
+      // the resting position once, never a click or a periodic heartbeat.
+      settle = window.setTimeout(() => {
+        if (ended || !inside || move || tap) return;
+        move = point;
+        flush();
+      }, 120);
+    }
     flush();
   }
   window.addEventListener("pointermove", track, true);
@@ -153,6 +164,7 @@ export function sharePointer() {
   document.documentElement.addEventListener("pointerleave", hide);
   return () => {
     ended = true;
+    window.clearTimeout(settle);
     window.clearTimeout(timer);
     window.removeEventListener("pointermove", track, true);
     window.removeEventListener("pointerdown", track, true);

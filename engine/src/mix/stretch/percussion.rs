@@ -201,7 +201,8 @@ impl Synth {
         let bins = match channel {
             0 => &self.bins,
             1 => &self.drums,
-            _ => &self.vocals,
+            2 => &self.vocals,
+            _ => &self.bass,
         };
         for (k, &bin) in bins.iter().enumerate() {
             let turn = self.rotation[k];
@@ -256,6 +257,7 @@ impl Synth {
                 let pair = taps.map(|(j, _)| reader.sample(clip, j as f64));
                 parts.drums = mix(&self.layers[1], pair.map(|x| x.drums));
                 parts.vocal = mix(&self.layers[2], pair.map(|x| x.vocal));
+                parts.bass = mix(&self.layers[3], pair.map(|x| x.bass));
             }
             return (dry, parts);
         }
@@ -270,9 +272,11 @@ impl Synth {
             parts = reader.sample(clip, position);
             let drums = self.layers[1].read(i, position, speed, sampler, None);
             let vocals = self.layers[2].read(i, position, speed, sampler, None);
+            let bass = self.layers[3].read(i, position, speed, sampler, None);
             for k in 0..2 {
                 parts.drums[k] += drums[k];
                 parts.vocal[k] += vocals[k];
+                parts.bass[k] += bass[k];
             }
         }
         (dry, parts)

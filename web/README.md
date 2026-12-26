@@ -2,9 +2,15 @@
 
 A static site for listening to a Selecta room in a desktop browser, and for playing in one. Type a room code or pick a public room, press **Start listening**, and hear the room's mix with who is on which deck. Listening is anonymous. Reacting or asking to play asks for a name, rejoins with it (a gap of a quarter second measured) and then does it. When the host accepts, the same page becomes Selecta's desk, in the room, without a reload: take a free deck and play your own track or a demo. From **Practice**, **B2B** opens the desktop's own room dialog: join with a code or from the public list. Starting a room needs Selecta for Windows (see `PARITY.md`, Hosting).
 
+## Windows download
+
+The room footer and shared links lead to `/download`. The page links directly to the Windows installer and portable ZIP on GitHub. Before deploying, check that the `%WINDOWS_RELEASE%` replacement in `web/vite.config.ts` names a published release with both files and `SHA256SUMS`. The desktop package version may be ahead of the public release.
+
+After building the site, run `node web/check-download.mjs` to check the links and layout in an isolated browser. It writes desktop and phone screenshots to a temporary directory and does not fetch the installer.
+
 ## Practice
 
-`practice.html` (**Practice** on the home page) runs Selecta's own desk UI from `../src` in the tab, on the generated demo crate and on your own WAV, FLAC and MP3 files: import a folder (**Library → Import folder once…**) or drop files on the page, then search, filter, load, play, cue, set hot cues, edit the grid, loop, mix. The desk rules come from the shared `selecta-desk` crate, the audio from the same engine as the desktop, both in an AudioWorklet (`src/practice-worklet.ts`, `wasm/src/desk.rs`); tracks are read and decoded by the desktop's decoders on Workers (`src/music.ts`, `src/decode-worker.ts`). `src/tauri.ts` stands in for the Tauri API. What else the desktop UI asks for, and why the browser says no for now, is the command table in `PARITY.md`; those menu items are disabled with the reason. Deck settings, the catalogue and where your music is stay in this browser's IndexedDB; tracks are never uploaded or changed.
+`/app` opens the same desk as the desktop app. Add local music or connect to Vault on builds that include it. Local tracks and edits stay in the browser unless you choose to share or upload them. The shared mixer runs in an AudioWorklet, with decoding on Workers. See `PARITY.md` for supported commands. The demo crate is available only to the local test harness.
 
 ```
 npm run web:build
@@ -60,13 +66,13 @@ This runs `web-host`, a loopback static server and headless Edge (or Chrome) thr
 
 The browser's mix is not bit-identical to the desktop's. Its floating-point maths functions come from Rust's own library instead of the Windows C runtime. The 10 ms envelopes agree to about 3 parts in 10 million.
 
-## Continuous deployment
+## Deployment from GitHub
 
-The Windows offline mixer workflow publishes the tested web build on pushes to main. To retry, run that workflow on main from GitHub Actions. A newer main commit supersedes an older build before upload to Cloudflare.
+Start the Windows offline mixer workflow on main and tick **Deploy**. It publishes the web build after all checks pass. A push or a release never deploys the site. The download page links to the desktop version in `web/vite.config.ts`. The job stops while that GitHub release is not published, or if main has moved on, and the old site stays.
 
 The GitHub environment `selecta-web` allows only the main branch. It supplies the variable `CLOUDFLARE_ACCOUNT_ID` and the secret `CLOUDFLARE_API_TOKEN` for the Wrangler step. Use a dedicated Workers deploy token scoped to the hosting account and zone.
 
-After publishing, the job compares the live home page, `/practice` and `/listener.wasm` with the uploaded files. A failed comparison flags the release for investigation. It does not roll back the Worker. The relay and desktop have separate release processes.
+After publishing, the job compares the live home page, `/app`, `/download` and `/listener.wasm` with the uploaded files. A failed comparison flags the release for investigation. It does not roll back the Worker. The relay and desktop have separate release processes.
 
 ## Manual deployment and live room tests
 
@@ -92,7 +98,7 @@ The site is a Worker with static assets only (`web/wrangler.jsonc`, Worker `sele
 
    Each result's `console` must show no CSP or CORS errors.
 
-The site has no server code, analytics or third-party scripts. Practice keeps deck settings, the catalogue and folder handles in the browser's IndexedDB; music files are read where they are and never uploaded; listening stores nothing. No cross-origin isolation headers are needed.
+The site uses no third-party scripts. Optional usage reporting requires a configured build and consent. See [Privacy](../docs/Privacy.md). The DJ app keeps deck settings, the catalogue and folder handles in the browser's IndexedDB; files stay local unless shared. No cross-origin isolation headers are needed.
 
 ## Known limits
 

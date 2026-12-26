@@ -1,4 +1,7 @@
-//! Local, portable library access. No network, audio or live control surface.
+//! Local, portable library access. No internet or audio. `mcp` is the only
+//! live control surface: it forwards to the desktop's loopback agent API.
+mod ingest;
+mod mcp;
 mod moments;
 
 use anyhow::{Context, Result, bail, ensure};
@@ -15,7 +18,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
     env, fs,
-    io::{self, BufRead, BufReader, BufWriter, Write},
+    io::{self, BufRead, BufReader, Write},
     path::PathBuf,
 };
 
@@ -36,6 +39,7 @@ struct Book {
     root: PathBuf,
     data: Value,
     lib: Library,
+    warning: String,
 }
 
 fn initial() -> Value {
@@ -52,12 +56,8 @@ fn valid_take(name: &str) -> bool {
 impl Book {
     fn open(app: PathBuf) -> Result<Self> {
         let root = selecta_room::version::data_dir(&app);
-        let file = root.join("collection.json");
-        let data: Value = if file.try_exists()? {
-            serde_json::from_slice(&fs::read(file)?)?
-        } else {
-            initial()
-        };
+        let (data, warning) = playlists::open::<Value>(&root, false)?;
+        let data = data.unwrap_or_else(initial);
         ensure!(
             data["entries"].is_array() && data["favorites"].is_object() && data["links"].is_array(),
             "Unknown collection format"
@@ -70,7 +70,12 @@ impl Book {
         lib.entries
             .write()
             .retain(|_, e| !selecta_room::version::bundled(&app, &e.path));
-        Ok(Self { root, data, lib })
+        Ok(Self {
+            root,
+            data,
+            lib,
+            warning,
+        })
     }
 
     fn take(&self, name: &str) -> Result<PathBuf> {
@@ -219,6 +224,9 @@ impl Book {
         ))
     }
 
+    fn save(&self) -> Result<()> {
+        playlists::save(&self.root, &serde_json::to_vec_pretty(&self.data)?, false)
+    }
     fn edit(mut self, edit: Edit, token: Option<&str>) -> Result<Value> {
         let (mut native, linked) = self.lists()?;
         // The confirmation binds the exact edit and the playlist order the
@@ -240,27 +248,7 @@ impl Book {
             );
             if before != native {
                 self.data["catalog"]["playlists"] = json!(native);
-                let tmp = self
-                    .root
-                    .join(format!("playlist-{:016x}.tmp", rand::random::<u64>()));
-                let mut file = fs::File::create_new(&tmp)?;
-                let save = (|| -> Result<()> {
-                    // Whole-library edits emit millions of small JSON tokens.
-                    // Flush the buffer before syncing and replacing the file.
-                    {
-                        let mut out = BufWriter::with_capacity(128 * 1024, &mut file);
-                        serde_json::to_writer_pretty(&mut out, &self.data)?;
-                        out.flush()?;
-                    }
-                    file.sync_all()?;
-                    drop(file);
-                    fs::rename(&tmp, self.root.join("collection.json"))?;
-                    Ok(())
-                })();
-                if save.is_err() {
-                    let _ = fs::remove_file(&tmp);
-                }
-                save?;
+                self.save()?;
             }
         }
         Ok(
@@ -320,10 +308,14 @@ fn run() -> Result<()> {
         .parent()
         .context("Missing application directory")?
         .to_path_buf();
+    if command == "mcp" {
+        return mcp::run(mcp::profile(&app, rest)?);
+    }
+    let mut warning = String::new();
     let mut output = if matches!(command, "help" | "--help" | "-h") {
         json!({"read":["version","tracks [text]","playlists","history","overlaps TAKE","moves TAKE","inspect TAKE FRAME"],
-        "preview":"playlist ACTION ...","apply":"playlist --apply PREVIEW ACTION ...",
-        "actions":["create NAME [ID ...]","copy KEY NAME","rename KEY NAME","delete KEY","add KEY ID","remove KEY ID","move KEY FROM TO","replace KEY [ID ...]","json (stdin)"],
+        "preview":"playlist ACTION ...","live":"mcp [--profile DIR] (stdio MCP server for agents; see docs/Agent-control.md)","apply":"playlist --apply PREVIEW ACTION ...",
+        "actions":["create NAME [ID ...]","copy KEY NAME","rename KEY NAME","delete KEY","add KEY ID","remove KEY ID","move KEY FROM TO","replace KEY [ID ...]","json (stdin)","ingest (stdin, private local playlist)"],
         "notes":"Run beside Selecta.exe. Close the app to apply a playlist edit. Positions start at 1. Times are frames, ends exclusive. See docs/Local tool.md."})
     } else if command == "version" && rest.is_empty() {
         json!({"build":selecta_room::version::Build::default()})
@@ -332,7 +324,12 @@ fn run() -> Result<()> {
             [flag, token, more @ ..] if flag == "--apply" => (Some(token.as_str()), more),
             _ => (None, rest),
         };
-        let edit = parse_edit(parts)?;
+        let ingest = parts == ["ingest"];
+        let request = if ingest {
+            Some(serde_json::from_reader::<_, Value>(io::stdin().lock())?)
+        } else {
+            None
+        };
         let _writer = if token.is_some() {
             let root = selecta_room::version::data_dir(&app);
             fs::create_dir_all(&root)?;
@@ -340,9 +337,21 @@ fn run() -> Result<()> {
         } else {
             None
         };
-        Book::open(app)?.edit(edit, token)?
+        let book = Book::open(app.clone())?;
+        // Only the app repairs, so its startup message always reaches the DJ.
+        ensure!(
+            token.is_none() || book.warning.is_empty(),
+            "Your library file is damaged or missing. Open Selecta to restore the last good copy, then preview again. No files were changed"
+        );
+        warning.clone_from(&book.warning);
+        if let Some(request) = request {
+            book.ingest(app, request, token)?
+        } else {
+            book.edit(parse_edit(parts)?, token)?
+        }
     } else {
         let book = Book::open(app)?;
+        warning.clone_from(&book.warning);
         match (command, rest) {
             ("tracks", terms) => book.tracks(&terms.join(" "))?,
             ("playlists", []) => {
@@ -356,6 +365,9 @@ fn run() -> Result<()> {
         }
     };
     output["ok"] = json!(true);
+    if !warning.is_empty() {
+        output["warning"] = json!(warning);
+    }
     output["schema"] = json!(1);
     output["frames_per_second"] = json!(RATE);
     print(&output)

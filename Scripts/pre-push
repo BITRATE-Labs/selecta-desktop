@@ -1,0 +1,8 @@
+#!/bin/sh
+# Installed by: node Scripts/check-private.mjs --install
+# A checkout without the check is too old to push: its history is unchecked.
+if [ ! -f Scripts/check-private.mjs ]; then
+  echo "Refused: this checkout has no Scripts/check-private.mjs. Push from one that does." >&2
+  exit 1
+fi
+exec node Scripts/check-private.mjs --push "$1"

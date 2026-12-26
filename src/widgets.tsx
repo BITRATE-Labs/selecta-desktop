@@ -1,3 +1,4 @@
+import { usePhysical } from "./physical";
 import {
   memo,
   useCallback,
@@ -8,20 +9,106 @@ import {
   type CSSProperties,
   type ReactNode,
 } from "react";
-import {
-  meterHeight,
-  markerPosition,
-  peakColor,
-  meterBands,
-} from "./level-scale";
+import { meterHeight, peakColor, meterBands } from "./level-scale";
 import { db, letter, meterLevel, type Side, type Snapshot } from "./api";
 import { watchMeter, type Bus } from "./motion";
 import { Icon } from "./icons";
 
-export function Logo() {
-  return <span className="logo" aria-hidden="true" />;
+import { bars, logoPulse } from "./logo-bars";
+import { fitCanvas } from "./fit-canvas";
+export function Logo({ levels }: { levels?: Snapshot["view"]["levels"] }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  const input = useRef(levels);
+  useLayoutEffect(() => {
+    input.current = levels;
+  }, [levels]);
+  useLayoutEffect(() => {
+    const canvas = ref.current;
+    const ctx = canvas?.getContext("2d");
+    if (!canvas || !ctx) return;
+    let state = bars.map(([x, height, color]) => ({
+      x,
+      color,
+      height: height as number,
+      y: 12 - height / 2,
+      glow: 0,
+    }));
+    const still = state;
+    let drawn = "";
+    const draw = () => {
+      const { width, height } = canvas;
+      // The mark sits in a 41 by 40 box around (-4, -8).
+      const scale = Math.min(width / 41, height / 40);
+      ctx.reset();
+      ctx.translate(width / 2, height / 2);
+      ctx.scale(scale, scale);
+      ctx.translate(3.8 - 16.5, -12);
+      ctx.transform(1, 0, Math.tan((-16 * Math.PI) / 180), 1, 0, 0);
+      const light = state[0].glow;
+      const row = () => {
+        for (const bar of state) {
+          ctx.fillStyle = bar.color;
+          ctx.beginPath();
+          ctx.roundRect(bar.x, bar.y, 4, bar.height, 0.85);
+          ctx.fill();
+        }
+      };
+      if (light > 0.01) {
+        ctx.shadowColor = "rgba(150,120,255," + light + ")";
+        ctx.shadowBlur = 4 * scale;
+        row();
+        ctx.shadowColor = "transparent";
+      }
+      row();
+      if (light > 0.01) {
+        // Adding the bars to themselves brightens them, as a filter would.
+        ctx.globalCompositeOperation = "lighter";
+        ctx.globalAlpha = light;
+        row();
+      }
+    };
+    const unfit = fitCanvas(canvas, draw);
+    if (!input.current) return unfit;
+    const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+    const pulse = logoPulse("header");
+    let frame = 0;
+    const paint = (time: number) => {
+      const l = input.current;
+      const next = pulse(time, l?.master ?? 0, l?.band_peaks?.[0]?.[3] ?? 0);
+      state = reduced.matches ? still : next;
+      const key = state
+        .map((b) => b.height.toFixed(2) + "," + b.glow.toFixed(2))
+        .join();
+      if (key !== drawn) {
+        drawn = key;
+        draw();
+      }
+      if (!reduced.matches) frame = requestAnimationFrame(paint);
+    };
+    const restart = () => {
+      cancelAnimationFrame(frame);
+      paint(performance.now());
+    };
+    reduced.addEventListener("change", restart);
+    restart();
+    return () => {
+      unfit();
+      cancelAnimationFrame(frame);
+      reduced.removeEventListener("change", restart);
+    };
+  }, []);
+  return <canvas ref={ref} className="logo" aria-hidden="true" />;
+}
+/** Scrolls to a control, focuses it and outlines it for a moment. */
+export function pointOut(spot: HTMLElement) {
+  spot.scrollIntoView({ block: "center" });
+  spot.querySelector<HTMLElement>("input,select,button,summary")?.focus();
+  spot.classList.add("found");
+  setTimeout(() => spot.classList.remove("found"), 1600);
 }
 export function Pop({
+  closeId,
+  dismissOutside = false,
   title,
   heading,
   close,
@@ -29,20 +116,50 @@ export function Pop({
 }: {
   title: string;
   heading?: ReactNode;
+  closeId?: string;
+  dismissOutside?: boolean;
   close: () => void;
   children: ReactNode;
 }) {
   const r = useRef<HTMLDialogElement>(null);
+  const pressedOutside = useRef(false);
+  const outside = (target: EventTarget, x: number, y: number) => {
+    if (!r.current || target !== r.current) return false;
+    const b = r.current.getBoundingClientRect();
+    return x < b.left || x >= b.right || y < b.top || y >= b.bottom;
+  };
   useEffect(() => {
     const el = r.current!;
     el.showModal();
     return () => el.close();
   }, []);
   return (
-    <dialog ref={r} onCancel={close} aria-label={title}>
+    <dialog
+      ref={r}
+      // React also reports the Escape that closes a dialog inside this one.
+      onCancel={(e) => {
+        if (e.target === e.currentTarget) close();
+      }}
+      aria-label={title}
+      onPointerDownCapture={(e) => {
+        pressedOutside.current =
+          dismissOutside &&
+          e.button === 0 &&
+          outside(e.target, e.clientX, e.clientY);
+      }}
+      onClick={(e) => {
+        if (
+          pressedOutside.current &&
+          dismissOutside &&
+          outside(e.target, e.clientX, e.clientY)
+        )
+          close();
+        pressedOutside.current = false;
+      }}
+    >
       <div className="popHead">
         {heading ?? <h2>{title}</h2>}
-        <button onClick={close} aria-label="Close">
+        <button data-id={closeId} onClick={close} aria-label="Close">
           <Icon name="close" size={19} />
         </button>
       </div>
@@ -76,13 +193,40 @@ export function ChannelMeter({
   );
 }
 
-function bands(channel: boolean) {
-  return meterBands(channel).map((band, i) => (
-    <span key={i} style={{ flex: band.size, backgroundColor: band.color }} />
-  ));
+const track = "#323a40";
+const inputBands = meterBands(true),
+  outputBands = meterBands(false);
+/** The filled bar with its colour bands, and the held peak line above it. */
+function drawMeter(
+  canvas: HTMLCanvasElement,
+  channel: boolean,
+  horizontal: boolean,
+  level: number,
+  peak: number,
+) {
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  const length = horizontal ? canvas.width : canvas.height,
+    across = horizontal ? canvas.height : canvas.width;
+  // Distances from the quiet end, on whole pixels.
+  const fill = (start: number, end: number, color: string) => {
+    const from = Math.round(start),
+      to = Math.round(end);
+    ctx.fillStyle = color;
+    if (horizontal) ctx.fillRect(from, 0, to - from, across);
+    else ctx.fillRect(0, length - to, across, to - from);
+  };
+  fill(0, length, track);
+  let from = 0;
+  for (const { size, color } of channel ? inputBands : outputBands) {
+    if (from >= level) break;
+    fill(from * length, Math.min(from + size, level) * length, color);
+    from += size;
+  }
+  if (!(peak > 0)) return;
+  const line = 4 * devicePixelRatio;
+  fill(peak * length - line, peak * length, peakColor(peak, channel));
 }
-const inputBands = bands(true),
-  outputBands = bands(false);
 
 export function Meter({
   v,
@@ -99,14 +243,30 @@ export function Meter({
   bus?: Bus;
   horizontal?: boolean;
 }) {
-  const ref = useRef<HTMLElement>(null);
-  const tick = useRef<HTMLSpanElement>(null);
+  const ref = useRef<HTMLCanvasElement>(null);
+  const shown = useRef([0, 0]);
+  const paint = useCallback(
+    (level: number, peak: number) => {
+      shown.current = [level, peak];
+      const canvas = ref.current;
+      if (canvas) drawMeter(canvas, channel, horizontal, level, peak);
+    },
+    [channel, horizontal],
+  );
+  useEffect(
+    () =>
+      fitCanvas(ref.current!, () => paint(shown.current[0], shown.current[1])),
+    [paint],
+  );
   useEffect(() => {
-    if (bus != null && ref.current && tick.current)
-      return watchMeter(bus, ref.current, tick.current, horizontal);
-  }, [bus, horizontal]);
+    if (bus != null) return watchMeter(bus, paint);
+  }, [bus, paint]);
   const pct = meterHeight(rms ?? v, channel) * 100;
   const peak = meterHeight(v, channel);
+  // A recording has no moving reading. Its levels come with the snapshot.
+  useEffect(() => {
+    if (bus == null) paint(pct / 100, peak);
+  }, [bus, paint, pct, peak]);
   const value = rms == null ? db(v) : db(rms) + " RMS, " + db(v) + " peak";
   return (
     <div
@@ -119,32 +279,13 @@ export function Meter({
       aria-valuemin={0}
       aria-valuemax={100}
     >
-      <i aria-hidden="true">{channel ? inputBands : outputBands}</i>
-      <b
-        key={bus ?? "offline"}
-        ref={ref}
-        style={{
-          transform:
-            (horizontal ? "scaleX(" : "scaleY(") +
-            (bus != null ? 1 : 1 - pct / 100) +
-            ")",
-        }}
-      />
-      <span
-        ref={tick}
-        className="peakMark"
-        aria-hidden="true"
-        key={"mark" + (bus ?? "offline")}
-        style={{
-          transform: markerPosition(bus == null ? peak : 0, horizontal),
-          color: peakColor(bus == null ? peak : 0, channel),
-        }}
-      />
+      <canvas ref={ref} aria-hidden="true" />
     </div>
   );
 }
 
 type Props = {
+  face?: ReactNode;
   name: string;
   signal: string;
   v: number;
@@ -180,12 +321,12 @@ function useGesture({
   useLayoutEffect(() => {
     if (
       shadow !== undefined &&
-      (shadow < min || shadow > max || shadow === v)
+      (muted || shadow < min || shadow > max || shadow === v)
     ) {
       clearTimeout(timeout.current);
       set(undefined);
     }
-  }, [v, shadow, min, max]);
+  }, [v, shadow, min, max, muted]);
   const fraction = (shown - min) / (max - min);
   const value =
     units === "color"
@@ -229,8 +370,8 @@ function useGesture({
     "data-signal": signal,
     "data-midi":
       signal &&
-      (/^[0-3]\./.test(signal)
-        ? "abcd"[Number(signal[0])] + signal.slice(1)
+      (/^[0-7]\./.test(signal)
+        ? "abcdefgh"[Number(signal[0])] + signal.slice(1)
         : "mix." + (signal === "level" ? "phones" : signal)),
     "data-shown": shown,
     "data-hint":
@@ -258,7 +399,7 @@ function useGesture({
 // A single accessible control works with vertical drag, horizontal drag,
 // keyboard steps and a fine adjustment modifier.
 export function Dial(props: Props) {
-  const { name, muted } = props;
+  const { name } = props;
   const {
     min,
     max,
@@ -271,6 +412,8 @@ export function Dial(props: Props) {
     change,
     attr,
   } = useGesture(props);
+  const { ghost, locked, hint } = usePhysical(attr["data-midi"], fraction);
+  const muted = props.muted || locked;
   const from = useRef({ x: 0, y: 0, v: 0 });
   const end = 134 * (fraction * 2 - 1);
   const angle = (x: number) => ((x - 90) * Math.PI) / 180;
@@ -280,7 +423,13 @@ export function Dial(props: Props) {
     "M" + pt(a) + " A19 19 0 " + (b - a > 180 ? 1 : 0) + " 1 " + pt(b);
   const origin = (((zero - min) / (max - min)) * 2 - 1) * 134;
   return (
-    <div className="dial" {...attr}>
+    <div
+      className="dial"
+      {...attr}
+      data-disabled={muted || undefined}
+      data-hint={hint || attr["data-hint"]}
+      data-offset={ghost != null || undefined}
+    >
       <div
         className="rotor"
         tabIndex={muted ? -1 : 0}
@@ -297,7 +446,7 @@ export function Dial(props: Props) {
           from.current = { x: e.clientX, y: e.clientY, v: shown };
         }}
         onPointerMove={(e) => {
-          if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+          if (!muted && e.currentTarget.hasPointerCapture(e.pointerId)) {
             const a = from.current;
             const next =
               a.v +
@@ -311,7 +460,7 @@ export function Dial(props: Props) {
             );
           }
         }}
-        onDoubleClick={() => change(zero)}
+        onDoubleClick={() => !muted && change(zero)}
         onKeyDown={(e) => {
           if (muted) return;
           const n = e.shiftKey ? step : step * 4;
@@ -346,9 +495,16 @@ export function Dial(props: Props) {
         </svg>
         <i />
         <b style={{ transform: "rotate(" + end + "deg)" }} />
+        {ghost != null && (
+          <b
+            aria-hidden="true"
+            className="ghostPointer"
+            style={{ transform: "rotate(" + 134 * (ghost * 2 - 1) + "deg)" }}
+          />
+        )}
       </div>
       <div className="dialTitle">
-        <span>{name}</span>
+        <span>{props.face ?? name}</span>
         <output>{value}</output>
       </div>
     </div>
@@ -358,6 +514,7 @@ export function Dial(props: Props) {
 type FaderProps = Props & {
   onReset?: () => void;
   pickup?: number;
+  parked?: boolean;
   vertical?: boolean;
   pitch?: boolean;
   small?: boolean;
@@ -374,7 +531,7 @@ export function Fader({ on, ...props }: FaderProps) {
   return <Rail {...props} on={move} />;
 }
 const Rail = memo(function Rail(props: FaderProps) {
-  const { vertical, pitch, name, small, muted } = props;
+  const { vertical, pitch, name, small } = props;
   const {
     min,
     max,
@@ -388,6 +545,17 @@ const Rail = memo(function Rail(props: FaderProps) {
     attr,
   } = useGesture(props);
   const fine = useRef<{ id: number; y: number; start: number } | null>(null);
+  const { ghost, locked, hint } = usePhysical(
+    attr["data-midi"],
+    fraction,
+    !!pitch && (props.pickup != null || !!props.parked),
+  );
+  const muted = props.muted || locked;
+  const reset = () => {
+    if (muted) return;
+    if (props.onReset) props.onReset();
+    else change(zero);
+  };
   const fill = 100 * (pitch ? 1 - fraction : fraction);
   const style = { "--fill": fill + "%" } as CSSProperties;
   return (
@@ -399,15 +567,18 @@ const Rail = memo(function Rail(props: FaderProps) {
         (small ? "small " : "")
       }
       {...attr}
+      data-disabled={muted || undefined}
+      data-hint={hint || attr["data-hint"]}
+      data-offset={ghost != null || undefined}
       aria-description={
-        pitch
+        pitch && !muted
           ? (props.pickup != null
               ? "Move to the amber mark to pick up the tempo. "
               : "") + "Shift + drag for fine tempo."
           : attr["aria-description"]
       }
     >
-      <span>{name}</span>
+      <span>{props.face ?? name}</span>
       <output>{value}</output>
       <div className="railBase">
         <i className="scale" />
@@ -425,6 +596,17 @@ const Rail = memo(function Rail(props: FaderProps) {
           />
         )}
         <b className="cap" style={style} />
+        {ghost != null && (
+          <b
+            aria-hidden="true"
+            className="cap ghostCap"
+            style={
+              {
+                "--fill": 100 * (pitch ? 1 - ghost : ghost) + "%",
+              } as CSSProperties
+            }
+          />
+        )}
         <input
           type="range"
           disabled={muted}
@@ -445,6 +627,7 @@ const Rail = memo(function Rail(props: FaderProps) {
           onPointerMove={(e) => {
             const drag = fine.current;
             if (
+              !muted &&
               drag &&
               drag.id === e.pointerId &&
               e.currentTarget.hasPointerCapture(e.pointerId)
@@ -457,14 +640,11 @@ const Rail = memo(function Rail(props: FaderProps) {
             fine.current = null;
           }}
           onChange={(e) => {
-            if (!fine.current) change(+e.target.value);
+            if (!muted && !fine.current) change(+e.target.value);
           }}
-          onDoubleClick={() => (props.onReset ? props.onReset() : change(zero))}
+          onDoubleClick={reset}
           onKeyDown={(e) => {
-            if (e.key === "Enter") {
-              if (props.onReset) props.onReset();
-              else change(zero);
-            }
+            if (e.key === "Enter") reset();
           }}
         />
       </div>

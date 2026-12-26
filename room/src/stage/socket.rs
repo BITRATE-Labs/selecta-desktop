@@ -1,6 +1,9 @@
+mod outbox;
 mod ready;
 use super::*;
 use crate::link::{Cipher, authenticate, authenticate_any, connect, connect_version};
+use crossbeam_channel::TrySendError;
+pub(super) use outbox::{Outbox, Packet};
 use ready::Event;
 use std::{
     io::ErrorKind,
@@ -48,7 +51,9 @@ pub(super) struct Port {
     pub skip: bool,
     pub local: Ipv4Addr,
     pub remote: Ipv4Addr,
-    tx: Sender<Bytes>,
+    /// Pages keep a distance on this lane.
+    paced: bool,
+    outbox: Arc<Outbox>,
     outbound: Arc<Event>,
     close: Arc<AtomicBool>,
 }
@@ -60,19 +65,17 @@ impl Drop for Port {
 }
 impl Port {
     pub(super) fn timing(&self, data: &Bytes) {
-        if self.peer.network.minor >= timing::MINOR
-            && self.tx.is_empty()
-            && self.tx.try_send(data.clone()).is_ok()
-        {
+        if self.peer.network.minor >= timing::MINOR {
+            self.outbox.timing(data.clone(), self.paced);
             self.outbound.wake();
         }
     }
     // Decorative packets never wait behind controls, force a reconnect or
     // reach a peer which predates support for this optional message.
-    pub(super) fn pointer(&self, data: &Bytes) {
+    pub(super) fn pointer(&self, data: &Packet) {
         if self.peer.network.minor >= pointers::MINOR
-            && self.tx.len() < 3
-            && self.tx.try_send(data.clone()).is_ok()
+            && self.outbox.len() < 3
+            && self.outbox.push(data.clone())
         {
             self.outbound.wake();
         }
@@ -80,14 +83,22 @@ impl Port {
     pub fn send(&self, m: &Msg) -> Result<()> {
         self.bytes(pack(m)?)
     }
-    pub fn bytes(&self, data: Bytes) -> Result<()> {
-        if self.tx.try_send(data).is_err() {
-            self.close.store(true, Ordering::Release);
-            self.outbound.wake();
-            bail!("A link is too far behind. Reconnecting")
+    pub fn bytes(&self, data: Packet) -> Result<()> {
+        ensure!(!self.close.load(Ordering::Acquire), "Connection lost");
+        let kept = self.outbox.push(data);
+        if !kept && !self.close.swap(true, Ordering::AcqRel) {
+            let what = if self.bulk { "audio" } else { "controls" };
+            crate::log(format!(
+                "room: a link's {what} are too far behind, closing it"
+            ));
         }
         self.outbound.wake();
+        ensure!(kept, "A link is too far behind. Reconnecting");
         Ok(())
+    }
+    /// The room dropped this track. Its pages need not leave any more.
+    pub fn forget(&self, key: Key) {
+        self.outbox.forget(key);
     }
 }
 impl Port {
@@ -97,8 +108,8 @@ impl Port {
         bulk: bool,
         peer: Build,
         handshake_ms: u64,
-    ) -> Result<(Port, Receiver<Bytes>)> {
-        let (tx, rx) = bounded(if bulk { 16 } else { 512 });
+    ) -> Result<(Port, Arc<Outbox>)> {
+        let outbox = Arc::new(Outbox::new(bulk));
         let port = Port {
             handshake_ms,
             peer,
@@ -108,15 +119,16 @@ impl Port {
             skip: true,
             local: Ipv4Addr::LOCALHOST,
             remote: Ipv4Addr::LOCALHOST,
-            tx,
+            paced: false,
+            outbox: outbox.clone(),
             outbound: Arc::new(Event::new()?),
             close: Default::default(),
         };
-        Ok((port, rx))
+        Ok((port, outbox))
     }
 }
-pub(super) fn pack(m: &Msg) -> Result<Bytes> {
-    Ok(Arc::from(serde_json::to_vec(m)?))
+pub(super) fn pack(m: &Msg) -> Result<Packet> {
+    Packet::new(m)
 }
 trait Transport: std::io::Read + std::io::Write + Send + 'static {
     fn tcp(&self) -> &TcpStream;
@@ -166,7 +178,7 @@ pub(super) fn accept(
     listener.set_nonblocking(true)?;
     thread::Builder::new()
         .name("room-listen".into())
-        .spawn(move || {
+        .spawn(crate::tagged(move || {
             while !stop.load(Ordering::Acquire) {
                 let Ok((s, addr)) = listener.accept() else {
                     thread::sleep(Duration::from_millis(5));
@@ -178,11 +190,11 @@ pub(super) fn accept(
                 let incoming = tx.clone();
                 let _ = thread::Builder::new()
                     .name("room-peer".into())
-                    .spawn(move || {
+                    .spawn(crate::tagged(move || {
                         let _ = server(s, route, incoming);
-                    });
+                    }));
             }
-        })?;
+        }))?;
     Ok(())
 }
 fn lane(
@@ -192,25 +204,24 @@ fn lane(
     stream: &impl Transport,
     peer: Build,
     profile: Option<Profile>,
-) -> Result<(Port, Receiver<Bytes>)> {
+) -> Result<Port> {
     let (local, remote) = stream.endpoints()?;
-    let (tx, rx) = bounded(if bulk { 16 } else { 512 });
-    Ok((
-        Port {
-            handshake_ms: 0,
-            peer,
-            profile,
-            local,
-            remote,
-            outbound: Arc::new(Event::new()?),
-            bulk,
-            listener,
-            skip,
-            tx,
-            close: Default::default(),
-        },
-        rx,
-    ))
+    Ok(Port {
+        handshake_ms: 0,
+        peer,
+        profile,
+        local,
+        remote,
+        outbound: Arc::new(Event::new()?),
+        bulk,
+        listener,
+        skip,
+        // A late arrival needs several pages at once. Spreading that
+        // initial burst keeps the uplink available for the room clock.
+        paced: bulk && stream.relayed(),
+        outbox: Arc::new(Outbox::new(bulk)),
+        close: Default::default(),
+    })
 }
 fn server(s: TcpStream, route: Route, tx: Sender<Input>) -> Result<()> {
     // Negotiate the same minimum as the invite on *both* connections.
@@ -222,7 +233,13 @@ fn server(s: TcpStream, route: Route, tx: Sender<Input>) -> Result<()> {
     let keys = [route.key, edge::listen_key(route.admission)];
     accept_lane(connect_version(s, true, route.addr, &keys, &offered)?, tx)
 }
-pub(super) fn accept_relay(ws: edge::Socket, admission: Cookie, tx: Sender<Input>) -> Result<()> {
+/// The accept step of a room's door.
+pub(super) fn relayed(tx: Sender<Input>) -> impl Fn(edge::Socket, Cookie) + Clone + Send + 'static {
+    move |ws, admission| {
+        let _ = accept_relay(ws, admission, tx.clone());
+    }
+}
+fn accept_relay(ws: edge::Socket, admission: Cookie, tx: Sender<Input>) -> Result<()> {
     let keys = [edge::secret(admission), edge::listen_key(admission)];
     accept_lane(authenticate_any(ws, true, &keys, &Build::default())?, tx)
 }
@@ -234,7 +251,7 @@ fn accept_lane<S: Transport>(
     // Optional profile cards are part of the 2.0 baseline. connect() has
     // already negotiated the protocol before either side sends a Hello.
     let profile = hello.profile.filter(Profile::valid);
-    let (port, rx) = lane(
+    let port = lane(
         hello.bulk,
         key == 1,
         hello.skip,
@@ -242,9 +259,9 @@ fn accept_lane<S: Transport>(
         peer,
         profile,
     )?;
-    let outbound = port.outbound.clone();
-    let close = port.close.clone();
+    let pump = Pump::new(&port, hello.pair, tx.clone(), Duration::ZERO);
     let pair = hello.pair;
+    let what = if hello.bulk { "audio" } else { "controls" };
     tx.try_send(Input::Open {
         pair,
         cookie: hello.cookie,
@@ -253,16 +270,8 @@ fn accept_lane<S: Transport>(
         port,
     })
     .map_err(|_| anyhow!("Room busy"))?;
-    Pump {
-        pair,
-        bulk: hello.bulk,
-        outbound,
-        close,
-        rx,
-        tx,
-        delay: Duration::ZERO,
-    }
-    .run(ws, cipher)
+    pump.run(ws, cipher)
+        .inspect_err(|e| crate::log(format!("room: a guest's {what} link failed. {e}")))
 }
 pub(super) fn dial(
     route: Route,
@@ -312,17 +321,9 @@ fn open_lane<S: Transport>(
 ) -> Result<Port> {
     let (bulk, pair) = (hello.bulk, hello.pair);
     ws.send(cipher.seal(&serde_json::to_vec(&hello)?)?)?;
-    let (mut port, rx) = lane(bulk, false, false, ws.get_ref(), peer, None)?;
+    let mut port = lane(bulk, false, false, ws.get_ref(), peer, None)?;
     port.handshake_ms = cipher.handshake_ms;
-    let pump = Pump {
-        pair,
-        bulk,
-        close: port.close.clone(),
-        outbound: port.outbound.clone(),
-        rx,
-        tx,
-        delay,
-    };
+    let pump = Pump::new(&port, pair, tx, delay);
     thread::Builder::new()
         .name(
             if bulk {
@@ -341,23 +342,38 @@ struct Pump {
     outbound: Arc<Event>,
     pair: u64,
     bulk: bool,
+    paced: bool,
     close: Arc<AtomicBool>,
-    rx: Receiver<Bytes>,
+    outbox: Arc<Outbox>,
     tx: Sender<Input>,
     delay: Duration,
 }
+/// A socket that takes nothing for this long, or a room that takes nothing
+/// from it, will not recover.
+const STUCK: Duration = Duration::from_secs(10);
 impl Pump {
+    fn new(port: &Port, pair: u64, tx: Sender<Input>, delay: Duration) -> Self {
+        Self {
+            outbound: port.outbound.clone(),
+            pair,
+            bulk: port.bulk,
+            paced: port.paced,
+            close: port.close.clone(),
+            outbox: port.outbox.clone(),
+            tx,
+            delay,
+        }
+    }
     fn run(&self, mut ws: WebSocket<impl Transport>, cipher: Cipher) -> Result<()> {
         let network = Event::new();
         let result = match &network {
             Ok(event) => self.connected(&mut ws, cipher, event),
             Err(_) => Err(anyhow!("Cannot create a room connection event")),
         };
+        self.close.store(true, Ordering::Release);
         let _ = ws.close(None);
         drop(ws); // Deregister the socket before closing its event.
-        let _ = self
-            .tx
-            .send_timeout(Input::End(self.pair), Duration::from_millis(250));
+        let _ = self.tx.send_timeout(Input::End(self.pair), STUCK);
         result
     }
     fn connected(
@@ -374,50 +390,77 @@ impl Pump {
         ws.get_ref().tcp().set_nonblocking(true)?;
         network.subscribe(ws.get_ref().tcp())?;
         let mut backpressure = false;
-        let mut buffer: VecDeque<(Instant, Bytes)> = VecDeque::new();
+        // Only a rehearsal delays its messages. They are then on their way,
+        // so a newer one can no longer replace them.
+        let mut flying: VecDeque<(Instant, Bytes)> = VecDeque::new();
+        // A message the room had no space for yet.
+        let mut held: Option<Input> = None;
         let mut sent = Instant::now();
         let mut heard = sent;
-        // A late arrival needs several pages at once. Spreading that
-        // initial burst keeps the uplink available for the room clock.
-        // One 250 ms page every 36 ms still covers four running decks.
-        let pace = self.bulk && ws.get_ref().relayed();
+        // The last time the socket and the room took what they were given.
+        let mut wrote = sent;
+        let mut taken = sent;
         let mut send_after = sent;
         while !self.close.load(Ordering::Acquire) {
-            while buffer.len() < if self.bulk { 16 } else { 512 } {
-                let Ok(m) = self.rx.try_recv() else { break };
-                if pace && timing::Report::read(&m).is_some() {
-                    // Pages may already be queued for their next send slot.
-                    // Use the idle time before that slot. Under actual socket
-                    // pressure drop the copy rather than delaying any page.
-                    if !backpressure {
-                        buffer.push_front((Instant::now() + self.delay, m));
-                    }
-                    continue;
-                }
-                let at = (Instant::now() + self.delay).max(send_after);
-                if pace && !m.is_empty() {
-                    send_after = at + Duration::from_millis(36);
-                }
-                buffer.push_back((at, m));
-            }
-            if sent.elapsed() > Duration::from_millis(500) && buffer.is_empty() {
-                buffer.push_back((Instant::now(), Arc::from([])))
-            }
             if backpressure {
                 match ws.flush() {
                     Ok(()) => backpressure = false,
-                    Err(Error::Io(e)) if e.kind() == ErrorKind::WouldBlock => {}
+                    Err(Error::Io(e)) if e.kind() == ErrorKind::WouldBlock => {
+                        ensure!(wrote.elapsed() < STUCK, "The connection takes nothing");
+                    }
                     Err(e) => return Err(e.into()),
                 }
+                self.outbox.block(backpressure);
             }
-            while !backpressure && buffer.front().is_some_and(|(t, _)| *t <= Instant::now()) {
-                let (_, m) = buffer.pop_front().unwrap();
+            // Read again after a while, however much is waiting to leave.
+            let mut burst = 0;
+            while !backpressure && burst < 64 {
+                burst += 1;
+                let now = Instant::now();
+                let next = if self.delay.is_zero() {
+                    self.outbox.pop(!self.paced || now >= send_after)
+                } else {
+                    while let Some(m) = self.outbox.pop(true) {
+                        flying.push_back((now + self.delay, m));
+                    }
+                    let due = flying.front().is_some_and(|(at, _)| *at <= now);
+                    due.then(|| flying.pop_front().unwrap().1)
+                };
+                let m = match next {
+                    Some(m) => m,
+                    None if now - sent > Duration::from_millis(500) && self.outbox.is_empty() => {
+                        Arc::from([])
+                    }
+                    None => break,
+                };
+                if self.paced && timing::Report::read(&m).is_none() && !m.is_empty() {
+                    send_after = now + Duration::from_millis(media::RELAY_PAGE_MS);
+                }
                 match ws.send(cipher.seal(&m)?) {
                     Ok(()) => {}
-                    Err(Error::Io(e)) if e.kind() == ErrorKind::WouldBlock => backpressure = true,
+                    Err(Error::Io(e)) if e.kind() == ErrorKind::WouldBlock => {
+                        backpressure = true;
+                        self.outbox.block(true);
+                    }
                     Err(e) => return Err(e.into()),
                 }
                 sent = Instant::now();
+                wrote = sent;
+            }
+            if let Some(m) = held.take() {
+                match self.tx.try_send(m) {
+                    Ok(()) => {}
+                    Err(TrySendError::Full(m)) => {
+                        // Leave the rest with the sender, which drops what
+                        // it can spare, and go on sending from here.
+                        ensure!(taken.elapsed() < STUCK, "Room inbox full");
+                        held = Some(m);
+                        thread::sleep(Duration::from_millis(1));
+                        continue;
+                    }
+                    Err(_) => bail!("Room closed"),
+                }
+                heard = Instant::now();
             }
             match ws.read() {
                 Ok(Message::Close(_)) => break,
@@ -433,9 +476,8 @@ impl Pump {
                     } else {
                         Input::Json(self.pair, Box::new(serde_json::from_slice(&bytes)?))
                     };
-                    self.tx
-                        .try_send(msg)
-                        .map_err(|_| anyhow!("Room inbox full"))?
+                    taken = heard;
+                    held = Some(msg);
                 }
                 Err(Error::Io(e))
                     if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) =>
@@ -444,12 +486,10 @@ impl Pump {
                         heard.elapsed() < Duration::from_secs(3),
                         "Room connection lost"
                     );
-                    if !backpressure && !buffer.is_empty() {
+                    if !backpressure && (!flying.is_empty() || !self.outbox.is_empty()) {
                         // Only relayed audio and injected faults use a delay.
                         // Keep sub-millisecond precision in that test path.
                         thread::sleep(Duration::from_micros(700));
-                    } else if !backpressure && !self.rx.is_empty() {
-                        continue;
                     } else {
                         network.wait(ws.get_ref().tcp(), &self.outbound)?;
                     }

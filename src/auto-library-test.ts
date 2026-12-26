@@ -1,3 +1,4 @@
+import { openLibraries } from "./tree-test";
 import { send } from "./api";
 import type { harness } from "./trial";
 function verify(ok: unknown, what: string): asserts ok {
@@ -77,7 +78,9 @@ export async function automaticLibrary(
       "filter missing from one of the panes",
     );
     await shot("empty");
-    shelves[0].querySelector<HTMLButtonElement>(".findLists")!.click();
+    shelves[0]
+      .querySelector<HTMLButtonElement>('[data-id^="show-list-search"]')!
+      .click();
     await wait(
       () => shelves[0].querySelector('input[aria-label="Search playlists"]'),
       "find playlist",
@@ -87,8 +90,10 @@ export async function automaticLibrary(
       "playlist search linked across panes",
     );
     shelves[0]
-      .querySelector<HTMLButtonElement>('[aria-label="Clear playlist search"]')!
-      .click();
+      .querySelector('input[aria-label="Search playlists"]')!
+      .dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+      );
     for (let i = 0; i < 2; i++) {
       await click("filters-" + i);
       await wait(
@@ -113,6 +118,8 @@ export async function automaticLibrary(
     return;
   }
   const review = name === "auto-review";
+  await wait(() => find(left + '[data-source="xml"]'), "linked library", 45000);
+  await openLibraries();
   await wait(
     () =>
       find(right + '[data-source="xml"]') &&
@@ -144,6 +151,27 @@ export async function automaticLibrary(
   verify(find(right + ".song.missing"), "missing file was playable");
   notes.index = raw.native;
   notes.firstVisible = rows(left).length;
+  const tracks = find(left + ".songs")!;
+  const rowHeight = find(left + ".song")!.offsetHeight;
+  // Jump beyond the rendered window. The browser must not add a second
+  // scroll adjustment as the virtual list replaces its spacer and rows.
+  tracks.scrollTop = 100 * rowHeight;
+  await wait(
+    () => !find(left + '.song[aria-posinset="1"]'),
+    "virtual track window advanced",
+  );
+  await new Promise(requestAnimationFrame);
+  await new Promise(requestAnimationFrame);
+  verify(
+    Math.abs(tracks.scrollTop - 100 * rowHeight) <= 1 &&
+      find(left + '.song[aria-posinset="101"]'),
+    "track window jumped after scrolling",
+  );
+  tracks.scrollTop = 0;
+  await wait(
+    () => find(left + '.song[aria-posinset="1"]'),
+    "return to first track",
+  );
   notes.domRows = document.querySelectorAll(".playlistItem").length;
   verify(
     Number(notes.domRows) < 130,
@@ -152,7 +180,7 @@ export async function automaticLibrary(
   const tree = find(left + ".sourceList")!;
   tree.scrollTop = tree.scrollHeight;
   await wait(
-    () => find(left + 'button[data-source="local"]'),
+    () => !find(left + 'button[data-source="rk-list-1"]'),
     "scroll past all playlists",
   );
   tree.scrollTop = 0;
@@ -204,6 +232,7 @@ export async function automaticLibrary(
     await until("stopped", (s) => !s.view.board.decks[0].playing);
     await live(0, "seek", 6 * 48000);
     await until("cue frame", (s) => s.view.board.decks[0].pos === 6 * 48000);
+    await click("edit0");
     await click("points0");
     input(
       document.querySelector<HTMLInputElement>('input[aria-label="Cue name"]')!,
@@ -234,6 +263,7 @@ export async function automaticLibrary(
     );
     await close();
   } else {
+    await click("edit0");
     await click("points0");
     await wait(
       () => find(".cueList")?.textContent?.includes("Next phrase"),
@@ -270,11 +300,25 @@ export async function automaticLibrary(
       30000,
     );
     await close();
-    verify(
-      rows(right)[0] === d.id && rows(right)[2] === d.id,
-      "lost exact edits after returning to library",
+    // Another collection forgets which file a row opened. The DJ's cues belong
+    // to the file, so they are there again once the row is loaded.
+    await loadRow(1, rows(right)[0]!, right);
+    await until("same file again", (s) => s.view.board.decks[1].id === d.id);
+    await wait(
+      () => rows(right)[0] === d.id && rows(right)[2] === d.id,
+      "exact edits after returning to library",
     );
-    find(left + '[aria-label="Options for First light"]')!.click();
+    verify(
+      (await lib()).catalog?.local[d.id]?.cues.some((c) => c.name === "My cue"),
+      "lost own cue after returning to library",
+    );
+    find(left + '[data-source="rk-list-1"]')!.dispatchEvent(
+      new MouseEvent("contextmenu", {
+        bubbles: true,
+        cancelable: true,
+        button: 2,
+      }),
+    );
     await click("duplicate-list");
     await click("save-list");
     const copy = await wait(

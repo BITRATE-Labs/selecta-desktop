@@ -1,3 +1,6 @@
+import { useVisibleSides } from "./deck-count";
+import { mayEditMixer } from "./room-control";
+import { PhysicalRange } from "./physical";
 import { exactId } from "./rekordbox";
 import { createContext, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -7,7 +10,6 @@ import {
   issue,
   send,
   slide,
-  sides,
   letter,
   type Snapshot,
   type Library,
@@ -119,6 +121,7 @@ function Search({
 }
 
 export function SampleEditor({ s, lib, initial, close }: Props) {
+  const sides = useVisibleSides();
   const group = s.room?.group;
   const room = !!group;
   const shared = s.room?.role !== "solo" && !room;
@@ -142,7 +145,6 @@ export function SampleEditor({ s, lib, initial, close }: Props) {
     s.view.board.sampler?.mask && s.view.board.sampler.mask & (1 << index)
   );
   const idle =
-    !s.record &&
     !hasInputs(s.audio) &&
     !room &&
     !shared &&
@@ -200,7 +202,7 @@ export function SampleEditor({ s, lib, initial, close }: Props) {
   };
   const invalidate = () => {
     ticket.current += 1;
-    stop();
+    void send("sample_stop", { close: true }).catch(() => {});
   };
   useEffect(() => {
     const saved =
@@ -308,11 +310,7 @@ export function SampleEditor({ s, lib, initial, close }: Props) {
     : room
       ? "Share on pad"
       : "Save to pad";
-  const hasPermission =
-    !shared &&
-    (!group ||
-      group.timing.leader === s.room?.role ||
-      s.view.board.decks.some((d) => d.owner === s.room?.role));
+  const hasPermission = !shared && mayEditMixer(s);
   return (
     <Pop
       title="Sampler"
@@ -546,7 +544,8 @@ export function SampleEditor({ s, lib, initial, close }: Props) {
             <h3>Sampler mix</h3>
             <label>
               Level
-              <input
+              <PhysicalRange
+                target="mix.samplelevel"
                 aria-label="Sampler level"
                 type="range"
                 min="0"

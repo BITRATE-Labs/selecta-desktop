@@ -4,6 +4,10 @@
 
 Drag a track to a stopped deck, press its number for the selected row or use the row menu. A colored stripe marks a loaded track. Deck numbers match the keyboard’s number row. The existing letter shortcuts for playback still work. When a track contains a supported JPEG, PNG or WebP cover up to 2 MB, its deck shows it beside the track name if space permits, and library and playlist rows show a small copy beside the title once a row has stayed on screen for a moment. Images are read locally.
 
+While dragging a track, use the mouse wheel over the track list or playlist sidebar. Hold near the top or bottom to scroll automatically. Move closer to the edge to speed up. Press **Escape** to cancel.
+
+If a track is already in the destination playlist, choose **Skip** or **Add anyway**. For a batch, **Skip duplicates** keeps the new tracks. Moving a row within its playlist never adds a copy. **Remember this option** saves your choice for all playlists on this device. Change it in **Settings → Library & storage → Duplicate tracks**.
+
 ## Save the track that's playing
 
 Drag the title, artwork or open space in the deck header. A card shows the track and artist. The deck keeps playing. You can also start from a library row in either pane.
@@ -30,7 +34,7 @@ flowchart TD
 
 Enter a tempo to see the range menu. A search for **174** starts at **±6%**. Turn it down for closer matches or use **Custom** to choose a fractional tolerance. Each pane remembers its own range when you clear the tempo. Use the filter icon if a narrow pane only has space for search.
 
-**Layout → Library → Preload local tracks** is on by default. In solo practice, the selected track, a track you hover over and nearby tracks in the visible order can be prepared in the background. Filtering or changing the sort changes what comes next. The app keeps up to three waiting tracks in memory and checks each file again before using it. This sends nothing to a room.
+**Settings → Library & storage → Preload local tracks** is on by default. In solo practice, the selected track, a track you hover over and nearby tracks in the visible order can be prepared in the background. Filtering or changing the sort changes what comes next. The app keeps up to three waiting tracks in memory and checks each file again before using it. This sends nothing to a room.
 
 ## Where do the beats and cues go?
 
@@ -38,7 +42,7 @@ The top row of Beat Jump page 1 jumps back or forward one beat and four beats. T
 
 The first press on an empty hot cue stores the current position. Pressing a saved pad jumps to that position. A paused deck stays paused. Use the cue list for named marks, imported loops, hidden marks and changes. The deck clock uses whole seconds for mixing. The review cursor and exports still show precise times.
 
-The stacked waves use blue for lows, orange for mids and white for highs. A small deck accent identifies the lane. Cue sits above Play. The meter beside each channel shows the signal after trim and EQ, before the fader and crossfader. You can check a quiet deck while lining up the mix. The master meter and recording timeline still follow the output. The main output and headphone cue stay visible. Choose musical key names in Layout to see **Dm** in place of **7A**.
+The stacked waves use blue for lows, orange for mids and white for highs. A small deck accent identifies the lane. Smart Snap sits above Play by default. Change it under Layout → Play and Cue. The meter beside each channel shows the signal after trim and EQ, before the fader and crossfader. You can check a quiet deck while lining up the mix. The master meter and recording timeline still follow the output. The main output and headphone cue stay visible. Choose musical key names in Layout to see **Dm** in place of **7A**.
 
 ## Cut a sample
 
@@ -53,13 +57,19 @@ A B2B room starts with empty pads. The leader or a DJ with a deck can choose **S
 
 ## Prepare parts
 
-For an immediate split, tap **Drums**, **Vocal** or **Inst** on a deck. In offline practice, each local track starts preparing a higher-quality **Studio** split as it loads. To prepare only when you choose, clear **Layout → Decks → Prepare Studio stems**, then open the arrow beside the parts and choose **Prepare track**. You can do this with the deck paused. Seek to a section first if you need it sooner.
+For an immediate split, tap **Drums**, **Vocal** or **Inst** on a deck. By default, the desktop app starts preparing a higher-quality **Studio** split as each track loads. To prepare only when you choose, clear **Settings → Library & storage → Prepare Studio stems**, then open the arrow beside the parts and choose **Prepare track**. You can do this with the deck paused. Seek to a section first if you need it sooner.
 
-The app starts near the playhead, in six-second sections. The strip below the deck overview and the times under **Separation** show which sections are ready. **Studio here** means the prepared split is in use. Elsewhere the deck uses **Instant**. Switching to Instant changes what you hear. **Pause** stops computation and **Resume** continues. Prepared sections stay in this copy’s Data folder for the exact edit.
+In Studio, **Bass** and **Other** replace **Inst**. If playback moves outside a prepared section, Instant puts the combined instruments on Other. A solo Bass deck goes quiet until Studio resumes. Prepare the full track before using a bass solo live. Old three-part files remain available for replay. Selecta prepares new four-part files for live use.
+
+The app starts near the playhead, in six-second sections. The strip below the deck overview and the times under **Separation** show which sections are ready on this computer. **Studio here** means the prepared split is in use. Elsewhere the deck uses **Instant**. Switching to Instant changes what you hear. **Pause** stops computation and **Resume** continues. Prepared sections stay in this copy’s Data folder for the exact edit, about 3.4 MiB each. **Settings → Library & storage → Advanced → Studio stems cache** caps their total (4 GB unless you change it): when a new section would pass the cap, the sections used longest ago are removed first, never those of a track on a deck. **Clear cache** removes the rest. A removed section is prepared again when needed. A replay that used one plays its recorded master WAV, or asks you to prepare that track again.
 
 The stacked waveform keeps a faint outline of the full track when you remove a part. Use the deck overview to see the original throughout. Listen before relying on a soloed part. Both methods estimate sounds from a finished mix.
 
-Prepare tracks before a busy set. Studio accepts tracks up to 20 minutes and waits for memory when needed. Rooms use Instant so every computer can produce the same mix.
+Prepare tracks before a busy set. Studio accepts tracks up to 20 minutes and waits for memory when needed.
+
+In a room, each desktop prepares its own stems from buffered audio, even on another DJ’s deck. **Waiting for audio** means the section hasn’t finished loading. The room clock switches a section to **Studio** only when everyone connected has matching stems and has Studio selected. **Ready locally** can still mean **Instant here**.
+
+If someone joins mid-set, the room uses **Instant** until the newcomer catches up. A browser listener or anyone choosing **Instant** keeps the room on Instant. Separate Bass and Other controls require room protocol 2.15 on all connected clients.
 
 ## What does the fifth knob do?
 
@@ -77,6 +87,47 @@ Each channel has a **Color** knob under Low. Select the effect beside the crossf
 The FLX10 uses a built-in mapping. In MIDI Learn, select the button and knob targets for your controller. Pressing the active effect’s learned button bypasses the effect. The channel fader closes the effect along with the music. You can preview the result on headphone cue and the master stays clean.
 
 The names come from the manufacturer’s [DDJ-FLX10 hardware control table](https://downloads.support.alphatheta.com/software_info/dj-controllers/DDJ-FLX10/DDJ-FLX10_HardwareDiagram_rekordbox_E1.pdf#page=2). Selecta implements its own sound for each effect.
+
+## When a file changes on disk
+
+Edit a tag, add artwork, rename a file or move it. Your work follows the sound, not the name. Your cues, grid, playlist places, play count, private mark and Beatport choice move to the changed file. Selecta says so in one line, such as **Kept your cues and playlists for 3 changed files**.
+
+| What you do | WAV, FLAC, AIFF | MP3 | M4A and other formats |
+| --- | --- | --- | --- |
+| Rename or move | Kept | Kept | Kept |
+| Edit tags or artwork | Kept | Kept | A new track for now |
+| Convert between WAV, FLAC and AIFF at the same bit depth and sample rate | Kept | | |
+| Encode again, trim, change the volume or use another master | A new track | A new track | A new track |
+
+- Selecta sees a change when you import the file again, or by itself in a folder under **Library → Music folders**. In a linked library, refresh it and open the track again. Serato writes each cue into the music file, so every cue saved there is such a change. Your own cues stay.
+- If the old and new files are both here, each keeps its own cues. A new copy of a private track is private too, unless you unlock it. An unlocked copy stays unlocked when its tags change. When you delete the old file, its work moves to the copy. If the old file of a private track comes back, it is private too.
+- A shared track stays shared when a music folder finds its file with a new title, also while the old version is on a deck.
+- Cues you already set on the new file stay, and the old ones stay with the old version. A grid or main cue you set on the new file stays too, and the old hot cues still move over.
+- A drive that isn't connected is not a deleted file, even if another drive has its letter. Nothing moves until the same drive is back without the file.
+- A track on a deck keeps its version until you load another.
+- Two mixes with the same name are never joined. Only identical sound counts.
+- Tag edits made inside Selecta, sampler pads and prepared stems still belong to the exact old file.
+
+Selecta must read a file once before it changes. It does this in the background, only while you practice alone with nothing playing or recording. Tracks with cues, playlists or a private mark go first. A file changed before that first read can't be matched.
+
+An import also reads a few files right away, even while decks play: those with exactly the length of a private track, or that replace a file with your work. It does this at low priority. Opening a changed file from a linked library reads it before it loads. A copy that Selecta can't compare yet, such as one opened from a linked library during a room, or one it has not read since you updated, is locked at the next quiet moment. Until then it is not private.
+
+The old version stays in the library file, out of sight. If you put the old file back and import it, it takes its place again with your latest cues, or with its own if they never moved. Before the first change of this kind Selecta saves a copy of your library as `collection.before-kept-cues.json` in the Data folder. To go back to it, close Selecta and rename that copy to `collection.json`. You lose later changes.
+
+Notes for developers: `Sounds.json` in the Data folder maps each exact file ID to its sound, the disk it was read from, and whether it still needs comparing with private tracks. You can delete it, but files changed before the next read are then new tracks, and copies not compared yet stay as they are. `engine/src/audio_id.rs` makes the value: the website's hash of the audio without tags, plus sample rate, channels, bit depth and an MP3's start and length. `src-tauri/src/desk/catalog/sounds.rs` decides what moves. The value never leaves this computer and is never logged.
+
+## Where is my music in the library?
+
+| Where | What it shows |
+| --- | --- |
+| **All tracks** | Everything, with each recording once |
+| **Rekordbox**, **Serato**, **VirtualDJ**, other linked libraries and **Beatport** | Click its picture in the row above the playlists. **All Rekordbox** and so on shows every track of that library, with its folders and playlists below. In a new profile the folders start closed. |
+| **Folders** | Only the folders you added under **Library → Music folders**. The name shows the folder and everything inside it, the arrow its subfolders. |
+| **My tracks** | Every local file: your music folders, files you dropped, folders you imported once and files of linked libraries |
+
+A folder that only a linked library uses is not listed. Its tracks are in **All tracks**, in **My tracks** and under that library. Each pane remembers what you open and close. It also remembers which source you chose. **All** shows a few playlists of each source, and all of your own while nobody else shares. The playlist search looks in every source, and Ctrl+K switches to the right one. On a controller, press the browse knob on the name of a source to enter it, and on a folder to open or close it. The back button returns to **All**.
+
+A Mac leaves a small `._name` file next to each file it copies to a shared drive. These hold no audio, so Selecta leaves them out, also when a linked library lists them. The other tracks of a playlist keep their order.
 
 ## How does a library refresh work?
 
@@ -99,3 +150,21 @@ Use local folders on their own or follow a [Rekordbox collection](Rekordbox.md).
 **DJ plays** combines the count in the latest collection with plays made locally since using Selecta. A local play counts on its first audible contribution to the master. Previewing privately, closing and reopening the channel or reviewing a recording adds no extra plays. The two systems count independently. A performance counted separately by both can appear twice in that total.
 
 The published [collection export](https://cdn.rekordbox.com/files/20260409151936/rekordbox7.214_manual_EN.pdf#page=246) and [XML fields](https://cdn.rekordbox.com/files/20200410160904/xml_format_list.pdf) describe XML. [Rekordbox setup](Rekordbox.md) covers automatic discovery and database limitations. The [key table](https://mixedinkey.com/camelot-wheel-/) defines the key conversion. The importer preserves tempo markers, using a straight grid for this version. The reader writes only to this app’s data folder and temporary working files.
+
+## Listening to SoundCloud links
+
+Paste a public set link in **Playlists → Import playlist** and choose **Browse in SoundCloud player**. Double-click an individual SoundCloud track to open its player. Press Play when you’re ready to listen. The player uses system audio, so desktop capture or a live speaker output may pick it up. Close the dialog before returning to the mix.
+
+To load a deck, choose a matching recording from your library or pick a local file. Check the version and artist before linking. This replaces just the selected row in the selected editable playlist. Sharing settings stay unchanged.
+
+## SoundCloud sign-in for local development
+
+In **Playlists → Import playlist**, choose **Connect with SoundCloud**. Use **My playlists** for your own sets or paste a public `https://soundcloud.com/artist/sets/name` link and choose **Review**. Selecta shows the running order and flags previews and blocked tracks. Choose **Import privately** to save the references. A missing page or track count mismatch stops the import so the list cannot silently lose tracks. Importing an identical private list opens the existing one.
+
+Selecta Desktop can read playlist metadata using your own [SoundCloud application registration](https://developers.soundcloud.com/docs/api/guide). Register the exact callback `http://127.0.0.1:41769/soundcloud`. Supply `SELECTA_SOUNDCLOUD_CLIENT_ID` and `SELECTA_SOUNDCLOUD_CLIENT_SECRET` to the local process through your secret manager. Keep both out of the source tree and installer.
+
+Choose **Connect with SoundCloud** to approve access in the system browser. Selecta checks the callback state and uses PKCE. The callback times out after three minutes. Only one Beatport or SoundCloud browser sign-in can use this port at a time. The native app keeps the access token in memory. Connect again after expiry or restart.
+
+For testing with an existing user grant, `SELECTA_SOUNDCLOUD_ACCESS_TOKEN` takes precedence over browser sign-in. Remove it from the launch environment and restart to switch accounts. An expired override must be replaced or removed. Never paste any credentials into a playlist URL.
+
+These settings are for an individual developer's machine. A distributed sign-in needs a server to hold the app secret. A playlist entry identifies a track. Importing it gives Selecta no audio file or rights to stream it into a deck.

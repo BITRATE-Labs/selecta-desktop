@@ -7,6 +7,7 @@
 *.css text eol=lf
 *.html text eol=lf
 *.svg text eol=lf
+Scripts/pre-push text eol=lf
 # Keep the pinned Valve distribution byte-for-byte across Git checkouts.
 src-tauri/vendor/openvr-2.18.4/** -text
 src-tauri/vendor/openvr-2.18.4/openvr.h -whitespace

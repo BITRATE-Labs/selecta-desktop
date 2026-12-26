@@ -254,6 +254,18 @@ footer,
 .d {
   --color: var(--d);
 }
+.e {
+  --color: var(--e);
+}
+.f {
+  --color: var(--f);
+}
+.g {
+  --color: var(--g);
+}
+.h {
+  --color: var(--h);
+}
 .boot {
   display: flex;
   align-items: center;
@@ -266,7 +278,6 @@ footer,
   display: block;
   height: 25px;
   width: 35px;
-  background: url("./selecta.svg") center / contain no-repeat;
 }
 main {
   /* The deck band keeps its size. Short windows shrink the library to about
@@ -291,7 +302,69 @@ main.stacking:not(.full) {
   );
   --size: calc(var(--controls-h) + var(--lanes-h) + 7px);
 }
-main.reviewMode {
+main[data-decks="2"] {
+  --deck-count: 2;
+  --deck-rows: 1;
+}
+main[data-decks="6"] {
+  --deck-count: 6;
+  --deck-rows: 3;
+  --mixer-extra: 116px;
+}
+main[data-decks="8"] {
+  --deck-count: 8;
+  --deck-rows: 4;
+  --mixer-extra: 218px;
+}
+/* Preserve the library and an independently operable strip for every deck.
+   Short windows scroll each bank below its last fully visible strip. */
+main:is([data-decks="6"], [data-decks="8"]):not(.full) {
+  --ceiling: max(360px, calc(100vh - 220px));
+  --rows-height: calc(146px * var(--deck-rows));
+  --size: min(max(var(--rows-height), var(--desk-h)), var(--ceiling));
+}
+main[data-decks="8"]:not(.full):not(.reviewMode) {
+  --ceiling: max(360px, calc(100vh - clamp(142px, 100vh - 580px, 220px)));
+}
+main:is([data-decks="6"], [data-decks="8"]).stacking:not(.full) {
+  --controls-h: min(
+    max(var(--rows-height), var(--desk-h)),
+    calc(var(--ceiling) - 119px)
+  );
+  --lanes-h: clamp(
+    112px,
+    var(--waves-h),
+    calc(var(--ceiling) - 7px - var(--controls-h))
+  );
+  --size: calc(var(--controls-h) + var(--lanes-h) + 7px);
+}
+main:is([data-decks="6"], [data-decks="8"]) .deckColumn {
+  overflow-y: auto;
+}
+main:is([data-decks="6"], [data-decks="8"]) .deckColumn > .deck {
+  min-height: 110px;
+}
+main:is([data-decks="6"], [data-decks="8"]):not(.externalMixer) .desk > .mixer {
+  flex-basis: min(calc(var(--mixer-w) + var(--mixer-extra)), 40vw);
+}
+.deckCounts {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.deckCounts span {
+  margin-right: auto;
+}
+.deckCounts button {
+  min-width: 36px;
+}
+.deckCounts button[aria-pressed="true"] {
+  color: var(--accent, #78e8de);
+  background: #1b393c;
+  border-color: currentColor;
+}
+main.reviewMode,
+main.reviewMode:is([data-decks="6"], [data-decks="8"]):not(.full) {
   --ceiling: clamp(
     355px,
     calc(100vh - 386px),
@@ -459,16 +532,96 @@ header nav {
   background: var(--accent);
   border-color: var(--accent);
 }
-.recordFlags,
+.performanceClock,
+.setTimes {
+  display: flex;
+  align-items: center;
+  flex: none;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  gap: 8px;
+}
+.setTimes {
+  line-height: 1.1;
+  color: var(--muted);
+  font-size: 12px;
+}
+.setTimes [role="timer"] {
+  color: var(--accent);
+  font-size: 14px;
+  font-weight: 650;
+}
+.performanceClock[data-armed="true"] [role="timer"] {
+  font-size: 12px;
+}
+.performanceClock button.bare {
+  padding-inline: 5px;
+}
+@container title (max-width: 155rem) {
+  .setTimes {
+    flex-direction: column;
+    gap: 1px;
+    font-size: 11px;
+  }
+}
 .recordModes {
+  display: inline-grid;
+  flex: none;
+  grid-template-columns: repeat(2, 1fr);
+  position: relative;
+  isolation: isolate;
+  padding: 2px;
+  border-radius: 5px;
+  background: #0c1118;
+  box-shadow: inset 0 0 0 1px #343e4c;
+}
+.recordModes::before {
+  content: "";
+  position: absolute;
+  inset: 2px 50% 2px 2px;
+  background: #1b393c;
+  border-radius: 3px;
+  box-shadow: inset 0 0 0 1px #387271;
+  z-index: -1;
+}
+.recordModes[data-performance="true"]::before {
+  transform: translateX(100%);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .recordModes::before {
+    transition: transform 150ms ease-out;
+  }
+}
+.recordModes button {
+  background: transparent;
+  color: var(--muted);
+  border: 0;
+  padding: 4px 7px;
+  min-height: 25px;
+}
+.recordModes button:hover {
+  color: white;
+  background: #ffffff0a;
+}
+.recordModes button[aria-pressed="true"] {
+  color: var(--accent);
+}
+.recordModes small {
+  display: none;
+  font-size: inherit;
+}
+@container title (max-width: 155rem) {
+  header .recordModes span {
+    display: none;
+  }
+  header .recordModes small {
+    display: inline;
+  }
+}
+.recordFlags {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-}
-.recordModes button[aria-pressed="true"] {
-  background: #12353c;
-  border-color: var(--accent);
-  color: var(--accent);
 }
 .recordFlags {
   margin-top: 5px;
@@ -500,7 +653,7 @@ header nav {
 .stacked {
   position: relative;
   display: grid;
-  grid-template-rows: repeat(4, minmax(0, 1fr));
+  grid-template-rows: repeat(var(--deck-count, 4), minmax(0, 1fr));
   height: var(
     --lanes-h,
     clamp(84px, var(--waves-h), calc(var(--size) - 270px))
@@ -592,6 +745,30 @@ footer select {
   border-radius: 3px;
   color: #c4cedb;
 }
+footer button.liveLoadToggle {
+  flex: none;
+  gap: 5px;
+  padding-inline: 5px 2px;
+  border-color: #465260;
+}
+.liveLoadToggle span {
+  width: 2.5em;
+  text-align: center;
+  border-radius: 2px;
+  background: #394350;
+  color: #e2e8f0;
+  font-weight: 750;
+  line-height: 1.35;
+}
+button.liveLoadToggle[aria-pressed="true"] {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: #143735;
+}
+.liveLoadToggle[aria-pressed="true"] span {
+  background: var(--accent);
+  color: #082524;
+}
 footer .audioDetail {
   max-width: 35vw;
   overflow: hidden;
@@ -644,6 +821,27 @@ footer .state {
 }
 footer .guide.bare {
   color: #ffda8c;
+}
+.recordStopped {
+  position: fixed;
+  z-index: 23;
+  top: 52px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: min(83vw, 750px);
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 9px 14px;
+  border: 1px solid #c4564f;
+  border-radius: 2px;
+  background: #2a1a1d;
+  box-shadow: 0 5px 18px #0008;
+  color: #f1f7fc;
+  overflow-wrap: anywhere;
+}
+.recordStopped p {
+  margin: 0;
 }
 .toast {
   position: fixed;

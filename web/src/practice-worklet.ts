@@ -163,11 +163,11 @@ class Practice extends AudioWorkletProcessor {
       ]);
       reply = json;
     }
+    this.save(m.id);
     const data = reply.data.buffer as ArrayBuffer;
     this.port.postMessage({ type: "result", id: m.id, ok: reply.ok, data }, [
       data,
     ]);
-    this.save();
   }
   // A Rust panic traps the module; its state can't be trusted after that.
   private stop(e: unknown, id?: number) {
@@ -175,9 +175,9 @@ class Practice extends AudioWorkletProcessor {
     this.desk = null;
     this.port.postMessage({ type: "failed", id, error: String(e), why });
   }
-  private save() {
+  private save(id: number) {
     for (let s; (s = this.desk?.saved());)
-      this.port.postMessage({ type: "saved", kind: s.kind, data: s.data });
+      this.port.postMessage({ type: "saved", id, kind: s.kind, data: s.data });
   }
   process(_: Float32Array[][], outputs: Float32Array[][]) {
     const [left, right] = outputs[0];
@@ -191,13 +191,21 @@ class Practice extends AudioWorkletProcessor {
     try {
       if (this.clips.length) this.arrive(this.desk);
       const pcm = this.desk.render(left.length, currentTime * 1000);
-      this.net();
+      const [cueL, cueR] = outputs[1];
+      const [cleanL, cleanR] = outputs[2];
+      const cue = left.length * 2;
+      const clean = cue * 2;
       let sound = false;
       for (let i = 0; i < left.length; i++) {
         left[i] = pcm[2 * i];
         right[i] = pcm[2 * i + 1];
+        cueL[i] = pcm[cue + 2 * i];
+        cueR[i] = pcm[cue + 2 * i + 1];
+        cleanL[i] = pcm[clean + 2 * i];
+        cleanR[i] = pcm[clean + 2 * i + 1];
         sound ||= left[i] !== 0 || right[i] !== 0;
       }
+      this.net();
       // When the output starts and stops sounding (a room's join gap).
       if (sound !== this.sounding) {
         this.sounding = sound;

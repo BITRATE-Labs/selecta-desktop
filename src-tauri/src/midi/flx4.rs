@@ -1,14 +1,13 @@
 //! AlphaTheta DDJ-FLX4, MIDI Message List E1 v1.0, pages 1-5.
 //! Only the wire format comes from the chart. Actions are Selecta choices.
-use super::{Gesture, Key, flx10::Wire};
-use std::{
-    collections::HashMap,
-    time::{Duration, Instant},
-};
+use super::{Gesture, Instant, Key, flx10::Wire};
+use std::{collections::HashMap, time::Duration};
 
+#[path = "flx4/lights.rs"]
 mod lights;
 pub use lights::Driver;
 #[cfg(test)]
+#[path = "flx4/tests.rs"]
 mod tests;
 
 pub fn matches_port(label: &str) -> bool {
@@ -220,10 +219,8 @@ pub fn native(k: &Key, w: &Wire) -> Option<Gesture> {
         0x96 => match n {
             0x63 => "mastercue",
             0x78 => "samplecue",
-            0x00 | 0x08 => {
-                value = if n == 0x00 { 1. } else { -1. };
-                "colorcycle"
-            }
+            0x00 => "colortoggle",
+            0x08 => "colorcycle",
             // Report both Smart Fader keys in the inspection log. No
             // automatic mix action. Users can assign either in MIDI Learn.
             0x01 => "smartfader",

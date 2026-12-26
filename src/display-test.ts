@@ -1,4 +1,4 @@
-import { send, sides } from "./api";
+import { send, defaultSides as sides } from "./api";
 import { measureRails } from "./fader-test";
 import { geometry } from "./workspace";
 import type { harness } from "./trial";
@@ -18,7 +18,7 @@ export const metrics = () => {
     el.dataset.id ||
     el.innerText.slice(0, 30);
   const cuts = items(
-    "header button,.browserTools button,.deck .bank button,.deck .helpers button,.deck .markPads > button,.timingLine > span,.timingLine time,.tempo strong,.tempo small,.channel .assign button,.mixer .smallLabel,.mixer button,.pairLegend span,footer button,.sourceList .listHeading",
+    "header button,.browserTools button,.deck .bank button,.deck .helpers button,.deck .markPads > button,.timingLine > span,.timingLine time,.tempo strong,.tempo small,.channel .assign button,.mixer .smallLabel,.mixer button,.pairLegend span,footer button:not(.audioDetail),.sourceList .listHeading",
   ).flatMap((el) => {
     const x = el.scrollWidth - el.clientWidth,
       y = el.scrollHeight - el.clientHeight;
@@ -45,9 +45,13 @@ export const metrics = () => {
     "Wave height or zoom controls cover the mix",
   );
   const tools = box(".browserTools"),
-    library = box(".crate");
-  if (tools.top < library.top - 1 || tools.bottom > library.bottom + 1)
-    clipped.push("Library tools outside the library");
+    bar = box("footer");
+  if (
+    tools.top < bar.top - 1 ||
+    tools.bottom > bar.bottom + 1 ||
+    tools.right > bar.right + 1
+  )
+    clipped.push("Library layout buttons outside the bottom bar");
   const rows = items(".songs").map((el) => {
     const h = el
       .querySelector<HTMLElement>(".songHead")!
@@ -82,6 +86,8 @@ export const metrics = () => {
     ".lockSwitch",
   ]) {
     for (const el of items(selector)) {
+      // The transport style chooses which buttons a deck has.
+      if (!el.checkVisibility()) continue;
       const r = el.getBoundingClientRect();
       const parent = el.closest(".deck")!.getBoundingClientRect();
       if (
@@ -158,7 +164,9 @@ export async function displayTest(
   await click("demo");
   for (const i of [2, 3] as const) await h.loadRow(i, demo.demos[i]);
   await until("four exact tracks", (s) =>
-    s.view.board.decks.every((d, i) => d.length && d.id === demo.demos[i]),
+    s.view.board.decks
+      .slice(0, 4)
+      .every((d, i) => d.length && d.id === demo.demos[i]),
   );
   for (const i of sides) {
     await live(i, "seek", i < 2 ? 1040000 : 510000);
@@ -206,7 +214,10 @@ export async function displayTest(
   await click("text-done");
   const s = await h.snap();
   check(
-    !s.late && s.view.board.decks.every((d, i) => d.starts === Number(i !== 3)),
+    !s.late &&
+      s.view.board.decks
+        .slice(0, 4)
+        .every((d, i) => d.starts === Number(i < 3)),
     "transport changed",
   );
   notes.final = s.view.at;

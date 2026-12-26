@@ -3,8 +3,14 @@
 import workletUrl from "./worklet.ts?worker&url";
 import { refusal, socketUrl } from "./relay";
 import type { RoomRead } from "../../src/shell-rules";
+import type { Head } from "../../src/transport-view";
 
-export type DeckView = {
+// The desktop's transport head, so the page follows it the same way
+// (src/transport-view.ts), and what the room says about the track.
+export type DeckView = Head & {
+  length: number;
+  // The track `title` belongs to: the next one can be named before it loads.
+  card: string | null;
   title: string | null;
   artist: string | null;
   dj: string | null;
@@ -15,7 +21,17 @@ export type RoomView = {
   phase: "connecting" | "joining" | "catching_up" | "live" | "ended";
   // DJs in the room, not listeners.
   people: { name: string; leader: boolean }[];
+  pointers?: {
+    role: string;
+    name: string;
+    target: number;
+    x: number;
+    y: number;
+    click: boolean;
+  }[];
   decks: DeckView[];
+  frame: number;
+  master: number;
   buffer_ms: number;
   gaps: number;
   reconnects: number;
@@ -34,7 +50,7 @@ export type Status =
   | { kind: "stopped"; stop: Stop; message: string };
 
 const ended: Record<string, [Stop, string]> = {
-  update_app: ["outdated", "This room runs a newer Selecta. Reload the page."],
+  update_app: ["outdated", "This page is out of date. Reload to update."],
   update_room: [
     "outdated",
     "This room runs an older Selecta. The host needs to update.",
@@ -73,6 +89,7 @@ type FromWorklet =
   | { type: "retry"; reason: Uint8Array }
   | { type: "ended"; reason: Uint8Array }
   | { type: "acted"; reason: Uint8Array | null }
+  | { type: "picture"; id: Uint8Array; data: Uint8Array<ArrayBuffer> }
   | { type: "silence"; from: number; to: number }
   | { type: "quiet"; at: number }
   | { type: "promotion"; ticket: Uint8Array }
@@ -110,6 +127,7 @@ export class Listening {
   private retry?: number;
   private closed = false;
   private handing?: (ticket: string) => void;
+  private pictures = new Map<string, (data: Uint8Array) => void>();
   readonly ctx = new AudioContext({
     sampleRate: 48000,
     latencyHint: "playback",
@@ -131,7 +149,10 @@ export class Listening {
       listenerModule(),
       this.ctx.audioWorklet.addModule(workletUrl),
     ]);
-    await this.ctx.resume();
+    if (this.closed) return;
+    void this.ctx.resume().catch(() => {
+      /* A gesture can unlock playback. */
+    });
     this.node = new AudioWorkletNode(this.ctx, "selecta-listen", {
       numberOfInputs: 0,
       outputChannelCount: [2],
@@ -187,6 +208,10 @@ export class Listening {
       this.stop(stop, text);
     } else if (m.type === "acted") {
       this.options.acted?.(m.reason && read(m.reason));
+    } else if (m.type === "picture") {
+      const id = read(m.id);
+      this.pictures.get(id)?.(m.data);
+      this.pictures.delete(id);
     } else if (m.type === "silence") {
       this.options.silence?.(m.from, m.to);
     } else if (m.type === "quiet") {
@@ -280,6 +305,14 @@ export class Listening {
 
   request() {
     this.node?.port.postMessage({ type: "request" });
+  }
+
+  /** A track's overview, four bytes a bin; empty if the room has none yet. */
+  picture(id: string) {
+    return new Promise<Uint8Array>((ok) => {
+      this.pictures.set(id, ok);
+      this.node?.port.postMessage({ type: "picture", id: bytes(id) });
+    });
   }
 
   private fail(reason: string) {

@@ -177,9 +177,10 @@ def run(root, app):
     played = checks["variants"]["shifted"]
     assert [d["number"] for d in played] == ["801005","801006"]
     for row, deck in zip(reports[4:6], played):
+        # With no other deck playing a track waits at 0:00, the default choice.
         if (deck["id"] != row["expected"]
-                or abs(deck["pos"] - row["expected_points"][0]) > 4
-                or deck["marks"]["cue"] != deck["pos"]
+                or deck["pos"] != 0
+                or abs(deck["marks"]["cue"] - row["expected_points"][0]) > 4
                 or deck["marks"]["grid"] != row["grid"]):
             row["failures"].append("the prepared deck disagrees with the library")
     rejected = [r for r in reports if r["failures"]]

@@ -163,6 +163,13 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let other = tempfile::tempdir().unwrap();
         let p = open(root.path()).unwrap();
+        assert!(p.get().confirm_close);
+        assert!(!p.get().keep_in_tray && p.get().tray_ask);
+        p.change(Choice::KeepInTray, true);
+        p.change(Choice::ConfirmClose, false);
+        p.change(Choice::TrayAsk, false);
+        assert!(p.get().smart_load);
+        p.change(Choice::SmartLoad, false);
         assert!(!p.get().live_eject);
         p.change(Choice::LiveEject, true);
         p.change(Choice::Sync, true);
@@ -178,6 +185,9 @@ mod tests {
         let p = open(root.path()).unwrap();
         let x = p.get();
         assert!(x.live_eject);
+        assert!(!x.smart_load);
+        assert!(!x.confirm_close);
+        assert!(x.keep_in_tray && !x.tray_ask);
         assert!(x.load(2).lock && x.load(2).sync);
         assert!(!x.load(3).lock && !x.load(3).sync);
         assert_eq!(x.offline().mix.board.decks[1].assign, -1);

@@ -10,7 +10,8 @@ const names = ["Devon", "Indigo", "Pax", "June", "Lux"];
 const role = (i: number): Role => ("dj-" + (i + 1)) as Role;
 const group = (s: Snapshot) => s.room?.group;
 const people = (s: Snapshot) => group(s)?.people ?? [];
-const playing = (s: Snapshot) => s.view.board.decks.every((d) => d.playing);
+const playing = (s: Snapshot) =>
+  s.view.board.decks.slice(0, 4).every((d) => d.playing);
 const access = (s: Snapshot, i: number) =>
   people(s).find((p) => p.role === role(i))?.access;
 
@@ -83,7 +84,7 @@ export async function membership(
       t = a.group!.timing;
     check(
       a.lead_ms === (extra ? 40 : 20) &&
-        a.group!.network.min_minor === 6 &&
+        a.group!.network.min_minor === before.group!.network.min_minor &&
         playing(live) &&
         a.invite !== before.invite &&
         live.record?.[1] &&
@@ -106,11 +107,11 @@ export async function membership(
     const g = group(s)!;
     check(s.room?.online && playing(s), "lost sound");
     check(
-      s.view.board.decks.every((d) => d.starts === 1),
+      s.view.board.decks.slice(0, 4).every((d) => d.starts === 1),
       "repeated start",
     );
     check(!g.during_play && !g.misses && !s.late, "lost frames");
-    notes.starts = s.view.board.decks.map((d) => d.starts);
+    notes.starts = s.view.board.decks.slice(0, 4).map((d) => d.starts);
     notes.timing = {
       late: s.late,
       misses: g.misses,
@@ -181,7 +182,7 @@ export async function membership(
   );
   check(connected.room!.lead_ms === (extra ? 40 : 20), "wrong buffer on join");
   check(
-    connected.room!.group!.network.min_minor === 6,
+    connected.room!.group!.network.min_minor === 11,
     "wrong minimum room version",
   );
   notes.bufferMs = connected.room!.lead_ms;
@@ -207,6 +208,17 @@ export async function membership(
     "four online",
     (s) => people(s).filter((p) => p.live).length === 4,
   );
+  await wait(() => {
+    const button = document.querySelector('header [data-id="room"]');
+    const badges = button?.querySelectorAll(".roomFaces [data-hint]");
+    return (
+      badges?.length === 4 &&
+      Array.from(badges).every((badge) =>
+        names.includes(badge.getAttribute("data-hint") ?? ""),
+      ) &&
+      button!.scrollWidth <= button!.clientWidth + 1
+    );
+  }, "compact DJ badges");
   if (i === 3) {
     await click("recording-settings");
     await click("wav");

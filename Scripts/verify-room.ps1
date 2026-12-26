@@ -53,7 +53,7 @@ if (!$SessionsOnly) {
         if ($LASTEXITCODE) { throw "Peer clock regression with $buffer buffer" }
     }
     & target/release/room-check.exe "$app/Crate" 14 30000 | Set-Content "$root/participants.json" -Encoding utf8
-    if ($LASTEXITCODE) { throw 'Twenty-participant room regression' }
+    if ($LASTEXITCODE) { throw 'Twenty-one-participant room regression' }
     & target/release/room-check.exe "$app/Crate" presses | Set-Content "$root/presses.json" -Encoding utf8
     if ($LASTEXITCODE) {throw 'Room press measurement failed'}
     & target/release/room-check.exe "$app/Crate" presses --short-buffer | Set-Content "$root/short-presses.json" -Encoding utf8
@@ -61,7 +61,7 @@ if (!$SessionsOnly) {
     & target/release/room-check.exe "$app/Crate" presses --extra-buffer | Set-Content "$root/extra-presses.json" -Encoding utf8
     if ($LASTEXITCODE) {throw 'Extra room press measurement failed'}
     $group = Get-Content -LiteralPath "$root/participants.json" -Raw | ConvertFrom-Json -Depth 64
-    if (!$group.ok -or $group.participants -ne 20 -or $group.extra_play_ms -lt 30000 -or $group.press_us.Count -ne 19) {throw 'Unexpected participant report'}
+    if (!$group.ok -or $group.participants -ne 21 -or $group.extra_play_ms -lt 30000 -or $group.press_us.Count -ne 19) {throw 'Unexpected participant report'}
     foreach ($trial in 'auto-library','library-resize','faders','midi-learn','diagnostics','services','beatport','group','tracklist','tempo','clock-rates','motion','wave-pixels','pressure','updates') {
         $extra = @()
         if ($trial -eq 'clock-rates') { $extra = @('--loaded') }

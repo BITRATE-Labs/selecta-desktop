@@ -1,5 +1,5 @@
 import { useRef } from "react";
-import { dragWindow, type AudioWindow, type WindowGrip } from "./visible-audio";
+import { windowDrag, type AudioWindow, type WindowGrip } from "./visible-audio";
 import "./audio-window.css";
 
 type Grab = {
@@ -7,7 +7,8 @@ type Grab = {
   grip: WindowGrip;
   x: number;
   y: number;
-  framesPerPixel: number;
+  drag: ReturnType<typeof windowDrag>;
+  moved: boolean;
   anchor: number;
   pointer: number;
 };
@@ -22,20 +23,23 @@ export function Navigator({
   length: number;
   minimum: number;
   onChange: (next: AudioWindow) => void;
-  onTap?: (at: number) => void;
+  onTap?: (at: number, altKey: boolean) => void;
 }) {
   const grab = useRef<Grab | undefined>(undefined);
+  const width = `min(100%, max(44px, ${(view.span / length) * 100}%))`;
+  const center = ((view.start + view.span / 2) / length) * 100;
   return (
     <b
       className="audioWindow"
       data-id="view-box"
       aria-description="Drag to move. Drag up to zoom in, down to zoom out. Pull either edge to resize."
       style={{
-        left: (view.start / length) * 100 + "%",
-        width: (view.span / length) * 100 + "%",
+        left: `clamp(0px, ${center}% - ${width} / 2, 100% - ${width})`,
+        width,
       }}
       onPointerDown={(e) => {
         if (!e.isPrimary || e.button !== 0) return;
+        e.preventDefault();
         e.stopPropagation();
         const el = e.currentTarget;
         const rail = el.parentElement!;
@@ -45,19 +49,19 @@ export function Navigator({
           ((e.target as HTMLElement).dataset.grip as WindowGrip) || "body";
         const box = rail.getBoundingClientRect(),
           framesPerPixel = length / box.width;
+        // A minimum-size grip still represents exactly the zoomed interval.
+        const handle = el.getBoundingClientRect();
         const anchor = Math.max(
           0,
-          Math.min(
-            1,
-            ((e.clientX - box.left) * framesPerPixel - view.start) / view.span,
-          ),
+          Math.min(1, (e.clientX - handle.left) / handle.width),
         );
         grab.current = {
           view,
           grip,
           x: e.clientX,
           y: e.clientY,
-          framesPerPixel,
+          drag: windowDrag(view, length, minimum, grip, framesPerPixel, anchor),
+          moved: false,
           anchor,
           pointer: e.pointerId,
         };
@@ -68,15 +72,8 @@ export function Navigator({
         e.stopPropagation();
         const dx = e.clientX - g.x,
           dy = e.clientY - g.y;
-        const next = dragWindow(
-          g.view,
-          length,
-          minimum,
-          g.grip,
-          dx * g.framesPerPixel,
-          dy,
-          g.anchor,
-        );
+        if (Math.hypot(dx, dy) >= 2) g.moved = true;
+        const next = g.drag(dx, dy);
         if (next.span !== view.span || next.start !== view.start)
           onChange(next);
       }}
@@ -84,14 +81,15 @@ export function Navigator({
         const g = grab.current;
         if (
           g?.pointer === e.pointerId &&
+          !g.moved &&
           g.grip === "body" &&
           Math.hypot(e.clientX - g.x, e.clientY - g.y) < 2
         )
-          onTap?.(g.view.start + g.anchor * g.view.span);
+          onTap?.(g.view.start + g.anchor * g.view.span, e.altKey);
         grab.current = undefined;
       }}
-      onLostPointerCapture={() => {
-        grab.current = undefined;
+      onLostPointerCapture={(e) => {
+        if (grab.current?.pointer === e.pointerId) grab.current = undefined;
       }}
     >
       <i data-grip="left" />

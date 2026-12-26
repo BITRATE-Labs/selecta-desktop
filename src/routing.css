@@ -1,5 +1,4 @@
 .audioTabs,
-.driverPick,
 .patchHeading,
 .patchHeading div,
 .livePatchLevels,
@@ -89,19 +88,10 @@
 .asioPanel select {
   min-width: 0;
 }
-.asioPanel .driverPick label,
 .asioPanel .patchGrid label,
 .livePatchLevels label {
   margin: 0;
   font-size: 1.2rem;
-}
-.driverPick {
-  align-items: end;
-  gap: 8px;
-}
-.driverPick button,
-.driverPick select {
-  height: 33px;
 }
 .patchBox,
 .livePatch {
@@ -164,9 +154,9 @@
   font-size: 1.2rem;
 }
 .micOpen {
-  color: #ffb08a;
-  border: 1px solid #8a523d;
-  background: #35241f;
+  color: #fff;
+  border: 1px solid #ff6b64;
+  background: #a3211f;
   min-height: 23px;
   padding: 2px 7px;
   font-size: 1.1rem;
@@ -286,10 +276,6 @@
   color: #eef6ff;
   font-weight: 600;
   margin-bottom: 5px;
-}
-.channel.partEQ .chHeading b {
-  color: #98f1cf;
-  box-shadow: inset 0 -2px currentColor;
 }
 @container deck (max-width:360px) {
   .deckHead:has(.partKey) {
@@ -485,4 +471,96 @@
 .obsOutput input {
   margin-top: 8px;
   width: 100%;
+}
+
+.computerCue {
+  display: grid;
+  gap: 8px;
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+  min-width: 0;
+}
+.computerCue > div,
+.computerCue label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.computerCue select {
+  width: 100%;
+  min-width: 0;
+}
+.computerCue input {
+  flex: 1;
+  min-width: 0;
+}
+.computerCue output {
+  width: 5ch;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.computerCue button {
+  min-width: 64px;
+}
+.computerCue button[aria-pressed="true"] {
+  background: #75e7db;
+  color: #071618;
+}
+
+.partStrip:has(> button:nth-child(4)) {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 3px;
+}
+.partTools.beatTools:has(.partStrip > button:nth-child(4)) {
+  width: min(410px, calc(100vw - 16px));
+}
+.partStrip:has(> button:nth-child(4)) button {
+  font-size: 1.08rem;
+}
+
+footer > b.bad {
+  white-space: nowrap;
+}
+.audienceMic {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  width: min(380px, calc(100vw - 12px));
+  background: #191f27;
+  color: var(--ink);
+  padding: 12px;
+  border: 1px solid #445363;
+  border-radius: 8px;
+  box-shadow: 0 8px 28px #0008;
+}
+.audienceMic label {
+  display: grid;
+  gap: 5px;
+}
+.audienceMic select {
+  width: 100%;
+  min-width: 0;
+}
+.audienceMic small,
+.micCard small {
+  display: block;
+  margin: 6px 0;
+  color: #afc2d5;
+}
+.micMeter {
+  height: 8px;
+  margin: 10px 0;
+  border-radius: 4px;
+  overflow: hidden;
+  background: #0b1017;
+}
+.micMeter i {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, #6fdfb0 75%, #ffc07f 90%, #ff6b64);
+}
+[data-id="enable-mic"][aria-disabled="true"] {
+  opacity: 0.55;
 }

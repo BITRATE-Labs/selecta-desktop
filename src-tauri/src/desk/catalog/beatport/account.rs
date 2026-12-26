@@ -1,11 +1,13 @@
 //! Authorization is local to one Windows profile. Only Rust sees the grant.
-mod native;
-mod oauth;
+use crate::oauth;
 mod remember;
 #[cfg(test)]
 mod tests;
+mod window;
 use super::*;
+use selecta_room::logs;
 use std::time::{Duration, Instant};
+use tauri::Manager;
 use zeroize::Zeroizing;
 
 #[derive(Default)]
@@ -15,7 +17,7 @@ pub(super) struct Account {
 }
 #[derive(Default)]
 struct State {
-    parent: isize,
+    app: Option<tauri::AppHandle>,
     loaded: bool,
     client: String,
     token: Option<Token>,
@@ -85,14 +87,33 @@ pub(super) fn open(address: &str) -> Result<()> {
 }
 
 impl Desk {
-    #[cfg(windows)]
-    pub(crate) fn beatport_window(&self, parent: isize) {
-        self.beatport.account.state.lock().parent = parent;
+    pub(crate) fn beatport_window(&self, app: &tauri::AppHandle) {
+        self.beatport.account.state.lock().app = Some(app.clone());
+        // Left behind if Selecta stopped during a sign-in.
+        window::clear_old(&self.bp_pages());
+    }
+    fn bp_pages(&self) -> PathBuf {
+        self.root.join("Beatport.window")
+    }
+    /// The port of local pages that stand in for Beatport's. Only the
+    /// sign-in rehearsal has them.
+    fn bp_stand_in(&self) -> Option<u16> {
+        if self.qa != "beatport-signin" {
+            return None;
+        }
+        std::env::var("SELECTA_LAB_BEATPORT").ok()?.parse().ok()
+    }
+    fn bp_can_remember(&self) -> bool {
+        self.discovery.personal && (self.bp_available() || self.bp_stand_in().is_some())
     }
     pub(super) fn bp_lab(&self) -> bool {
         matches!(
             self.qa.as_str(),
-            "beatport-one" | "beatport-review" | "beatport-fault" | "beatport-sync"
+            "beatport-one"
+                | "beatport-review"
+                | "beatport-fault"
+                | "beatport-sync"
+                | "beatport-signin"
         )
     }
     fn bp_grant(&self) -> PathBuf {
@@ -113,6 +134,11 @@ impl Desk {
             return;
         }
         s.loaded = true;
+        if self.bp_stand_in().is_some() {
+            s.client = window::PUBLIC_CLIENT.into();
+            s.remember = self.bp_grant().is_file();
+            return;
+        }
         if self.bp_lab() {
             s.client = "offline-lab".into();
             return;
@@ -130,7 +156,7 @@ impl Desk {
             .as_deref()
             .map(str::trim)
             .filter(|v| client_id(v))
-            .unwrap_or(native::PUBLIC_CLIENT)
+            .unwrap_or(window::PUBLIC_CLIENT)
             .to_owned();
         s.remember = self.discovery.personal && self.bp_grant().is_file();
     }
@@ -138,8 +164,9 @@ impl Desk {
         let mut state = self.beatport.account.state.lock();
         self.prepare_account(&mut state);
         json!({"configured":!state.client.is_empty(),"signed":state.token.is_some()||state.remember,
-          "signing":state.logging_in,"canRemember":self.discovery.personal && self.bp_available(),
-          "remember":state.remember,"lab":self.bp_lab(),"native":state.client==native::PUBLIC_CLIENT})
+          "signing":state.logging_in,"canRemember":self.bp_can_remember(),
+          "remember":state.remember,"lab":self.bp_lab() && self.bp_stand_in().is_none(),
+          "window":state.client==window::PUBLIC_CLIENT})
     }
     /// A new access token can be asked for without the password.
     pub(super) fn bp_can_refresh(&self) -> bool {
@@ -189,6 +216,11 @@ impl Desk {
             remember::forget(&self.bp_grant())?;
             return Ok(Value::Null);
         }
+        if s.logging_in
+            && let Some(app) = &s.app
+        {
+            window::show(app);
+        }
         ensure!(
             op == "signin" && !s.logging_in,
             "Finish the current Beatport sign-in first."
@@ -201,19 +233,23 @@ impl Desk {
             client_id(&s.client),
             "Sign-in is unavailable in this profile."
         );
-        let parent = s.parent;
+        let app = s.app.clone();
         s.epoch += 1;
         let epoch = s.epoch;
         let client = s.client.clone();
         s.logging_in = true;
         drop(s);
         let current = || self.bp_epoch() == epoch;
-        let result = if self.bp_lab() {
+        let result = if self.bp_lab() && self.bp_stand_in().is_none() {
             self.exchange_code("offline-fixture")
-        } else if client == native::PUBLIC_CLIENT {
-            native::sign_in(parent, current, |form| self.exchange_code(form))
+        } else if client == window::PUBLIC_CLIENT {
+            app.context("Open Selecta to sign in to Beatport.")
+                .and_then(|app| {
+                    window::sign_in(&app, epoch, &self.bp_pages(), self.bp_stand_in(), current)
+                })
+                .and_then(|form| self.exchange_code(&form))
         } else {
-            oauth::authorize(&client, current).and_then(|form| {
+            oauth::authorize(oauth::Provider::Beatport, &client, None, current).and_then(|form| {
                 ensure!(self.bp_epoch() == epoch, "Sign-in cancelled");
                 self.exchange_code(&form)
             })
@@ -222,10 +258,7 @@ impl Desk {
         ensure!(s.epoch == epoch, "Sign-in cancelled");
         s.logging_in = false;
         let token = result?;
-        let remember = v["remember"] == true
-            && self.discovery.personal
-            && self.bp_available()
-            && token.refresh.is_some();
+        let remember = v["remember"] == true && self.bp_can_remember() && token.refresh.is_some();
         if remember {
             remember::save(&self.bp_grant(), &client, token.refresh.as_deref().unwrap())?;
         } else {
@@ -239,6 +272,17 @@ impl Desk {
         Ok(Value::Null)
     }
     fn exchange_code(&self, form: &str) -> Result<Token> {
+        if self.bp_stand_in().is_some() {
+            // The stand-in page picks the answer with its code.
+            for status in [400, 403, 429, 503] {
+                if form.contains(&format!("code=answer-{status}&")) {
+                    return Err(window::failure(status));
+                }
+            }
+            return Token::from_body(
+                br#"{"access_token":"generated-test-only","refresh_token":"generated-refresh-only","expires_in":3600}"#,
+            );
+        }
         if self.bp_lab() {
             return Token::from_body(
                 br#"{"access_token":"generated-test-only","expires_in":3600}"#,
@@ -248,7 +292,15 @@ impl Desk {
         let (status, data) = crate::https::beatport_form(form.as_bytes())?;
         let body = Zeroizing::new(data);
         if status != 200 {
-            return Err(native::failure(status, "connection"));
+            let answer: Value = serde_json::from_slice(&body).unwrap_or_default();
+            logs::line(&format!(
+                "beatport sign-in: Beatport answered {status} {}",
+                answer["error"]
+                    .as_str()
+                    .and_then(window::known)
+                    .unwrap_or("")
+            ));
+            return Err(window::failure(status));
         }
         Token::from_body(&body)
     }
@@ -268,7 +320,7 @@ impl Desk {
         }
         let refresh = if let Some(value) = s.token.as_ref().and_then(|t| t.refresh.as_ref()) {
             value.clone()
-        } else if s.remember && self.discovery.personal && self.bp_available() {
+        } else if s.remember && self.bp_can_remember() {
             match remember::read(&self.bp_grant(), &s.client) {
                 Ok(saved) => saved,
                 Err(_) => {
@@ -289,7 +341,7 @@ impl Desk {
         let mut token = match result {
             Ok(t) => t,
             Err(e) => {
-                if e.is::<native::Rejected>() {
+                if e.is::<window::Rejected>() {
                     s.epoch += 1;
                     s.token = None;
                     s.remember = false;

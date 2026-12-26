@@ -1,0 +1,361 @@
+[
+  {
+    "key": "display.textSize",
+    "label": "Text size",
+    "words": "font zoom scale bigger smaller windows",
+    "section": "general",
+    "open": "text"
+  },
+  {
+    "key": "view.camelot",
+    "label": "Key notation",
+    "words": "camelot musical open key",
+    "section": "general"
+  },
+  {
+    "key": "start_with_windows",
+    "label": "Start Selecta with Windows",
+    "words": "startup login boot tray autostart",
+    "section": "general",
+    "desktop": true
+  },
+  {
+    "key": "keep_in_tray",
+    "label": "Keep in the tray when I close",
+    "words": "background quit exit icon notification area",
+    "section": "general",
+    "desktop": true
+  },
+  {
+    "key": "tray_ask",
+    "label": "Ask before closing to the tray",
+    "words": "quit exit confirm",
+    "section": "general",
+    "desktop": true
+  },
+  {
+    "key": "confirm_close",
+    "label": "Ask before closing",
+    "words": "quit exit confirm",
+    "section": "general",
+    "desktop": true
+  },
+  {
+    "key": "app.layout",
+    "label": "Layout",
+    "words": "customize show hide panel colors sizes",
+    "section": "general",
+    "open": "layout"
+  },
+  {
+    "key": "view.deckCount",
+    "label": "Visible decks",
+    "words": "deck count two four six eight",
+    "section": "general",
+    "open": "layout"
+  },
+  {
+    "key": "view.waveColor",
+    "label": "Waveform colour",
+    "words": "color 3 band classic rgb deck rekordbox",
+    "section": "general",
+    "open": "layout"
+  },
+  {
+    "key": "updates",
+    "label": "Updates",
+    "words": "version automatic notify upgrade",
+    "section": "general",
+    "desktop": true
+  },
+  {
+    "key": "load.mode",
+    "label": "Track loading",
+    "words": "live load rekordbox assisted automatic cue",
+    "section": "decks"
+  },
+  {
+    "key": "load.start",
+    "label": "Start at",
+    "words": "preferred start phrase drop",
+    "section": "decks"
+  },
+  {
+    "key": "load.firstAtZero",
+    "label": "Start at 0:00 when no other deck is playing",
+    "words": "beginning",
+    "section": "decks"
+  },
+  {
+    "key": "load.muted",
+    "label": "Start muted",
+    "words": "fader down silent",
+    "section": "decks"
+  },
+  { "key": "sync", "label": "Sync on load", "section": "decks" },
+  {
+    "key": "lock",
+    "label": "Key lock on load",
+    "words": "keylock master tempo",
+    "section": "decks"
+  },
+  {
+    "key": "remember",
+    "label": "Remember each deck",
+    "words": "pads crossfader",
+    "section": "decks"
+  },
+  {
+    "key": "smart_load",
+    "label": "Smart deck loading",
+    "words": "double-click empty deck",
+    "section": "decks"
+  },
+  {
+    "key": "studio",
+    "label": "Prepare Studio stems",
+    "words": "stems separation vocals",
+    "section": "decks",
+    "flag": "stems"
+  },
+  {
+    "key": "decks.jumpPads",
+    "label": "Beat jump pads",
+    "words": "jump pads beats",
+    "section": "decks",
+    "open": "jumps"
+  },
+  {
+    "key": "audio_outputs",
+    "label": "Outputs",
+    "words": "device speakers headphones cue asio wasapi driver controller connect microphone master sound card",
+    "section": "audio"
+  },
+  {
+    "key": "audio.master",
+    "label": "Master EQ and dynamics",
+    "words": "limiter compressor auto gain max boost headroom",
+    "section": "audio",
+    "open": "master"
+  },
+  {
+    "key": "speakers",
+    "label": "Speaker level",
+    "words": "volume booth monitor eq",
+    "section": "audio",
+    "open": "audio"
+  },
+  {
+    "key": "obs.output",
+    "label": "OBS output",
+    "words": "obs stream send master video",
+    "section": "audio",
+    "open": "audio",
+    "desktop": true
+  },
+  {
+    "key": "controller.policy",
+    "label": "Controller preset",
+    "words": "assisted manual hardware midi",
+    "section": "controller"
+  },
+  {
+    "key": "controller.ghosts",
+    "label": "Show physical positions in red when they differ",
+    "words": "ghost pickup",
+    "section": "controller"
+  },
+  {
+    "key": "controller.pickup",
+    "label": "Knobs and faders",
+    "words": "pickup catch instant room",
+    "section": "controller"
+  },
+  {
+    "key": "controller.settings",
+    "label": "Controller settings",
+    "words": "ports lights jog flx4 flx6 flx10 auto-connect fader start",
+    "section": "controller",
+    "open": "midi"
+  },
+  {
+    "key": "library.folders",
+    "label": "Music folders",
+    "words": "folders import watch",
+    "section": "library",
+    "open": "music"
+  },
+  {
+    "key": "library.linked",
+    "label": "Rekordbox and Serato",
+    "words": "music libraries xml link",
+    "section": "library",
+    "open": "linked-libraries"
+  },
+  {
+    "key": "library.duplicates",
+    "label": "Duplicate tracks",
+    "words": "playlist already skip add",
+    "section": "library"
+  },
+  {
+    "key": "library.computers",
+    "label": "My computers",
+    "words": "pair code home laptop remote other pc copy",
+    "section": "library",
+    "desktop": true
+  },
+  {
+    "key": "record.auto",
+    "label": "Save sessions automatically",
+    "words": "record automatic",
+    "section": "recording",
+    "desktop": true
+  },
+  {
+    "key": "record.format",
+    "label": "Save as",
+    "words": "wav replay stereo mix format",
+    "section": "recording"
+  },
+  {
+    "key": "record.folder",
+    "label": "Folder",
+    "words": "save location disk space",
+    "section": "recording",
+    "desktop": true
+  },
+  {
+    "key": "previews",
+    "label": "Share previews in B2B",
+    "words": "hover preview room",
+    "section": "rooms"
+  },
+  {
+    "key": "room.startup",
+    "label": "Start a room when Selecta opens",
+    "words": "startup automatic host",
+    "section": "rooms",
+    "desktop": true
+  },
+  {
+    "key": "voice.chat",
+    "label": "Voice chat",
+    "words": "microphone mic push to talk key headphones mute talk friends",
+    "section": "rooms",
+    "open": "voice"
+  },
+  {
+    "key": "vrdex.profile",
+    "label": "VRDex profile",
+    "words": "vrdex pictures",
+    "section": "rooms",
+    "open": "vrdex"
+  },
+  {
+    "key": "account.selecta",
+    "label": "Selecta account",
+    "words": "account sign in friends",
+    "section": "rooms",
+    "open": "selecta"
+  },
+  {
+    "key": "usage_analytics",
+    "label": "Usage analytics",
+    "words": "share usage telemetry tracking",
+    "section": "privacy",
+    "open": "usage"
+  },
+  {
+    "key": "agent",
+    "label": "Agent control",
+    "words": "ai agent mcp api automation",
+    "section": "privacy",
+    "desktop": true,
+    "flag": "agent"
+  },
+  {
+    "key": "view.agentMoves",
+    "label": "Flash controls an agent moves",
+    "words": "agent highlight",
+    "section": "privacy",
+    "desktop": true,
+    "flag": "agent"
+  },
+  {
+    "key": "seek_timeout_ms",
+    "label": "Wait for room audio",
+    "words": "seek timeout confirm",
+    "section": "decks",
+    "advanced": true
+  },
+  {
+    "key": "live_eject",
+    "label": "Skip confirmation when ejecting a playing track",
+    "words": "eject",
+    "section": "decks",
+    "advanced": true
+  },
+  {
+    "key": "stem_cache",
+    "label": "Studio stems cache",
+    "words": "disk space clear",
+    "section": "decks",
+    "advanced": true,
+    "flag": "stems"
+  },
+  {
+    "key": "controller.midiLearn",
+    "label": "MIDI Learn",
+    "words": "mapping bindings map",
+    "section": "controller",
+    "advanced": true,
+    "open": "mapping"
+  },
+  {
+    "key": "view.readAhead",
+    "label": "Preload local tracks",
+    "words": "read ahead prepare",
+    "section": "library",
+    "advanced": true
+  },
+  {
+    "key": "account.beatport",
+    "label": "Beatport",
+    "words": "account sign in download quality",
+    "section": "library",
+    "open": "beatport"
+  },
+  {
+    "key": "display.headset",
+    "label": "Headset display",
+    "words": "vr steamvr",
+    "section": "general",
+    "advanced": true,
+    "open": "headset",
+    "flag": "steamvr"
+  },
+  {
+    "key": "app.setup",
+    "label": "Run setup again",
+    "words": "first-time wizard welcome",
+    "section": "general",
+    "advanced": true,
+    "open": "setup",
+    "desktop": true
+  },
+  {
+    "key": "tool.diagnostics",
+    "label": "Diagnostics",
+    "words": "logs problems debug",
+    "section": "general",
+    "open": "diagnostics"
+  },
+  {
+    "key": "tool.heatmap",
+    "label": "Control heatmap",
+    "words": "heat map usage",
+    "section": "general",
+    "open": "heatmap"
+  }
+]

@@ -1,5 +1,7 @@
-// Build a local distribution directory from a previously verified portable
-// release. No request, upload or signing key is stored by this script.
+// Describe a previously verified portable release in an update notice.
+// --prepare writes the unsigned notice of a release for sign-notice.mjs.
+// --fixture writes a test feed signed with a throwaway key.
+// This script never sees the release key: it starts programs from the build.
 import assert from "node:assert/strict";
 import {
   copyFileSync,
@@ -18,18 +20,20 @@ import {
 } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { checkUpdateChannel, releaseChannel } from "./update-channel.mjs";
-import { signingKey } from "./channel-credentials.mjs";
+import { releaseNotes } from "./release-notes.mjs";
 import "../Tests/versions.mjs";
 const [kind, source, output, description] = process.argv.slice(2);
 assert(
-  ["--fixture", "--release"].includes(kind) && source && output,
-  "Choose --fixture or --release, a verified release directory, an empty destination and a one-line description.",
+  ["--fixture", "--prepare"].includes(kind) && source && output,
+  "Choose --fixture or --prepare, a verified release directory, a destination and an optional one-line description.",
 );
 const fixture = kind === "--fixture";
 const out = resolve(output);
 const notes =
   description ??
-  (fixture ? "Signed package test. Your library and takes stay in place." : "");
+  (fixture
+    ? "Signed package test. Your library and takes stay in place."
+    : releaseNotes().line);
 assert(
   notes.trim() && notes.length <= 500 && !/\p{Cc}/u.test(notes),
   "Supply short release notes",
@@ -91,21 +95,18 @@ const payload = JSON.stringify({
   index: hash(index),
   notes,
 });
-const channel = releaseChannel();
-if (!fixture) checkUpdateChannel(join(app, "Selecta.exe"), build, channel);
-const key = fixture ? generateKeyPairSync("ed25519").privateKey : signingKey();
-assert.equal(key.asymmetricKeyType, "ed25519");
+if (!fixture) {
+  checkUpdateChannel(join(app, "Selecta.exe"), build, releaseChannel());
+  writeFileSync(out, payload);
+  console.log("Unsigned notice for " + build.app + " in " + output);
+  process.exit();
+}
+const key = generateKeyPairSync("ed25519").privateKey;
 const publicKey = createPublicKey(key);
 const hex = Buffer.from(
   publicKey.export({ format: "jwk" }).x,
   "base64url",
 ).toString("hex");
-if (!fixture)
-  assert.equal(
-    hex,
-    channel.key,
-    "The public key differs from the planned release channel",
-  );
 const signature = sign(null, Buffer.from(payload), key);
 assert(verify(null, Buffer.from(payload), publicKey, signature));
 // The same flat layout as the GitHub release assets the app downloads.
@@ -121,7 +122,4 @@ writeFileSync(
   JSON.stringify({ payload, signature: signature.toString("hex") }),
   { flag: "wx" },
 );
-console.log(
-  (fixture ? "Isolated fixture" : "Local release") +
-    " signed. No files uploaded.",
-);
+console.log("Isolated fixture signed. No files uploaded.");

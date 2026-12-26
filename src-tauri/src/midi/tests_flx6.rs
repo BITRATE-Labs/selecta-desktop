@@ -329,7 +329,7 @@ fn feedback_uses_only_binary_note_values_and_the_e1_cc_addresses() {
     p.phones.cue[1] = true;
     p.phones.master = true;
     p.lead = Some(0);
-    p.level = [0., 0.05, 0.5, 1.];
+    p.level[..4].copy_from_slice(&[0., 0.05, 0.5, 1.]);
     p.cue_bits[0] = 0x80;
     out.draw(p, Preferences::default());
     for packet in [

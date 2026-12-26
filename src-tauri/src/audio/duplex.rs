@@ -45,6 +45,10 @@ impl Buffers for Simulation {
 }
 const CHUNK: usize = 240;
 pub(super) struct Pump {
+    pub desktop: desktop_cue::Bus,
+    pub mic_peak: Arc<AtomicU32>,
+    /// The silent clock that kept the mix running while this driver opened.
+    pub handoff: Option<Backup>,
     source: Route,
     patch: Patch,
     settings: Arc<Mutex<LocalControls>>,
@@ -52,19 +56,24 @@ pub(super) struct Pump {
     input: Vec<ExternalFrame>,
     block: Vec<Output>,
     phase: u32,
-    inputs: DeviceRate<5>,
+    inputs: DeviceRate<{ DECKS + 1 }>,
     outputs: DeviceRate<3>,
     speakers: super::Speakers,
+    eq: MonitorEq,
 }
 
 impl Pump {
     pub fn new(source: Route, patch: Patch, settings: Arc<Mutex<LocalControls>>) -> Self {
         let local = *settings.lock();
         Self {
+            desktop: Default::default(),
+            mic_peak: Default::default(),
+            handoff: None,
             source,
             inputs: DeviceRate::new(patch.device.rate, RATE),
             outputs: DeviceRate::new(RATE, patch.device.rate),
             speakers: super::Speakers::new(patch.device.rate, local.speakers),
+            eq: MonitorEq::default(),
             patch,
             settings,
             local,
@@ -83,6 +92,9 @@ impl Pump {
         }
     }
     pub fn run(&mut self, buffers: &mut impl Buffers) {
+        if let Some(clock) = self.handoff.take() {
+            clock.stop();
+        }
         let frames = buffers.frames();
         for i in 0..self.patch.device.outputs.len() {
             buffers.output(i).fill(0.)
@@ -102,49 +114,52 @@ impl Pump {
             let has_input =
                 self.patch.mic.is_some() || self.patch.channels.iter().any(Option::is_some);
             let mut n = 0;
+            let mut loudest = 0f32;
             // Convert each selected input to the mixer clock using the
             // same fractional time for all channels. Never drop a partial
             // output block at the end of a callback.
             let mut phase = self.phase;
             for index in first..end {
                 if has_input {
-                    let ExternalFrame {
-                        channels: [a, b, c, d],
-                        mic,
-                    } = self.frame(buffers, index);
-                    self.inputs.push(
-                        [a, b, c, d, mic]
-                            .map(|pair| pair.map(|x| if x.is_finite() { x } else { 0. })),
-                    );
+                    let frame = self.frame(buffers, index);
+                    loudest = loudest.max(frame.mic[0].abs());
+                    self.inputs.push(std::array::from_fn(|i| {
+                        let pair = if i == DECKS {
+                            frame.mic
+                        } else {
+                            frame.channels[i]
+                        };
+                        pair.map(|x| if x.is_finite() { x } else { 0. })
+                    }));
                 }
                 phase += step;
                 while phase >= rate {
                     phase -= rate;
                     if has_input {
-                        let [a, b, c, d, mic] = self.inputs.at(1. - phase as f64 / step as f64);
+                        let frame = self.inputs.at(1. - phase as f64 / step as f64);
                         self.input[n] = ExternalFrame {
-                            channels: [a, b, c, d],
-                            mic,
+                            channels: std::array::from_fn(|i| frame[i]),
+                            mic: frame[DECKS],
                         };
                     }
                     n += 1;
                 }
             }
+            microphone::note(&self.mic_peak, loudest);
             let line = LineFeed {
                 frames: &self.input[..n],
                 controls: self.local,
                 channels: self.patch.channels.map(|p| p.is_some()),
                 mic: self.patch.mic.is_some(),
             };
-            match source {
-                Source::Live(l) => l.lock().render_local(&mut self.block[..n], line),
-                Source::Review(p) => {
-                    p.lock().render(&mut self.block[..n]);
-                    for x in &mut self.block[..n] {
-                        x.booth = x.master.map(|v| v * self.local.booth)
-                    }
-                }
-            }
+            source.render_device(
+                &mut self.block[..n],
+                line,
+                &mut self.eq,
+                &self.desktop,
+                self.patch.phones.is_some(),
+                false,
+            );
             let mut consumed = 0;
             for index in first..end {
                 self.phase += step;

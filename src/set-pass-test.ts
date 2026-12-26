@@ -343,36 +343,75 @@ export async function setPass(
   await live(0, "seek", 30 * HZ);
   await live(1, "seek", 27 * HZ);
   if ((await snap()).view.board.tempo_master !== 0) await click("master-deck0");
-  await click("align-1");
-  check(document.querySelector(".alignCard:popover-open"), "alignment choices");
+  await click("align-0");
+  const beforeAlign = (await snap()).view.board.decks;
+  const layers = [0, 1].map(
+    (side) => '[data-point="overview' + side + '"] .alignTargets',
+  );
   await wait(
-    () => element("align-confirm").matches(":enabled"),
-    "valid upcoming pair",
+    () => layers.every((q) => document.querySelector(q)),
+    "waveform cue targets",
   );
-  const selectedNames = [0, 1].map(
-    (n) =>
-      (element("align-point-" + n) as HTMLSelectElement).selectedOptions[0]
-        .textContent,
+  const unchanged = async () => {
+    const decks = (await snap()).view.board.decks;
+    check(
+      decks[0].pos === 30 * HZ && decks[1].pos === 27 * HZ,
+      "alignment sought before second pick",
+    );
+  };
+  // A press in the gap between cues must not reach the seek handler.
+  const gap = document.querySelector<HTMLElement>(layers[0])!;
+  const gapBox = gap.getBoundingClientRect();
+  gap.dispatchEvent(
+    new PointerEvent("pointerdown", {
+      bubbles: true,
+      button: 0,
+      clientX: gapBox.left + 1,
+      clientY: gapBox.top + 5,
+    }),
   );
-  check(
-    selectedNames.every((x) => x?.endsWith("Drop")),
-    "stale playheads " + selectedNames.join(" / "),
+  await unchanged();
+  notes.points = beforeAlign.slice(0, 2).map((d) => d.marks.drop);
+  for (const side of [0, 1]) {
+    const layer = document.querySelector<HTMLElement>(layers[side]);
+    const drop = layer?.querySelector<HTMLElement>(
+      'i[data-at="' + beforeAlign[side].marks.drop + '"]',
+    );
+    check(layer && drop, "missing alignment marker on deck " + side);
+    const rect = drop.getBoundingClientRect();
+    const x = rect.left + 1,
+      y = rect.top + rect.height / 2;
+    check(
+      layer.contains(document.elementFromPoint(x, y)),
+      "cue target covered",
+    );
+    for (const type of [
+      "pointermove",
+      "pointerdown",
+      "pointerup",
+      "pointerleave",
+    ])
+      layer.dispatchEvent(
+        new PointerEvent(type, {
+          bubbles: true,
+          clientX: x,
+          clientY: y,
+          button: 0,
+        }),
+      );
+    if (side === 0) {
+      await wait(
+        () => layer.querySelector("i[data-picked]"),
+        "first cue anchored",
+      );
+      await unchanged();
+      await shot("align");
+    }
+  }
+  await wait(
+    () => !document.querySelector(".alignTargets"),
+    "alignment finished",
   );
-  notes.points = selectedNames;
-  await shot("align");
-  const confirm = element("align-confirm"),
-    rect = confirm.getBoundingClientRect();
-  check(
-    rect.width >= 40 &&
-      rect.height >= 20 &&
-      document.elementFromPoint(
-        rect.left + rect.width / 2,
-        rect.top + rect.height / 2,
-      ) === confirm &&
-      confirm.scrollWidth <= confirm.clientWidth + 1,
-    "alignment action obscured",
-  );
-  await click("align-confirm");
   const next = await until(
     "second deck moved",
     (s) => s.view.board.decks[1].pos !== 27 * HZ,
@@ -392,6 +431,7 @@ export async function setPass(
     "record with prepared detail",
     (s) => !!s.view.board.decks[0].detail,
   );
+  await click("edit0");
   await click("points0");
   const field = await wait(
     () => document.querySelector<HTMLInputElement>(".editorAdd input"),
@@ -429,12 +469,11 @@ export async function setPass(
     (s) => s.view.board.decks[0].playing,
   );
   check(!playing.deck_settings.live_eject, "default eject policy");
-  await wait(
-    () => element("eject0").matches(":disabled"),
-    "default live protection",
-  );
-  await send("deck_setting", { setting: "live_eject", on: true });
   await click("eject0");
+  await click("cancel-eject-0");
+  check((await snap()).view.board.decks[0].playing, "cancel keeps playing");
+  await click("eject0");
+  await click("confirm-eject-0");
   const after = await until(
     "eject during playback",
     (s) => !s.view.board.decks[0].length,
@@ -445,5 +484,5 @@ export async function setPass(
   );
   await send("deck_setting", { setting: "live_eject", on: false });
   notes.eject =
-    "Live protection on by default, explicit opt-in cleared only deck 1";
+    "Cancel kept playback running, confirmation cleared only deck 1";
 }

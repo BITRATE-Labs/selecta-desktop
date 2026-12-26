@@ -1,0 +1,242 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  catalogHints,
+  enrich,
+  project,
+  scanSongs,
+  generation,
+  modelProposal,
+} from "../src/enrichment-data.ts";
+
+const song = {
+  id: "local",
+  path: "C:/music/example.flac",
+  title: "Artist - Music",
+  artist: "Artist",
+  meta: { Genre: "DnB", Comments: "Style: Liquid" },
+  beatport: { id: "100", state: "matched" },
+};
+const beatport = {
+  id: "100",
+  release_date: "2026-12-18T06:30:00Z",
+  artist: "Artist",
+  title: "Music",
+  genre: "House",
+};
+const catalog = (...items) => catalogHints({ sets: { a: { items } } });
+const at = "2026-12-22T10:20:30.000Z";
+
+test("derive review suggestions and exact catalogue fields without changing original credits", () => {
+  const before = structuredClone(song);
+  const row = enrich(song, catalog(beatport), at);
+  assert.equal(row.fields.title.value, "Music");
+  assert.equal(row.fields.title.source, "Local rules");
+  assert.equal(row.fields.ReleaseDate.source, "Beatport");
+  assert.equal(row.fields.ReleaseDate.value, "2026-12-18");
+  assert.equal(row.generatedAt, at);
+  assert.equal(row.version, generation);
+  const view = project(song, row);
+  assert.equal(view.title, song.title);
+  assert.equal(view.meta.Genre, "DnB; Liquid");
+  assert.equal(view.meta.ReleaseDate, "2026-12-18");
+  assert.equal(view.meta.DateAdded, undefined);
+  assert.deepEqual(song, before);
+});
+test("do not substitute playlist dates, partial dates, unverified sources or ambiguous catalogue rows", () => {
+  const variants = [
+    catalog({ ...beatport, release_date: "2026-02-30" }),
+    catalog({ ...beatport, release_date: "2026" }),
+    catalog({ ...beatport, id: "200" }),
+    catalog(beatport, { ...beatport, release_date: "2020-01-01" }),
+  ];
+  for (const refs of variants)
+    assert.equal(enrich(song, refs, at).fields.ReleaseDate, undefined);
+  for (const state of ["missing", "review", "offline", "separate"])
+    assert.equal(
+      enrich(
+        { ...song, beatport: { ...song.beatport, state } },
+        catalog(beatport),
+        at,
+      ).fields.ReleaseDate,
+      undefined,
+    );
+  assert.equal(
+    enrich({ ...song, remote: true }, catalog(beatport), at),
+    undefined,
+  );
+});
+test("preserve existing dates, supersede stale versions and invalidate changes in sources", () => {
+  const original = {
+    ...song,
+    meta: { ReleaseDate: "2019-02-01", DateAdded: "2025-05-06" },
+  };
+  const first = enrich(original, catalog(beatport), at);
+  assert.equal(first.fields.ReleaseDate, undefined);
+  assert.equal(first.fields.DateAdded, undefined);
+  const now = "2026-12-23T01:00:00Z";
+  assert.equal(enrich(original, catalog(beatport), now, first), first);
+  assert.equal(
+    enrich(original, catalog(beatport), now, { ...first, version: 0 })
+      .generatedAt,
+    now,
+  );
+  assert.notEqual(enrich(song, catalog(beatport), now, first), first);
+  const src = enrich(
+    {
+      ...song,
+      source: {
+        fields: { ReleaseDate: "2025-06-01", DateAdded: "2025-03-02" },
+      },
+    },
+    catalog(beatport),
+    at,
+  );
+  assert.equal(src.fields.ReleaseDate.value, "2025-06-01");
+  assert.equal(src.fields.DateAdded.value, "2025-03-02");
+});
+test("scan all tracks in bounded batches and stop before processing another batch on cancellation", async () => {
+  const rows = Array.from({ length: 109 }, (_, i) => ({
+    ...song,
+    id: String(i),
+  }));
+  const progress = [];
+  const ac = new AbortController();
+  const all = await scanSongs(
+    rows,
+    catalog(beatport),
+    new Map(),
+    ac.signal,
+    (n) => progress.push(n),
+    async () => {},
+  );
+  assert.equal(all.size, 109);
+  assert.equal(progress.at(-1), 109);
+  assert.ok(progress.length >= 2);
+  let slices = 0;
+  const partial = await scanSongs(
+    rows,
+    catalog(beatport),
+    new Map(),
+    ac.signal,
+    () => {
+      slices++;
+      ac.abort();
+    },
+    async () => {},
+  );
+  assert.equal(partial, undefined);
+  assert.equal(slices, 1);
+});
+test("model credits are review-only and never invent factual catalogue data", () => {
+  const suggestion = modelProposal(
+    {
+      title: "Music",
+      artist: "A",
+      genre: "DnB",
+      releaseDate: "2026-02-02",
+      energy: 4,
+      confidence: 0.95,
+    },
+    "sample-v1",
+    at,
+  );
+  assert.equal(suggestion.fields.title.value, "Music");
+  assert.equal(suggestion.fields.artist.source, "sample-v1");
+  assert.equal(suggestion.fields.ReleaseDate, undefined);
+  assert.equal(suggestion.fields.energy, undefined);
+  assert.equal(project(song, suggestion), song);
+  assert.equal(
+    modelProposal({ title: "wrong", confidence: 0.3 }, "test", at),
+    undefined,
+  );
+  assert.equal(
+    modelProposal({ title: "A\u202e", confidence: 1 }, "test", at),
+    undefined,
+  );
+});
+import { measureEnergy, suggestMissing } from "../src/enrichment-data.ts";
+import { applyTags } from "../src/local-tags.ts";
+
+test("model sees only basename, a reviewed suggestion survives a rescan but not a source edit", async () => {
+  const source = {
+    ...song,
+    title: "Music",
+    artist: "",
+    path: "C:/private/secret/Artist_Music.wav",
+  };
+  let calls = 0;
+  const ask = async (prompt) => {
+    assert.ok(!prompt.includes("private"));
+    assert.ok(prompt.includes("Artist_Music.wav"));
+    calls++;
+    return JSON.stringify({
+      artist: "Artist",
+      title: "Invented",
+      confidence: 0.96,
+    });
+  };
+  const first = await suggestMissing(source, undefined, ask);
+  assert.equal(first.fields.artist.value, "Artist");
+  assert.equal(first.fields.title, undefined);
+  assert.equal(project(source, first), source);
+  const next = enrich(source, catalog(beatport), at, first);
+  assert.equal(next.fields.artist.value, "Artist");
+  assert.equal(await suggestMissing(source, next, ask), undefined);
+  assert.equal(
+    enrich({ ...source, artist: "Another" }, catalog(beatport), at, next).fields
+      .artist,
+    undefined,
+  );
+  for (const flag of ["privateTrack", "remote", "unavailable"])
+    assert.equal(
+      await suggestMissing({ ...source, [flag]: true }, undefined, ask),
+      undefined,
+    );
+  assert.equal(calls, 1);
+  const rejected = await suggestMissing(source, undefined, async () =>
+    JSON.stringify({ artist: "Fabrication", confidence: 1 }),
+  );
+  assert.equal(rejected.fields.artist, undefined);
+});
+
+test("manual edits take precedence over generated styles and energy, native aliases are never guessed", () => {
+  const bins = new Uint8Array(4096).fill(100);
+  const old = enrich(song, catalog(beatport), at);
+  const row = measureEnergy(song, bins, old);
+  assert.equal(row.fields.energy.source, "Waveform");
+  assert.equal(row.fields.ReleaseDate.value, "2026-12-18");
+  assert.equal(
+    measureEnergy({ ...song, nativeRow: "other" }, bins, old),
+    undefined,
+  );
+  assert.equal(measureEnergy(song, bins, row), undefined);
+  const edit = applyTags(
+    project(song, row),
+    new Map([[song.id, { genre: "Other", energy: 5 }]]),
+  );
+  assert.equal(edit.meta.Genre, "Other");
+  assert.equal(edit.energy, 5);
+});
+
+test("downloaded tracks retain catalogue metadata after their playlist disappears", () => {
+  const downloaded = {
+    ...song,
+    meta: {
+      BeatportTag: "100",
+      BeatportGenre: "DnB",
+      BeatportReleaseDate: "2026-10-23",
+    },
+  };
+  const row = enrich(downloaded, catalog(), at);
+  assert.equal(row.fields.Genre.value, "DnB");
+  assert.equal(row.fields.ReleaseDate.value, "2026-10-23");
+  assert.equal(
+    enrich(
+      { ...downloaded, beatport: { id: "200", state: "matched" } },
+      catalog(),
+      at,
+    ).fields.ReleaseDate,
+    undefined,
+  );
+});

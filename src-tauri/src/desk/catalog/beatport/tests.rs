@@ -537,6 +537,34 @@ fn browser_purchases_are_opt_in_local_stable_and_cancel_on_close() -> Result<()>
     Ok(())
 }
 
+#[test]
+fn a_panel_that_looks_during_the_folder_save_keeps_watching() -> Result<()> {
+    let (_dir, desk) = fresh()?;
+    fs::create_dir_all(desk.root.join("Purchases"))?;
+    let disk = desk.disk.lock();
+    let ticket = std::thread::scope(|s| {
+        let save = s.spawn(|| desk.set_purchases(true));
+        // The folder shows as soon as the save starts to wait for the disk.
+        let ticket = loop {
+            if let Ok(ticket) = desk.open_purchases() {
+                break ticket.as_u64().unwrap();
+            }
+            std::thread::yield_now();
+        };
+        drop(disk);
+        save.join().unwrap().map(|_| ticket)
+    })?;
+    let checked = desk.check_purchases(ticket, Duration::ZERO)?;
+    assert!(checked["paused"].is_null(), "{checked}");
+    // Turning it off still ends the ticket.
+    desk.set_purchases(false)?;
+    assert_eq!(
+        desk.check_purchases(ticket, Duration::ZERO)?["paused"],
+        true
+    );
+    Ok(())
+}
+
 #[cfg(windows)]
 #[test]
 fn purchases_skip_active_writers_and_recheck_a_repaired_file_in_place() -> Result<()> {

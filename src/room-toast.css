@@ -1,0 +1,33 @@
+.roomToast {
+  position: fixed;
+  z-index: 21;
+  bottom: 48px;
+  left: 50%;
+  transform: translateX(-50%);
+  pointer-events: none;
+  max-width: min(85vw, 520px);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  border: 1px solid #475866;
+  border-radius: 8px;
+  padding: 8px 14px;
+  background: #131e29f5;
+  color: #f0f6fa;
+  box-shadow: 0 4px 14px #0006;
+  font:
+    500 14px/1.4 "Segoe UI",
+    system-ui,
+    sans-serif;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .roomToast {
+    animation: roomToastIn 0.15s ease-out;
+  }
+  @keyframes roomToastIn {
+    from {
+      opacity: 0;
+      translate: 0 4px;
+    }
+  }
+}

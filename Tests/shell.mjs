@@ -1,3 +1,4 @@
+import { roomPresence } from "../src/room-presence.ts";
 import assert from "node:assert/strict";
 import {
   updateButton,
@@ -32,11 +33,11 @@ assert.equal(
 );
 assert.equal(
   restartWarning(false, true, "member"),
-  "Restarting now ends the recording and leaves the room.",
+  "Restarting now saves the recording you started and leaves the room.",
 );
 assert.equal(
   restartWarning(true, true, "member"),
-  "Restarting now stops playback, ends the recording and leaves the room.",
+  "Restarting now stops playback, saves the recording you started and leaves the room.",
 );
 
 assert.equal(djName("  DJ   Shadow \n"), "DJ Shadow");
@@ -120,3 +121,31 @@ for (let i = 0; i < bubbleCap; i++) {
 assert.equal(claimSlot(ends, 200), -1, "full pool drops");
 ends[5] = 150;
 assert.equal(claimSlot(ends, 200), 5, "expired node is reused");
+
+const presence = roomPresence();
+const roster = (...people) => room(host.role, [host, ...people]);
+assert.equal(presence(roster(named), 0), "");
+assert.equal(presence(roster(named, anon), 100), "A listener joined");
+assert.equal(presence(roster(named, anon), 200), "");
+assert.equal(presence(roster(anon), 300), "");
+assert.equal(presence(roster(anon, named), 2700), "");
+assert.equal(presence(roster(anon, { ...named, access: "member" }), 3100), "");
+assert.equal(presence(roster(anon), 3200), "");
+assert.equal(presence(roster(anon), 6200), "Ana left");
+assert.equal(presence(roster(anon), 6500), "");
+assert.equal(presence(undefined, 6700), "");
+assert.equal(presence(roster(anon, named), 6800), "");
+assert.equal(
+  presence(
+    roster(
+      anon,
+      named,
+      person("dj-4", "member", "Ben"),
+      person("dj-5", "member", "Mel"),
+    ),
+    6900,
+  ),
+  "Ben and Mel joined",
+);
+assert.equal(presence(roster(), 7100), "");
+assert.equal(presence(roster(), 10100), "4 people left");

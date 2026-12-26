@@ -1,0 +1,186 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import { parseLayout } from "../src/stage-layout.ts";
+import {
+  toUV,
+  pixels,
+  editZones,
+  dragZones,
+  snapDrag,
+  duplicateLayers,
+  isolate,
+  assignContent,
+} from "../src/visual-geometry.ts";
+
+const orbit = JSON.parse(
+  readFileSync(new URL("../src/stage-orbit.json", import.meta.url)),
+);
+test("Unity UVs start at bottom left and round-trip fractional pixels", () => {
+  assert.deepEqual(toUV([0, 0, 960, 540], orbit.size), [0, 0.5, 0.5, 1]);
+  for (const rect of [
+    ...orbit.zones.map((z) => z.rect),
+    [3.25, 10.5, 220.8, 334.6],
+  ]) {
+    const result = pixels({ uv: toUV(rect, orbit.size) }, orbit.size);
+    result.forEach((n, i) => assert.ok(Math.abs(n - rect[i]) < 1e-9));
+  }
+});
+test("geometry edits replace the other unit and keep the template intact", () => {
+  const next = editZones(orbit, ["tv-1"], { uv: [0, 0.5, 0.1, 1] });
+  assert.equal(next.zones[0].rect, undefined);
+  const moved = dragZones(next, ["tv-1"], 20, 10, false);
+  assert.deepEqual(moved.zones[0].rect, [20, 10, 192, 540]);
+  assert.equal(moved.zones[0].uv, undefined);
+  assert.deepEqual(orbit.zones[0].rect, [0, 0, 344, 774]);
+  assert.equal(moved.zones[1], orbit.zones[1]);
+});
+test("group drags clamp as a unit and resize respects inset and DMX", () => {
+  const moved = dragZones(orbit, ["tv-1", "tv-2"], -100, 900, false);
+  assert.deepEqual(
+    moved.zones.slice(0, 2).map((z) => z.rect),
+    [
+      [0, 306, 344, 774],
+      [352, 306, 344, 774],
+    ],
+  );
+  assert.deepEqual(
+    dragZones(orbit, ["tv-front"], 999, 999, true).zones[4].rect,
+    [1408, 0, 304, 1080],
+  );
+  const inset = editZones(orbit, ["tv-1"], { inset: 5 });
+  assert.deepEqual(
+    dragZones(inset, ["tv-1"], -900, -900, true).zones[0].rect,
+    [0, 0, 20, 20],
+  );
+});
+test("invalid edits never enter undo history and DMX remains black", () => {
+  assert.throws(
+    () => editZones(orbit, ["tv-1"], { rect: [-1, 0, 344, 774] }),
+    /outside/,
+  );
+  assert.throws(() => editZones(orbit, ["dmx"], { content: "show" }), /DMX/);
+  assert.throws(
+    () => editZones(orbit, ["tv-front"], { rect: [1419, 0, 294, 904] }),
+    /DMX/,
+  );
+  assert.throws(
+    () => editZones(orbit, ["tv-1"], { uv: [0, 0.9, 0.1, 0.7] }),
+    /area/,
+  );
+});
+test("isolated previews unfold the front and rejoin both ring pieces in order", () => {
+  const front = parseLayout(isolate(orbit, "tv-front"));
+  assert.deepEqual([front.w, front.h, front.zones[0].rotate], [904, 294, 0]);
+  const ring = parseLayout(isolate(orbit, "ring-b"));
+  assert.deepEqual([ring.w, ring.h], [2368, 84]);
+  assert.deepEqual(
+    ring.zones.map((z) => [z.id, z.x, z.part]),
+    [
+      ["ring-a", 0, 0],
+      ["ring-b", 1184, 1],
+    ],
+  );
+});
+test("content edits preserve private titles, grouping and individual deck order", () => {
+  const ids = ["deck-1", "deck-2", "deck-3", "deck-4"];
+  const grouped = editZones(orbit, ids, { group: "Players", titles: "never" });
+  const clip = assignContent(grouped, ids, "clip", "track.webm");
+  const restored = assignContent(clip, ids, "deck");
+  assert.deepEqual(
+    restored.zones
+      .filter((z) => z.group === "Players")
+      .map((z) => [z.deck, z.titles, z.src]),
+    [3, 1, 2, 4].map((n) => [n, "never", undefined]),
+  );
+  assert.equal(clip.zones[6].src, "track.webm");
+});
+test("matching Orbit media joins by ID even without part metadata and keeps each flip", () => {
+  for (const [kind, file] of [
+    ["clip", "stage.webm"],
+    ["image", "logo.png"],
+  ]) {
+    const pair = assignContent(orbit, ["ring-a", "ring-b"], kind, file);
+    const reversed = editZones(pair, ["ring-a", "ring-b"], (z) => ({
+      part: undefined,
+      parts: undefined,
+      flip: z.id === "ring-a" ? "h" : "v",
+    }));
+    reversed.zones.reverse();
+    const ring = parseLayout(isolate(reversed, "ring-b"));
+    assert.deepEqual(
+      ring.zones.map((z) => [z.id, z.x, z.flip, z.src]),
+      [
+        ["ring-a", 0, "h", file],
+        ["ring-b", 1184, "v", file],
+      ],
+    );
+    const separate = editZones(reversed, ["ring-a"], { src: "other-" + file });
+    assert.deepEqual(
+      isolate(separate, "ring-b").zones.map((z) => z.id),
+      ["ring-b"],
+    );
+    const unrelated = assignContent(reversed, ["tv-1"], kind, file);
+    assert.deepEqual(
+      isolate(unrelated, "tv-1").zones.map((z) => z.id),
+      ["tv-1"],
+    );
+  }
+});
+
+const scene = {
+  name: "Test",
+  size: [800, 400],
+  zones: [
+    {
+      id: "Logo1",
+      rect: [20, 30, 80, 60],
+      content: "image",
+      src: "brand.png",
+      inset: 0,
+      overlay: true,
+      stack: ["mirror", "bloom"],
+      mask: "mask.webm",
+    },
+    { id: "Logo2", rect: [220, 130, 100, 80], content: "blank", inset: 0 },
+  ],
+};
+test("snap moving edges, centers and resize handles, with a free drag override", () => {
+  const drag = (x, y, r = false, t = 6) =>
+    snapDrag(scene, ["Logo1"], x, y, r, t);
+  assert.deepEqual(drag(117, 39).layout.zones[0].rect, [140, 70, 80, 60]);
+  assert.deepEqual(drag(117, 39).guides, [220, 130]);
+  assert.deepEqual(
+    drag(117, 39, false, 0).layout.zones[0].rect,
+    [137, 69, 80, 60],
+  );
+  assert.deepEqual(drag(342, 0).layout.zones[0].rect, [360, 30, 80, 60]);
+  assert.deepEqual(
+    drag(121, 41, true).layout.zones[0].rect,
+    [20, 30, 200, 100],
+  );
+  assert.deepEqual(drag(113, 0).layout.zones[0].rect, [133, 30, 80, 60]);
+  assert.deepEqual(
+    snapDrag(scene, ["Logo1", "Logo2"], -18, -26, false, 6).layout.zones.map(
+      (z) => z.rect,
+    ),
+    [
+      [0, 0, 80, 60],
+      [200, 100, 100, 80],
+    ],
+  );
+});
+test("duplicate in stack order, preserve settings, keep copies independent and protect Orbit", () => {
+  const copy = duplicateLayers(scene, ["Logo2", "Logo1"]);
+  assert.deepEqual(copy.ids, ["Logo3", "Logo4"]);
+  assert.deepEqual(copy.layout.zones[2].rect, [36, 46, 80, 60]);
+  assert.equal(copy.layout.zones[2].mask, "mask.webm");
+  copy.layout.zones[2].stack.pop();
+  assert.equal(scene.zones[0].stack.length, 2);
+  assert.throws(() => duplicateLayers(orbit, ["tv-1"]));
+  assert.throws(() =>
+    duplicateLayers({ ...scene, zones: Array(64).fill(scene.zones[0]) }, [
+      "Logo1",
+    ]),
+  );
+});

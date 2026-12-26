@@ -1,0 +1,104 @@
+.cross .fxSelector {
+  display: flex;
+  align-items: center;
+  flex: 0 1 auto;
+  gap: 5px;
+  height: clamp(19px, 7cqh, 25px);
+  min-height: 0;
+  min-width: 0;
+  width: clamp(96px, 29cqw, 117px);
+  padding: 0 5px;
+  background: #202732;
+  border: 1px solid #394452;
+  border-radius: 5px;
+  color: #bdcddd;
+  white-space: nowrap;
+}
+.fxSelector strong {
+  flex: 1;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 600;
+}
+.fxSelector span {
+  font-size: 0.85em;
+  font-weight: 750;
+  border-right: 1px solid #536173;
+  padding-right: 5px;
+}
+.fxSelector:not([value="off"]) {
+  color: var(--accent);
+  border-color: #367e79;
+  background: #173434;
+}
+.fxSelector:enabled:hover,
+.fxSelector:has(+ :popover-open) {
+  border-color: var(--accent);
+}
+.colorPicker {
+  position: fixed;
+  margin: 0;
+  inset: auto;
+  color: #eef5fc;
+  border: 1px solid #47596b;
+  background: #151d26;
+  border-radius: 9px;
+  box-shadow: 0 10px 36px #0009;
+  width: min(294px, calc(100vw - 12px));
+  max-height: calc(100vh - 12px);
+  padding: 11px;
+  font-size: 13px;
+}
+.colorHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 9px;
+  padding-left: 3px;
+}
+.colorBank {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+}
+.mixer .colorPicker button {
+  height: 38px;
+  display: flex;
+  justify-content: flex-start;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 0 9px;
+  border-radius: 5px;
+  color: #d5deeb;
+  border: 1px solid #364353;
+  background: #212b37;
+}
+.mixer .colorHead button {
+  height: 26px;
+  min-height: 0;
+  padding-inline: 8px;
+  gap: 5px;
+  font-size: 12px;
+}
+.colorBank button svg:first-child {
+  color: #99b4cf;
+}
+.mixer .colorPicker button[aria-pressed="true"] {
+  background: #173b3c;
+  border-color: #46988d;
+  color: var(--accent);
+}
+.colorPicker [aria-pressed="true"] svg:first-child {
+  color: inherit;
+}
+.colorBank button svg:nth-child(2) {
+  margin-left: auto;
+}
+.mixer .colorPicker button:enabled:hover,
+.mixer .colorPicker button:focus-visible {
+  border-color: var(--accent);
+  background: #27414a;
+}

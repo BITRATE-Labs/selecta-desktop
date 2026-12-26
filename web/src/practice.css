@@ -1,4 +1,7 @@
 /* The start screen, before the desktop UI and its styles load. */
+body {
+  margin: 0;
+}
 #start {
   font:
     15px/1.4 "Segoe UI Variable Text",
@@ -8,6 +11,7 @@
   color: #d3dbe6;
   background: #090b0f;
   min-height: 100vh;
+  min-height: 100dvh;
   display: grid;
   place-content: center;
   gap: 16px;
@@ -85,4 +89,26 @@
   border-radius: 3px;
   padding: 6px 12px;
   cursor: pointer;
+}
+
+dialog:has(.webController) {
+  width: min(430px, 92vw);
+}
+.webController {
+  display: grid;
+  gap: 14px;
+}
+.webController label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.webController p {
+  margin: 0;
+}
+.webController small {
+  color: #b6c6d7;
+}
+.webController [role="alert"] {
+  color: #ffb780;
 }

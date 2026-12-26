@@ -68,3 +68,17 @@ assert [(v["key"],v["depth"],v["at"]) for v in ordered["outline"]] == [
 assert ordered["lists"][2]["folder"] == ["Heavy","Liquid"]
 assert ordered["lists"][2]["ids"] == ["rb:1","rb:3","rb:1"]
 print("Native playlist sequence, repeated edits and empty folders passed")
+
+rows["artist"].append({"ID": 8, "Name": "$A7:v1:abcdef123456"})
+rows["content"].extend([
+    {"ID": 7, "Title": "$A7:v1:abcdef123456", "ArtistID": 8,
+     "FolderPath": r"C:\Music\Clear name.wav"},
+    {"ID": 8, "Title": "$A7:v1:abcdef123456", "ArtistID": 8,
+     "FolderPath": "$A7:v1:opaque123456", "BPM": 17500},
+])
+masked = reader["build_index"](fetch)["items"]
+assert masked["rb:7"]["fields"]["Name"] == "Clear name"
+assert masked["rb:8"]["fields"]["Name"] == "Rekordbox track 8"
+assert masked["rb:8"]["fields"]["AverageBpm"] == "175.0"
+assert "$A7:" not in json.dumps(masked)
+assert "XML" in masked["rb:8"]["issue"]

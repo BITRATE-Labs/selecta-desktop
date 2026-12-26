@@ -51,6 +51,8 @@ export type Cue = {
   end?: number | null;
   slot?: number | null;
   kind: string;
+  /** The look an imported cue arrived with. The DJ's own choice wins. */
+  art?: import("./cue-art").CueArt;
 };
 export type SourceFolder = {
   key: string;
@@ -70,6 +72,19 @@ export type Playlist = {
   note?: string;
   warning?: string;
 };
+export function playlistName(
+  lists: readonly Pick<Playlist, "name">[] = [],
+  now = new Date(),
+) {
+  const local = new Date(now.getTime() - now.getTimezoneOffset() * 60_000);
+  const stamp = local.toISOString().slice(0, 19);
+  const names = new Set(lists.map((l) => l.name.toLowerCase()));
+  let name = stamp;
+  for (let n = 2; names.has(name.toLowerCase()); n++)
+    name = stamp + " (" + n + ")";
+  return name;
+}
+
 export type Fields = Record<string, string>;
 export type Imported = {
   fields: Fields;
@@ -79,6 +94,9 @@ export type Imported = {
   issue: string;
 };
 export type Notes = {
+  phrase_anchor?: number | null;
+  primary_drop?: number | null;
+  phrases?: import("./api").PhraseOverride[];
   styles?: Record<string, import("./cue-art").CueArt>;
   manual: boolean;
   pinned: string[];
@@ -98,6 +116,14 @@ export type LinkedLibrary = {
 export const providerNames = {
   serato: "Serato",
   virtualdj: "VirtualDJ",
+  traktor: "Traktor Pro",
+  engine: "Engine DJ",
+  usb: "Rekordbox USB",
+  mixxx: "Mixxx",
+  djay: "djay Pro",
+  itunes: "Apple Music / iTunes",
+  musicbee: "MusicBee",
+  mediamonkey: "MediaMonkey",
 } as const;
 export type Provider = keyof typeof providerNames;
 export const providers = Object.keys(providerNames) as Provider[];
@@ -113,8 +139,15 @@ export function links(catalog: Catalog | undefined) {
 export type Catalog = {
   additions?: import("./playlist-additions").Additions[];
   beatport?: import("./beatport").Shelf;
+  playlist_references?: Record<
+    string,
+    { title?: string; artist?: string; key?: string; bpm?: string }
+  >;
   private_lists?: string[];
+  selecta_links?: Record<string, unknown>;
   private_tracks?: string[];
+  /** Later versions of private files, and linked rows that hold one. */
+  private_from?: Record<string, string>;
   previews_off?: boolean;
   source_paused?: boolean;
   native_ids?: Record<string, { id: string; stamp: string }>;
@@ -167,8 +200,55 @@ export function decorate(lib: Library): Library {
     }
   }
   const songs: Song[] = [...lib.songs];
+  // References are playlist rows only. Never turn one into a local audio ID.
+  const displayed = new Set(songs.map((s) => s.id));
+  const labels = lib.catalog?.playlist_references;
+  for (const list of lib.catalog?.playlists ?? []) {
+    for (const id of list.ids) {
+      if (displayed.has(id)) continue;
+      const label = labels?.[id];
+      if (!id.startsWith("ref:")) {
+        if (label && /^[0-9a-f]{64}$/.test(id)) {
+          displayed.add(id);
+          songs.push({
+            id,
+            path: "",
+            title: label.title || "Missing recording",
+            artist: label.artist || "",
+            key: label.key || "",
+            tagged: !!Number(label.bpm),
+            marks: { bpm: Number(label.bpm) || 120, grid: 0, cue: 0, drop: 0 },
+            unavailable:
+              "Add this recording to your music folders or import a package with audio.",
+          });
+        }
+        continue;
+      }
+      const match = /^ref:(beatport|soundcloud):([1-9]\d{0,18})$/.exec(id);
+      if (!match) continue;
+      displayed.add(id);
+      const [, service, number] = match;
+      const provider = service === "beatport" ? "Beatport" : "SoundCloud";
+      songs.push({
+        id,
+        path: "",
+        title: label?.title || provider + " #" + number,
+        artist: label?.artist || provider,
+        key: label?.key || "",
+        tagged: !!Number(label?.bpm),
+        marks: { bpm: Number(label?.bpm) || 120, grid: 0, cue: 0, drop: 0 },
+        meta:
+          service === "beatport"
+            ? { BeatportID: number }
+            : { SoundCloudID: number },
+        unavailable: provider + " link · No local audio",
+      });
+    }
+  }
   const locked = new Set(lib.catalog?.private_lists);
-  const privateIds = new Set(lib.catalog?.private_tracks);
+  const privateMarks = new Set(lib.catalog?.private_tracks);
+  // Covered by an earlier version, or kept from its private playlist.
+  const covered = new Set(Object.keys(lib.catalog?.private_from ?? {}));
   const privateFromList = new Set(
     [
       ...(lib.catalog?.playlists ?? []),
@@ -207,7 +287,9 @@ export function decorate(lib: Library): Library {
         meta = { ...s.meta, ...source?.fields };
       return {
         ...s,
-        privateTrack: privateIds.has(s.id),
+        privateTrack:
+          privateMarks.has(s.id) ||
+          (covered.has(s.id) && !privateFromList.has(s.id)),
         privateList: privateFromList.has(s.id),
         meta,
         mine: lib.catalog?.local[s.id],
@@ -249,12 +331,33 @@ const minor = [
   "Bm",
 ];
 const major = ["C", "D♭", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B♭", "B"];
+// Each pair shares a tonic. A single key (including the master shortcut)
+// remains an exact match, even when the library uses standard notation.
+export const keyPairs = wheelMinor
+  .map((number, pitch) => ({
+    number,
+    pair: number + "A/" + wheelMajor[pitch] + "B",
+  }))
+  .sort((a, b) => a.number - b.number)
+  .map((x) => x.pair);
+export function filterKeys(key: string) {
+  return key
+    ? (keyPairs.includes(key) ? key.split("/") : [key]).map((k) =>
+        displayKey(k).toLowerCase(),
+      )
+    : null;
+}
 export function displayKey(raw: string, camelot = true, shift = 0) {
   const text = raw.trim();
   const value = text
     .replace(/\s+/g, "")
     .replaceAll("♭", "b")
-    .replaceAll("♯", "#");
+    .replaceAll("♯", "#")
+    // Open Key, as other DJ software tags it. 1m is A minor, or 8A.
+    .replace(
+      /^0?([1-9]|1[0-2])([md])$/,
+      (_, n, mode) => ((+n + 6) % 12) + 1 + (mode === "m" ? "A" : "B"),
+    );
   const wheel = value.match(/^0?([1-9]|1[0-2])([aAbB])$/);
   let pitch, isMinor;
   if (wheel) {

@@ -8,6 +8,7 @@ pub mod input;
 pub mod motion;
 pub mod preferences;
 pub mod session;
+pub mod sharing;
 use anyhow::{Context, Result, bail, ensure};
 use parking_lot::Mutex;
 use preferences::Profile;
@@ -17,12 +18,17 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::{
     collections::VecDeque,
+    path::Path,
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
     },
 };
 
+// The interface looks for the first sentence of these three refusals to offer
+// the way out right there (src/stop-rules.ts). The third is in `Mode::session`.
+pub const STOP_DECKS: &str = "Stop the decks first";
+pub const FINISH_RECORDING: &str = "Finish your recording first. It will be saved in Recordings";
 pub enum Mode {
     Active(Session),
     Review(String, Arc<Mutex<Player>>),
@@ -33,14 +39,25 @@ pub struct ReviewConsent {
     decks: [(Id, u64, u32); DECKS],
 }
 impl Mode {
-    pub fn check_review(&self, consent: Option<&ReviewConsent>) -> Result<()> {
+    /// The review saves an open recording. Without consent, one the DJ started
+    /// only ends when it is the recording to open.
+    pub fn check_review(&self, consent: Option<&ReviewConsent>, root: &Path) -> Result<()> {
         let Some(intent) = consent else {
+            if let Self::Active(s) = self {
+                ensure!(
+                    s.live
+                        .lock()
+                        .recorder
+                        .as_ref()
+                        .is_none_or(|r| r.automatic || r.root == root),
+                    FINISH_RECORDING
+                );
+            }
             return self.replaceable();
         };
         let session = self.session()?;
         let shared = session.status.lock().role != Actor::Solo;
         let live = session.live.lock();
-        ensure!(live.recorder.is_none(), "Stop recording first");
         ensure!(
             intent.shared == shared
                 && intent.decks == live.mix.board.decks.map(|d| (d.id, d.rev, d.starts)),
@@ -52,7 +69,7 @@ impl Mode {
         if let Self::Active(s) = self {
             Ok(s)
         } else {
-            bail!("Review is read-only. Return to practice first")
+            bail!("Go back to the decks first. A review is read-only")
         }
     }
     pub fn review(&self) -> Result<&Arc<Mutex<Player>>> {
@@ -62,14 +79,30 @@ impl Mode {
             bail!("Open a recording first")
         }
     }
+    /// Approval covers the solo decks shown in the prompt, including empty slots.
+    /// Recheck after network admission before replacing the live mixer.
+    pub fn room_switch(&self, v: &Value) -> Result<()> {
+        if v["replaceDecks"].is_null() {
+            return self.replaceable();
+        }
+        let expected: [Option<(Id, u64)>; DECKS] = field(v, "replaceDecks")?;
+        let s = self.session()?;
+        ensure!(
+            s.status.lock().role == Actor::Solo,
+            "Leave the current room first"
+        );
+        let matches =
+            |board: &Board| board.decks.map(|d| d.ready().then_some((d.id, d.rev))) == expected;
+        ensure!(matches(&s.planned()), "The decks changed. Try again.");
+        let live = s.live.lock();
+        ensure!(matches(&live.mix.board), "The decks changed. Try again.");
+        Ok(())
+    }
+    /// Whoever replaces the mixer also saves an open recording.
     pub fn replaceable(&self) -> Result<()> {
         if let Self::Active(s) = self {
             let l = s.live.lock();
-            ensure!(l.recorder.is_none(), "Stop recording first");
-            ensure!(
-                l.mix.board.decks.iter().all(|d| !d.playing),
-                "Pause all playing decks before switching sessions"
-            );
+            ensure!(l.mix.board.decks.iter().all(|d| !d.playing), STOP_DECKS);
         }
         Ok(())
     }
@@ -180,6 +213,8 @@ pub struct Pads {
     #[serde(skip)]
     pub beat_blocked: bool,
     #[serde(skip)]
+    pub last_color_fx: ColorFx,
+    #[serde(skip)]
     pub owners: [u8; DECKS],
 }
 
@@ -231,6 +266,10 @@ pub const JUMPS: [[i16; 8]; 2] = [
 /// host with one stereo output and nothing else: no line inputs, microphone,
 /// file checks or private edits.
 pub trait Platform {
+    /// A deck that only waits for a copy. A newer explicit load may take it.
+    fn copying(&self, _side: usize) -> bool {
+        false
+    }
     /// A file selected from another library is still being checked.
     fn checking(&self, _side: usize) -> bool {
         false
@@ -260,6 +299,8 @@ pub trait Platform {
     fn jumps(&self) -> [[i16; 8]; 2];
     /// The change a hot cue pad makes, or None once a new cue is saved.
     fn hot_cue(&self, i: usize, d: &Deck, pad: usize, shift: bool) -> Result<Option<Change>>;
+    /// A control change was accepted and queued, from any input.
+    fn noted(&self, _m: &Change) {}
 }
 
 pub struct Core {
@@ -296,6 +337,35 @@ pub fn edited(e: &mut Entry, marks: Marks, v: &Value) {
     }
 }
 
+// Older room clients preserve the fader on Select. Check the entire load
+// against the current plan before sending a conventional, revision-bound
+// fader move. The room clock assigns the actual selection revision later.
+fn room_load_mute(
+    mut plan: Board,
+    role: Actor,
+    shared: bool,
+    mut select: Change,
+) -> Result<Option<Change>> {
+    let d = plan.decks[select.side];
+    ensure!(
+        !d.holding && !d.offered,
+        "Release Cue or finish the handoff first"
+    );
+    if select.rev == 0 {
+        select.rev = d
+            .rev
+            .checked_add(1)
+            .context("Selection counter exhausted")?;
+    }
+    select.mute_on_load = false;
+    if shared {
+        plan.apply_shared(role, select)?;
+    } else {
+        plan.apply(role, select)?;
+    }
+    Ok((d.fader != 0.).then(|| Change::new(select.side, Op::Fader, 0.).on(&d)))
+}
+
 impl Core {
     pub fn new(
         lib: Library,
@@ -330,6 +400,7 @@ impl Core {
             p.shift = [false; DECKS];
             p.quant = [false; DECKS];
             p.beat_blocked = false;
+            p.last_color_fx = ColorFx::Off;
         }
         *mode = Mode::Active(session);
     }
@@ -354,7 +425,10 @@ impl Core {
                         phones: mix.phones,
                         levels: mix.levels.take(),
                     };
-                    let leader = usize::from(b.decks[1].playing && !b.decks[0].playing);
+                    let leader = b
+                        .clock_deck()
+                        .or_else(|| b.decks.iter().position(|d| d.playing))
+                        .unwrap_or(0);
                     let wait = b.wait_bars(leader);
                     let drop = std::array::from_fn::<_, DECKS, _>(|i| b.until_drop(i));
                     let plan = mix.forecast().2;
@@ -380,7 +454,8 @@ impl Core {
                                 let d = planned.decks[n];
                                 (d.id, d.rev) != p.links[n]
                                     || !d.ready()
-                                    || d.owner.is_some_and(|a| a != room.role)
+                                    || (d.owner.is_some_and(|a| a != room.role)
+                                        && !room.shared_control())
                             })
                         {
                             p.dual[l] = false;
@@ -400,21 +475,42 @@ impl Core {
                         l.audition.as_ref().and_then(Audition::cue_token),
                     )
                 };
-                let result = json!({"token":token,"view":view,"record":record,"wait":wait,"drop":drop,"room":room,"plan":planned,"late":late,"audition":audition,"cue_preview":cue_preview});
+                let mut result = json!({"token":token,"view":view,"record":record,"wait":wait,"drop":drop,"room":room,"plan":planned,"late":late,"audition":audition,"cue_preview":cue_preview});
+                if room.online
+                    && room.group.as_ref().is_some_and(|g| {
+                        (g.settings.listing.is_some() && g.settings.listed == "Listed")
+                            || (g.settings.listing.is_none()
+                                && matches!(
+                                    g.settings.listed.as_str(),
+                                    "Listener code active" | "Starting listener code"
+                                ))
+                    })
+                    && let Some(id) = selecta_room::stage::public_id(&room.invite)
+                {
+                    result["room"]["public_id"] = json!(id);
+                }
                 (result, Some((room, view.board)))
             }
             Mode::Review(key, p) => {
-                let (cursor, playing, seeks, inspect) = {
+                let (cursor, playing, seeks, inspect, version) = {
                     let p = p.lock();
-                    (p.cursor, p.playing, p.seeks, p.history.inspect(p.cursor))
+                    let h = &p.history;
+                    let inspect = h.inspect(p.cursor);
+                    (p.cursor, p.playing, p.seeks, inspect, h.info.version)
                 };
-                let v = inspect.displayed.unwrap_or(Screen {
+                let mut v = inspect.displayed.unwrap_or(Screen {
                     at: 0,
                     sampled: 0,
                     board: inspect.sound,
                     phones: inspect.row.phones,
                     levels: inspect.row.levels,
                 });
+                // Screens that only showed the decks playing on were left out.
+                if version >= 7 {
+                    let since = cursor.saturating_sub(v.at).min(SCREEN_FRAMES);
+                    v.board.advance(since);
+                    v.levels = inspect.row.levels;
+                }
                 let result = json!({"token":token,"view":v,"review":{"key":key,"cursor":cursor,"playing":playing,"seeks":seeks,"inspect":inspect}});
                 (result, None)
             }
@@ -456,7 +552,10 @@ impl Core {
     // Resolve free slots here, with the same lock as local and native picks.
     // Explicit destinations and approved private shares never move.
     pub fn first_free_deck(&self, host: &dyn Platform, s: &Session) -> Result<(usize, u64)> {
-        let role = s.status.lock().role;
+        let (role, shared) = {
+            let status = s.status.lock();
+            (status.role, status.shared_control())
+        };
         let (live, plan) = {
             let live = s.live.lock();
             (live.mix.board, live.mix.forecast().2)
@@ -467,7 +566,7 @@ impl Core {
                 !host.checking(i)
                     && d.id == Id::default()
                     && live.decks[i].id == Id::default()
-                    && d.owner.is_none_or(|owner| owner == role)
+                    && (shared || d.owner.is_none_or(|owner| owner == role))
                     && !d.playing
                     && !d.holding
                     && !d.jog.moving()
@@ -501,23 +600,27 @@ impl Core {
         approval: Option<(&str, Id)>,
     ) -> Result<()> {
         m = input::tag(m);
+        // Record the grid gesture in the command. Older takes used value zero
+        // for hand-timed edges and must keep their original timing on replay.
+        if matches!(m.op, Op::LoopIn | Op::LoopOut) {
+            m.value = 1.;
+        }
+        if m.op == Op::Seek {
+            m.seek_timeout_ms = Some(self.preferences.get().seek_timeout_ms);
+        }
         ensure!(m.side < DECKS, "Unknown deck");
         ensure!(
             m.op != Op::DetailedParts,
             "Change stem quality from the deck"
         );
         if m.op == Op::Unload {
-            ensure!(
-                s.status.lock().role == Actor::Solo,
-                "Eject is available in solo mode"
-            );
             ensure!(!host.checking(m.side), "Wait for this selection to finish");
             // Permission is for this explicit eject only. Loads, doubles,
             // MIDI and other peers still cannot replace a playing track.
-            if !self.preferences.get().live_eject {
+            let current = s.planned().decks[m.side];
+            if !self.preferences.get().live_eject && m.replace_before != Some(current.rev) {
                 m.value = 0.;
             }
-            let current = s.planned().decks[m.side];
             ensure!(
                 !current.playing || m.value == 1.,
                 "Pause this deck before ejecting"
@@ -540,9 +643,46 @@ impl Core {
                         && marks.grid == entry.marks.grid
                         && marks.bpm == entry.marks.bpm),
             );
-            if m.empty_only {
+            if let Some(before) = m.smart_before {
+                let d = s.planned().decks[m.side];
                 ensure!(
-                    !host.checking(m.side) && !host.line(m.side),
+                    self.preferences.get().smart_load
+                        && d.rev == before
+                        && d.ready()
+                        && !d.holding
+                        && !d.offered
+                        && !d.jog.moving()
+                        && (!d.playing || d.fader == 0.),
+                    "The deck changed. Choose the track again"
+                );
+            }
+            if let Some(before) = m.replace_before {
+                let d = s.planned().decks[m.side];
+                let status = s.status.lock();
+                ensure!(
+                    status.online
+                        && d.rev == before
+                        && d.playing
+                        && d.ready()
+                        && !d.holding
+                        && !d.offered
+                        && !d.jog.moving()
+                        && !m.empty_only
+                        && m.smart_before.is_none()
+                        && (d.owner.is_none()
+                            || d.owner == Some(status.role)
+                            || status.shared_control()),
+                    "Deck changed. Choose the track again."
+                );
+            }
+            if m.empty_only
+                || m.smart_before.is_some()
+                || m.replace_before.is_some()
+                || m.mute_on_load
+            {
+                ensure!(
+                    (!host.checking(m.side) || (!m.empty_only && host.copying(m.side)))
+                        && !host.line(m.side),
                     "This deck is occupied"
                 );
             }
@@ -590,7 +730,7 @@ impl Core {
         if m.op == Op::BeatTarget && m.value == MIC as f64 {
             ensure!(host.mic(), "Assign a local microphone in Audio first");
         }
-        if m.op.linkable() && self.pads.lock().dual[m.side & 1] {
+        if m.side < 4 && m.op.linkable() && self.pads.lock().dual[m.side & 1] {
             let board = s.planned();
             let mut p = self.pads.lock();
             if p.dual[m.side & 1] {
@@ -659,26 +799,76 @@ impl Core {
             );
             ensure!(host.running(), "Open a working audio output first");
         }
-        if m.op.output_setting() && s.status.lock().role == Actor::Solo {
-            let mut planned = s.planned();
-            planned.apply(Actor::Solo, m)?;
+        if m.op.output_setting() {
+            let remember = {
+                let status = s.status.lock();
+                status.role == Actor::Solo
+                    || status.group.as_ref().is_some_and(|g| {
+                        g.people.iter().any(|p| {
+                            p.role == status.role && p.access == selecta_room::stage::Access::Owner
+                        })
+                    })
+            };
+            // A guest's settings stay in the room. Keep only the owner's
+            // own edits, never a whole board touched by another DJ.
+            let mut personal = Board {
+                output: self.preferences.get().output,
+                ..Default::default()
+            };
+            personal.apply(Actor::Solo, m)?;
             s.request(m)?;
-            self.preferences.output(planned.output);
-            Ok(())
+            if remember {
+                self.preferences.output(personal.output);
+            }
         } else if matches!(m.op, Op::Sync | Op::Lock | Op::Assign) {
             // Don't remember a stale press or a gesture on somebody else's deck.
             let mut planned = s.planned();
-            planned.apply(s.status.lock().role, m)?;
+            let status = s.status.lock();
+            if status.shared_control() {
+                planned.apply_shared(status.role, m)?;
+            } else {
+                planned.apply(status.role, m)?;
+            }
+            drop(status);
             s.request(m)?;
             self.preferences.record(m);
-            Ok(())
         } else {
+            // Older room clients understand ordered Pause, Fader and a revision-checked
+            // Select. Never change a live channel until file and privacy checks pass.
+            if m.op == Op::Select
+                && let Some(before) = m.replace_before
+                && s.status.lock().role != Actor::Solo
+            {
+                let d = s.planned().decks[m.side];
+                ensure!(
+                    d.rev == before && d.playing,
+                    "Deck changed. Choose the track again."
+                );
+                s.request(Change::new(m.side, Op::Pause, 0.).on(&d))?;
+                if m.mute_on_load {
+                    s.request(Change::new(m.side, Op::Fader, 0.).on(&d))?;
+                }
+                m.smart_before = m.replace_before.take();
+                m.mute_on_load = false;
+            } else if m.op == Op::Select && m.mute_on_load {
+                let (role, shared) = {
+                    let status = s.status.lock();
+                    (status.role, status.shared_control())
+                };
+                if role.shared() {
+                    if let Some(mute) = room_load_mute(s.planned(), role, shared, m)? {
+                        s.request(mute)?;
+                    }
+                    m.mute_on_load = false;
+                }
+            }
             s.request(m)?;
             if claim_grid {
                 host.claim_grid(m.id);
             }
-            Ok(())
         }
+        host.noted(&m);
+        Ok(())
     }
     pub fn pair(v: &Value) -> Result<[usize; 2]> {
         let pair = if v.get("pair").is_some() {
@@ -694,9 +884,8 @@ impl Core {
     }
     /// The editor's new grid for a loaded edit, sent to the deck. The caller
     /// saves the row with `edited`.
-    pub fn regrid(&self, v: &Value) -> Result<(Id, Marks)> {
+    pub fn regrid(&self, v: &Value) -> Result<catalog::TrackEdit> {
         let id: Id = field(v, "id")?;
-        let marks: Marks = field(v, "marks")?;
         let side: usize = field(v, "side")?;
         let mode = self.mode.lock();
         let s = mode.session()?;
@@ -708,15 +897,26 @@ impl Core {
         );
         let status = s.status.lock().clone();
         ensure!(
-            status.online && (d.owner.is_none() || d.owner == Some(status.role)),
+            status.online
+                && (d.owner.is_none() || d.owner == Some(status.role) || status.shared_control()),
             "Take ownership of the deck first"
         );
-        marks.validate(d.length)?;
+        let edit = catalog::TrackEdit::parse(v, &d)?;
+        let marks = edit.marks;
+        ensure!(
+            edit.phrases.is_none()
+                || (v["rev"].as_u64() == Some(d.rev)
+                    && catalog::supplies_phrases(&status, side, id)),
+            "Only the track supplier can edit phrase markers"
+        );
+        if v["cmd"] == "cues" && marks == d.marks {
+            return Ok(edit);
+        }
         let mut change = Change::new(side, Op::Grid, 0.).on(&d);
         change.marks = Some(marks);
         change.has_grid = Some(d.has_grid == Some(true) || sets_grid(d.marks, marks, v));
         s.request(input::tag(change))?;
-        Ok((id, marks))
+        Ok(edit)
     }
     pub fn phones(&self, v: Value) -> Result<()> {
         let monitor: Monitor = serde_json::from_value(v)?;
@@ -764,7 +964,7 @@ impl Core {
             "Wait for the selected edit to be ready"
         );
         ensure!(
-            d.owner.is_none() || d.owner == Some(status.role),
+            d.owner.is_none() || d.owner == Some(status.role) || status.shared_control(),
             "Your friend owns this deck"
         );
         let next = s.planned().decks[i];
@@ -858,6 +1058,53 @@ impl Core {
         }
         Ok(())
     }
+}
+
+#[test]
+fn room_load_mute_checks_ownership_revision_and_transport_before_moving_a_fader() {
+    let mut board = Board::default();
+    board.decks[1].fader = 1.;
+    let owner = Actor::Dj(1);
+    let other = Actor::Dj(2);
+    let mut select = Change::select(0, Id([42; 32]), Marks::default(), 0);
+    select.mute_on_load = true;
+    let mute = room_load_mute(board, owner, false, select)
+        .unwrap()
+        .unwrap();
+    assert_eq!(mute.op, Op::Fader);
+    board.apply(owner, mute).unwrap();
+    select.rev = 1;
+    select.mute_on_load = false;
+    board.apply(owner, select).unwrap();
+    assert_eq!(board.decks[0].fader, 0.);
+    assert_eq!(board.decks[1].fader, 1.);
+    board
+        .apply(
+            Actor::System,
+            Change::new(0, Op::Ready, 480_000.).on(&board.decks[0]),
+        )
+        .unwrap();
+    board
+        .apply(owner, Change::new(0, Op::Fader, 0.75).on(&board.decks[0]))
+        .unwrap();
+    assert!(board.apply(owner, mute).is_err());
+    select.rev = 0;
+    select.mute_on_load = true;
+    select.smart_before = Some(1);
+    assert!(room_load_mute(board, other, false, select).is_err());
+    let fader = room_load_mute(board, other, true, select).unwrap().unwrap();
+    assert_eq!(fader.rev, 1);
+    assert_eq!(fader.id, board.decks[0].id);
+    select.smart_before = Some(0);
+    assert!(room_load_mute(board, owner, false, select).is_err());
+    board
+        .apply(owner, Change::new(0, Op::Play, 0.).on(&board.decks[0]))
+        .unwrap();
+    for smart in [None, Some(1)] {
+        select.smart_before = smart;
+        assert!(room_load_mute(board, owner, false, select).is_err());
+    }
+    assert_eq!(board.decks[0].fader, 0.75);
 }
 
 #[test]

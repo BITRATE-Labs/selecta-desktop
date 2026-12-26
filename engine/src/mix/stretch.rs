@@ -153,7 +153,7 @@ pub(super) struct Synth {
     bins: Vec<C>,
     work: Vec<C>,
     in_phase: Vec<C>,
-    layers: [percussion::Layer; 3],
+    layers: [percussion::Layer; 4],
     part_window: percussion::PartWindow,
     edge: percussion::Edge,
     grain: Option<grain::Grain>,
@@ -161,6 +161,7 @@ pub(super) struct Synth {
     last_speed: f64,
     drums: Vec<C>,
     vocals: Vec<C>,
+    bass: Vec<C>,
     power: Vec<f32>,
     peaks: Vec<usize>,
     rotation: Vec<C>,
@@ -200,6 +201,7 @@ impl Synth {
             last_speed: 1.,
             drums: vec![C::default(); size],
             vocals: vec![C::default(); size],
+            bass: vec![C::default(); size],
             power: vec![0.; size / 2 + 1],
             peaks: Vec::with_capacity(size / 2),
             rotation: vec![C::default(); size],
@@ -436,6 +438,7 @@ impl Synth {
         offset: usize,
     ) {
         self.expand(head);
+        let mut has_bass = false;
         let cached = self
             .hybrid
             .then(|| self.part_window.read(clip, reader, head.start as usize));
@@ -447,12 +450,18 @@ impl Synth {
             let w = self.plan.window[n];
             self.drums[n] = C::new(v.drums[0], v.drums[1]) * w;
             self.vocals[n] = C::new(v.vocal[0], v.vocal[1]) * w;
+            has_bass |= v.bass != [0.; 2];
+            self.bass[n] = C::new(v.bass[0], v.bass[1]) * w;
             if !self.hybrid && head.first && n >= offset {
                 self.stems[(self.ring + n + self.plan.size - offset) % self.plan.size]
                     .accumulate(v, self.plan.prime[n])
             }
         }
-        for input in [&mut self.drums, &mut self.vocals] {
+        // Instant and legacy pages have no bass estimate. Skip the extra FFT.
+        for input in [&mut self.drums, &mut self.vocals, &mut self.bass]
+            .into_iter()
+            .take(if has_bass { 3 } else { 2 })
+        {
             self.plan
                 .forward
                 .process_with_scratch(input, &mut self.scratch);
@@ -469,6 +478,9 @@ impl Synth {
         if self.hybrid {
             self.harmonic_window(head, 1, offset);
             self.harmonic_window(head, 2, offset);
+            if has_bass {
+                self.harmonic_window(head, 3, offset);
+            }
             return;
         }
         for n in offset..self.plan.size {
@@ -477,6 +489,7 @@ impl Synth {
             let e = parts::Estimate {
                 drums: [a.re, a.im],
                 vocal: [b.re, b.im],
+                bass: [self.bass[n].re, self.bass[n].im],
             };
             self.stems[(self.ring + n + self.plan.size - offset) % self.plan.size]
                 .accumulate(e, self.plan.window[n] / (3. * self.plan.size as f32));

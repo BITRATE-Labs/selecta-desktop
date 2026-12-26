@@ -1,4 +1,8 @@
 use super::*;
+#[path = "health_tests.rs"]
+mod health_tests;
+#[path = "playing_seek_tests.rs"]
+mod playing_seek_tests;
 const OWNER: Actor = Actor::Dj(1);
 const FRIEND: Actor = Actor::Dj(2);
 fn room() -> Clock {
@@ -48,6 +52,7 @@ fn publish(c: &mut Clock, key: Key, ready: std::ops::Range<usize>) -> Result<()>
             id,
             frames: 48 * PAGE,
             peaks: vec![],
+            audio: None,
         },
     )?;
     c.ack(who, key, usize::MAX, id)?;
@@ -67,13 +72,13 @@ fn publish(c: &mut Clock, key: Key, ready: std::ops::Range<usize>) -> Result<()>
             .get_mut(&who)
             .unwrap()
             .issued
-            .insert((key, index));
+            .insert((key, index), c.now);
         c.upload(who, b, digest)?;
         c.participants
             .get_mut(&other)
             .unwrap()
             .receiving
-            .insert((key, index));
+            .insert((key, index), c.now);
         c.ack(other, key, index, digest)?;
     }
     c.apply_ready();
@@ -85,10 +90,87 @@ fn act(c: &mut Clock, who: Actor, side: usize, op: Op, x: f64) -> Result<()> {
         who,
         Msg::Action {
             ticket,
-            m: Box::new(Change::new(side, op, x).on(&c.board.decks[side])),
+            m: Box::new(Change {
+                seek_timeout_ms: (op == Op::Seek).then_some(2000),
+                ..Change::new(side, op, x).on(&c.board.decks[side])
+            }),
             card: None,
         },
     )
+}
+#[test]
+fn eight_distinct_decks_play_on_one_room_clock() -> Result<()> {
+    let mut c = room();
+    for i in 0..DECKS {
+        let who = if i % 2 == 0 { OWNER } else { FRIEND };
+        let key = select(&mut c, who, i, (i + 1) as u8)?;
+        publish(&mut c, key, 0..12)?;
+        act(&mut c, who, i, Op::Play, 0.)?;
+    }
+    c.advance(960)?;
+    for (i, deck) in c.board.decks.iter().enumerate() {
+        assert_eq!(deck.id, Id([(i + 1) as u8; 32]));
+        assert!(deck.playing && deck.pos == 960.);
+    }
+    Ok(())
+}
+
+#[test]
+fn cue_maps_belong_to_the_selection_even_when_audio_is_cached() -> Result<()> {
+    let mut c = room();
+    let key = select(&mut c, OWNER, 0, 41)?;
+    select(&mut c, FRIEND, 1, 41)?;
+    publish(&mut c, key, 0..12)?;
+    let publish = |rev| Manage::DeckCues {
+        side: 1,
+        id: Id([41; 32]),
+        rev,
+        points: DeckCues {
+            grid_origin: Some(GridOrigin::Provider),
+            phrases: None,
+            primary_drop: None,
+            saved: vec![(100, Some(1), None)],
+            auto: vec![(200, CueKind::Drop, Some(220))],
+        },
+    };
+    let rev = c.board.decks[1].rev;
+    assert!(c.manage(OWNER, publish(rev)).is_err());
+    assert!(c.manage(FRIEND, publish(rev + 1)).is_err());
+    let mut invalid = publish(rev);
+    if let Manage::DeckCues { points, .. } = &mut invalid {
+        points.auto[0].2 = Some(48 * PAGE);
+    }
+    assert!(c.manage(FRIEND, invalid).is_err());
+    c.manage(FRIEND, publish(rev))?;
+    assert!(c.loading(0).unwrap().deck_cues.is_none());
+    let report = c.loading(1).unwrap();
+    assert_eq!(report.cue_source, Some(FRIEND));
+    assert_eq!(report.deck_cues.unwrap().saved[0].1, Some(1));
+    select(&mut c, FRIEND, 1, 42)?;
+    assert!(c.loading(1).unwrap().deck_cues.is_none());
+    assert!(c.manage(FRIEND, publish(rev)).is_err());
+    Ok(())
+}
+
+#[test]
+fn loader_stays_with_each_selection_when_audio_is_shared() -> Result<()> {
+    let mut c = room();
+    c.participants.get_mut(&OWNER).unwrap().person.name = "Ada".into();
+    c.participants.get_mut(&FRIEND).unwrap().person.name = "Bea".into();
+    let key = select(&mut c, OWNER, 0, 41)?;
+    assert_eq!(select(&mut c, FRIEND, 1, 41)?, key);
+    assert_eq!(c.loading(1).unwrap().source, OWNER);
+    act(&mut c, OWNER, 0, Op::Release, 0.)?;
+    act(&mut c, FRIEND, 0, Op::Claim, 0.)?;
+    let first = serde_json::to_value(c.loading(0))?;
+    let second = serde_json::to_value(c.loading(1))?;
+    assert_eq!(first["loaded_by"], "Ada");
+    assert_eq!(second["loaded_by"], "Bea");
+    let mut legacy = second;
+    legacy.as_object_mut().unwrap().remove("loaded_by");
+    let old: Loading = serde_json::from_value(legacy)?;
+    assert!(old.loaded_by.is_empty());
+    Ok(())
 }
 #[test]
 fn two_suppliers_can_leave_at_different_transfer_states() -> Result<()> {
@@ -138,6 +220,7 @@ fn revised_edit_and_seek_preempt_stale_audio_without_arming_play() -> Result<()>
             id: Id([50; 32]),
             frames: 24 * PAGE,
             peaks: vec![],
+            audio: None,
         },
     )?;
     act(&mut c, OWNER, 0, Op::Seek, 24. * PAGE as f64)?;
@@ -243,7 +326,8 @@ fn changing_a_stopped_position_cancels_a_pending_beat_start() -> Result<()> {
 #[test]
 fn a_seek_preempts_spare_traffic_during_the_large_room_cooldown() -> Result<()> {
     assert_eq!(spare_period(2), 0);
-    assert_eq!(spare_period(DECKS), 0);
+    assert_eq!(spare_period(4), 0);
+    assert_eq!(spare_period(8), 384);
     assert_eq!(spare_period(20), 1536);
     assert_eq!(spare_period(usize::MAX), 1920);
     let mut c = room();
@@ -260,6 +344,176 @@ fn a_seek_preempts_spare_traffic_during_the_large_room_cooldown() -> Result<()> 
     assert!(c.participants[&FRIEND].receiving.contains(&(key, 12)));
     assert!(!c.board.decks[0].playing);
     assert!(!c.ready_at(key, 12 * PAGE));
+    Ok(())
+}
+
+// Pages share the path with the clock's pulses. While a DJ's answers are
+// late, only the pages near a playhead still go to it and come from it.
+#[test]
+fn late_timing_holds_background_pages_and_never_urgent_ones() -> Result<()> {
+    let mut c = room();
+    let key = select(&mut c, OWNER, 0, 9)?;
+    publish(&mut c, key, 0..12)?;
+    for j in 12..48 {
+        let b = media::pack(key, j, &vec![[0.; 2]; PAGE]);
+        let digest = media::digest(&b);
+        c.cache.get_mut(&key).unwrap().pages[j] = Some(Page::Packed(b, digest));
+    }
+    let answer = |c: &mut Clock, ms: u64| {
+        c.now += PING;
+        for who in [OWNER, FRIEND] {
+            c.command(who, Msg::Pong(c.now - ms * 48)).unwrap();
+        }
+    };
+    let sent = |c: &mut Clock| {
+        c.distribute().unwrap();
+        c.fill_spare(0);
+        let p = c.participants.get_mut(&FRIEND).unwrap();
+        p.next_spare = 0;
+        let mut pages: Vec<_> = p.receiving.drain().map(|(_, j)| j).collect();
+        pages.sort_unstable();
+        pages
+    };
+    answer(&mut c, 30);
+    assert!(!sent(&mut c).is_empty(), "background pages on a good path");
+    answer(&mut c, 250);
+    assert_eq!(sent(&mut c), [0; 0], "a late answer holds them");
+    // A new playhead's pages still go.
+    let has = c.participants.get_mut(&FRIEND).unwrap().has.get_mut(&key);
+    has.unwrap()[..5].fill(false);
+    let urgent = sent(&mut c);
+    assert!(!urgent.is_empty() && urgent.iter().all(|j| *j < 5));
+    let has = c.participants.get_mut(&FRIEND).unwrap().has.get_mut(&key);
+    has.unwrap()[..5].fill(true);
+    answer(&mut c, 30);
+    assert!(!sent(&mut c).is_empty(), "they go on once it is in time");
+    // No answer at all is late too, before the next one arrives.
+    c.now += PING + 20 * 48;
+    assert!(!sent(&mut c).is_empty());
+    c.now += 50 * 48;
+    assert_eq!(sent(&mut c), [0; 0], "an overdue answer holds them");
+    // A path that stays longer becomes the usual one within ten seconds.
+    for _ in 0..20 {
+        answer(&mut c, 250);
+    }
+    assert!(!sent(&mut c).is_empty(), "never held for good");
+    // The supplier's own late answers hold background requests to it.
+    for page in &mut c.cache.get_mut(&key).unwrap().pages[20..] {
+        *page = None;
+    }
+    c.command(OWNER, Msg::Pong(c.now))?;
+    c.now += 1000 * 48;
+    c.distribute()?;
+    c.fill_spare(0);
+    assert_eq!(c.participants[&OWNER].issued.len(), 0);
+    answer(&mut c, 0);
+    c.fill_spare(0);
+    assert_ne!(c.participants[&OWNER].issued.len(), 0);
+    Ok(())
+}
+
+/// Pages on the wire, with their arrival time.
+type Mail = std::collections::BTreeMap<(Actor, Key, usize), u64>;
+/// Send what the clock wants now. FRIEND's pages take `ms`,
+/// or wait while its link is `down`. OWNER's take no time.
+fn deliver(c: &mut Clock, mail: &mut Mail, ms: u64, down: bool) -> Result<()> {
+    c.distribute()?;
+    for who in [OWNER, FRIEND] {
+        let delay = if who == FRIEND { ms * 48 } else { 0 };
+        let p = &c.participants[&who];
+        let wire: Vec<_> = p
+            .issued
+            .iter()
+            .map(|page| (page, true))
+            .chain(p.receiving.iter().map(|page| (page, false)))
+            .map(|(&(key, page), up)| (key, page, up))
+            .collect();
+        for (key, page, up) in wire {
+            let due = *mail.entry((who, key, page)).or_insert(c.now + delay);
+            if c.now < due || down && who == FRIEND {
+                continue;
+            }
+            mail.remove(&(who, key, page));
+            let b = media::pack(key, page, &vec![[0.125, -0.5]; PAGE]);
+            let digest = media::digest(&b);
+            if up {
+                c.upload(who, b, digest)?;
+            } else {
+                c.ack(who, key, page, digest)?;
+            }
+        }
+    }
+    Ok(())
+}
+fn late(c: &mut Clock) -> Result<()> {
+    c.now += u64::from(RATE);
+    for ms in [30, 250] {
+        c.command(FRIEND, Msg::Pong(c.now - ms * 48))?;
+        c.now += PING;
+    }
+    Ok(())
+}
+
+// The clock pauses a deck for the whole room when a DJ runs out of pages. A
+// late DJ must still hold enough of a playing deck to outlast a stall, as
+// its receiver and as its supplier.
+#[test]
+fn a_late_dj_keeps_a_playing_deck_through_a_two_second_stall() -> Result<()> {
+    for source in [OWNER, FRIEND] {
+        let mut c = room();
+        late(&mut c)?;
+        // The same track also waits on a stopped deck.
+        let key = select(&mut c, source, 0, 9)?;
+        select(&mut c, source, 1, 9)?;
+        publish(&mut c, key, 0..5)?;
+        act(&mut c, source, 1, Op::Play, 0.)?;
+        assert!(c.board.decks[1].playing);
+        let mut mail = Mail::new();
+        for ms in (0..5000).step_by(20) {
+            let down = ms >= 3000;
+            if ms % 500 == 0 && !down {
+                c.command(FRIEND, Msg::Pong(c.now - 250 * 48))?;
+            }
+            deliver(&mut c, &mut mail, 250, down)?;
+            if ms == 3000 {
+                let far = c.cache[&key].loaded(40) && c.participants[&FRIEND].has(key, 40);
+                assert!(!far, "the rest of the track still waits");
+            }
+            c.advance(c.now + 960)?;
+            assert!(c.board.decks[1].playing, "paused at {ms} ms");
+        }
+    }
+    Ok(())
+}
+
+// Nobody can strike a pad until everyone has all of it.
+#[test]
+fn late_timing_does_not_hold_a_pad() -> Result<()> {
+    for source in [OWNER, FRIEND] {
+        let mut c = room();
+        late(&mut c)?;
+        let cut = SampleCut {
+            source: Id([45; 32]),
+            start: 0,
+            end: 48 * PAGE as u32,
+        };
+        c.command(
+            source,
+            Msg::Assign {
+                ticket: 1,
+                index: 0,
+                previous: None,
+                sample: Some((cut, "Phrase".into())),
+            },
+        )?;
+        let key = c.samples[0].key;
+        publish(&mut c, key, 0..0)?;
+        let mut mail = Mail::new();
+        for _ in 0..100 {
+            deliver(&mut c, &mut mail, 0, false)?;
+        }
+        assert!(c.room_pads()[0].ready);
+    }
     Ok(())
 }
 
@@ -356,6 +610,44 @@ fn a_blocked_sample_needs_a_new_press_and_the_exact_cut() -> Result<()> {
     Ok(())
 }
 #[test]
+fn spare_transfer_fills_the_predicted_stem_context_before_the_background_sweep() {
+    let n = 200 * PAGE;
+    let mut hints = [None; 8];
+    hints[0] = Some(132 * PAGE);
+    let pages: Vec<_> = spare_pages(n, 0, Marks::default(), hints).collect();
+    let background = pages.iter().position(|&p| p == 60).unwrap();
+    assert_eq!(pages[0], 0);
+    // Pages 120 through 143 form chunk 5, with 0.9s of context either side.
+    assert!((116..148).all(|p| pages[..background].contains(&p)));
+    assert!((0..200).all(|p| pages.contains(&p)));
+    assert!(pages.iter().all(|&p| p < 200));
+}
+#[test]
+fn reports_disjoint_audio_without_marking_gaps_ready() {
+    let (count, ranges) = coverage(9 * PAGE + 7, |i| matches!(i, 0..=2 | 7..=9));
+    assert_eq!(count, 6);
+    assert_eq!(ranges, [[0, 3 * PAGE], [7 * PAGE, 9 * PAGE + 7]]);
+    let (count, ranges) = coverage(300 * PAGE, |i| i % 2 == 1);
+    assert_eq!(count, 150);
+    assert_eq!(ranges.len(), 64);
+    assert!(ranges.iter().all(|[a, b]| b - a == PAGE));
+}
+#[test]
+fn predictors_never_claim_urgent_credits_or_jump_the_playing_guard() -> Result<()> {
+    let mut c = room();
+    let key = select(&mut c, OWNER, 0, 63)?;
+    publish(&mut c, key, 0..8)?;
+    act(&mut c, OWNER, 0, Op::Play, 0.)?;
+    c.aims[0].hints[0] = Some(35 * PAGE);
+    let needs = c.priority();
+    assert_eq!(needs[0].page, 0);
+    assert!(needs[0].urgent);
+    assert!(needs.iter().any(|n| n.page == 35 && !n.urgent));
+    assert!(needs.iter().any(|n| n.page == 34 && !n.urgent));
+    assert!(needs.iter().any(|n| n.page == 39 && !n.urgent));
+    Ok(())
+}
+#[test]
 fn a_listener_without_the_audio_never_holds_up_a_deck() -> Result<()> {
     let mut c = room();
     let key = select(&mut c, OWNER, 0, 60)?;
@@ -377,6 +669,7 @@ fn a_listener_without_the_audio_never_holds_up_a_deck() -> Result<()> {
     );
     assert!(c.ready_at(key, 0));
     assert!(c.loading(0).unwrap().waiting_on.is_empty());
+    assert_eq!(c.loading(0).unwrap().available_ranges, [[0, 48 * PAGE]]);
     act(&mut c, OWNER, 0, Op::Play, 0.)?;
     for n in 1..=8 {
         c.advance((n * PAGE) as u64)?
@@ -385,5 +678,432 @@ fn a_listener_without_the_audio_never_holds_up_a_deck() -> Result<()> {
     // A DJ without the audio still holds it up.
     c.participants.get_mut(&listener).unwrap().person.access = Access::Member;
     assert!(!c.ready_at(key, 0));
+    assert!(c.loading(0).unwrap().available_ranges.is_empty());
+    Ok(())
+}
+
+#[test]
+fn studio_requires_all_live_clients_and_matching_regions() -> Result<()> {
+    let mut c = room();
+    let key = select(&mut c, OWNER, 0, 5)?;
+    publish(&mut c, key, 0..48)?;
+    c.distribute()?;
+    let d = c.board.decks[0];
+    assert!(d.ready());
+    let report = |stamp| {
+        Msg::Studio(StudioReport {
+            side: 0,
+            id: d.id,
+            rev: d.rev,
+            first: 0,
+            regions: [
+                Some(Id([stamp; 32])),
+                Some(Id([7; 32])),
+                None,
+                None,
+                None,
+                None,
+            ],
+        })
+    };
+    c.command(OWNER, report(6))?;
+    c.refresh_studio()?;
+    assert!(c.board.decks[0].detail.is_none());
+    c.command(FRIEND, report(8))?;
+    c.refresh_studio()?;
+    assert!(c.board.decks[0].detail.is_none());
+    c.command(FRIEND, report(6))?;
+    c.refresh_studio()?;
+    assert_eq!(
+        c.board.decks[0].detail,
+        Some(detail::Span { from: 0, until: 2 })
+    );
+    assert_eq!(c.board.decks[0].owner, d.owner);
+    let seq = c.seq;
+    c.refresh_studio()?;
+    assert_eq!(c.seq, seq);
+    let history = c.journal.back().unwrap().instant_history();
+    assert!(history.event.board.decks[0].detail.is_none());
+    assert!(history.event.change.detail.is_none());
+    assert!(
+        c.journal.back().unwrap().event.board.decks[0]
+            .detail
+            .is_some()
+    );
+    let guest = Actor::Dj(3);
+    c.participants.insert(
+        guest,
+        Peer {
+            person: Person {
+                role: guest,
+                connected: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    );
+    c.refresh_studio()?;
+    assert!(c.board.decks[0].detail.is_none());
+    c.participants.remove(&guest);
+    c.refresh_studio()?;
+    assert!(c.board.decks[0].detail.is_some());
+    c.participants.get_mut(&FRIEND).unwrap().studio[0] = None;
+    c.refresh_studio()?;
+    assert!(c.board.decks[0].detail.is_none());
+    Ok(())
+}
+#[test]
+fn buffer_hints_belong_to_one_current_deck_and_supplier() -> Result<()> {
+    let mut c = room();
+    let key = select(&mut c, OWNER, 0, 5)?;
+    publish(&mut c, key, 0..7)?;
+    let d = c.board.decks[0];
+    let hints = |rev| Msg::BufferHints {
+        side: 0,
+        id: d.id,
+        rev,
+        positions: [Some(PAGE * 36); 8],
+    };
+    c.command(FRIEND, hints(d.rev))?;
+    c.command(OWNER, hints(d.rev + 1))?;
+    assert_eq!(c.aims[0].hints, [None; 8]);
+    c.command(OWNER, hints(d.rev))?;
+    assert_eq!(c.aims[0].hints[0], Some(PAGE * 36));
+    select(&mut c, OWNER, 0, 6)?;
+    assert_eq!(c.aims[0].hints, [None; 8]);
+    Ok(())
+}
+
+#[test]
+fn ejecting_frees_the_deck_and_its_audio_for_the_room() {
+    let mut c = room();
+    let key = select(&mut c, OWNER, 1, 7).unwrap();
+    let change = Change::new(1, Op::Unload, 0.).on(&c.board.decks[1]);
+    let eject = |ticket| Msg::Action {
+        ticket,
+        m: Box::new(change),
+        card: None,
+    };
+    assert!(c.command(FRIEND, eject(5)).is_err());
+    assert_eq!(c.tracks[1], Some(key), "a refused eject changes nothing");
+    c.command(OWNER, eject(6)).unwrap();
+    assert!(c.tracks[1].is_none() && !c.cache.contains_key(&key));
+    assert_eq!(c.board.decks[1].owner, None);
+    // The others get the emptied board in the ordinary commit.
+    let sent = c.journal.back().unwrap();
+    assert!(sent.slots[1].is_none() && sent.event.board == c.board);
+    select(&mut c, FRIEND, 1, 8).unwrap();
+}
+
+#[test]
+fn shared_load_requires_matching_consent_and_keeps_requester_in_control() {
+    let mut c = room();
+    let id = Id([44; 32]);
+    let approve = |ticket, side, id| Msg::LibraryApproval {
+        ticket,
+        requester: FRIEND,
+        side,
+        card: Box::new(Card {
+            id,
+            ..Default::default()
+        }),
+        marks: Box::default(),
+        has_grid: false,
+    };
+    assert!(c.command(OWNER, approve(1, 1, id)).is_err());
+    c.command(FRIEND, Msg::LibraryRequest(OWNER, 1, id, 0))
+        .unwrap();
+    assert!(c.command(OWNER, approve(2, 0, id)).is_err());
+    assert!(c.command(OWNER, approve(3, 1, Id([45; 32]))).is_err());
+    assert!(c.tracks[1].is_none());
+    c.command(OWNER, approve(4, 1, id)).unwrap();
+    assert_eq!(c.board.decks[1].owner, Some(FRIEND));
+    assert_eq!(c.cache[&c.tracks[1].unwrap()].source, OWNER);
+    assert!(c.command(OWNER, approve(5, 1, id)).is_err());
+    c.settings.open_control = false;
+    assert!(
+        c.command(OWNER, Msg::LibraryRequest(FRIEND, 1, id, 1))
+            .is_err()
+    );
+    c.command(FRIEND, Msg::LibraryRequest(OWNER, 0, id, 0))
+        .unwrap();
+    select(&mut c, FRIEND, 0, 46).unwrap();
+    assert!(c.command(OWNER, approve(6, 0, id)).is_err());
+    c.command(FRIEND, Msg::LibraryRequest(OWNER, 2, id, 0))
+        .unwrap();
+    c.now += 30 * RATE as u64;
+    assert!(c.command(OWNER, approve(7, 2, id)).is_err());
+}
+
+#[test]
+fn library_channel_excludes_listeners_legacy_and_spoofed_senders() {
+    let mut c = room();
+    let send = || Msg::Library(FRIEND, "[]".into());
+    c.command(OWNER, send()).unwrap();
+    assert!(c.command(FRIEND, send()).is_err());
+    assert!(
+        c.command(OWNER, Msg::Library(FRIEND, " ".repeat(65537)))
+            .is_err()
+    );
+    for actor in [OWNER, FRIEND] {
+        c.participants.get_mut(&actor).unwrap().person.access = Access::Listener;
+        assert!(c.command(OWNER, send()).is_err());
+        let p = &mut c.participants.get_mut(&actor).unwrap().person;
+        p.access = Access::Member;
+        p.build.network.minor = 11;
+        assert!(c.command(OWNER, send()).is_err());
+        c.participants.get_mut(&actor).unwrap().person.build = Build::default();
+    }
+}
+
+#[test]
+fn phrase_snapshots_use_the_verified_track_bounds_and_keep_explicit_silence() -> Result<()> {
+    let mut c = room();
+    let key = select(&mut c, FRIEND, 1, 41)?;
+    publish(&mut c, key, 0..12)?;
+    let rev = c.board.decks[1].rev;
+    let send = |phrases: serde_json::Value| Manage::DeckCues {
+        side: 1,
+        id: Id([41; 32]),
+        rev,
+        points: serde_json::from_value(serde_json::json!({
+            "saved": [], "auto": [], "phrases": phrases,
+        }))
+        .unwrap(),
+    };
+    let marker = |at: usize, bass: usize| serde_json::json!({"at":at, "kind":"drop", "origin":"manual", "bass_at":bass});
+    let valid = serde_json::json!([marker(0, 6), marker(1, 7)]);
+    let mut update = send(valid.clone());
+    if let Manage::DeckCues { points, .. } = &mut update {
+        points.primary_drop = Some(2);
+    }
+    assert!(c.manage(FRIEND, update.clone()).is_err());
+    if let Manage::DeckCues { points, .. } = &mut update {
+        points.primary_drop = Some(0);
+    }
+    c.manage(FRIEND, update)?;
+    let before = serde_json::to_value(c.loading(1))?;
+    assert_eq!(before["deck_cues"]["phrases"], valid);
+    assert_eq!(before["cue_rev"], rev);
+    assert_eq!(before["deck_cues"]["primary_drop"], 0);
+    for invalid in [
+        serde_json::json!([marker(0, 48 * PAGE)]),
+        serde_json::json!([marker(48 * PAGE, 48 * PAGE + 1)]),
+        serde_json::json!([marker(10, 9)]),
+        serde_json::json!([marker(10, 11), marker(0, 2)]),
+        serde_json::json!([{"at":0,"kind":"hype","origin":"manual","bass_at":5}]),
+        serde_json::json!(vec![marker(0, 1); 1025]),
+    ] {
+        assert!(c.manage(FRIEND, send(invalid)).is_err());
+    }
+    assert_eq!(
+        serde_json::to_value(c.loading(1))?["deck_cues"],
+        before["deck_cues"]
+    );
+    c.manage(FRIEND, send(serde_json::json!([])))?;
+    assert_eq!(
+        serde_json::to_value(c.loading(1))?["deck_cues"]["phrases"],
+        serde_json::json!([])
+    );
+    Ok(())
+}
+
+#[test]
+fn downgrade_preserves_late_manual_markers_and_delayed_drops() -> Result<()> {
+    let mut rows: Vec<_> = (0..140)
+        .map(|at| PhraseMarker {
+            at,
+            kind: PhraseKind::Phrase,
+            origin: Origin::Estimated,
+            bass_at: None,
+        })
+        .collect();
+    rows[138].kind = PhraseKind::Build;
+    rows[138].origin = Origin::Manual;
+    rows[139].kind = PhraseKind::Drop;
+    rows[139].origin = Origin::Detected;
+    rows[139].bass_at = Some(141);
+    let mut points = DeckCues {
+        phrases: Some(rows),
+        primary_drop: Some(139),
+        ..Default::default()
+    };
+    points.downgrade();
+    assert_eq!(points.auto.len(), 128);
+    assert_eq!(
+        points.auto[126..],
+        [
+            (138, CueKind::Change, None),
+            (139, CueKind::Drop, Some(141))
+        ]
+    );
+    let wire = serde_json::to_value(&points)?;
+    assert!(wire.get("phrases").is_none() && wire.get("primary_drop").is_none());
+    let legacy: DeckCues = serde_json::from_value(wire)?;
+    assert_eq!(legacy.auto, points.auto);
+    Ok(())
+}
+// A guest that joins at "now" (Hello::skip) replays only its preroll: it gets
+// the last board before that and what follows, not the whole set.
+#[test]
+fn a_skip_join_receives_only_the_journal_tail() -> Result<()> {
+    health_tests::listen();
+    let mut c = room();
+    let span = 27 * 60 * u64::from(RATE);
+    for i in 1..=200 {
+        c.advance(i * span / 200)?;
+        c.commit(Actor::System, Change::new(0, Op::Headroom, (i % 2) as f64))?;
+    }
+    c.advance(span + u64::from(RATE))?;
+    let mut history = |skip| -> Result<Vec<Move>> {
+        let who = Actor::Dj(3);
+        let (mut port, sent) = Port::queued(false, Build::default(), 0)?;
+        port.skip = skip;
+        let peer = Peer {
+            person: Person {
+                role: who,
+                connected: true,
+                ..Default::default()
+            },
+            ports: Channel {
+                control: Some(port),
+                bulk: None,
+            },
+            ..Default::default()
+        };
+        c.participants.insert(who, peer);
+        c.admit();
+        c.participants.remove(&who);
+        let mut moves = vec![];
+        for b in sent.try_iter() {
+            if let Msg::History(mut part) = serde_json::from_slice(&b)? {
+                moves.append(&mut part)
+            }
+        }
+        Ok(moves)
+    };
+    let all = history(false)?;
+    let tail = history(true)?;
+    assert_eq!(all.len(), c.journal.len());
+    assert_eq!(tail.len(), 1, "the board before the preroll, no older");
+    assert!(tail[0].event.at + PAGE as u64 <= c.now);
+    assert_eq!(tail[0].event.seq, c.seq);
+    health_tests::line("with 1 of 200 moves, ");
+    health_tests::line("with 200 of 200 moves, ");
+    Ok(())
+}
+
+#[test]
+fn an_own_copy_ends_the_download_only_when_the_hash_matches() -> Result<()> {
+    const OLD: Actor = Actor::Dj(3);
+    let mut c = room();
+    c.participants.insert(OLD, Peer::default());
+    let mut lanes = vec![];
+    for (who, minor) in [(OWNER, 16), (FRIEND, 16), (OLD, 15)] {
+        let mut build = Build::default();
+        build.network.minor = minor;
+        let (control, sent) = Port::queued(false, build.clone(), 0)?;
+        let p = c.participants.get_mut(&who).unwrap();
+        p.person = Person {
+            role: who,
+            live: true,
+            connected: true,
+            build,
+            ..Default::default()
+        };
+        p.ports.control = Some(control);
+        lanes.push(sent);
+    }
+    let told = |lane: &Arc<socket::Outbox>| {
+        let decoded = |b: &Bytes| b.starts_with(b"{\"Decoded\"");
+        lane.try_iter().filter(decoded).count()
+    };
+    let key = select(&mut c, OWNER, 0, 41)?;
+    let (audio, wrong) = (Id([1; 32]), Id([2; 32]));
+    c.command(OWNER, Msg::Decoded(key, audio))?;
+    assert!(c.cache[&key].spec.is_none(), "nothing to describe yet");
+    publish(&mut c, key, 0..12)?;
+    // A guest cannot name the hash, and an unknown track is no error.
+    c.command(FRIEND, Msg::Decoded(key, audio))?;
+    c.command(FRIEND, Msg::Decoded(99, audio))?;
+    assert!(!c.cached_by(FRIEND, key, 12) && !c.cached_by(OLD, key, 0));
+    c.command(OWNER, Msg::Decoded(key, audio))?;
+    c.command(OWNER, Msg::Decoded(key, wrong))?;
+    let counts: Vec<_> = lanes.iter().map(told).collect();
+    assert_eq!(counts, [0, 1, 0], "once, and never to a 2.15 peer");
+    c.command(FRIEND, Msg::Decoded(key, wrong))?;
+    assert!(!c.cached_by(FRIEND, key, 12));
+    c.command(FRIEND, Msg::Decoded(key, audio))?;
+    assert!((0..48).all(|i| c.cached_by(FRIEND, key, i)));
+    assert!(!c.cached_by(OLD, key, 0), "the others still download");
+    // The clock's own copy still decides what is ready.
+    assert!(!c.all_have(key, 12, false));
+
+    // The clock moves to that guest. It has its own copy to give, but the new
+    // clock only counts what this one had, until it is told again.
+    c.participants
+        .get_mut(&OLD)
+        .unwrap()
+        .has
+        .insert(key, (0..48).map(|i| i < 12).collect());
+    c.apply_ready();
+    let edits = c.describe_audio()?;
+    assert_eq!(edits[0].covered, [[0, 12]]);
+    let spec = c.cache[&key].spec.clone().unwrap();
+    let clip = Clip::paged(spec.id, spec.frames, vec![])?;
+    clip.adopt(Arc::new(Clip::new(
+        spec.id,
+        vec![[0.125, -0.5]; spec.frames],
+    )))?;
+    let mut next = room();
+    next.tracks = c.tracks;
+    next.inherit_audio(
+        edits,
+        &rejoin::Clips::from([(key, Arc::new(clip))]),
+        &HashMap::from([(key, spec)]),
+    )?;
+    let same = media::pack(key, 5, &vec![[0.125, -0.5]; PAGE]);
+    assert_eq!(next.cache[&key].bytes(key, 5), same);
+    assert!(!next.cached_by(FRIEND, key, 12));
+    next.command(FRIEND, Msg::Decoded(key, audio))?;
+    assert!((0..48).all(|i| next.cached_by(FRIEND, key, i)));
+
+    // Another supplier finishes the track. No hash is sure to fit all of it.
+    c.participants.get_mut(&FRIEND).unwrap().has.clear();
+    c.depart(OWNER);
+    select(&mut c, OLD, 1, 41)?;
+    assert_eq!(c.cache[&key].source, OLD);
+    c.command(OLD, Msg::Decoded(key, audio))?;
+    c.command(FRIEND, Msg::Decoded(key, audio))?;
+    assert!(!c.cached_by(FRIEND, key, 12));
+    Ok(())
+}
+
+// 0.7.12 holds at most 32 pages and leaves the room when asked for more. It
+// also sends the pages of a track that is no longer there.
+#[test]
+fn quick_loads_never_ask_an_older_app_for_more_pages_than_its_queue_holds() -> Result<()> {
+    for minor in [15, 16] {
+        let mut c = room();
+        let p = c.participants.get_mut(&OWNER).unwrap();
+        p.person.build.network.minor = minor;
+        let old = select(&mut c, OWNER, 0, 1)?;
+        publish(&mut c, old, 0..0)?;
+        c.distribute()?;
+        let asked = c.participants[&OWNER].issued.len();
+        assert!(asked >= media::LEAD);
+        for stamp in 2..12 {
+            let next = select(&mut c, OWNER, 0, stamp)?;
+            let left = c.participants[&OWNER].issued.len();
+            assert_eq!(left == 0, minor == 16, "2.{minor}: {left}");
+            publish(&mut c, next, 0..0)?;
+            c.distribute()?;
+            assert!(c.participants[&OWNER].issued.len() <= media::DEPTH);
+        }
+        // Each page of the old track that arrives makes room for a new one.
+        let page = media::pack(old, 0, &[[0.; 2]; PAGE]);
+        c.upload(OWNER, page.clone(), media::digest(&page))?;
+        assert!(!c.participants[&OWNER].issued.contains(&(old, 0)));
+    }
     Ok(())
 }

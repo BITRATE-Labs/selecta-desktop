@@ -79,7 +79,7 @@ export function ControlMap({
                   onChange={(e) => setZone(e.currentTarget.value)}
                 >
                   <option value="">All controls</option>
-                  {["a", "b", "c", "d"].map((k, i) => (
+                  {Array.from("abcdefgh").map((k, i) => (
                     <option key={k} value={k}>
                       Deck {i + 1}
                     </option>

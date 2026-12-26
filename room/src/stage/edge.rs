@@ -13,7 +13,7 @@ use tungstenite::{
 };
 
 /// The relay. Override it at build time with SELECTA_ROOMS_HOST. Selecta
-/// 0.6.x and earlier used selecta-rooms.perkcord-trials.workers.dev.
+/// 0.6.x and earlier used a workers.dev host.
 pub const HOST: &str = match option_env!("SELECTA_ROOMS_HOST") {
     Some(host) => host,
     None => "selecta-rooms.basicbit.net",
@@ -195,6 +195,18 @@ fn configure_sender(tls: &mut rustls::ClientConnection) {
     tls.set_buffer_limit(Some(link::PACKET_LIMIT + MAX_CLIENT_HEADER));
 }
 
+/// Wake regularly to notice local changes while waiting for a message.
+pub(super) fn poll(ws: &Socket) -> Result<()> {
+    let short = Some(Duration::from_millis(200));
+    match ws.get_ref() {
+        #[cfg(not(target_arch = "wasm32"))]
+        MaybeTlsStream::Rustls(tls) => tls.sock.set_read_timeout(short)?,
+        MaybeTlsStream::Plain(s) => s.set_read_timeout(short)?,
+        _ => {}
+    }
+    Ok(())
+}
+
 pub(super) fn guest(room: &str) -> Result<Socket> {
     tls("guest", room, None, None)
 }
@@ -214,6 +226,34 @@ pub struct PublicRoom {
     pub requests: bool,
 }
 impl PublicRoom {
+    fn valid(&self) -> bool {
+        [&self.room, &self.key].into_iter().all(|s| {
+            s.len() == 64
+                && s.bytes()
+                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        })
+    }
+    /// Check the relay result against the same public label displayed by
+    /// Selecta. Ambiguous short labels must never choose the first room.
+    pub fn checked(rooms: Vec<Self>, code: Option<&str>) -> Result<Vec<Self>> {
+        let Some(code) = code else {
+            return Ok(rooms.into_iter().filter(Self::valid).collect());
+        };
+        let code = listener_code(code)?;
+        if rooms.is_empty() {
+            return Ok(rooms);
+        }
+        ensure!(
+            rooms.len() == 1 && rooms[0].valid(),
+            "Ask for a new listener link"
+        );
+        let prefix = u64::from_str_radix(&rooms[0].room[..10], 16)?;
+        ensure!(
+            prefix % 36u64.pow(6) == u64::from_str_radix(&code, 36)?,
+            "Listener code did not match this room"
+        );
+        Ok(rooms)
+    }
     /// Pass this to the join command instead of a room code.
     pub fn invite(&self) -> String {
         format!("listen/{}/{}", self.room, self.key)
@@ -227,34 +267,68 @@ impl PublicRoom {
     }
 }
 pub fn public_rooms() -> Result<Vec<PublicRoom>> {
+    directory(None)
+}
+fn listener_code(code: &str) -> Result<String> {
+    let value = code.trim();
+    ensure!(
+        value.len() == 6 && value.bytes().all(|c| c.is_ascii_alphanumeric()),
+        "Enter the six letters or numbers of the listener code"
+    );
+    Ok(value.to_ascii_uppercase())
+}
+/// Only short listener labels can be put in the request path. Never send a
+/// DJ's invitation to the directory, even when it was pasted into this field.
+pub fn lookup_listener(code: &str) -> Result<Vec<PublicRoom>> {
+    directory(Some(&listener_code(code)?))
+}
+fn directory(code: Option<&str>) -> Result<Vec<PublicRoom>> {
     #[derive(Deserialize)]
     struct List {
         rooms: Vec<PublicRoom>,
     }
-    let mut ws = open(dial_request("/v1/rooms")?)?;
+    let path = code.map_or_else(
+        || "/v1/rooms".to_owned(),
+        |code| format!("/v1/rooms/{code}"),
+    );
+    let mut ws = open(dial_request(&path)?)?;
     let text = ws.read()?.into_text()?;
     let _ = ws.close(None);
     let list: List = serde_json::from_str(&text).context("Unexpected room list")?;
-    Ok(list
-        .rooms
-        .into_iter()
-        .filter(|r| {
-            r.room.len() == 64
-                && r.key.len() == 64
-                && (r.room.clone() + &r.key)
-                    .bytes()
-                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
-        })
-        .collect())
+    PublicRoom::checked(list.rooms, code)
 }
 
 /// What the room clock asks the relay to show in the public list.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub(super) struct Listing {
+    pub unlisted: bool,
     pub name: String,
     pub dj: String,
     pub listeners: usize,
     pub requests: bool,
+}
+impl Listing {
+    fn announce(&self, admission: Cookie) -> String {
+        // A legacy relay must reject the entire command, never silently
+        // ignore a new flag and publish an owner's unlisted room.
+        let verb = if self.unlisted {
+            "unlisted"
+        } else {
+            "announce"
+        };
+        format!(
+            "{verb} {}",
+            serde_json::json!({
+                "name": self.name,
+                "dj": self.dj,
+                "listeners": self.listeners,
+                "requests": self.requests,
+                "app": crate::version::APP,
+                "network": ROOM.stamp(),
+                "key": hex::encode(listen_key(admission)),
+            })
+        )
+    }
 }
 pub(super) enum Door {
     Rotate(Cookie),
@@ -264,7 +338,8 @@ pub(super) enum Door {
 pub(super) struct Listener {
     admission: Cookie,
     owner: String,
-    socket: Socket,
+    /// `None` until the relay first answers. `listen` keeps trying.
+    socket: Option<Socket>,
     listing: Option<Listing>,
     shown: Option<Listing>,
     status: Arc<Mutex<String>>,
@@ -276,7 +351,37 @@ pub(super) struct Registration {
     pub status: Arc<Mutex<String>>,
 }
 impl Registration {
+    #[cfg(test)]
+    pub(super) fn fixture() -> (Self, Receiver<Door>) {
+        let (change, rx) = crossbeam_channel::unbounded();
+        (
+            Self {
+                change,
+                status: Default::default(),
+            },
+            rx,
+        )
+    }
+    pub(super) fn report(&self, unlisted: bool, enabled: bool) -> String {
+        let status = self.status.lock();
+        if !unlisted {
+            return if status.as_str() == "Listener code active" {
+                String::new()
+            } else {
+                status.clone()
+            };
+        }
+        if !enabled {
+            return "Listener code off".into();
+        }
+        match status.as_str() {
+            "Listener code active" => status.clone(),
+            "" | "Listed" => "Starting listener code".into(),
+            reason => format!("Listener code failed: {reason}"),
+        }
+    }
     pub(super) fn rotate(&self, admission: Cookie) {
+        self.status.lock().clear();
         let _ = self.change.send(Door::Rotate(admission));
     }
     pub(super) fn list(&self, listing: Option<Listing>) {
@@ -286,16 +391,22 @@ impl Registration {
 
 impl Listener {
     pub(super) fn register(admission: Cookie) -> Result<Self> {
-        let owner = hex::encode(random::<32>());
-        let socket = Self::open(admission, &owner)?;
-        Ok(Self {
+        let mut listener = Self::later(admission, hex::encode(random::<32>()));
+        listener.socket = Some(Self::open(admission, &listener.owner)?);
+        Ok(listener)
+    }
+    /// A door that may start offline. A lasting address needs a lasting
+    /// owner too: after a crash the relay then lets the new process replace
+    /// its own abandoned door at once.
+    pub(super) fn later(admission: Cookie, owner: String) -> Self {
+        Self {
             admission,
             owner,
-            socket,
+            socket: None,
             listing: None,
             shown: None,
             status: Default::default(),
-        })
+        }
     }
     fn open(admission: Cookie, owner: &str) -> Result<Socket> {
         let mut ws = tls("lead", &lookup(admission), Some(owner), None)?;
@@ -303,35 +414,40 @@ impl Listener {
             ws.read()? == Message::text("ready"),
             "Room service is starting. Try again"
         );
-        let short = Some(Duration::from_millis(200));
-        match ws.get_ref() {
-            #[cfg(not(target_arch = "wasm32"))]
-            MaybeTlsStream::Rustls(tls) => tls.sock.set_read_timeout(short)?,
-            MaybeTlsStream::Plain(s) => s.set_read_timeout(short)?,
-            _ => {}
-        }
+        poll(&ws)?;
         Ok(ws)
     }
-    pub(super) fn listen(mut self, tx: Sender<socket::Input>) -> Result<Registration> {
+    /// `accept` runs on its own thread for every guest lane, with the socket
+    /// and the address the guest dialed.
+    pub(super) fn listen(
+        mut self,
+        accept: impl Fn(Socket, Cookie) + Clone + Send + 'static,
+    ) -> Result<Registration> {
         let (change, rx) = crossbeam_channel::unbounded::<Door>();
         let status = self.status.clone();
         thread::Builder::new()
             .name("room-door".into())
-            .spawn(move || {
+            .spawn(crate::tagged(move || {
                 let mut backoff = Duration::ZERO;
                 loop {
-                    let next = self.accept(&rx, &tx);
-                    let _ = self.socket.close(None);
-                    self.shown = None;
-                    if let Ok(Some(next)) = next {
-                        self.admission = next;
-                        self.owner = hex::encode(random::<32>());
-                        backoff = Duration::ZERO;
-                    } else if matches!(next, Ok(None)) {
-                        break;
-                    } else {
-                        backoff =
-                            (backoff * 2).clamp(Duration::from_millis(800), Duration::from_secs(8));
+                    // A door that starts closed opens at once.
+                    if self.socket.is_some() {
+                        let next = self.accept(&rx, &accept);
+                        if let Some(mut socket) = self.socket.take() {
+                            let _ = socket.close(None);
+                        }
+                        self.shown = None;
+                        self.status.lock().clear();
+                        if let Ok(Some(next)) = next {
+                            self.admission = next;
+                            self.owner = hex::encode(random::<32>());
+                            backoff = Duration::ZERO;
+                        } else if matches!(next, Ok(None)) {
+                            break;
+                        } else {
+                            backoff = (backoff * 2)
+                                .clamp(Duration::from_millis(800), Duration::from_secs(8));
+                        }
                     }
                     loop {
                         match rx.recv_timeout(backoff) {
@@ -344,21 +460,22 @@ impl Listener {
                             Err(crossbeam_channel::RecvTimeoutError::Timeout) => (),
                         }
                         if let Ok(socket) = Self::open(self.admission, &self.owner) {
-                            self.socket = socket;
+                            self.socket = Some(socket);
                             break;
                         }
                         backoff =
                             (backoff * 2).clamp(Duration::from_millis(800), Duration::from_secs(8));
                     }
                 }
-            })?;
+            }))?;
         Ok(Registration { change, status })
     }
     fn accept(
         &mut self,
         rx: &Receiver<Door>,
-        tx: &Sender<socket::Input>,
+        accept: &(impl Fn(Socket, Cookie) + Clone + Send + 'static),
     ) -> Result<Option<Cookie>> {
+        let socket = self.socket.as_mut().context(DOWN)?;
         let mut sent = Instant::now();
         let mut heard = sent;
         loop {
@@ -372,23 +489,17 @@ impl Listener {
             // directory 30 seconds after the last one.
             let changed = self.listing != self.shown;
             if changed || sent.elapsed() >= Duration::from_secs(10) {
+                if self.shown.as_ref().is_some_and(|l| !l.unlisted)
+                    && self.listing.as_ref().is_some_and(|l| l.unlisted)
+                {
+                    socket.send(Message::text("unlist"))?;
+                }
                 let text = match &self.listing {
-                    Some(l) => format!(
-                        "announce {}",
-                        serde_json::json!({
-                            "name": l.name,
-                            "dj": l.dj,
-                            "listeners": l.listeners,
-                            "requests": l.requests,
-                            "app": crate::version::APP,
-                            "network": ROOM.stamp(),
-                            "key": hex::encode(listen_key(self.admission)),
-                        })
-                    ),
+                    Some(l) => l.announce(self.admission),
                     None if self.shown.is_some() => "unlist".into(),
                     None => "ping".into(),
                 };
-                self.socket.send(Message::text(text))?;
+                socket.send(Message::text(text))?;
                 self.shown = self.listing.clone();
                 sent = Instant::now();
             }
@@ -396,7 +507,7 @@ impl Listener {
                 heard.elapsed() < Duration::from_secs(30),
                 "Room service paused"
             );
-            let lane = match self.socket.read() {
+            let lane = match socket.read() {
                 Ok(Message::Text(msg)) => msg,
                 Err(Error::Io(e))
                     if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) =>
@@ -412,6 +523,7 @@ impl Listener {
             if let Some(answer) = lane
                 .strip_prefix("refused ")
                 .or_else(|| (lane == "listed").then_some("Listed"))
+                .or_else(|| (lane == "shared").then_some("Listener code active"))
                 .or_else(|| (lane == "unlisted").then_some(""))
             {
                 *self.status.lock() = answer.chars().take(120).collect();
@@ -421,14 +533,14 @@ impl Listener {
                 lane.len() == 32 && lane.bytes().all(|x| x.is_ascii_hexdigit()),
                 "Invalid connection"
             );
-            let (admission, owner, tx) = (self.admission, self.owner.clone(), tx.clone());
+            let (admission, owner, accept) = (self.admission, self.owner.clone(), accept.clone());
             thread::Builder::new()
                 .name("room-return".into())
-                .spawn(move || {
+                .spawn(crate::tagged(move || {
                     if let Ok(ws) = tls("peer", &lookup(admission), Some(&owner), Some(&lane)) {
-                        let _ = socket::accept_relay(ws, admission, tx);
+                        accept(ws, admission);
                     }
-                })?;
+                }))?;
         }
     }
 }
@@ -436,6 +548,67 @@ impl Listener {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn short_listener_lookup_is_exact_and_never_sends_a_dj_invitation() -> Result<()> {
+        let room = PublicRoom {
+            room: format!("abcdef1234{}", "0".repeat(54)),
+            key: "cd".repeat(32),
+            name: "Set".into(),
+            dj: "Alex".into(),
+            listeners: 1,
+            started: 1,
+            app: crate::version::APP.into(),
+            network: ROOM.stamp(),
+            requests: true,
+        };
+        assert_eq!(listener_code(" zf9yk4 ")?, "ZF9YK4");
+        let rows = PublicRoom::checked(vec![room.clone()], Some("zf9yk4"))?;
+        assert_eq!(
+            rows[0].invite(),
+            format!("listen/{}/{}", room.room, room.key)
+        );
+        assert!(PublicRoom::checked(vec![room.clone()], Some("A12345")).is_err());
+        assert!(PublicRoom::checked(vec![room.clone(), room.clone()], Some("ZF9YK4")).is_err());
+        assert!(PublicRoom::checked(vec![], Some("ZF9YK4"))?.is_empty());
+        let mut invalid = room.clone();
+        invalid.key = "invalid".into();
+        assert_eq!(
+            PublicRoom::checked(vec![room.clone(), invalid.clone()], None)?,
+            vec![room]
+        );
+        assert!(PublicRoom::checked(vec![invalid], Some("ZF9YK4")).is_err());
+        for input in [
+            "../abc",
+            "ABCDE",
+            "ABC1234",
+            "12#456",
+            "ZZZ 12",
+            &code(ticket()),
+        ] {
+            assert!(listener_code(input).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn unlisted_uses_a_separate_verb_and_only_the_listener_key() -> Result<()> {
+        let admission = ticket();
+        let mut listing = Listing {
+            unlisted: true,
+            name: "Set".into(),
+            ..Listing::default()
+        };
+        let wire = listing.announce(admission);
+        let value: serde_json::Value =
+            serde_json::from_str(wire.strip_prefix("unlisted ").unwrap())?;
+        assert_eq!(value["key"], hex::encode(listen_key(admission)));
+        assert!(!wire.contains(&code(admission)));
+        assert!(!wire.contains(&hex::encode(secret(admission))));
+        listing.unlisted = false;
+        assert!(listing.announce(admission).starts_with("announce "));
+        Ok(())
+    }
 
     #[test]
     fn slow_upload_keeps_one_complete_websocket_frame() {

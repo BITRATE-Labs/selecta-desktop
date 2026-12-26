@@ -9,9 +9,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-// Check available physical memory, including the cache Windows can release.
-// These hints only throttle background work. Never block a manual load.
-pub(super) fn headroom(mib: u64) -> bool {
+/// Available physical memory in bytes, including the cache Windows can release.
+pub(super) fn free_memory() -> Option<u64> {
+    memory().map(|m| m[0])
+}
+/// Available and all physical memory, in bytes.
+pub(super) fn memory() -> Option<[u64; 2]> {
     #[cfg(windows)]
     {
         use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
@@ -20,28 +23,24 @@ pub(super) fn headroom(mib: u64) -> bool {
             ..Default::default()
         };
         // SAFETY: Windows receives an initialized, correctly sized struct.
-        unsafe {
-            GlobalMemoryStatusEx(&mut status) == 0 || status.ullAvailPhys >= mib * 1024 * 1024
-        }
+        (unsafe { GlobalMemoryStatusEx(&mut status) } != 0)
+            .then_some([status.ullAvailPhys, status.ullTotalPhys])
     }
     #[cfg(not(windows))]
-    {
-        let _ = mib;
-        true
-    }
+    None
+}
+// These hints only throttle background work. Never block a manual load.
+pub(super) fn headroom(mib: u64) -> bool {
+    free_memory().is_none_or(|free| free >= mib * 1024 * 1024)
 }
 
-pub(in crate::desk) fn local_file(path: &Path) -> bool {
+/// Only fixed, removable or RAM disks. Background work must not wake a
+/// network mount.
+pub(in crate::desk) fn local_drive(path: &Path) -> bool {
     #[cfg(windows)]
     {
-        use std::{
-            os::windows::fs::MetadataExt,
-            path::{Component, Prefix},
-        };
-        use windows_sys::Win32::Storage::FileSystem::{
-            FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
-            FILE_ATTRIBUTE_RECALL_ON_OPEN, GetDriveTypeW,
-        };
+        use std::path::{Component, Prefix};
+        use windows_sys::Win32::Storage::FileSystem::GetDriveTypeW;
         let Some(Component::Prefix(prefix)) = path.components().next() else {
             return false;
         };
@@ -49,19 +48,58 @@ pub(in crate::desk) fn local_file(path: &Path) -> bool {
             return false;
         };
         let root = [letter as u16, 58, 92, 0];
-        // SAFETY: NUL-terminated drive root. Only fixed, removable or RAM
-        // disks. Browsing must not wake a network mount or fetch a placeholder.
-        if !matches!(unsafe { GetDriveTypeW(root.as_ptr()) }, 2 | 3 | 6) {
-            return false;
-        }
-        path.metadata().is_ok_and(|m| {
-            m.is_file()
-                && m.file_attributes()
-                    & (FILE_ATTRIBUTE_OFFLINE
-                        | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS
-                        | FILE_ATTRIBUTE_RECALL_ON_OPEN)
-                    == 0
-        })
+        // SAFETY: NUL-terminated drive root.
+        matches!(unsafe { GetDriveTypeW(root.as_ptr()) }, 2 | 3 | 6)
+    }
+    #[cfg(not(windows))]
+    {
+        path.is_absolute()
+    }
+}
+/// The disk that holds this path, or the nearest folder above it that is
+/// still there.
+pub(in crate::desk) fn volume(path: &Path) -> Option<u64> {
+    let there = path.ancestors().find(|p| p.symlink_metadata().is_ok())?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
+        use windows_sys::Win32::Storage::FileSystem::{
+            BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS, GetFileInformationByHandle,
+        };
+        let file = std::fs::OpenOptions::new()
+            .access_mode(0)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+            .open(there)
+            .ok()?;
+        let mut info = BY_HANDLE_FILE_INFORMATION::default();
+        // SAFETY: an open handle and one writable struct, both alive here.
+        let read = unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) };
+        (read != 0 && info.dwVolumeSerialNumber != 0).then(|| info.dwVolumeSerialNumber.into())
+    }
+    #[cfg(not(windows))]
+    {
+        use std::os::unix::fs::MetadataExt;
+        there.metadata().ok().map(|m| m.dev())
+    }
+}
+pub(in crate::desk) fn local_file(path: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        use windows_sys::Win32::Storage::FileSystem::{
+            FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
+            FILE_ATTRIBUTE_RECALL_ON_OPEN,
+        };
+        // Browsing must not fetch a cloud placeholder either.
+        local_drive(path)
+            && path.metadata().is_ok_and(|m| {
+                m.is_file()
+                    && m.file_attributes()
+                        & (FILE_ATTRIBUTE_OFFLINE
+                            | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS
+                            | FILE_ATTRIBUTE_RECALL_ON_OPEN)
+                        == 0
+            })
     }
     #[cfg(not(windows))]
     {
@@ -168,10 +206,7 @@ impl Desk {
             if !current() || !check() || !headroom(1200) {
                 break;
             }
-            let row = if ["rb:", "vdj:", "serato:"]
-                .iter()
-                .any(|p| key.starts_with(p))
-            {
+            let row = if *epoch != 0 {
                 self.preload_native(*epoch, key, &current)
             } else {
                 Id::try_from(key.clone())
@@ -189,24 +224,8 @@ impl Desk {
     }
 }
 
-// Let controls and audio run first. Windows background mode can also
-// starve metadata reads or evict the decoded buffers under sustained load.
-// Limit CPU priority here and let each worker decide when to pause.
-pub(super) fn lower_worker_priority() {
-    #[cfg(windows)]
-    {
-        use windows_sys::Win32::System::Threading::{
-            GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL,
-        };
-        // SAFETY: the pseudo handle refers only to the calling thread.
-        unsafe {
-            SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
-        }
-    }
-}
-
 fn worker(weak: Weak<Desk>) {
-    lower_worker_priority();
+    selecta_room::scheduler::background();
     while let Some(desk) = weak.upgrade() {
         let Some(plan) = desk.preload.take() else {
             break;

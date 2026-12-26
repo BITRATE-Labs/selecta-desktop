@@ -151,6 +151,9 @@ impl Client {
                         .as_ref()
                         .is_some_and(|p| p.net.is_empty());
                 if ok {
+                    // The old clock still applies what is sent before Drained,
+                    // so a held fader move is not lost across the handoff.
+                    self.settle(link, true);
                     self.transfer.barrier = true;
                     send(link, Bridge::Drained(id))?
                 } else {
@@ -195,9 +198,11 @@ impl Client {
                 self.last_pulse = now;
                 self.route = next.route;
                 self.cookie = next.cookie;
+                self.studio_sent = Default::default();
                 *link = next.link;
                 *net = next.net;
                 self.approved.clear();
+                *self.library_mail.lock() = LibraryMail::default();
                 self.sample_offers.clear();
                 let slots = hand.mirror.back().map_or([None; DECKS], |m| m.slots);
                 let pads = self.status.lock().group.as_ref().unwrap().samples.clone();
@@ -206,6 +211,7 @@ impl Client {
                 self.clips.retain(|k, _| keep(k));
                 self.sources.retain(|k, _| keep(k));
                 self.authorized.retain(|k, _| keep(k));
+                self.own.retain(|k, _| keep(k));
                 let mut status = self.status.lock();
                 status.invite = self.route.invite();
                 let g = status.group.as_mut().unwrap();
@@ -215,9 +221,58 @@ impl Client {
                 g.previews
                     .retain(|id, _| self.specs.values().any(|s| s.id == *id));
                 hand.reset();
+                drop(status);
+                self.resend_own();
             }
             _ => (),
         }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // A fader sweep's last position is held when the handoff barrier
+    // arrives. It is sent before Drained, while the old clock still applies it.
+    #[test]
+    fn a_held_move_is_sent_before_the_barrier_drains() -> Result<()> {
+        let (mut c, mut link, sent) = super::super::tests::guest()?;
+        let (control, _) = Port::queued(false, Build::default(), 0)?;
+        let (bulk, _) = Port::queued(true, Build::default(), 0)?;
+        let (_tx, next) = bounded(1);
+        c.transfer.id = Some(5);
+        c.transfer.next = Some(Next {
+            route: c.route,
+            cookie: [0; 16],
+            link: SessionLink {
+                pair: 2,
+                control,
+                bulk,
+            },
+            net: next,
+        });
+        c.status.lock().online = true;
+        let cross = |v: f64| Local::Change(Box::new(Change::new(0, Op::Cross, v)), false);
+        c.local(&link, cross(0.5));
+        let mut left: Vec<_> = sent.try_iter().collect();
+        c.given = 10.;
+        c.local(&link, cross(0.9));
+        let (_tx, mut net) = bounded(1);
+        c.cross(&mut link, &mut net, Bridge::Barrier(5))?;
+        c.given = 100.;
+        c.settle(&link, false);
+        let mut out = vec![];
+        left.extend(sent.try_iter());
+        for b in left {
+            match serde_json::from_slice(&b)? {
+                Msg::Action { m, .. } => out.push(format!("{:?} {}", m.op, m.value)),
+                Msg::Bridge(b) => out.push(format!("{b:?}")),
+                _ => {}
+            }
+        }
+        assert_eq!(out, ["Cross 0.5", "Cross 0.9", "Drained(5)"]);
         Ok(())
     }
 }

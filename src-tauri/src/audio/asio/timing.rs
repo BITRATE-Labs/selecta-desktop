@@ -59,7 +59,7 @@ fn paced(
         master: 1,
         phones: Some(3),
         booth: Some(0),
-        channels: [None; 4],
+        channels: [None; DECKS],
         mic: None,
     };
     let mut buffers = duplex::Simulation::new(&p);

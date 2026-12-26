@@ -14,6 +14,7 @@ const types = {
   ".css": "text/css",
   ".wasm": "application/wasm",
   ".svg": "image/svg+xml",
+  ".png": "image/png",
 };
 export async function serve(site) {
   const server = createServer((req, res) => {
@@ -21,9 +22,11 @@ export async function serve(site) {
       join(site, decodeURIComponent(new URL(req.url, "http://x").pathname)),
     );
     const file =
-      path.startsWith(site) && existsSync(path) && extname(path)
-        ? path
-        : join(site, "index.html");
+      path === join(site, "app") || path === join(site, "download")
+        ? path + ".html"
+        : path.startsWith(site) && existsSync(path) && extname(path)
+          ? path
+          : join(site, "index.html");
     res.writeHead(200, {
       "content-type": types[extname(file)] ?? "application/octet-stream",
     });
@@ -33,7 +36,7 @@ export async function serve(site) {
   return server;
 }
 
-export async function browser(profile, shots, extra = []) {
+export async function browser(profile, shots, extra = [], gpu = false) {
   const exe = [
     `${process.env["ProgramFiles(x86)"]}/Microsoft/Edge/Application/msedge.exe`,
     `${process.env.ProgramFiles}/Microsoft/Edge/Application/msedge.exe`,
@@ -44,6 +47,10 @@ export async function browser(profile, shots, extra = []) {
     exe,
     [
       "--headless=new",
+      // Only the shader lab needs the graphics card. Edge would otherwise start
+      // itself again under another id, out of reach of close().
+      ...(gpu ? [] : ["--disable-gpu"]),
+      "--edge-skip-compat-layer-relaunch",
       "--remote-debugging-port=0",
       `--user-data-dir=${profile}`,
       "--no-first-run",
@@ -57,6 +64,8 @@ export async function browser(profile, shots, extra = []) {
     ],
     { stdio: "ignore" },
   );
+  // A check that stops early must not leave its browser running.
+  process.once("exit", () => proc.kill());
   let port;
   let tab;
   for (let i = 0; i < 200 && !tab; i++) {

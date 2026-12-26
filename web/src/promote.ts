@@ -11,7 +11,7 @@ export async function promote(
 ) {
   // The desk opens while the listener still plays; only the join is a gap.
   const ctx = await start();
-  // web/check-room.mjs reads the desk and its output, as on practice.html.
+  // web/check-room.mjs reads the desk and its output, as on app.html.
   Object.assign(window, {
     selectaContext: ctx,
     selectaRead: invoke,

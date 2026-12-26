@@ -124,14 +124,16 @@ impl Desk {
             let entry = scan(&file)?;
             let id = entry.id;
             let clip = decode(&entry)?;
-            self.lib
-                .entries
-                .write()
-                .entry(id)
-                .and_modify(|e| e.path = entry.path.clone())
-                .or_insert(entry);
+            self.change(|_| {
+                self.lib
+                    .entries
+                    .write()
+                    .entry(id)
+                    .and_modify(|e| e.path = entry.path.clone())
+                    .or_insert(entry);
+                Ok(())
+            })?;
             self.lib.remember(clip);
-            self.save()?;
             self.generation.fetch_add(1, Ordering::Relaxed);
             id
         } else {
@@ -169,7 +171,7 @@ impl Desk {
         let solo = s.status.lock().role == Actor::Solo;
         ensure!(
             separate || (solo && s.live.lock().idle_for_preview()),
-            "Preview needs separate headphones while playing, recording or in a room"
+            "Preview needs separate headphones while playing or in a room"
         );
         Ok(s.live.clone())
     }
@@ -178,8 +180,7 @@ impl Desk {
         let s = mode.session()?;
         if cmd == "cue_stop" {
             let request = field(v, "token")?;
-            s.live.lock().stop_cue_preview(request);
-            return Ok(Value::Null);
+            return Ok(json!(s.live.lock().stop_cue_preview(request)));
         }
         let request: CuePreview = field(v, "preview")?;
         ensure!(
@@ -241,38 +242,177 @@ impl Desk {
             ensure!(!name.is_empty(), "Give this pad a name");
             Some((cut, audio, name))
         };
-        let mode = self.mode.lock();
-        let s = mode.session()?;
-        s.live.lock().audition = None;
-        if v["room"] == true {
-            let previous: Option<u64> = field(v, "previous")?;
-            s.assign_sample(index, previous, sample)?;
-        } else {
+        // Controller input needs `mode` and `rack`. Release them for the save.
+        let live = {
+            let mode = self.mode.lock();
+            let s = mode.session()?;
+            s.live.lock().audition = None;
+            if v["room"] == true {
+                let previous: Option<u64> = field(v, "previous")?;
+                s.assign_sample(index, previous, sample)?;
+                return Ok(Value::Null);
+            }
             ensure!(
                 s.status.lock().role == Actor::Solo,
                 "Use the room sampler when connected"
             );
-            let mut rack = self.rack.lock();
-            let saved = sample.as_ref().map(|(cut, _, name)| Saved {
-                name: name.clone(),
-                cut: *cut,
-            });
-            let prior = std::mem::replace(&mut self.data.lock().samples[index], saved.clone());
-            if let Err(err) = self.save() {
-                self.data.lock().samples[index] = prior;
-                return Err(err);
-            }
-            rack.0[index] = Pad {
-                saved,
-                prepared: sample.map(|(_, c, _)| c),
-                failed: false,
+            s.live.clone()
+        };
+        let _serialize = self.files.lock();
+        let saved = sample.as_ref().map(|(cut, _, name)| Saved {
+            name: name.clone(),
+            cut: *cut,
+        });
+        let mut data = self.data.lock();
+        let prior = std::mem::replace(&mut data.samples[index], saved.clone());
+        if let Err(err) = self.store_collection(&mut data) {
+            data.samples[index] = prior;
+            return Err(err);
+        }
+        drop(data);
+        let mut rack = self.rack.lock();
+        rack.0[index] = Pad {
+            saved,
+            prepared: sample.map(|(_, c, _)| c),
+            failed: false,
+        };
+        let armed: Vec<_> = rack
+            .0
+            .iter()
+            .filter_map(|p| p.saved.as_ref().map(|x| x.cut))
+            .collect();
+        live.lock().mix.keep_samples(&armed);
+        Ok(Value::Null)
+    }
+}
+
+impl Desk {
+    fn drop_open(&self, v: &Value) -> Result<Value> {
+        use selecta_desk::catalog::{CueBasis, analysis, cue_basis};
+        let id: Id = field(v, "id")?;
+        let entry = self.lib.lookup(id)?;
+        let clip = self.lib.load(id)?;
+        let mut marks: Marks = if v["marks"].is_null() {
+            entry.marks
+        } else {
+            field(v, "marks")?
+        };
+        marks.validate(clip.frames())?;
+        let (basis, inputs) = {
+            let data = self.data.lock();
+            let linked = data
+                .catalog
+                .sources()
+                .find_map(|l| l.items.get(&id.to_string()));
+            (
+                cue_basis(
+                    marks,
+                    &entry,
+                    data.catalog.local.get(&id),
+                    linked.is_some_and(|l| !l.tempos.is_empty()),
+                ),
+                data.catalog.phrase_inputs(id),
+            )
+        };
+        let draft = if basis == CueBasis::Detected {
+            self.lib.measure(&clip)
+        } else {
+            None
+        };
+        let mut has_grid = basis != CueBasis::Detected;
+        if let Some(a) = draft.as_ref().filter(|a| a.recommended) {
+            marks = a.grid_for(marks);
+            has_grid = true;
+        }
+        let info = analysis(&clip, marks, basis, draft, inputs);
+        Ok(
+            json!({"id":id,"marks":marks,"frames":clip.frames(),"title":entry.title,"artist":entry.artist,"overview":clip.window_peaks(0,clip.frames())?,"phrases":info["phrases"],"primary_drop":info["primary_drop"],"has_grid":has_grid}),
+        )
+    }
+
+    fn drop_output(&self, requested: Option<bool>) -> Result<()> {
+        let device = self.audio.status.lock();
+        let local = device.choice.speaker_cue;
+        ensure!(
+            device.running && (device.separate || local) && requested.is_none_or(|v| v == local),
+            "Check the cue output in Audio before previewing"
+        );
+        Ok(())
+    }
+    pub(super) fn drop_command(&self, cmd: &str, v: &Value) -> Result<Value> {
+        if cmd == "drop_open" {
+            return self.drop_open(v);
+        }
+        let target = self.mode.lock().session()?.live.clone();
+        if cmd == "drop_listen" {
+            let request: DropRequest = field(v, "preview")?;
+            let local = v["preview"]["speakerCue"] == true;
+            self.drop_output(Some(local))?;
+            let (reference, old) = {
+                let mut live = target.lock();
+                let reference = request.reference_clip(&live.mix)?;
+                ensure!(request.token > live.drop_token, "Preview cancelled");
+                live.drop_token = request.token;
+                live.pending_drop = Some(request.token);
+                (reference, live.drop_preview.take())
             };
-            let armed: Vec<_> = rack
-                .0
-                .iter()
-                .filter_map(|p| p.saved.as_ref().map(|x| x.cut))
-                .collect();
-            s.live.lock().mix.keep_samples(&armed);
+            drop(old);
+            // Never hold the session or mixer lock over decoding or pre-roll.
+            let candidate = self.lib.load(request.candidate.id)?;
+            let mut preview = DropPreview::prepare(request, reference, candidate)?;
+            preview.speaker_cue = local;
+            let plan = preview.plan;
+            let mode = self.mode.lock();
+            ensure!(
+                Arc::ptr_eq(&target, &mode.session()?.live),
+                "Session changed"
+            );
+            self.drop_output(Some(local))?;
+            let mut live = target.lock();
+            ensure!(
+                live.pending_drop == Some(request.token),
+                "Preview cancelled"
+            );
+            live.pending_drop = None;
+            request.reference_clip(&live.mix)?;
+            live.drop_preview = Some(preview);
+            return Ok(json!(plan));
+        }
+        let token: u64 = field(v, "token")?;
+        let output = if cmd == "drop_stop" {
+            Ok(())
+        } else {
+            self.drop_output(None)
+        };
+        let mut live = target.lock();
+        if cmd == "drop_stop" || output.is_err() {
+            // Stop can arrive before its start handler enters the decode pool.
+            live.drop_token = live.drop_token.max(token);
+            if live.pending_drop == Some(token) {
+                live.pending_drop = None;
+            }
+            if live
+                .drop_preview
+                .as_ref()
+                .is_some_and(|p| p.token() == token)
+            {
+                let old = live.drop_preview.take();
+                drop(live);
+                drop(old);
+            }
+            output?;
+            return Ok(Value::Null);
+        }
+        let active = live.drop_preview.as_mut().filter(|p| p.token() == token);
+        if cmd == "drop_status" {
+            let position = active.and_then(|p| {
+                p.heartbeat();
+                p.position()
+            });
+            return Ok(json!({"position":position}));
+        }
+        if let Some(p) = active {
+            p.levels(field(v, "gain")?, field(v, "blend")?)?;
         }
         Ok(Value::Null)
     }

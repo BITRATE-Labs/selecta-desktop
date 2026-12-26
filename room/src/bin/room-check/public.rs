@@ -2,7 +2,9 @@
 //! process. `public` needs SELECTA_ROOMS_LOCAL pointing at a local
 //! `wrangler dev` relay and starts a second process that joins from the list.
 use super::*;
-use selecta_room::stage::{Access, Manage, Reaction, local_listener, public_rooms};
+use selecta_room::stage::{
+    Access, Manage, Reaction, local_listener, lookup_listener, public_id, public_rooms,
+};
 
 fn access(d: &Desk, who: Actor) -> Option<Access> {
     d.metrics()
@@ -52,7 +54,7 @@ fn answer(owner: &Desk) -> Result<()> {
 pub(super) fn local() -> Result<()> {
     let relay = Relay::bind(std::net::Ipv4Addr::LOCALHOST, 0)?.with_playout(playout());
     let invite = relay.invite();
-    thread::spawn(move || relay.run(Duration::from_secs(1)));
+    let clock = thread::spawn(move || relay.run(Duration::from_secs(1)));
     let epoch = Instant::now();
     let owner = Desk::open(&invite, 0, None, epoch)?;
     owner.wait("owner online", |d| d.room.status.lock().online)?;
@@ -61,12 +63,77 @@ pub(super) fn local() -> Result<()> {
         let other = s.spawn(|| answer(&owner));
         listen(Some(&owner), &me)?;
         other.join().unwrap()
-    })
+    })?;
+    owner.room.manage(Manage::OpenControl { enabled: false })?;
+    me.wait("assigned decks only", |d| {
+        !d.room.status.lock().shared_control()
+    })?;
+    let guest = Desk::open(&local_listener(&invite)?, 2, None, epoch)?;
+    guest.wait("second listener", |d| {
+        d.who() != Actor::Dj(0) && d.room.status.lock().online
+    })?;
+    let target = guest.who();
+    owner.wait("named listener", |d| {
+        access(d, target) == Some(Access::Listener)
+    })?;
+    owner.room.manage(Manage::DeckAccess {
+        target,
+        enabled: true,
+    })?;
+    guest.wait("direct DJ grant", |d| d.room.status.lock().shared_control())?;
+    ensure!(
+        !me.room.status.lock().shared_control(),
+        "Grant reached another DJ"
+    );
+    owner.room.manage(Manage::DeckAccess {
+        target,
+        enabled: false,
+    })?;
+    guest.wait("revoked all-deck access", |d| {
+        !d.room.status.lock().shared_control()
+    })?;
+    ensure!(
+        access(&guest, target) == Some(Access::Member),
+        "Revoking deck access removed DJ status"
+    );
+    let radio = Desk::open(&local_listener(&invite)?, 3, None, epoch)?;
+    radio.wait("listener online", |d| d.room.status.lock().online)?;
+    owner.room.manage(Manage::CloseRoom { generation: 0 })?;
+    for client in [&owner, &me, &guest, &radio] {
+        client.wait("room closed", |d| {
+            d.metrics().ended == Some(selecta_room::stage::Exit::Expired)
+        })?;
+        ensure!(
+            client.room.status.lock().invite.is_empty(),
+            "Invite retained"
+        );
+    }
+    clock.join().unwrap()?;
+    Ok(())
 }
 
 pub(super) fn host() -> Result<()> {
+    ensure!(
+        std::env::var("SELECTA_ROOMS_LOCAL")
+            .ok()
+            .and_then(|s| s.parse::<std::net::SocketAddrV4>().ok())
+            .is_some_and(|addr| addr.ip().is_loopback()),
+        "Run the directory check against a local relay"
+    );
     let name = format!("Check {}", std::process::id());
     let relay = Relay::coded()?.with_playout(playout());
+    let id = public_id(&relay.invite()).context("Missing public room ID")?;
+    let mut prefix = u64::from_str_radix(&id[..10], 16)?;
+    let mut code = String::new();
+    for _ in 0..6 {
+        code.insert(
+            0,
+            char::from_digit((prefix % 36) as u32, 36)
+                .unwrap()
+                .to_ascii_uppercase(),
+        );
+        prefix /= 36;
+    }
     let home = relay.bootstrap();
     let clock = thread::spawn(move || relay.run(Duration::from_secs(2)));
     let epoch = Instant::now();
@@ -87,6 +154,49 @@ pub(super) fn host() -> Result<()> {
         public_rooms().is_ok_and(|list| list.iter().all(|r| r.name != name))
     })?;
     eprintln!("Unlisted");
+    owner.wait("public code removed", |_| {
+        lookup_listener(&code).is_ok_and(|rooms| rooms.is_empty())
+    })?;
+    owner.room.manage(Manage::ListenerCode {
+        name: Some(name.clone()),
+    })?;
+    owner.wait("listener code registration", |d| {
+        d.metrics().settings.listed == "Listener code active"
+    })?;
+    ensure!(
+        public_rooms()?.iter().all(|room| room.room != id),
+        "Unlisted room was published"
+    );
+    let rooms = lookup_listener(&code)?;
+    ensure!(
+        rooms.len() == 1 && rooms[0].room == id && rooms[0].name == name,
+        "Wrong unlisted room"
+    );
+    owner.room.manage(Manage::AutoApprove { enabled: true })?;
+    owner.wait("automatic approval enabled", |d| {
+        d.metrics().settings.auto_approve == Some(true)
+    })?;
+    let guest = Desk::open(&rooms[0].invite(), 2, None, Instant::now())?;
+    listen(None, &guest)?;
+    owner.room.manage(Manage::ListenerCode { name: None })?;
+    owner.wait("listener code removed", |_| {
+        lookup_listener(&code).is_ok_and(|rooms| rooms.is_empty())
+    })?;
+    eprintln!("Unlisted listener joined, requested play, was promoted, and sharing stopped");
+    owner.room.manage(Manage::Listing {
+        name: Some(name.clone()),
+    })?;
+    owner.wait("listed again", |d| d.metrics().settings.listed == "Listed")?;
+    owner.room.manage(Manage::CloseRoom { generation: 0 })?;
+    guest.wait("remote end of room", |d| {
+        d.metrics().ended == Some(selecta_room::stage::Exit::Expired)
+    })?;
+    owner.wait("closed room removed from directory", |_| {
+        public_rooms().is_ok_and(|list| list.iter().all(|r| r.room != id))
+            && lookup_listener(&code).is_ok_and(|rooms| rooms.is_empty())
+    })?;
+    eprintln!("Closing the room retired its listing and code");
+    drop(guest);
     drop(owner);
     let _ = clock.join();
     Ok(())

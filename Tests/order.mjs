@@ -30,6 +30,14 @@ assert.deepEqual(retained(prev, playlist, byId), [
   fresh[1],
 ]);
 assert.deepEqual(retained(prev, [], byId), []);
+// A background refresh can replace a provider key with a local file ID.
+// Keep its slot during sorting, using only current playlist occurrences.
+const linked = ["rb:1", "two", "rb:1", "rb:2"].map((id) => ({ id }));
+const bindings = { "rb:1": { id: "one" }, "rb:2": { id: "three" } };
+assert.deepEqual(retained(linked, playlist, byId, bindings), [
+  fresh[0],
+  fresh[1],
+]);
 const large = Array.from({ length: 23047 }, (_, n) => String(n));
 const plays = large.map((x) => (Number(x) * 733) % 23047);
 const ranked = positions({

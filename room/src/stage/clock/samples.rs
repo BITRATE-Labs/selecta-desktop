@@ -26,8 +26,7 @@ impl Clock {
     ) -> Result<()> {
         ensure!(index < 16, "Unknown sampler pad");
         ensure!(
-            self.turn.timing.leader == Some(who)
-                || self.board.decks.iter().any(|d| d.owner == Some(who)),
+            self.may_edit_mixer(who),
             "Take a deck to edit the room sampler"
         );
         ensure!(
@@ -84,12 +83,13 @@ impl Clock {
             m.cut == pad.map(|s| s.cut),
             "This pad changed. Check the new sound before playing it"
         );
-        if let Some(pad) = pad {
-            ensure!(
-                self.sample_ready(pad),
-                "Sending this sample. Press the pad again when ready"
-            );
-            self.cache.get_mut(&pad.key).unwrap().used.fill(true);
+        if let Some(key) = pad.map(|p| p.key) {
+            if !self.sample_ready(pad.unwrap()) {
+                let pages = 0..self.cache[&key].used.len();
+                self.trouble("refused pad", m.value as usize, None, key, pages);
+                bail!("Sending this sample. Press the pad again when ready")
+            }
+            self.cache.get_mut(&key).unwrap().used.fill(true);
         }
         Ok(())
     }

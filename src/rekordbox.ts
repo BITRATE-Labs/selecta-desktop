@@ -2,7 +2,7 @@ import { attachBeatport } from "./beatport";
 import { invoke } from "@tauri-apps/api/core";
 import { send, type Library, type Song } from "./api";
 import type { Playlist, SourceFolder } from "./music";
-import { decorate, links, type Provider } from "./music";
+import { decorate, links, providers, type Provider } from "./music";
 type Shelf = { rows: Song[]; lists: Playlist[]; outline?: SourceFolder[] };
 type SourceName = Provider | "xml";
 const active = new Map<
@@ -14,6 +14,9 @@ export function rowSource(id: string): SourceName | undefined {
   if (id.startsWith("serato:") || id.startsWith("serato-list-"))
     return "serato";
   if (id.startsWith("vdj:") || id.startsWith("vdj-list-")) return "virtualdj";
+  return providers.find(
+    (key) => id.startsWith(key + ":") || id.startsWith(key + "-list-"),
+  );
 }
 export function selectedEpoch(lib: Library, key: string) {
   const name = rowSource(key);
@@ -98,9 +101,12 @@ export async function browse(raw: Library) {
     for (const song of original.rows) {
       const id = rebound(song.id);
       if (have.has(id)) continue;
-      lib.songs.push(
-        privateRows.has(song.id) ? { ...song, privateList: true } : song,
-      );
+      lib.songs.push({
+        ...song,
+        privateList: privateRows.has(song.id),
+        // The file changed since it was marked, or moved.
+        privateTrack: song.id in (catalog.private_from ?? {}),
+      });
       have.add(id);
     }
   }

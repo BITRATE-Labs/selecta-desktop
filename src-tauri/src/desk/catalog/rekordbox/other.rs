@@ -8,6 +8,31 @@ use crate::exchange::{Exported, serato, virtualdj};
 pub(in crate::desk) enum Kind {
     Serato,
     VirtualDj,
+    Traktor,
+    Engine,
+    Usb,
+    Mixxx,
+    Djay,
+    Itunes,
+    MusicBee,
+    MediaMonkey,
+}
+impl Kind {
+    /// As the library tree names it (`providerNames` in src/music.ts).
+    pub(in crate::desk) fn name(self) -> &'static str {
+        match self {
+            Self::Serato => "Serato",
+            Self::VirtualDj => "VirtualDJ",
+            Self::Traktor => "Traktor Pro",
+            Self::Engine => "Engine DJ",
+            Self::Usb => "Rekordbox USB",
+            Self::Mixxx => "Mixxx",
+            Self::Djay => "djay Pro",
+            Self::Itunes => "Apple Music / iTunes",
+            Self::MusicBee => "MusicBee",
+            Self::MediaMonkey => "MediaMonkey",
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -23,14 +48,14 @@ pub(super) enum Reader {
         volume: PathBuf,
         files: HashMap<String, serato::Local>,
     },
-    VirtualDj(HashMap<String, String>),
+    Library(Kind, HashMap<String, String>),
 }
 impl Reader {
     pub(super) fn kind(&self) -> Option<Kind> {
         match self {
             Self::Rekordbox => None,
             Self::Serato { .. } => Some(Kind::Serato),
-            Self::VirtualDj(_) => Some(Kind::VirtualDj),
+            Self::Library(kind, _) => Some(*kind),
         }
     }
     pub(super) fn volume(&self) -> Option<PathBuf> {
@@ -41,7 +66,7 @@ impl Reader {
     }
 }
 impl Edition {
-    pub(super) fn validate(
+    pub(in crate::desk::catalog) fn validate(
         &self,
         key: &str,
         item: &Exported,
@@ -54,16 +79,16 @@ impl Edition {
                 .get(key)
                 .context("Reopen this Serato crate")?
                 .validate(path, stamp),
-            Reader::VirtualDj(stamps) => {
+            Reader::Library(_, stamps) => {
                 ensure!(
                     stamps.get(key).map(String::as_str) == Some(stamp),
-                    "The file changed. Refresh VirtualDJ and select it again."
+                    "The file changed. Refresh the library and select it again."
                 );
                 virtualdj::validate(path, item)
             }
         }
     }
-    pub(super) fn apply(
+    pub(in crate::desk::catalog) fn apply(
         &self,
         key: &str,
         item: &Exported,
@@ -79,11 +104,11 @@ impl Edition {
                     .apply(&mut enriched, row);
                 return Ok(Some(Arc::new(enriched)));
             }
-            Reader::VirtualDj(_) => item.apply(row),
+            Reader::Library(_, _) => item.apply(row),
         }
         Ok(None)
     }
-    pub(super) fn previous<'a>(
+    pub(in crate::desk::catalog) fn previous<'a>(
         &self,
         cat: &'a Catalog,
     ) -> Option<(&'a Linked, &'a HashMap<String, Binding>)> {
@@ -137,6 +162,153 @@ impl Source {
     }
 }
 
+// Probe only the applications' known library locations. A saved link
+// always wins, even if its drive is offline.
+fn serato_library(music: &Path, local: &Path) -> Option<PathBuf> {
+    let legacy = music.join("_Serato_");
+    for dir in [
+        local.join("Serato/Library"),
+        legacy.join("Library"),
+        legacy.clone(),
+    ] {
+        // Only master.sqlite knows the songs on every drive.
+        for name in ["master.sqlite", "root.sqlite"] {
+            let file = dir.join(name);
+            if available_file(&file) {
+                return Some(file);
+            }
+        }
+    }
+    if available_file(&legacy.join("database V2")) {
+        return Some(legacy);
+    }
+    for folder in ["Subcrates", "Crates"] {
+        let sub = legacy.join(folder);
+        if available_folder(&sub)
+            && std::fs::read_dir(&sub).ok()?.flatten().any(|f| {
+                f.path()
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("crate"))
+                    && available_file(&f.path())
+            })
+        {
+            return Some(legacy);
+        }
+    }
+    None
+}
+
+fn discover(
+    kind: Kind,
+    music: &Path,
+    docs: &Path,
+    local: &Path,
+    roaming: &Path,
+) -> Option<PathBuf> {
+    let candidates = match kind {
+        Kind::Traktor => {
+            let dir = docs.join("Native Instruments");
+            if !available_folder(&dir) {
+                return None;
+            }
+            return std::fs::read_dir(dir)
+                .ok()?
+                .flatten()
+                .filter(|e| {
+                    e.file_name()
+                        .to_string_lossy()
+                        .strip_prefix("Traktor ")
+                        .is_some_and(|v| v.starts_with(|c: char| c.is_ascii_digit()))
+                })
+                .map(|e| e.path().join("collection.nml"))
+                .filter(|p| available_file(p))
+                .max_by_key(|p| p.metadata().and_then(|m| m.modified()).ok());
+        }
+        Kind::Engine => vec![music.join("Engine Library/Database2/m.db")],
+        Kind::Usb => vec![
+            music.join("PIONEER/rekordbox/export.pdb"),
+            music.join("PIONEER/rekordbox/exportLibrary.db"),
+        ],
+        Kind::Mixxx => vec![
+            local.join("Mixxx/mixxxdb.sqlite"),
+            roaming.join("Mixxx/mixxxdb.sqlite"),
+        ],
+        Kind::Djay => vec![
+            music.join("djay/djay Media Library/MediaLibrary.db"),
+            music.join("djay/djay Media Library.djayMediaLibrary/MediaLibrary.db"),
+        ],
+        Kind::MediaMonkey => vec![
+            roaming.join("MediaMonkey5/MM5.DB"),
+            roaming.join("MediaMonkey/MM.DB"),
+        ],
+        Kind::Itunes => vec![
+            music.join("iTunes/iTunes Music Library.xml"),
+            music.join("iTunes/iTunes Library.xml"),
+            music.join("Music/Library.xml"),
+        ],
+        Kind::MusicBee => vec![
+            music.join("MusicBee/iTunes Music Library.xml"),
+            music.join("MusicBee/MusicBee Library.xml"),
+        ],
+        Kind::Serato => return serato_library(music, local),
+        Kind::VirtualDj => vec![local.join("VirtualDJ/database.xml")],
+    };
+    candidates.into_iter().find(|p| available_file(p))
+}
+
+const NOT_FOUND: &str = "No library was found on this computer. If it is on another drive, connect it and try again, or choose it yourself.";
+
+#[cfg(windows)]
+fn removable(kind: Kind) -> Option<PathBuf> {
+    use windows_sys::Win32::Storage::FileSystem::{GetDriveTypeW, GetLogicalDrives};
+    // SAFETY: no arguments, then a NUL-terminated drive root.
+    let drives = unsafe { GetLogicalDrives() };
+    let mut matches = (b'D'..=b'Z')
+        .filter(|d| drives & (1 << (d - b'A')) != 0)
+        .filter(|d| unsafe { GetDriveTypeW([*d as u16, 58, 92, 0].as_ptr()) } == 2)
+        .filter_map(|d| {
+            let root = PathBuf::from(format!("{}:\\", d as char));
+            discover(kind, &root, &root, &root, &root)
+        });
+    let first = matches.next()?;
+    matches.next().is_none().then_some(first)
+}
+
+fn fingerprint(kind: Kind, file: &Path) -> Result<String> {
+    if kind == Kind::VirtualDj {
+        return virtualdj::fingerprint(file);
+    }
+    ensure!(virtualdj::local_path(file), "Choose a local library file");
+    let meta = virtualdj::plain_file(file, &mut Default::default())?;
+    ensure!(meta.len() > 0, "Empty library file");
+    exchange::stamp(file)
+}
+
+#[cfg(windows)]
+fn installed_library(kind: Kind) -> Option<PathBuf> {
+    let local = dirs::data_local_dir()?;
+    match kind {
+        Kind::VirtualDj => virtualdj::installed_library(),
+        Kind::Usb => removable(kind),
+        _ => discover(
+            kind,
+            &dirs::audio_dir()?,
+            &dirs::document_dir()?,
+            &local,
+            &dirs::data_dir()?,
+        )
+        .or_else(|| match kind {
+            Kind::Engine => removable(kind),
+            Kind::Serato => serato::installed().into_iter().next(),
+            _ => None,
+        }),
+    }
+}
+#[cfg(not(windows))]
+fn installed_library(_: Kind) -> Option<PathBuf> {
+    None
+}
+
 impl Desk {
     fn select_other(
         &self,
@@ -144,7 +316,7 @@ impl Desk {
         method: &str,
         custom: bool,
     ) -> Result<Option<(PathBuf, Option<PathBuf>)>> {
-        if method == "refresh" || method == "reopen" {
+        if matches!(method, "refresh" | "reopen" | "check") {
             let data = self.data.lock();
             let prior = data
                 .catalog
@@ -156,14 +328,41 @@ impl Desk {
         let test = !self.qa.is_empty();
         let fixtures = self.root.join("Imports");
         let selected = match (kind, method) {
+            (_, "detected") => {
+                if !self.discovery.personal || self.root.join(".isolated").exists() {
+                    return Ok(None);
+                }
+                {
+                    let data = self.data.lock();
+                    if data.catalog.removed_sources.contains(&kind)
+                        || data.catalog.collections.contains_key(&kind)
+                    {
+                        return Ok(None);
+                    }
+                }
+                if test {
+                    discover(kind, &fixtures, &fixtures, &fixtures, &fixtures)
+                } else {
+                    installed_library(kind)
+                }
+            }
+            // The user asked, so look again even after a link was removed.
+            (_, "find") => Some(
+                if test {
+                    discover(kind, &fixtures, &fixtures, &fixtures, &fixtures)
+                } else {
+                    installed_library(kind)
+                }
+                .context(NOT_FOUND)?,
+            ),
             (Kind::Serato, "folder") if test => Some(fixtures.join("_Serato_")),
             (Kind::Serato, "folder") => rfd::FileDialog::new()
-                .set_title("Choose _Serato_, Subcrates or Crates")
+                .set_title("Choose your _Serato_ folder")
                 .pick_folder(),
             (Kind::Serato, "file") if test => Some(fixtures.join("Single.crate")),
             (Kind::Serato, "file") => rfd::FileDialog::new()
-                .set_title("Choose a crate, database V2 or a closed Serato library")
-                .add_filter("Crates and libraries", &["crate", "sqlite"])
+                .set_title("Choose master.sqlite, database V2 or one crate")
+                .add_filter("Serato files", &["crate", "scrate", "sqlite"])
                 .add_filter("All files", &["*"])
                 .pick_file(),
             (Kind::VirtualDj, "file") if test => Some(fixtures.join("VirtualDJ/database.xml")),
@@ -171,19 +370,33 @@ impl Desk {
                 .set_title("Choose VirtualDJ database.xml")
                 .add_filter("VirtualDJ database", &["xml"])
                 .pick_file(),
+            (_, "file") if test => discover(kind, &fixtures, &fixtures, &fixtures, &fixtures),
+            (_, "file") => {
+                let exts: &[&str] = match kind {
+                    Kind::Traktor => &["nml"],
+                    Kind::Mixxx => &["sqlite"],
+                    Kind::Usb => &["pdb", "db"],
+                    Kind::Itunes | Kind::MusicBee => &["xml"],
+                    Kind::Djay => &["db", "csv"],
+                    _ => &["db"],
+                };
+                rfd::FileDialog::new()
+                    .add_filter("Music library", exts)
+                    .pick_file()
+            }
             _ => bail!("Choose a supported collection"),
         };
         let Some(file) = selected else {
             return Ok(None);
         };
-        if kind == Kind::VirtualDj {
+        if kind != Kind::Serato {
             return Ok(Some((file, None)));
         }
         let volume = if test {
             Some(fixtures)
         } else if custom {
             rfd::FileDialog::new()
-                .set_title("Choose the original music drive or its backup folder")
+                .set_title("Choose the drive or folder that holds the music")
                 .pick_folder()
         } else {
             file.ancestors().last().map(Path::to_owned)
@@ -205,10 +418,11 @@ impl Desk {
                     .collections
                     .remove(&kind)
                     .context("Already disconnected")?;
-                if let Err(e) = self
-                    .collection_bytes(&mut data)
-                    .and_then(|b| self.store_collection(b))
-                {
+                let newly_removed = data.catalog.removed_sources.insert(kind);
+                if let Err(e) = self.store_collection(&mut data) {
+                    if newly_removed {
+                        data.catalog.removed_sources.remove(&kind);
+                    }
                     data.catalog.collections.insert(kind, old);
                     return Err(e);
                 }
@@ -223,10 +437,46 @@ impl Desk {
         else {
             return Ok(Value::Null);
         };
+        if method == "check" {
+            let current = self.native.others.lock().get(&kind).cloned();
+            if let Some(current) = current {
+                let observed = if kind == Kind::Serato {
+                    serato::fingerprint(
+                        &file,
+                        volume.as_deref().context("Choose the music drive")?,
+                    )?
+                } else {
+                    fingerprint(kind, &file)?
+                };
+                if current.file == file && current.stamp == observed {
+                    return Ok(Value::Null);
+                }
+            }
+        }
         self.import_job(false, || {
+            // A manual choice may have completed while discovery checked disk.
+            if method == "detected" {
+                let data = self.data.lock();
+                if data.catalog.collections.contains_key(&kind)
+                    || data.catalog.removed_sources.contains(&kind)
+                {
+                    return Ok(Value::Null);
+                }
+            }
+            if method == "check"
+                && self
+                    .data
+                    .lock()
+                    .catalog
+                    .collections
+                    .get(&kind)
+                    .is_none_or(|c| c.link.file != file)
+            {
+                return Ok(Value::Null);
+            }
             self.importing.lock().provider = Some(kind);
             let progress = |i, n| self.advance_import(i, n);
-            let (index, stamp, reader) = match kind {
+            let (mut index, stamp, reader) = match kind {
                 Kind::Serato => {
                     let volume = volume.context("Choose the music drive")?;
                     let (link, files) = serato::browse(&file, &volume, progress)?.split();
@@ -240,12 +490,25 @@ impl Desk {
                         provider_grids: Default::default(),
                         smart: 0,
                         skipped_refs: link.skipped_refs,
+                        unread: link.unread,
                     };
                     (index, link.stamp, Reader::Serato { volume, files })
                 }
-                Kind::VirtualDj => {
-                    let stamp = virtualdj::fingerprint(&file)?;
-                    let mut index = virtualdj::read(&file, progress)?;
+                _ => {
+                    let stamp = fingerprint(kind, &file)?;
+                    let mut index = match kind {
+                        Kind::VirtualDj => virtualdj::read(&file, progress),
+                        Kind::Traktor => exchange::traktor::read(&file, progress),
+                        Kind::Engine => exchange::engine_dj::read(&file, progress),
+                        Kind::Usb => exchange::usb::read(&file, progress),
+                        Kind::Mixxx => exchange::mixxx::read(&file, progress),
+                        Kind::MediaMonkey => exchange::mediamonkey::read(&file, progress),
+                        Kind::Itunes => exchange::itunes::read(&file, "itunes", progress),
+                        Kind::MusicBee => exchange::itunes::read(&file, "musicbee", progress),
+                        Kind::Djay => exchange::djay::read(&file, progress),
+                        Kind::Serato => unreachable!(),
+                    }?;
+                    let mut checked = Default::default();
                     let mut stamps = HashMap::new();
                     let count = index.items.len();
                     for (i, (key, row)) in index.items.iter_mut().enumerate() {
@@ -258,7 +521,12 @@ impl Desk {
                         let Some(time) = row
                             .fields
                             .get("Location")
-                            .and_then(|p| exchange::stamp(Path::new(p)).ok())
+                            .map(Path::new)
+                            .filter(|p| {
+                                virtualdj::local_path(p)
+                                    && virtualdj::plain_file(p, &mut checked).is_ok()
+                            })
+                            .and_then(|p| exchange::stamp(p).ok())
                         else {
                             row.issue = "Reconnect the music drive and refresh.".into();
                             continue;
@@ -266,12 +534,13 @@ impl Desk {
                         stamps.insert(key.clone(), time);
                     }
                     ensure!(
-                        virtualdj::fingerprint(&file)? == stamp,
-                        "VirtualDJ changed while reading. Refresh and try again."
+                        fingerprint(kind, &file)? == stamp,
+                        "The library changed while reading. Refresh and try again."
                     );
-                    (index, stamp, Reader::VirtualDj(stamps))
+                    (index, stamp, Reader::Library(kind, stamps))
                 }
             };
+            let dropped = exchange::leftovers::drop_from(&mut index.items, &mut index.lists);
             let missing = index.items.values().filter(|i| !i.issue.is_empty()).count();
             let buffer = compressed(&index)?;
             progress(1, 1)?;
@@ -281,6 +550,7 @@ impl Desk {
                 stamp,
                 file,
                 missing,
+                dropped,
                 epoch: self.native.next.fetch_add(1, Ordering::Relaxed) + 1,
                 buffer,
                 known: Default::default(),
@@ -291,5 +561,55 @@ impl Desk {
             self.clear_previews();
             Ok(summary)
         })
+    }
+}
+
+#[cfg(test)]
+mod discovery_tests {
+    use super::*;
+    #[test]
+    fn finds_only_expected_library_files() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        for (kind, relative) in [
+            (
+                Kind::Traktor,
+                "Native Instruments/Traktor 4.1.0/collection.nml",
+            ),
+            (Kind::Mixxx, "Mixxx/mixxxdb.sqlite"),
+            (Kind::MediaMonkey, "MediaMonkey5/MM5.DB"),
+            (Kind::Engine, "Engine Library/Database2/m.db"),
+            (Kind::Usb, "PIONEER/rekordbox/export.pdb"),
+            (Kind::Djay, "djay/djay Media Library/MediaLibrary.db"),
+            (Kind::Itunes, "iTunes/iTunes Music Library.xml"),
+            (Kind::MusicBee, "MusicBee/iTunes Music Library.xml"),
+        ] {
+            assert!(discover(kind, root, root, root, root).is_none());
+            let file = root.join(relative);
+            std::fs::create_dir_all(file.parent().unwrap())?;
+            std::fs::write(&file, "fixture")?;
+            assert_eq!(discover(kind, root, root, root, root), Some(file));
+        }
+        Ok(())
+    }
+    #[test]
+    fn serato_skips_empty_folders_and_prefers_the_current_database() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        let old = root.join("_Serato_");
+        let crates = old.join("Subcrates");
+        std::fs::create_dir_all(&crates)?;
+        std::fs::write(crates.join("readme.txt"), "")?;
+        assert!(serato_library(root, root).is_none());
+        std::fs::write(crates.join("Test.CRATE"), "")?;
+        assert_eq!(serato_library(root, root), Some(old.clone()));
+        let modern = root.join("Serato/Library/root.sqlite");
+        std::fs::create_dir_all(modern.parent().unwrap())?;
+        std::fs::write(&modern, "")?;
+        assert_eq!(serato_library(root, root), Some(modern.clone()));
+        let whole = modern.with_file_name("master.sqlite");
+        std::fs::write(&whole, "")?;
+        assert_eq!(serato_library(root, root), Some(whole));
+        Ok(())
     }
 }

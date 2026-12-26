@@ -15,6 +15,8 @@
     "load": "button",
     "left4": "button",
     "right4": "button",
+    "left16": "button",
+    "right16": "button",
     "repeatleft": "hold",
     "repeatright": "hold",
     "realign": "button",
@@ -120,6 +122,9 @@
     "fullview": "button",
     "prevpane": "button",
     "nextpane": "button",
-    "guidance": "button"
+    "guidance": "button",
+    "talk": "hold",
+    "voicemute": "button",
+    "micbutton": "button"
   }
 }

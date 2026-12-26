@@ -1,7 +1,7 @@
 use super::*;
 #[test]
 fn callback_only_accepts_the_attempt_and_never_reflects_a_code() {
-    let attempt = oauth::Attempt::new();
+    let attempt = oauth::Attempt::new(oauth::Provider::Beatport);
     let challenge = attempt.url("our-public-app").unwrap();
     assert_eq!(challenge.host_str(), Some("api.beatport.com"));
     assert!(!challenge.as_str().contains(attempt.verifier.as_str()));
@@ -12,7 +12,7 @@ fn callback_only_accepts_the_attempt_and_never_reflects_a_code() {
     );
     let code = attempt.callback(&req).unwrap().unwrap();
     assert_eq!(code.as_str(), "test+code");
-    let body = oauth::authorization_form("our-public-app", &code, &attempt.verifier);
+    let body = attempt.form("our-public-app", &code, None);
     assert!(body.contains("code=test%2Bcode"));
     for broken in [
         req.replace(&attempt.state, "other"),
@@ -41,7 +41,7 @@ fn browser_landing_page_shows_the_outcome_without_account_details() -> Result<()
         net::{Ipv4Addr, TcpListener, TcpStream},
     };
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
-    let attempt = oauth::Attempt::new();
+    let attempt = oauth::Attempt::new(oauth::Provider::Beatport);
     for (state, suffix, expected, message) in [
         (
             &*attempt.state,

@@ -67,7 +67,7 @@
 /* Allow the rows to grow with the text, and keep their scroll math in
    sync with CrateRows. Compact legends have a physical ceiling. */
 :root:not([data-text="normal"]) .sourceList .listHeading,
-:root:not([data-text="normal"]) .sourceList button.bare:not(.listDots) {
+:root:not([data-text="normal"]) .sourceList button.bare {
   min-height: max(23px, 1.65em);
   line-height: 1.15;
 }
@@ -80,9 +80,6 @@
 .sourceList button,
 .sourceList .listHeading {
   overflow: hidden;
-}
-.browserTools {
-  min-height: 2.45rem;
 }
 .filters {
   min-height: max(27px, 2.55rem);
@@ -268,8 +265,14 @@ footer {
 :root:not([data-text="normal"]) .timingLine .ownership {
   font-size: min(1.15rem, 10cqh, 4.5cqw);
 }
+:root:not([data-text="normal"]) .timingLine .deckSilence,
 :root:not([data-text="normal"]) .timingLine .ownership :is(button, select) {
   font-size: min(1.05rem, 9cqh, 3.5cqw);
+}
+@container deck (max-width:445px) {
+  :root[data-text="largest"] .timingLine:has(.deckSilence) .trackStatus {
+    display: none;
+  }
 }
 :root:not([data-text="normal"]) .deck .tempo small {
   font-size: min(0.95rem, 7.5cqh);
@@ -321,7 +324,7 @@ footer {
     font-size: min(0.95rem, 10px);
   }
   .monitor .master > output:not(.bad) {
-    display: none;
+    visibility: hidden;
   }
   .channel .assign button {
     line-height: 1;
@@ -409,8 +412,8 @@ footer {
     font-size: min(1.1rem, 3cqw, 17px);
     height: 90%;
   }
-  .mixer .cross .fxSelector select {
-    width: 7.3em;
+  .mixer .cross .fxSelector {
+    width: 9em;
     height: 1.7em;
   }
   .mixer .channel .pfl {

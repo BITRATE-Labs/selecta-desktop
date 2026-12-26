@@ -277,9 +277,9 @@ impl Pointer {
                 for span in trace {
                     ensure!(
                         (1..=STRIDE).contains(&span.n)
-                            && span.params.parts <= 7
+                            && parts::valid(span.params.parts)
                             && span.params.detail.is_none_or(|s| s.valid(MAX_FRAMES))
-                            && span.params.fx_parts <= 7
+                            && parts::valid(span.params.fx_parts)
                             && span.start >= 0.
                             && span.params.bpm > 0.
                             && span.params.speed.is_finite(),
@@ -389,7 +389,7 @@ impl Mixer {
                                 p.fx_parts,
                                 p.follower_loop.unwrap_or(false),
                             );
-                            if d.parts & p.fx_parts != 0 {
+                            if parts::overlaps(d.parts, p.fx_parts) {
                                 feed.effects(strip, p.fx, &d, i, p.fx.active(&d));
                                 if fx.applies(i) && before <= fx.elapsed {
                                     self.beat_delays[i]

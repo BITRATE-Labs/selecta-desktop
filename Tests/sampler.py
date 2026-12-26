@@ -15,6 +15,19 @@ app = Path(sys.argv[2] if len(sys.argv) > 2 else APP_PATH).resolve(
 again = "--analyze-only" in sys.argv[3:]
 if not again:
     root.mkdir(parents=True)
+    # The oracle compares exact samples, so keep the master neutral.
+    neutral = {
+        "output": {
+            "compressor": False,
+            "makeup": 0,
+            "headroom": 0,
+            "clip": False,
+            "rider": False,
+        }
+    }
+    for who in ("one", "host", "friend"):
+        (root / who).mkdir()
+        (root / who / "decks.json").write_text(json.dumps(neutral))
     run_desktops(root, app, ["one"], "cuts", {"editor": "one", "pads": "one"})
     run_desktops(root, app, ["review"], "cuts", {})
     apps = {j: split_crate(app, root / ("app-" + j), j) for j in ("host", "friend")}

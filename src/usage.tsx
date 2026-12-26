@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
-import { send, complain } from "./api";
+import { useEffect, useRef, useState } from "react";
+import { send, complain, onSettingsChanged } from "./api";
 import { Pop } from "./widgets";
 import { Icon } from "./icons";
+import { AnalyticsPreferences } from "./analytics-ui";
 type Region = "us" | "eu";
 const labels = {
   ready: "Sharing is on",
@@ -18,24 +19,43 @@ export type Preferences = {
 };
 
 export function Usage({ close }: { close: () => void }) {
+  if ("selectaUnavailable" in globalThis)
+    return (
+      <Pop title="Usage analytics" close={close}>
+        <AnalyticsPreferences expanded />
+      </Pop>
+    );
+  return <DesktopUsage close={close} />;
+}
+
+function DesktopUsage({ close }: { close: () => void }) {
   const [base, load] = useState<Preferences>(),
     [enabled, share] = useState(false),
     [region, locate] = useState<Region>("us"),
     [key, edit] = useState<string>(),
     [busy, working] = useState(false),
-    [error, warn] = useState("");
+    [error, warn] = useState(""),
+    last = useRef<Preferences>(undefined);
   useEffect(() => {
     let mounted = true;
-    send<Preferences>("usage_settings")
-      .then((value) => {
-        if (!mounted) return;
-        load(value);
-        locate(value.region);
-        share(value.enabled);
-      })
-      .catch((e) => warn(String(e)));
+    const read = () =>
+      void send<Preferences>("usage_settings")
+        .then((value) => {
+          if (!mounted) return;
+          // Keep the DJ's unsaved edits: move only fields still as read.
+          const old = last.current;
+          last.current = value;
+          load(value);
+          locate((r) => (!old || r === old.region ? value.region : r));
+          share((e) => (!old || e === old.enabled ? value.enabled : e));
+        })
+        .catch((e) => warn(String(e)));
+    read();
+    // An agent may change consent while this is open.
+    const stop = onSettingsChanged(read);
     return () => {
       mounted = false;
+      stop();
     };
   }, []);
   const configured = key === undefined ? base?.configured : !!key.trim();
@@ -56,6 +76,7 @@ export function Usage({ close }: { close: () => void }) {
   return (
     <Pop title="Usage analytics" close={close}>
       <div className="usage">
+        <AnalyticsPreferences expanded />
         {base && (
           <>
             <label className="check">
@@ -65,7 +86,7 @@ export function Usage({ close }: { close: () => void }) {
                 checked={enabled}
                 onChange={(e) => share(e.target.checked)}
               />
-              <strong>Share app usage with PostHog</strong>
+              <strong>Send to my own PostHog project</strong>
             </label>
             <p>
               This is optional. You can mix, record and join rooms with sharing
@@ -83,12 +104,12 @@ export function Usage({ close }: { close: () => void }) {
                 </p>
                 <p>
                   Your audio, library, invites, DJ names and control movements
-                  stay out of analytics. The service can see your network
+                  stay out of this project. The service can see your network
                   address when you connect.
                 </p>
               </div>
             </div>
-            <details className="usageProject">
+            <details className="usageProject" data-agent-secret>
               <summary data-id="usage-project">
                 <Icon name="signal" size={16} />
                 {base.configured

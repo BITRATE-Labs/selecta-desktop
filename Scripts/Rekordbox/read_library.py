@@ -25,7 +25,9 @@ def _number(value):
 
 
 def _text(value):
-    return "" if value is None else str(value).strip()
+    text = "" if value is None else str(value).strip()
+    # Some Rekordbox fields contain opaque placeholders instead of display text.
+    return "" if text.startswith("$A7:v1:") else text
 
 
 def cue(row):
@@ -89,7 +91,9 @@ def build_index(fetch):
         code = str(row.ID)
         provider = beatport_track(row.FolderPath, getattr(row, "FileType", None))
         path = local_path(row.FolderPath)
-        name = str(PureWindowsPath(path).stem) if path else "Streaming track"
+        hidden = str(row.Title).strip().startswith("$A7:v1:")
+        name = _text(PureWindowsPath(path).stem) if path else ""
+        name = name or (f"Rekordbox track {code}" if hidden else "Streaming track")
         tags = {
             "TrackID":code, "Name":_text(row.Title) or name,
             "Artist":artists.get(str(row.ArtistID)), "Album":albums.get(str(row.AlbumID)),
@@ -109,6 +113,8 @@ def build_index(fetch):
             item["cues"] = sorted(points[code],key=lambda c:(c["at"],c["key"]))
         if not path:
             item["issue"] = "Find a local copy on Beatport" if provider else "No local audio file in Rekordbox"
+            if hidden and not provider:
+                item["issue"] = "Metadata unavailable. Import a Rekordbox XML export or add the music folder."
         items["rb:"+code] = item
         # The application looks up the first beat when an edit is selected.
         # Keep streaming URLs and arbitrary external paths out of the index.

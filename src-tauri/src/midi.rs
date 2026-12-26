@@ -1,5 +1,7 @@
 //! Manual overrides take precedence over documented controller bindings.
 mod bench;
+#[cfg(test)]
+mod browser;
 pub mod feedback;
 pub mod flx10;
 mod flx4;
@@ -30,20 +32,16 @@ use std::{
     time::Instant,
 };
 
-#[derive(Debug, Clone, Serialize, Deserialize, Eq, PartialEq, Hash)]
-pub struct Key {
-    port: String,
-    status: u8,
-    number: u8,
+pub(crate) fn deck_side(side: &str) -> Option<usize> {
+    let [byte] = side.as_bytes() else { return None };
+    let index = byte.checked_sub(b'a')? as usize;
+    (index < selecta_engine::DECKS).then_some(index)
 }
-#[derive(Debug, Clone)]
-pub struct Gesture {
-    pub target: String,
-    pub value: f64,
-    pub down: bool,
-    pub bank: Option<(u8, u8)>,
-    pub fine: bool,
-}
+
+mod packet;
+mod pickup;
+pub use packet::{Gesture, Key};
+pub(crate) use pickup::{board_axis, local_axis};
 #[derive(Default, Serialize)]
 pub struct Mapping {
     pub controls: BTreeMap<String, learn::Binding>,
@@ -56,61 +54,69 @@ pub struct Mapping {
     flx: HashMap<String, profile::Decoder>,
 }
 impl Mapping {
+    /// What this message does to the mix. Nothing during MIDI Learn.
     fn parse(&mut self, port: &str, msg: &[u8]) -> Option<Gesture> {
-        if msg.len() != 3 || msg[1] > 127 || msg[2] > 127 {
-            return None;
-        }
-        let (status, value) = match msg[0] & 0xf0 {
-            0x80 => (0x90 | msg[0] & 15, 0),
-            0x90 | 0xb0 | 0xe0 => (msg[0], msg[2]),
-            _ => return None,
-        };
-        let model = self.flx.get(port).map(profile::Decoder::model);
-        let wire = if status & 0xf0 == 0xe0 {
-            flx10::Wire {
-                number: 0,
-                raw: value,
-                amount: f64::from(u16::from(msg[1]) + 128 * u16::from(value)) / 16383.,
-                fine: true,
-            }
-        } else if let Some(d) = self.flx.get_mut(port) {
-            d.decode(status, msg[1], value, Instant::now())?
-        } else {
-            flx10::Wire::plain(msg[1], value)
-        };
-        if matches!(model, Some(Model::Flx6 | Model::Flx10))
-            && (0x90..=0x93).contains(&status)
-            && wire.number == 60
-            && value == 0
-        {
-            // A held key may never issue a release on the old layer.
-            let pad = 0x97 + (status & 3) * 2;
-            self.down.retain(|k| {
-                k.port != port || !(k.status == status || k.status == pad || k.status == pad + 1)
+        let gesture = self.read(port, msg, true)?;
+        self.learn.is_none().then_some(gesture)
+    }
+    /// Follow the controller, whether or not it has the mix. `offer` lets MIDI
+    /// Learn propose this message as a new input.
+    fn read(&mut self, port: &str, msg: &[u8], offer: bool) -> Option<Gesture> {
+        let gesture = self.decode(port, msg, offer)?;
+        // A hand still resting on a wheel would bend or seek the deck.
+        let resting = !self.suppressed.is_empty()
+            && gesture.target.split_once('.').is_some_and(|(deck, name)| {
+                let touch = format!("{deck}.touch");
+                matches!(name, "wheel" | "scan" | "beatwheel")
+                    && self
+                        .suppressed
+                        .iter()
+                        .any(|k| self.target(k) == Some(touch.clone()))
             });
+        (!resting).then_some(gesture)
+    }
+    fn target(&self, key: &Key) -> Option<String> {
+        if let Some((target, _)) = self.controls.iter().find(|(_, b)| b.key == *key) {
+            return Some(target.clone());
         }
-        let k = Key {
-            port: port.to_owned(),
-            status,
-            number: wire.number,
+        let wire = flx10::Wire::plain(key.number, 127);
+        Some(self.flx.get(&key.port)?.native(key, &wire)?.target)
+    }
+    /// The controller joins or leaves the mix here. Buttons that are down do
+    /// nothing more until they are let go. Switches and layers are not held.
+    fn boundary(&mut self) {
+        let held = |k: &&Key| {
+            if let Some((target, _)) = self.controls.iter().find(|(_, b)| b.key == **k) {
+                return learn::shape(target) != Some("axis");
+            }
+            let model = self.flx.get(&k.port).map(profile::Decoder::model);
+            k.status < 0xb0 && !model.is_some_and(|m| m.continuous(k))
         };
-        let note = status < 0xb0;
-        let down = wire.amount > 0.;
-        let old = self.down.contains(&k);
-        if down {
-            self.down.insert(k.clone());
-        } else {
-            self.down.remove(&k);
+        self.suppressed = self.down.iter().filter(held).cloned().collect();
+        // Half of a 14-bit message never meets a half from the other side.
+        for decoder in self.flx.values_mut() {
+            decoder.reset();
         }
+    }
+    fn decode(&mut self, port: &str, msg: &[u8], offer: bool) -> Option<Gesture> {
+        let packet::Event { k, wire, old, down } = packet::decode(
+            self.flx.get_mut(port),
+            &mut self.down,
+            port,
+            msg,
+            Instant::now(),
+        )?;
         if self.suppressed.contains(&k) {
-            if !down {
+            // A layer change can drop the release. A new press counts again.
+            if !down || !old {
                 self.suppressed.remove(&k);
             }
-            return None;
+            if !down || old {
+                return None;
+            }
         }
-        if self.learn.is_some() {
-            self.observe(k, &wire, old);
-            return None;
+        if offer {
+            self.observe(&k, &wire, old);
         }
         if let Some((target, binding)) = self.controls.iter().find(|(_, b)| b.key == k) {
             let shape = learn::shape(target)?;
@@ -130,11 +136,9 @@ impl Mapping {
                 fine: wire.fine,
             });
         }
-        let model = model?;
-        if note && old == down && !model.continuous(&k) {
-            return None;
-        }
-        let g = self.flx.get(port)?.native(&k, &wire)?;
+        let decoder = self.flx.get(port)?;
+        let model = decoder.model();
+        let g = packet::native(decoder, &k, &wire, old, down)?;
         // Fader Start is a different message from the fader's position.
         // The FLX4 doesn't distinguish channel and crossfader starts. On an
         // FLX6 the same physical strip also controls the sampler level.
@@ -185,9 +189,12 @@ pub struct Midi {
     open: Mutex<runtime::Links>,
     out: Mutex<runtime::Output>,
     settings: Mutex<Preferences>,
+    pickup: Mutex<pickup::Pickup>,
     runtime: Mutex<runtime::Status>,
     check: Mutex<Option<bench::Check>>,
     trace: Mutex<trace::Monitor>,
+    /// When a controller screen last asked for news.
+    asked: Mutex<Instant>,
     guard: Mutex<()>,
     navigation: Mutex<VecDeque<(Instant, Nav)>>,
     // Serializes dispatch and marks the earliest callback allowed in this mode.
@@ -212,6 +219,7 @@ impl Midi {
             .unwrap_or_default();
         Self {
             writer: Mutex::default(),
+            pickup: Mutex::new(pickup::Pickup::read(&path)),
             patch: Mutex::new(patch),
             path,
             state: Mutex::new(Mapping {
@@ -225,6 +233,7 @@ impl Midi {
             runtime: Mutex::default(),
             check: Mutex::default(),
             trace: Mutex::default(),
+            asked: Mutex::new(Instant::now()),
             guard: Mutex::default(),
             navigation: Mutex::default(),
             serial: Mutex::new(Instant::now()),

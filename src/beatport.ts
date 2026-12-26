@@ -17,7 +17,8 @@ export type Account = {
   canRemember: boolean;
   remember: boolean;
   lab: boolean;
-  native: boolean;
+  /** Sign-in opens Beatport's page in a window, not the browser. */
+  window: boolean;
 };
 // The background read of the account's playlists.
 export type Sync = {

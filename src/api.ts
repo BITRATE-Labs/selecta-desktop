@@ -1,3 +1,6 @@
+import { trackJoin } from "./analytics-join";
+import { sharedControl } from "./room-control";
+import { blocked } from "./control-choices";
 import type {
   Catalog,
   Fields,
@@ -6,17 +9,25 @@ import type {
   PadBank,
   Progress,
 } from "./music";
-import { displayKey } from "./music";
+import { displayKey, filterKeys } from "./music";
 import { stamp } from "./input-source";
 import { invoke } from "@tauri-apps/api/core";
+/** Window event: a setting or room changed, maybe by an agent. Views that
+ * read a value only when they open listen and read again. */
+export const settingsChanged = "selecta-settings";
+export function onSettingsChanged(read: () => void) {
+  window.addEventListener(settingsChanged, read);
+  return () => window.removeEventListener(settingsChanged, read);
+}
 export const HZ = 48000;
 export const blank = "0".repeat(64);
-export type Side = 0 | 1 | 2 | 3;
-export const sides: Side[] = [0, 1, 2, 3];
-export type Four<T> = [T, T, T, T];
-export const cssSide = (i: number) => "abcd"[i];
+export type Side = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7;
+export const sides: Side[] = [0, 1, 2, 3, 4, 5, 6, 7];
+export const defaultSides = sides.slice(0, 4);
+export type DeckSlots<T> = T[];
+export const cssSide = (i: number) => "abcdefgh"[i];
 export const hotkey = (i: Side, a: string, b: string) =>
-  (i >= 2 ? "⇧ " : "") + (i % 2 ? b : a);
+  (i >= 4 ? "Ctrl+Alt+" : "") + (i & 2 ? "⇧ " : "") + (i % 2 ? b : a);
 export type Role = "solo" | "host" | "friend" | "system" | `dj-${number}`;
 const names: Record<string, string> = {
   solo: "Solo",
@@ -63,6 +74,9 @@ export type RoomCard = Pick<Song, "title" | "artist" | "key" | "id"> & {
   drop: number;
 };
 export type Loading = RoomCard & {
+  cue_rev?: number;
+  cue_source?: Role;
+  deck_cues?: import("./room-cues").DeckCues;
   focus: number;
   waiting: boolean;
   incomplete: boolean;
@@ -72,6 +86,8 @@ export type Loading = RoomCard & {
   pages: number;
   source: Role;
   available: [number, number];
+  available_ranges?: [number, number][];
+  pending_seek?: { at: number; automatic: boolean; ready: boolean; who: Role };
 };
 export type SampleCut = { source: string; start: number; end: number };
 export type SamplePad = {
@@ -97,6 +113,7 @@ export type RoomGroup = {
   samples: SamplePad[];
   people: Person[];
   timing: {
+    hosted?: boolean;
     leader: Role | null;
     generation: number;
     switched_at: number | null;
@@ -121,6 +138,10 @@ export type RoomGroup = {
     listed: string;
     requests: boolean;
     reactions: boolean;
+    open_control?: boolean;
+    deck_grants?: Role[];
+    close_room?: boolean;
+    auto_approve?: boolean;
   };
   requests?: Role[];
   reactions?: { id: number; role: Role; kind: Reaction }[];
@@ -132,7 +153,7 @@ export type RoomGroup = {
     | "update_app"
     | "update_room"
     | "full";
-  decks: Four<Loading | null>;
+  decks: DeckSlots<Loading | null>;
   transfers: {
     title: string;
     source: Role;
@@ -166,6 +187,8 @@ export type RoomGroup = {
     writer_failed: boolean;
   };
   misses: number;
+  /** Time the room was out of reach, in all. */
+  stalled_ms?: number;
   buffer_ms: number;
   correction: number;
   prefetch: boolean;
@@ -188,10 +211,23 @@ export function listening(s: Pick<Snapshot, "room">) {
   );
 }
 export function mayUse(d: Pick<Deck, "owner">, s: Pick<Snapshot, "room">) {
-  return d.owner ? d.owner === s.room?.role : !listening(s);
+  const r = s.room;
+  if (sharedControl(r)) return true;
+  return d.owner ? d.owner === r?.role : !listening(s);
 }
 export function roomTrack(card: RoomCard, d: Deck): Song {
-  return { ...card, marks: d.marks, tagged: true, path: "", remote: true };
+  // Loading.source identifies the sending DJ. Song.source holds imported cues.
+  const { id, title, artist, key } = card;
+  return {
+    id,
+    title,
+    artist,
+    key,
+    marks: d.marks,
+    tagged: true,
+    path: "",
+    remote: true,
+  };
 }
 // Only the waveform can use a provisional length. Transport always reads the
 // real deck and requires a new Play gesture after the room has caught up.
@@ -214,21 +250,34 @@ export type Marks = {
   cue: number;
   drop: number;
 };
-export type AutoCue = {
+export type PhraseMarker = {
   at: number;
-  kind: "intro" | "drop" | "break" | "change";
+  kind: "phrase" | "intro" | "drop" | "break" | "hype" | "outro" | "build";
   bass_at?: number;
+  origin: "estimated" | "detected" | "imported" | "manual";
 };
+export type PhraseAnchor = { at: number; kind?: PhraseMarker["kind"] };
+export type PhraseOverride = {
+  original?: PhraseAnchor;
+  replacement?: PhraseMarker;
+};
+
 export type Analysis = Pick<Marks, "bpm" | "grid"> & {
+  mp3_grid_shift_ms?: number;
   recommended: boolean;
   bar_offset: number;
   phrase_offset: number;
-  cues: AutoCue[];
+  phrases: PhraseMarker[];
 };
 export type Song = {
+  roomGrid?: import("./room-cues").GridOrigin;
+  energy?: number;
   beatport?: import("./beatport").Recording;
   analysis?: Analysis | null;
-  suggestions?: AutoCue[];
+  phrases?: PhraseMarker[];
+  primary_drop?: number | null;
+  phrase_review?: PhraseAnchor[];
+  phraseReadOnly?: boolean;
   onGrid?: boolean;
   has_grid?: boolean;
   id: string;
@@ -280,6 +329,7 @@ export type Library = {
   totals?: Record<string, number>;
 };
 export type Deck = {
+  has_grid?: boolean;
   id: string;
   rev: number;
   length: number;
@@ -359,11 +409,12 @@ export type MasterBus = {
   headroom: number;
   clip: boolean;
   rider: boolean;
+  rider_max: number;
   legacy?: boolean;
 };
 export type Phones = {
   eq?: Tone;
-  cue: Four<boolean>;
+  cue: DeckSlots<boolean>;
   sampler?: boolean;
   master: boolean;
   blend: number;
@@ -394,24 +445,37 @@ export type Board = {
   tempo_master?: Side;
   beat_fx?: BeatEffect;
   sampler?: { mask: number; level: number; cuts?: (SampleCut | null)[] };
-  decks: Four<Deck>;
+  decks: DeckSlots<Deck>;
   cross: number;
   master: number;
   fx: ColorFx;
 };
 export type Levels = {
-  pre_fader?: Four<number>;
-  pre_rms?: Four<number>;
+  pre_fader?: DeckSlots<number>;
+  pre_rms?: DeckSlots<number>;
   limiting?: number;
   compression?: number;
   boost?: number;
+  /** Signed reduction in dB. Negative values add gain. */
   rider?: number;
+  rider_state?:
+    | "no_signal"
+    | "measuring"
+    | "at_level"
+    | "peak_guard"
+    | "lifting"
+    | "cutting";
   bands?: number[][];
+  band_peaks?: number[][];
   sampler?: number;
   a: number;
   b: number;
   c: number;
   d: number;
+  e?: number;
+  f?: number;
+  g?: number;
+  h?: number;
   master: number;
   phones: number;
 };
@@ -434,6 +498,7 @@ export type Event = {
     id: string;
     cut?: SampleCut;
     partner?: { id: string; rev: number };
+    destination?: Side;
   };
 };
 export type Listen = {
@@ -465,35 +530,61 @@ export type AsioPatch = {
   master: number;
   phones: number | null;
   booth: number | null;
-  channels: Four<number | null>;
+  channels: DeckSlots<number | null>;
   mic: number | null;
 };
 export type LocalAudio = {
+  mic_cue?: boolean;
   mic: number;
   mic_low: number;
   mic_high: number;
   mic_level: number;
   booth: number;
   speakers: number;
-  input: Four<number>;
-  line: Four<boolean>;
+  input: DeckSlots<number>;
+  line: DeckSlots<boolean>;
 };
 export type Choice = {
+  speaker_cue?: boolean;
+  microphone?: string;
   main: string;
   phones: string;
   pair: number;
   asio?: AsioPatch;
 };
+export function monitoringCue(s: Snapshot) {
+  const h = s.view.phones;
+  return (
+    !s.review &&
+    (s.audio.separate ||
+      (!!s.audio.choice.speaker_cue &&
+        (h.cue.some(Boolean) || !!h.sampler || !!s.audio.local.mic_cue)))
+  );
+}
+/** Inputs that sound now or can at any moment. A Windows mic that is Off is
+ *  neither: going on air splits a recording by itself. */
 export function hasInputs(a: Audio) {
   const p = a.choice.asio;
-  return !!p && (p.mic != null || p.channels.some((x) => x != null));
+  return (
+    (!!a.choice.microphone && (a.local.mic > 0 || !!a.local.mic_cue)) ||
+    (!!p && (p.mic != null || p.channels.some((x) => x != null)))
+  );
 }
 export function external(a: Audio, i: Side) {
   return a.choice.asio?.channels[i] != null && a.local.input[i] === 1;
 }
 export type Audio = {
+  desktop?: { device: string; level: number; connected: boolean } | null;
+  microphones?: string[];
+  mic_open?: boolean;
+  mic_error?: string;
+  /** How the mic last went on air: 1 = on, 2 = talkover. */
+  mic_mode?: number;
+  /** The loudest input sample since the last snapshot. */
+  mic_peak?: number;
   detail: string;
   running: boolean;
+  continuing?: boolean;
   error: string;
   separate: boolean;
   choice: Choice;
@@ -502,12 +593,14 @@ export type Audio = {
   devices: { name: string; channels: number; rate: number }[];
 };
 export type Room = {
+  public_id?: string;
   group?: RoomGroup;
   blocked: number;
   role: Role;
   online: boolean;
   invite: string;
   notice: number;
+  named: number;
   message: string;
   reconnects: number;
   rtt_ms: number;
@@ -523,8 +616,14 @@ export type DeckSettings = {
   lock: boolean;
   remember: boolean;
   live_eject: boolean;
+  smart_load: boolean;
+  seek_timeout_ms?: number;
+  confirm_close: boolean;
+  keep_in_tray: boolean;
+  tray_ask: boolean;
   studio: boolean;
-  last: Four<{
+  stem_cache: number;
+  last: DeckSlots<{
     sync: boolean | null;
     lock: boolean | null;
     assign: number | null;
@@ -537,16 +636,72 @@ export type StemProgress = {
   id: string;
   rev: number;
   ready: StemSpan[];
+  vocals?: [number, number][];
   enabled: boolean;
   preparing: boolean;
   waiting: boolean;
+  waiting_audio: boolean;
   active: number | null;
   error: string | null;
 };
+export type PickupMode = "catch" | "instant";
+export type PickupPreferences = {
+  mode: PickupMode;
+  overrides: Record<string, PickupMode>;
+};
+export type MidiPosition = {
+  value: number;
+  waiting: boolean;
+  moving?: boolean;
+};
+/** What the desk found wrong, in words for the DJ. The rules live there. */
+export type Trouble = {
+  kind: string;
+  serious: boolean;
+  text: string;
+  since: number;
+  reading: [name: string, value: string];
+  cause?: string;
+  do: string;
+};
+export type Health = {
+  items: Trouble[];
+  earlier: { kind: string; text: string; count: number; last: number }[];
+  numbers: {
+    /** Percent. The worst is of the last ten seconds. */
+    sound_load: number;
+    sound_worst: number;
+    sound_worst_5min: number;
+    /** The worst of each five seconds, oldest first. */
+    sound_history: number[];
+    sound_running: boolean;
+    playing: number;
+    room_delay_ms: number | null;
+    room_buffer_ms: number | null;
+    record_minutes: number | null;
+    window_late: number;
+    on_battery: boolean;
+    charge: number | null;
+    saving_power: boolean;
+    cpu: number;
+    free_mb: number | null;
+    total_mb: number | null;
+    /** Null until a second after somebody first looks. */
+    selecta_cpu: number | null;
+    selecta_mb: number | null;
+  };
+};
 export type Snapshot = {
+  // The recognized controller on this computer. Never sent to a room.
+  controller?: "FLX4" | "FLX6" | "FLX10" | null;
+  midi_positions?: Record<string, MidiPosition>;
+  /** MIDI Learn or a check has the controller. It moves nothing meanwhile. */
+  controller_aside?: boolean;
+  midi_targets?: string[];
   obs?: { connected: boolean; missed: number };
-  stems?: { available: boolean; decks: Four<StemProgress | null> };
+  stems?: { available: boolean; decks: DeckSlots<StemProgress | null> };
   deck_settings: DeckSettings;
+  start_with_windows?: boolean;
   headset?: boolean;
   samples?: SamplePad[];
   audition?: number | null;
@@ -554,20 +709,23 @@ export type Snapshot = {
   token: number;
   recent: [string, number][];
   pads: {
-    banks: Four<PadBank>;
-    pages: Four<number>;
-    flash: Four<number>;
-    quant: Four<boolean>;
+    banks: DeckSlots<PadBank>;
+    pages: DeckSlots<number>;
+    flash: DeckSlots<number>;
+    quant: DeckSlots<boolean>;
     lead: Side | null;
-    layer: Four<boolean>;
+    layer: DeckSlots<boolean>;
     dual: [boolean, boolean];
     layer_key: [boolean, boolean];
-    shift: Four<boolean>;
-    bend_only: Four<boolean>;
+    shift: DeckSlots<boolean>;
+    bend_only: DeckSlots<boolean>;
   };
   navigation?: { op: string; side: Side; value: number }[];
   generation: number;
-  checking?: Four<boolean>;
+  checking?: DeckSlots<boolean>;
+  // Empty decks that wait for a copy from another computer. Automatic picks
+  // skip them. A load the DJ aims at one takes it.
+  copying?: DeckSlots<boolean>;
   importing: Progress;
   grids?: { done: number; total: number; found: number; paused: boolean };
   late?: number;
@@ -575,23 +733,54 @@ export type Snapshot = {
   plan?: Board;
   review?: Listen;
   record?: [number, boolean, boolean, boolean, number];
+  recordings?: {
+    active?: string | null;
+    /** Space where the open recording goes. `free` is for the next one. */
+    active_free?: number | null;
+    started?: number | null;
+    armed?: [boolean, boolean] | null;
+    automatic?: boolean;
+    folder: string;
+    custom: boolean;
+    free: number | null;
+    stopped: string | null;
+  };
   wait?: number | null;
-  drop?: Four<number | null>;
+  drop?: DeckSlots<number | null>;
   audio: Audio;
   room?: Room;
   warning: string;
+  /** Only while something is wrong, the most urgent first. */
+  health?: Trouble[];
   learning: [string, string] | null;
+  /** Controls an agent just changed; present only for a moment after. */
+  agent_enabled?: boolean;
+  agent_request?: number;
+  agent_flash?: { seq: number; target: string; tint?: string | null }[];
+  /** Counts setting and room changes; views that read once re-read. */
+  settings_rev?: number;
 };
 export type Info = {
   frames: number;
   actor: Role;
   replay: boolean;
   wav: boolean;
+  /** When the sound began, in Unix milliseconds. */
+  started?: number | null;
 };
 export type Take = {
   name: string;
   folder: string;
-  info: Info;
+  info:
+    | (Info & { incomplete?: never })
+    | {
+        frames: number;
+        actor: null;
+        wav: boolean;
+        replay: false;
+        started?: undefined;
+        incomplete: string;
+      };
   favorite: number | null;
   flags?: number[];
 };
@@ -605,6 +794,14 @@ export type Review = {
   notes?: {
     people: Pick<Person, "role" | "name">[];
     tracks: RoomCard[];
+    phrases?: {
+      at: number;
+      side: Side;
+      id: string;
+      rev: number;
+      markers: PhraseMarker[];
+      primary: number | null;
+    }[];
     leaders?: [number, Role | null][];
   } | null;
   master?: boolean;
@@ -622,6 +819,7 @@ export type ControllerSettings = {
   feedback: boolean;
   ticks: number;
   remaining: boolean;
+  jog_media: boolean;
   fader_start: boolean;
 };
 export type MidiRow = {
@@ -650,6 +848,7 @@ export type JumpCheck = {
 };
 export type MidiModel = "FLX4" | "FLX6" | "FLX10";
 export type Midi = {
+  pickup?: PickupPreferences;
   pinned: boolean;
   check: null | {
     model: MidiModel;
@@ -661,6 +860,7 @@ export type Midi = {
     last: MidiRow | null;
     tail: MidiRow[];
     lamp: Side | null;
+    key_step: number;
     meters: {
       state: "idle" | "running" | "sent" | "interrupted";
       samples: number;
@@ -672,6 +872,7 @@ export type Midi = {
     turn: { side: Side | null; ticks: number } | null;
     device: string | null;
     lights: boolean;
+    screen_error?: boolean;
     stopped: boolean;
     notice: string;
     last: string;
@@ -684,13 +885,19 @@ export type Midi = {
 export const send = <T = void>(
   cmd: string,
   params: Record<string, unknown> = {},
-) => invoke<T>("request", { req: { cmd, ...stamp(cmd, params) } });
+) => {
+  if (blocked(cmd, params))
+    return Promise.reject(new Error("This control is locked to hardware."));
+  const request = invoke<T>("request", { req: { cmd, ...stamp(cmd, params) } });
+  return cmd === "join" ? trackJoin(request, params.preview === true) : request;
+};
 // Send the first action immediately. A continuous drag may replace its own
 // last unsent position, but never a button press, an edit or another control.
 type Pending = {
   cmd: string;
   params: Record<string, unknown>;
   slider?: string;
+  signal?: AbortSignal;
   done: Promise<void>;
 };
 let tail: Pending | undefined;
@@ -698,17 +905,26 @@ export function issue(
   cmd: string,
   params: Record<string, unknown> = {},
   slider?: string,
+  signal?: AbortSignal,
 ) {
   params = stamp(cmd, params);
   if (slider && tail?.slider === slider) {
     tail.params = params;
+    tail.signal = signal;
     return tail.done;
   }
   const prev = tail;
-  const item: Pending = { cmd, params, slider, done: Promise.resolve() };
+  const item: Pending = {
+    cmd,
+    params,
+    slider,
+    signal,
+    done: Promise.resolve(),
+  };
   tail = item;
   const dispatch = () => {
     item.slider = undefined;
+    if (item.signal?.aborted) return Promise.resolve();
     return send(item.cmd, item.params)
       .then(() => {
         if (
@@ -738,15 +954,27 @@ window.addEventListener("error", (e) =>
 window.addEventListener("unhandledrejection", (e) =>
   note("unhandled: " + String(e.reason?.stack ?? e.reason)),
 );
-export function complain(e: unknown) {
+const show = (e: unknown) =>
   window.dispatchEvent(new CustomEvent("notice", { detail: String(e) }));
+export function complain(e: unknown) {
+  show(e);
   note("notice: " + String(e));
 }
-export function slide(i: Side, d: Deck, op: string, value: number) {
+// The log never names people. The room clock logs these by role.
+export const roomNotice = (room: Room) =>
+  (room.named === room.notice ? show : complain)(room.message);
+export function slide(
+  i: Side,
+  d: Deck,
+  op: string,
+  value: number,
+  signal?: AbortSignal,
+) {
   return issue(
     "control",
     { change: { op, side: i, value, id: d.id, rev: d.rev, next_beat: false } },
     [i, d.id, d.rev, op].join("."),
+    signal,
   );
 }
 export function act(i: Side, d: Deck, op: string, value = 0, nextBeat = false) {
@@ -792,10 +1020,12 @@ export const bpm = (b: Board, i: Side) => {
 };
 export const db = (v: number) =>
   v > 0 ? (20 * Math.log10(v)).toFixed(1) + " dB" : "−∞ dB";
-export const timeLabel = (name: string) =>
+/** `started` is when the sound began. Older takes only have their folder's
+ * name, from when Selecta got ready to record. */
+export const timeLabel = (name: string, started?: number | null) =>
   name === "example"
     ? "Example · Orchard × Wire"
-    : new Date(Number(name.split("-")[1])).toLocaleString();
+    : new Date(started || Number(name.split("-")[1])).toLocaleString();
 // The decks and every library pane share one lookup for this edition.
 const maps = new WeakMap<Song[], Map<string, Song>>();
 export function songMap(songs: Song[]) {
@@ -818,7 +1048,7 @@ export function filterTracks(
   pct: string,
 ) {
   const words = search.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  const chosen = key ? displayKey(key).toLowerCase() : "";
+  const chosen = filterKeys(key);
   const bpm = Number(tempo),
     limit = (bpm * Number(pct)) / 100;
   if (!words.length && !chosen && !bpm) return rows;
@@ -827,15 +1057,18 @@ export function filterTracks(
     if (bpm && (!s.tagged || Math.abs(s.marks.bpm - bpm) > limit)) return false;
     if (chosen) {
       if (!equivalent.has(s.key))
-        equivalent.set(s.key, displayKey(s.key).toLowerCase() === chosen);
+        equivalent.set(s.key, chosen.includes(displayKey(s.key).toLowerCase()));
       if (!equivalent.get(s.key)) return false;
     }
     if (!words.length) return true;
-    const text = (s.artist + " " + s.title).toLowerCase();
+    const text = [s.artist, s.title, s.meta?.Comments ?? ""]
+      .join(" ")
+      .toLowerCase();
     return words.every((w) => text.includes(w));
   });
 }
 
-export const channelLevel = (v: Levels, i: Side) => [v.a, v.b, v.c, v.d][i];
+export const channelLevel = (v: Levels, i: Side) =>
+  [v.a, v.b, v.c, v.d, v.e, v.f, v.g, v.h][i] ?? 0;
 export const meterLevel = (v: Levels, i: Side) =>
   v.pre_fader?.[i] ?? channelLevel(v, i);

@@ -73,7 +73,15 @@ if (
     const repo = new URL(feed).pathname.split("/").slice(1, 3).join("/");
     const result = spawnSync(
       "gh",
-      ["secret", "set", "SELECTA_UPDATE_SIGNING_KEY", "--repo", repo],
+      [
+        "secret",
+        "set",
+        "SELECTA_UPDATE_SIGNING_KEY",
+        "--env",
+        "release",
+        "--repo",
+        repo,
+      ],
       {
         input: signing.export({ format: "pem", type: "pkcs8" }),
         stdio: ["pipe", "inherit", "inherit"],

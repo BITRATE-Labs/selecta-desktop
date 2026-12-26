@@ -1,0 +1,28 @@
+.playlistExport .exportChoices {
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  overflow: hidden;
+}
+.playlistExport .exportChoices label.check {
+  display: flex;
+  align-items: center;
+  margin: 0;
+  padding: 12px;
+  gap: 12px;
+  cursor: pointer;
+}
+.playlistExport .exportChoices label + label {
+  border-top: 1px solid var(--line);
+}
+.playlistExport .exportChoices label:hover {
+  background: #23313c;
+}
+.playlistExport .exportChoices small {
+  display: block;
+  color: #bdc9d9;
+  margin-top: 4px;
+  line-height: 1.4;
+}
+.playlistExport progress {
+  accent-color: var(--accent);
+}

@@ -17,6 +17,7 @@ import {
   complain,
   HZ,
   letter,
+  mayUse,
 } from "./api";
 import {
   hotCue,
@@ -43,6 +44,12 @@ export const padNames: Record<PadBank, string> = {
 };
 
 const banks = ["jump", "hot", "loop", "sampler"] as const;
+const compactNames = {
+  jump: "Jump",
+  hot: "Hot Cue",
+  loop: "Loop",
+  sampler: "Smpl",
+};
 const sign = (n: number) => (n > 0 ? "+" + n : "−" + Math.abs(n));
 export function PerformancePads({
   s,
@@ -64,6 +71,7 @@ export function PerformancePads({
     page = s.pads.pages[i],
     flash = s.pads.flash[i];
   const shifted = !!s.pads.shift[i] && !s.review;
+  const locked = !mayUse(d, s);
   const [hit, light] = useState(0);
   useEffect(() => {
     if (!flash) return;
@@ -108,14 +116,14 @@ export function PerformancePads({
       window.removeEventListener("blur", end);
       end();
     };
-  }, [bank, page, i, d.id, d.rev]);
+  }, [bank, page, i, d.id, d.rev, locked]);
   return (
     <div
       className={"bank " + bank + (shifted ? " shifted" : "")}
       onContextMenu={(e) => {
         e.stopPropagation();
         e.preventDefault();
-        if (!s.review) config();
+        if (!locked && !s.review) config();
       }}
     >
       <div className={"bankModes" + (complex && !sampler ? " extra" : "")}>
@@ -123,9 +131,11 @@ export function PerformancePads({
           banks.map((k) => (
             <button
               key={k}
+              className={k === "sampler" ? "samplerMode" : undefined}
               type="button"
-              data-midi={"abcd"[i] + ".bank" + k}
+              data-midi={"abcdefgh"[i] + ".bank" + k}
               data-id={"mode-" + i + "-" + k}
+              disabled={locked}
               aria-pressed={bank === k}
               aria-label={padNames[k] + " pads on deck " + letter(i)}
               data-hint={
@@ -134,17 +144,7 @@ export function PerformancePads({
               onClick={() => issue("bank", { side: i, bank: k })}
             >
               <span>{padNames[k]}</span>
-              <span>
-                {k === "jump" ? (
-                  "Jump"
-                ) : k === "hot" ? (
-                  "Cue"
-                ) : k === "sampler" ? (
-                  <Icon name="pads" size={13} />
-                ) : (
-                  "Loop"
-                )}
-              </span>
+              <span>{compactNames[k]}</span>
             </button>
           ))}
         <label className="moreBanks">
@@ -154,6 +154,7 @@ export function PerformancePads({
             aria-label={"Pad mode on deck " + letter(i)}
             value={bank}
             data-id={"pad-mode-" + i}
+            disabled={locked}
             onChange={(e) =>
               issue("bank", { side: i, bank: e.target.value, page: 0 })
             }
@@ -167,8 +168,9 @@ export function PerformancePads({
         </label>
         <button
           className="padPage"
-          data-midi={"abcd"[i] + ".pageflip"}
+          data-midi={"abcdefgh"[i] + ".pageflip"}
           data-id={"page-" + i}
+          disabled={locked}
           aria-label={
             "Deck " +
             letter(i) +
@@ -185,6 +187,7 @@ export function PerformancePads({
         <button
           className="bankOptions"
           data-id={"pad-options-" + i}
+          disabled={locked}
           data-hint={
             sampler
               ? "Edit samples, level and cue"
@@ -212,7 +215,7 @@ export function PerformancePads({
           const n = index + page * 8;
           const jump = shifted ? -value : value;
           const hot = bank === "hot" ? hotCue(song, n) : undefined;
-          const art = hot && song?.mine?.styles?.[hot.key];
+          const art = hot && (song?.mine?.styles?.[hot.key] ?? hot.art);
           const beats = 2 ** index / (page ? 16 : 1);
           const pitch = notes[n];
           const pad = index + (bank === "fx2" ? 8 : 0);
@@ -304,6 +307,7 @@ export function PerformancePads({
           const press = (shift = false) => {
             if (
               (sampler || d.length) &&
+              !locked &&
               !s.review &&
               !releases.current.has(index)
             ) {
@@ -323,15 +327,11 @@ export function PerformancePads({
             <button
               key={index}
               type="button"
-              data-midi={"abcd"[i] + ".padhold" + (index + 1)}
+              data-midi={"abcdefgh"[i] + ".padhold" + (index + 1)}
               data-id={"pad-" + i + "-" + index}
-              disabled={
-                !!s.review ||
-                (!sampler &&
-                  (!d.length || (!!d.owner && d.owner !== s.room?.role)))
-              }
+              disabled={locked || !!s.review || (!sampler && !d.length)}
               onContextMenu={
-                sampler
+                sampler && !locked
                   ? (e) => {
                       e.preventDefault();
                       e.stopPropagation();

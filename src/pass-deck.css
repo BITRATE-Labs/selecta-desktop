@@ -1,6 +1,30 @@
 .ownership {
   flex-shrink: 0;
 }
+.deck[data-locked] .timingLine {
+  box-shadow: inset 3px 0 #ffc16e;
+}
+.deck[data-locked] .instruments {
+  filter: saturate(0.35);
+}
+.ownership > .deckAccess {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 5px;
+  border-radius: 3px;
+  color: #ffd196;
+  background: #3a2c1c;
+  font-weight: 650;
+  line-height: 1.25;
+}
+.deckAccess svg {
+  flex: none;
+}
+.deckAccess > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .ownership > span,
 .ownership .passButton span {
   max-width: 130px;
@@ -73,8 +97,11 @@
   .ownership .passButton span {
     max-width: 91px;
   }
-  .ownership:has(.acceptPair) > span {
+  .ownership:has(.acceptPair) > span:not(.deckAccess) {
     display: none;
+  }
+  .ownership:has(.acceptPair) .deckAccess {
+    max-width: 64px;
   }
   .ownership > span {
     max-width: 86px;

@@ -46,12 +46,14 @@ impl LoadJob {
 }
 
 type Draft = Arc<std::sync::OnceLock<Option<Arc<rhythm::Analysis>>>>;
+type OwnRule = Box<dyn Fn(&Entry) -> bool + Send + Sync>;
 #[derive(Default, Clone)]
 pub struct Library {
     drafts: Arc<Mutex<HashMap<Id, Draft>>>,
     pub entries: Arc<RwLock<HashMap<Id, Entry>>>,
     cache: Arc<Mutex<ahead::Cache>>,
     decoding: Arc<Mutex<HashMap<Id, Weak<Mutex<()>>>>>,
+    own_copies: Arc<std::sync::OnceLock<OwnRule>>,
 }
 impl Library {
     pub fn demos(&self, root: &Path) -> Result<Vec<Id>> {
@@ -101,6 +103,26 @@ impl Library {
             .get(&id)
             .cloned()
             .context("Exact edit missing locally. Import the matching file")
+    }
+
+    /// Which tracks a room may learn this computer already has. Without a
+    /// rule it learns of none. Set once, by the app that knows the private ones.
+    pub fn use_own_copies(&self, allow: impl Fn(&Entry) -> bool + Send + Sync + 'static) {
+        let _ = self.own_copies.set(Box::new(allow));
+    }
+    /// This computer's decode of a track another DJ supplies. It never enters
+    /// the cache, where it would push out this DJ's own loads.
+    pub(super) fn own_copy(&self, id: Id, current: &dyn Fn() -> bool) -> Result<Arc<Clip>> {
+        let entry = self.lookup(id)?;
+        let allowed = || self.own_copies.get().is_some_and(|allow| allow(&entry));
+        ensure!(allowed(), "Keep this track to yourself");
+        let clip = match self.cached(id) {
+            Some(clip) => clip,
+            None => decode_while(&entry, current)?,
+        };
+        // It may have become private meanwhile.
+        ensure!(allowed(), "Keep this track to yourself");
+        Ok(clip)
     }
 
     /// Called only by a decode or analysis worker. Hold the map briefly,

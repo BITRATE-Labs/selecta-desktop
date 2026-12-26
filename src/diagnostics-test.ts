@@ -114,14 +114,18 @@ export async function diagnosticTest(
   );
   check(live.view.board.decks[0].starts === 1, "new press duplicate");
   await open();
-  check(el("listen")?.disabled, "listening allowed on air");
-  let blocked = false;
-  try {
-    await send("diagnostics", { action: "listen" });
-  } catch {
-    blocked = true;
-  }
-  check(blocked, "native guard missed active playback");
+  await click("diagnostic-listen");
+  await wait(() => el("stop"), "listening on air");
+  await midi([
+    [144, 11, 127],
+    [144, 11, 0],
+  ]);
+  await sleep(150);
+  const onAir = (await snap()).view.board.decks[0];
+  check(
+    onAir.playing && onAir.starts === 1,
+    "listening on air changed the deck",
+  );
   document
     .querySelector<HTMLButtonElement>('dialog button[aria-label="Close"]')!
     .click();
@@ -146,7 +150,6 @@ export async function diagnosticTest(
   );
   notes.protection = {
     stale,
-    blocked,
     starts: 1,
     afterClose: (await status()).midi.messages,
   };

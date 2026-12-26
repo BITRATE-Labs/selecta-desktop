@@ -26,6 +26,7 @@ export function updateButton(s: UpdateView | undefined, restarting: boolean) {
 }
 
 // What a restart would stop, as one sentence. Empty means restart right away.
+// An automatic recording is saved without asking.
 // A computer keeping time for others is asked by the existing close guard.
 export function restartWarning(
   playing: boolean,
@@ -35,7 +36,7 @@ export function restartWarning(
   if (room === "keeper") return "";
   const parts = [
     playing && "stops playback",
-    recording && "ends the recording",
+    recording && "saves the recording you started",
     room === "member" && "leaves the room",
   ].filter(Boolean);
   if (!parts.length) return "";
@@ -71,6 +72,8 @@ export type RoomSettings = {
   listed: string;
   requests: boolean;
   reactions: boolean;
+  open_control?: boolean;
+  auto_approve?: boolean;
 };
 export type RoomRead =
   | {

@@ -1,6 +1,6 @@
 // Four packaged processes, four separate profiles. Only loopback invites.
 // The music and the expected clocks come from Tests/room.py.
-import { send, type Side, type Snapshot, blank } from "./api";
+import { send, type Side, type Snapshot, blank, mayUse } from "./api";
 import type { harness } from "./trial";
 
 const players = ["one", "two", "three", "four"];
@@ -319,7 +319,9 @@ export async function circle(
     await live(i, "fader", 0.45);
     await click("play" + i);
   }
-  await until("all playing", (s) => s.view.board.decks.every((d) => d.playing));
+  await until("all playing", (s) =>
+    s.view.board.decks.slice(0, 4).every((d) => d.playing),
+  );
   await barrier("playing");
   if (i === 1) {
     await live(i, "low", 0);
@@ -384,6 +386,17 @@ export async function circle(
       "pass",
       (s) => s.view.board.decks[0].recipient === s.room!.role,
     );
+    const locked = !mayUse(previous.view.board.decks[0], previous);
+    await wait(
+      () =>
+        document.querySelector('[data-id="accept-0"]:enabled') &&
+        document.querySelector('[data-id="cue0"]:enabled') &&
+        !!document.querySelector('[data-id="deck-lock-0"]') === locked &&
+        document.querySelector(
+          '[data-id="play0"]' + (locked ? ":disabled" : ":enabled"),
+        ),
+      "deck access and private cue during handoff",
+    );
     await phase("passChoice");
     await awaitPhase("seen-passChoice");
     await awaitPhase("offered-" + previous.view.board.decks[0].pass_id);
@@ -404,15 +417,23 @@ export async function circle(
       sync.room!.group!.people.find((p) => p.name === "four")!.role,
   );
   check(
-    transfer.view.board.decks.every((d) => d.starts === 1),
+    transfer.view.board.decks.slice(0, 4).every((d) => d.starts === 1),
     "double start",
   );
-  if (i === 3) await live(0, "low", 0);
+  if (i === 3) {
+    await wait(
+      () =>
+        !document.querySelector('[data-id="deck-lock-0"]') &&
+        document.querySelector('[data-id="play0"]:enabled'),
+      "deck controls available after acceptance",
+    );
+    await live(0, "low", 0);
+  }
   await until("handed deck", (s) => s.view.board.decks[0].low === 0);
   await sleep(650);
   const end: Snapshot = await snap();
-  notes.starts = end.view.board.decks.map((d) => d.starts);
-  notes.edits = end.view.board.decks.map((d) => d.id);
+  notes.starts = end.view.board.decks.slice(0, 4).map((d) => d.starts);
+  notes.edits = end.view.board.decks.slice(0, 4).map((d) => d.id);
   notes.misses = end.room!.group!.misses;
   notes.gaps = end.room!.group!.gaps;
   notes.waits = end.room!.group!.waits;

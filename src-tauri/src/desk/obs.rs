@@ -13,6 +13,7 @@ use std::{
 const POLL: Duration = Duration::from_millis(25);
 #[derive(Default)]
 struct State {
+    live: Mutex<Weak<Mutex<Live>>>,
     stop: AtomicBool,
     reading: AtomicBool,
     missed: Arc<AtomicU64>,
@@ -72,12 +73,7 @@ fn header(stream: &mut TcpStream) -> Result<()> {
     stream.write_all(b"\x08\0\x20\0data\xff\xff\xff\xff")?;
     Ok(())
 }
-fn pump(
-    mut stream: TcpStream,
-    resource: &str,
-    live: &Weak<Mutex<Live>>,
-    state: &State,
-) -> Result<()> {
+fn pump(mut stream: TcpStream, resource: &str, state: &State) -> Result<()> {
     stream.set_read_timeout(Some(Duration::from_millis(180)))?;
     stream.set_write_timeout(Some(Duration::from_millis(175)))?;
     stream.set_nodelay(true)?;
@@ -89,12 +85,13 @@ fn pump(
     }
     header(&mut stream)?;
     let (tx, rx) = crossbeam_channel::bounded(16);
-    // Never hold a session alive through review or a room change.
-    let Some(active) = live.upgrade() else {
-        return Ok(());
-    };
-    active.lock().master_send = Some(MasterSend::new(tx, state.missed.clone()));
-    drop(active);
+    {
+        let route = state.live.lock();
+        let Some(active) = route.upgrade() else {
+            return Ok(());
+        };
+        active.lock().master_send = Some(MasterSend::new(tx, state.missed.clone()));
+    }
     state.reading.store(true, Ordering::Release);
     let mut data = [0u8; BLOCK * 8];
     while state.running() {
@@ -116,13 +113,25 @@ fn pump(
         }
     }
     state.reading.store(false, Ordering::Release);
-    if let Some(active) = live.upgrade() {
+    let route = state.live.lock();
+    if let Some(active) = route.upgrade() {
         active.lock().master_send = None;
     }
     Ok(())
 }
 
 impl Link {
+    // Serialize handoff with reader attach/detach. Moving the sender keeps
+    // the socket, queued audio and any partially filled packet intact.
+    pub(super) fn follow(&self, next: &Arc<Mutex<Live>>) {
+        let mut route = self.state.live.lock();
+        if let Some(previous) = route.upgrade() {
+            let sender = previous.lock().master_send.take();
+            next.lock().master_send = sender;
+        }
+        *route = Arc::downgrade(next);
+    }
+
     pub(super) fn status(&self) -> Value {
         json!({"connected":self.state.reading.load(Ordering::Acquire),"missed":self.state.missed.load(Ordering::Relaxed)})
     }
@@ -147,17 +156,20 @@ impl Link {
         socket.set_nonblocking(true)?;
         let resource = format!("/{token}/master.wav");
         let addr = format!("http://{addr}{resource}");
-        let state = Arc::new(State::default());
+        let state = Arc::new(State {
+            live: Mutex::new(live),
+            ..State::default()
+        });
         let worker = state.clone();
         let task = thread::Builder::new()
             .name("obs-master".into())
             .spawn(move || {
-                while worker.running() && live.strong_count() > 0 {
+                while worker.running() && worker.live.lock().strong_count() > 0 {
                     if let Ok((stream, peer)) = socket.accept()
                         && peer.ip().is_loopback()
                     {
                         let _ = stream.set_nonblocking(false);
-                        let _ = pump(stream, &resource, &live, &worker);
+                        let _ = pump(stream, &resource, &worker);
                     } else {
                         thread::sleep(POLL);
                     }
@@ -230,6 +242,64 @@ mod tests {
         m.board.master = 0.5;
         m.phones.cue[1] = true;
         m.phones.level = 1.;
+    }
+    #[test]
+    fn one_reader_follows_solo_room_and_solo_without_losing_a_partial_packet() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut live = Arc::new(Mutex::new(Live::default()));
+        let initial = Arc::new(Mutex::new(Live::default()));
+        let link = Link::start(dir.path(), Arc::downgrade(&initial))?;
+        link.follow(&live);
+        drop(initial);
+        let addr = url::Url::parse(&link.addr)?;
+        let host = format!("127.0.0.1:{}", addr.port().unwrap());
+        let mut reader = TcpStream::connect(&host)?;
+        reader.set_read_timeout(Some(Duration::from_secs(3)))?;
+        write!(
+            reader,
+            "GET {} HTTP/1.1\r\nHost: {host}\r\n\r\n",
+            addr.path()
+        )?;
+        let mut header = Vec::new();
+        while !header.ends_with(b"data\xff\xff\xff\xff") {
+            let mut next = [0];
+            reader.read_exact(&mut next)?;
+            header.push(next[0]);
+            assert!(header.len() < 512);
+        }
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !link.state.reading.load(Ordering::Acquire) {
+            assert!(Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(1));
+        }
+        let mut expected = vec![];
+        for (i, frames) in [BLOCK / 2, BLOCK, BLOCK / 2].into_iter().enumerate() {
+            if i > 0 {
+                let prior = Arc::downgrade(&live);
+                let next = Arc::new(Mutex::new(Live::default()));
+                link.follow(&next);
+                assert!(live.lock().master_send.is_none());
+                live = next;
+                assert!(prior.upgrade().is_none());
+            }
+            let mut audio = live.lock();
+            assert!(audio.master_send.is_some());
+            deck(&mut audio, 0, [0.1 * (i + 1) as f32, -0.2]);
+            let mut out = vec![Output::default(); frames];
+            audio.render(&mut out);
+            for row in out {
+                for sample in row.master {
+                    expected.extend_from_slice(&sample.to_le_bytes());
+                }
+            }
+        }
+        let mut bytes = vec![0; expected.len()];
+        reader.read_exact(&mut bytes)?;
+        assert_eq!(bytes, expected);
+        assert_eq!(link.status(), json!({"connected":true,"missed":0}));
+        drop(link);
+        assert!(live.lock().master_send.is_none());
+        Ok(())
     }
     #[test]
     fn stalled_consumer_and_non_block_sized_callbacks() {

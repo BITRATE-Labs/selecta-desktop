@@ -21,7 +21,9 @@ export type Sound = {
   limit: number;
   private: boolean;
   overview: Peak[];
+  flags?: number[];
   beatgrid?: boolean;
+  set?: boolean;
 };
 type Edge = "start" | "end";
 const steps = [64, 16, 4, 1] as const;
@@ -203,6 +205,7 @@ export function SampleGrid({
     const timer = setTimeout(() => {
       void send<Peak[]>(recording ? "clip_wave" : "sample_wave", {
         id: t.id,
+        set: t.set,
         start,
         end,
       })
@@ -217,7 +220,7 @@ export function SampleGrid({
       clearTimeout(timer);
       keep = false;
     };
-  }, [start, end, t.id, whole, recording]);
+  }, [start, end, t.id, t.set, whole, recording]);
   const pad = useRef<HTMLDivElement>(null);
   const [ruler, measure] = useState({ width: 900, em: 10 });
   useLayoutEffect(() => {
@@ -543,6 +546,20 @@ export function SampleGrid({
               </i>
             ),
         )}
+        {t.flags?.map(
+          (frame) =>
+            frame >= start &&
+            frame <= end && (
+              <span
+                key={frame}
+                className={pct(frame) > 96 ? "clipMark nearEnd" : "clipMark"}
+                aria-hidden
+                style={{ left: pct(frame) + "%" }}
+              >
+                <Icon name="checkpoint" size={13} fill />
+              </span>
+            ),
+        )}
         {position != null && (
           <i className="cutCursor" style={{ left: pct(position) + "%" }} />
         )}
@@ -589,6 +606,14 @@ export function SampleGrid({
             width: (100 * (r.end - r.start)) / t.frames + "%",
           }}
         />
+        {t.flags?.map((frame) => (
+          <span
+            key={frame}
+            className="clipMark"
+            aria-hidden
+            style={{ left: (100 * frame) / t.frames + "%" }}
+          />
+        ))}
         <Navigator
           view={view}
           length={t.frames}

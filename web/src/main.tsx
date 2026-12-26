@@ -1,3 +1,4 @@
+import { RoomToast } from "../../src/room-toast";
 import { StrictMode, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Bubbles } from "../../src/bubbles";
@@ -10,8 +11,17 @@ import {
   type ReactionKind,
 } from "../../src/shell-rules";
 import "../../src/welcome.css";
+import {
+  deskInvite,
+  roomLink,
+  pastedCode,
+  linkedRoom,
+  resolvePublic,
+  listenerLink,
+} from "../../src/room-link";
+import { Cursors } from "./spectator";
 import { Ear } from "./ear";
-import { invite, publicRooms, RELAY, type PublicRoom } from "./relay";
+import { invite, lookupRoom, publicRooms, type PublicRoom } from "./relay";
 import {
   listenerModule,
   Listening,
@@ -20,10 +30,21 @@ import {
   type Status,
 } from "./room";
 import "./web.css";
+import { activate } from "../../src/analytics-runtime";
+import { RadioAnalytics, AnalyticsPreferences } from "../../src/analytics-ui";
 
-const deckName = "ABCD";
-const DOWNLOAD =
-  "https://github.com/BITRATE-Labs/selecta-desktop/releases/latest";
+import { rememberSimple, simpleWanted } from "../../src/heard";
+import { ListenWaves } from "../../src/listen-waves";
+import { now as clock } from "../../src/transport-view";
+import {
+  audible,
+  follow,
+  radioFrame,
+  songOf,
+  type Mix,
+  type RadioFrame,
+} from "./radio";
+import { PeakHistory, RadioIcon, RadioVolume, Tracks } from "./radio-player";
 const reactionNames: Record<ReactionKind, string> = {
   fire: "Fire",
   hands: "Hands up",
@@ -49,16 +70,34 @@ const problems = (rooms: PublicRoom[]) =>
 type Listed = PublicRoom & { problem: string };
 function Home({ join }: { join: (code: string, name?: string) => void }) {
   const [code, setCode] = useState("");
+  const [target, select] = useState(() => linkedRoom(location.hash));
+  useEffect(() => {
+    const changed = () => select(linkedRoom(location.hash));
+    window.addEventListener("hashchange", changed);
+    return () => window.removeEventListener("hashchange", changed);
+  }, []);
+  const [chosen, choose] = useState<{ target: string; room: Listed }>();
   const [rooms, setRooms] = useState<Listed[] | null | undefined>();
   useEffect(() => {
+    if (chosen && chosen.target === target) return;
     let live = true;
     const load = async () => {
-      const list = await publicRooms();
+      const short = target?.length === 6;
+      const single = short ? await lookupRoom(target) : undefined;
+      const list = short
+        ? single === null
+          ? null
+          : single
+            ? [single]
+            : []
+        : await publicRooms();
       const why = list ? await problems(list).catch(() => []) : [];
-      if (live)
-        setRooms(
-          list?.map((r, i) => ({ ...r, problem: why[i] ?? "" })) ?? null,
-        );
+      if (!live) return;
+      const rows =
+        list?.map((r, i) => ({ ...r, problem: why[i] ?? "" })) ?? null;
+      setRooms(rows);
+      const linked = resolvePublic(rows ?? [], target);
+      if (target && linked && !linked.problem) choose({ target, room: linked });
     };
     void load();
     const t = setInterval(() => {
@@ -68,13 +107,53 @@ function Home({ join }: { join: (code: string, name?: string) => void }) {
       live = false;
       clearInterval(t);
     };
-  }, []);
+  }, [chosen, target]);
+  const match =
+    chosen && chosen.target === target
+      ? chosen.room
+      : resolvePublic(rooms ?? [], target);
+  if (target) {
+    const back = () => {
+      history.replaceState(null, "", location.pathname);
+      choose(undefined);
+      select(undefined);
+    };
+    if (match && !match.problem)
+      return (
+        <Room
+          key={target}
+          code={invite(match)}
+          name={match.name}
+          leave={back}
+        />
+      );
+    return (
+      <main className="home">
+        <p role="status">
+          {rooms === undefined
+            ? "Looking for the room…"
+            : rooms === null
+              ? "Public rooms are unavailable right now."
+              : match
+                ? match.problem
+                : "Room unavailable. Check the code or ask for a new link."}
+        </p>
+        <button onClick={back}>All rooms</button>
+        {match && match.problem.includes("Reload") && (
+          <button onClick={() => location.reload()}>Reload</button>
+        )}
+      </main>
+    );
+  }
   return (
     <main className="home">
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          if (code.trim()) join(code.trim());
+          const entry = pastedCode(code).trim();
+          if (/^[a-z0-9]{6}$/i.test(entry))
+            location.hash = "listen=" + entry.toUpperCase();
+          else if (entry) join(entry);
         }}
       >
         <input
@@ -85,16 +164,10 @@ function Home({ join }: { join: (code: string, name?: string) => void }) {
           spellCheck={false}
           autoComplete="off"
           value={code}
-          onChange={(e) => setCode(e.target.value)}
+          onChange={(e) => setCode(pastedCode(e.target.value))}
         />
         <button disabled={!code.trim()}>Listen</button>
       </form>
-      <p className="practice">
-        <a href="practice.html" data-id="practice">
-          Practice
-        </a>{" "}
-        on Selecta’s decks with the demo crate, in this tab.
-      </p>
       <section aria-labelledby="public-rooms">
         <h2 id="public-rooms">Public rooms</h2>
         {rooms === undefined ? (
@@ -120,6 +193,19 @@ function Home({ join }: { join: (code: string, name?: string) => void }) {
                   </span>
                   {r.problem && <small>{r.problem}</small>}
                 </span>
+                <a
+                  href={roomLink(r.room, location.origin)}
+                  aria-label={"Open decks for " + r.name}
+                >
+                  Decks
+                </a>
+                <a
+                  href={listenerLink(r.room, location.origin)}
+                  aria-label={"Listener link for " + r.name}
+                  title="Copy or share this listener link"
+                >
+                  Radio link
+                </a>
                 <button
                   disabled={!!r.problem}
                   aria-label={"Listen to " + r.name}
@@ -139,19 +225,22 @@ function Home({ join }: { join: (code: string, name?: string) => void }) {
 
 function Footer() {
   return (
-    <footer className="privacy">
-      <p>
-        This page connects only to this site and to the Selecta room relay at{" "}
-        {RELAY}. Room audio and track titles arrive encrypted and are decoded in
-        your browser. Nothing is uploaded, there are no analytics, and nothing
-        is stored after you close the tab.
-      </p>
-      <p>
-        To play, ask to play in a room, or join one with its code from{" "}
-        <a href="practice.html">Practice</a>. To start a room, use{" "}
-        <a href={DOWNLOAD}>Selecta for Windows</a>.
-      </p>
-    </footer>
+    <>
+      {" "}
+      <footer className="appLinks ctas">
+        <a href="/app" data-id="practice">
+          <RadioIcon name="decks" />
+          Open DJ app
+          <RadioIcon name="arrow" />
+        </a>
+        <a href="/download" className="desktopLink">
+          <RadioIcon name="windows" />
+          Download for Windows
+          <RadioIcon name="download" />
+        </a>
+      </footer>
+      <AnalyticsPreferences />
+    </>
   );
 }
 
@@ -176,7 +265,11 @@ function Room({
   leave: () => void;
 }) {
   const [status, setStatus] = useState<Status | null>(null);
-  const [volume, setVolume] = useState(0.8);
+  const [frame, setFrame] = useState<RadioFrame>();
+  const mix = useRef<Mix>(undefined);
+  const [simple, setSimple] = useState(() => simpleWanted());
+  const [volume, setVolume] = useState(0.5);
+  const [locked, setLocked] = useState(false);
   const [feed, setFeed] = useState<Feed>(outside);
   const [gate, setGate] = useState<{ reason: string; then: Pending["then"] }>();
   const [asking, setAsking] = useState(false);
@@ -206,7 +299,15 @@ function Room({
 
   const onStatus = (s: Status) => {
     setStatus(s);
+    const now = performance.now();
+    setFrame((previous) =>
+      s.kind === "listening"
+        ? radioFrame(previous, s.view.decks, s.peak, now)
+        : undefined,
+    );
     if (s.kind !== "listening") return;
+    const late = Math.min(0.5, room.current?.ctx.outputLatency || 0);
+    mix.current = follow(mix.current, s.view, clock() + late * 1000);
     shown.current = s.view;
     const { feed: next, bubbles: fresh } = readRoom(feedRef.current, {
       role: s.view.role,
@@ -236,7 +337,9 @@ function Room({
     feedRef.current = outside;
     setFeed(outside);
     shown.current = null;
-    const check = location.hash.startsWith("#check");
+    mix.current = undefined;
+    const check =
+      location.hash.startsWith("#check") && !linkedRoom(location.hash);
     // The audio checks (web/check-audio.mjs, web/check-relay.mjs) collect
     // mixer digests here.
     const hook = window as {
@@ -264,9 +367,20 @@ function Room({
     if (check) hook.selectaDrop = () => l.interrupt();
     l.gain.gain.value = volume;
     room.current = l;
+    const sync = () => {
+      if (room.current === l) setLocked(l.ctx.state === "suspended");
+    };
+    l.ctx.onstatechange = sync;
+    sync();
     l.start().catch((e) => l.stop("error", String(e?.message ?? e)));
   };
 
+  const launch = useRef(start);
+  useEffect(() => {
+    if (!linkedRoom(location.hash)) return;
+    const timer = setTimeout(() => launch.current(), 0);
+    return () => clearTimeout(timer);
+  }, []);
   // Listening needs no name. Reacting and asking to play do; the room fixes
   // a name at join, so the page rejoins with it and then does the action.
   const withName = (reason: string, then: Pending["then"]) => {
@@ -307,145 +421,188 @@ function Room({
     .replace(/[^0-9a-z]/gi, "")
     .slice(0, 4)
     .toUpperCase();
-  const title = name ?? (code.includes("/") ? "Local room" : "Room " + short);
+  const title =
+    feed.settings?.listing ??
+    name ??
+    (code.includes("/") ? "Local room" : "Room " + short);
+  useEffect(() => {
+    const old = document.title;
+    document.title = title + " | Selecta";
+    return () => {
+      document.title = old;
+    };
+  }, [title]);
   const view = status?.kind === "listening" ? status.view : shown.current;
   const stopped = status?.kind === "stopped" ? status : null;
-  const playing =
-    view?.decks.map((d, i) => ({ ...d, i })).filter((d) => d.title) ?? [];
   const listener = feed.access === "listener";
   const others = feed.count - feed.names.length;
   const ask = asking && feed.ask !== "declined" ? "pending" : feed.ask;
   return (
-    <main className="room">
+    <main className={simple ? "room simple" : "room"}>
+      <RadioAnalytics status={status} audible={volume > 0 && !locked} />
+      {status?.kind === "listening" && view && (
+        <RoomToast room={view} hidden={!!notice} />
+      )}
       <header>
-        <h1>{title}</h1>
-        <button className="plain" onClick={leave}>
-          Leave
+        <div className="brand">
+          <img src="/selecta.svg" alt="" width={33} height={28} />
+          Selecta <span>Radio</span>
+        </div>
+        <button className="leave" onClick={leave}>
+          <RadioIcon name="exit" /> Leave
         </button>
       </header>
-      {!status ? (
-        <button className="start" onClick={start}>
-          Start listening
-        </button>
-      ) : stopped ? (
-        <section className="stopped" role="alert">
-          <p className={"state stopped " + stopped.stop}>{stopped.message}</p>
-          <div className="actions">
-            {stopped.stop === "outdated" ? (
-              <button onClick={() => location.reload()}>Reload</button>
-            ) : (
-              <button onClick={start}>Try again</button>
-            )}
-            <button className="plain" onClick={leave}>
-              Back to rooms
-            </button>
-          </div>
-        </section>
-      ) : (
-        <>
-          <p className={"state " + status.kind} aria-live="polite">
-            {describe(status)}
-          </p>
-          {view && (
-            <div className="stage">
-              <Bubbles listen={listen} />
-              <ul className="decks">
-                {playing.length === 0 && (
-                  <li className="quiet">No tracks loaded yet.</li>
-                )}
-                {playing.map((d) => (
-                  <li
-                    key={d.i}
-                    className={d.playing && d.level > 0.001 ? "live" : ""}
-                  >
-                    <span className="deck">{deckName[d.i]}</span>
-                    <span className="track">
-                      {d.title}
-                      {d.artist && <span className="quiet"> {d.artist}</span>}
-                    </span>
-                    <span className="quiet">{d.dj ?? ""}</span>
-                  </li>
-                ))}
-              </ul>
+      <div className="player">
+        <div className="hero">
+          {status && !stopped && (
+            <p className={"state " + status.kind} aria-live="polite">
+              <i />
+              {describe(status, frame)}
+            </p>
+          )}
+          <h1>{title}</h1>
+          {view && !stopped && status?.kind === "listening" && (
+            <div className="who">
+              <RadioIcon name="people" />
+              {view.people.length + (view.people.length === 1 ? " DJ" : " DJs")}
+              <b>·</b>
+              <RadioIcon name="phones" />
+              <span data-id="audience-count">
+                {feed.count ? feed.count + " listening" : "No one listening"}
+              </span>
             </div>
           )}
-          {view && (
-            <section className="audience" aria-labelledby="audience">
-              <p>
-                {view.people.length
-                  ? "DJs: " + view.people.map((p) => p.name || "DJ").join(", ")
-                  : "No DJs connected."}
+          {!simple && frame && <PeakHistory history={frame.history} />}
+          {!status ? (
+            <button className="start" onClick={start}>
+              Start listening
+            </button>
+          ) : stopped ? (
+            <section className="stopped" role="alert">
+              <p className={"state stopped " + stopped.stop}>
+                {stopped.message}
               </p>
-              <h2 id="audience" data-id="audience-count">
-                {feed.count ? feed.count + " listening" : "No one listening"}
-              </h2>
-              {!!feed.names.length && (
-                <p className="quiet" data-id="audience-names">
-                  {feed.names.join(", ")}
-                  {others > 0 &&
-                    " and " + others + (others === 1 ? " other" : " others")}
-                </p>
-              )}
-              {feed.settings?.reactions && (
-                <div className="reactionPicker" role="group" aria-label="React">
-                  {(Object.keys(reactionKinds) as ReactionKind[]).map((k) => (
-                    <button
-                      key={k}
-                      className="bare"
-                      data-id={"react-" + k}
-                      aria-label={reactionNames[k]}
-                      onClick={() => react(k)}
-                    >
-                      {reactionKinds[k]}
-                    </button>
-                  ))}
-                </div>
-              )}
-              {feed.settings && !feed.settings.reactions && (
-                <p className="quiet">The host turned reactions off.</p>
-              )}
-              {listener && feed.settings?.requests && (
-                <div className="playAsk">
-                  {askText[ask] && <span>{askText[ask]}</span>}
-                  {(ask === "idle" || ask === "declined") && (
-                    <button data-id="request-play" onClick={request}>
-                      {ask === "declined" ? "Ask again" : "Request to play"}
-                    </button>
-                  )}
-                </div>
-              )}
-              {dj && (
-                <p className="accepted" data-id="accepted">
-                  You’re in. {taking}
-                </p>
-              )}
-              {notice && (
-                <p className="notice" role="status">
-                  {notice}
-                </p>
-              )}
+              <div className="actions">
+                {stopped.stop === "outdated" ? (
+                  <button onClick={() => location.reload()}>Reload</button>
+                ) : (
+                  <button onClick={start}>Try again</button>
+                )}
+                <button className="plain" onClick={leave}>
+                  Back to rooms
+                </button>
+              </div>
             </section>
+          ) : (
+            <>
+              {locked && (
+                <button
+                  className="start"
+                  onClick={() => void room.current?.ctx.resume()}
+                >
+                  Enable sound
+                </button>
+              )}
+              <RadioVolume volume={volume} change={setVolume} />
+            </>
           )}
-          <div className="controls">
-            <meter
-              min={0}
-              max={1}
-              value={status.kind === "listening" ? status.peak : 0}
-              aria-label="Master level"
-            />
-            <label>
-              Volume
-              <input
-                type="range"
-                min={0}
-                max={1}
-                step={0.01}
-                value={volume}
-                onChange={(e) => setVolume(+e.target.value)}
-              />
-            </label>
+        </div>
+        {status && !stopped && (simple || view) && (
+          <>
+            <div className="stage">
+              {simple ? (
+                <ListenWaves
+                  read={(t) => audible(mix.current, t)}
+                  song={(id) => songOf(shown.current?.decks ?? [], id)}
+                  picture={(id) => room.current!.picture(id)}
+                />
+              ) : (
+                <Tracks decks={view!.decks} frame={frame} />
+              )}
+              <Bubbles listen={listen} />
+            </div>
+            <div className="viewChoice">
+              <button
+                data-id={simple ? "dj-view" : "simple-view"}
+                onClick={() => {
+                  rememberSimple(!simple);
+                  setSimple(!simple);
+                }}
+              >
+                {simple ? "Show DJ view" : "Show simple view"}
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+      {view && !stopped && status?.kind === "listening" && (
+        <section className="audience" aria-label="People and reactions">
+          <div className="radioActions">
+            {feed.settings?.reactions && (
+              <div
+                className="reactionPicker buttons"
+                role="group"
+                aria-label="React"
+              >
+                {(Object.keys(reactionKinds) as ReactionKind[]).map((k) => (
+                  <button
+                    key={k}
+                    data-id={"react-" + k}
+                    aria-label={reactionNames[k]}
+                    onClick={() => react(k)}
+                  >
+                    {reactionKinds[k]}
+                  </button>
+                ))}
+              </div>
+            )}
+            {feed.settings && !feed.settings.reactions && (
+              <p className="quiet">The host turned reactions off.</p>
+            )}
+            {listener && feed.settings?.requests && (
+              <div className="playAsk">
+                {askText[ask] && <span>{askText[ask]}</span>}
+                {(ask === "idle" || ask === "declined") && (
+                  <button
+                    className="request"
+                    data-id="request-play"
+                    onClick={request}
+                  >
+                    <RadioIcon name="decks" />
+                    {ask === "declined" ? "Ask again" : "Request to play"}
+                  </button>
+                )}
+              </div>
+            )}
           </div>
-        </>
+          <div className="people">
+            <p>
+              {view.people.length
+                ? "DJs: " + view.people.map((p) => p.name || "DJ").join(", ")
+                : "No DJs connected."}
+            </p>
+            {!!feed.names.length && (
+              <p data-id="audience-names">
+                Listening: {feed.names.join(", ")}
+                {others > 0 &&
+                  " and " + others + (others === 1 ? " other" : " others")}
+              </p>
+            )}
+          </div>
+          {!simple && !!view.pointers?.length && (
+            <Cursors points={view.pointers} />
+          )}
+          {dj && (
+            <p className="accepted" data-id="accepted">
+              You’re in. {taking}
+            </p>
+          )}
+          {notice && (
+            <p className="notice" role="status">
+              {notice}
+            </p>
+          )}
+        </section>
       )}
       {gate && (
         <NameGate
@@ -501,7 +658,7 @@ function NameGate({
   );
 }
 
-function describe(s: Status): string {
+function describe(s: Status, frame?: RadioFrame): string {
   switch (s.kind) {
     case "starting":
       return "Starting audio";
@@ -516,15 +673,15 @@ function describe(s: Status): string {
     case "stopped":
       return s.message;
     case "listening":
-      return s.view.decks.some((d) => d.playing && d.level > 0.001)
+      return frame?.channels.some((c) => c.label === "In mix")
         ? "Live"
-        : "Connected. Nothing playing";
+        : "Connected";
   }
 }
 
 function App() {
+  useEffect(() => activate("radio"), []);
   const problem = unsupported();
-  // A code is the room key. Never put it in the URL, where it would reach logs.
   const [room, setRoom] = useState<{ code: string; name?: string } | null>(
     null,
   );
@@ -542,6 +699,8 @@ function App() {
   );
 }
 
+const invitation = deskInvite(location.hash);
+if (invitation) location.replace("/app#join=" + invitation);
 const root = createRoot(document.getElementById("root")!);
 root.render(
   <StrictMode>

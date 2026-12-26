@@ -31,8 +31,14 @@ export async function controllerRoom(
     await send("qa_midi", { packets });
   }
   const press = (s: number, n: number) => midi([s, n, 127], [s, n, 0]);
+  // With another DJ here a fader catches first, so start where it is: closed.
   const up = (side: number) =>
-    midi([176 + side, 19, 127], [176 + side, 51, 127]);
+    midi(
+      [176 + side, 19, 0],
+      [176 + side, 51, 0],
+      [176 + side, 19, 127],
+      [176 + side, 51, 127],
+    );
   if (host) {
     await send("host", { ip: "127.0.0.1" });
     await send("qa_invite");

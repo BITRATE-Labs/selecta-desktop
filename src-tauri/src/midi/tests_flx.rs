@@ -118,6 +118,8 @@ fn e1_deck_and_browser_controls_cover_four_independent_layers() {
             (0x40, "slip"),
             (0x5e, "left4"),
             (0x5f, "right4"),
+            (0x61, "left16"),
+            (0x62, "right16"),
             (0x54, "cue"),
         ] {
             assert_eq!(
@@ -278,8 +280,8 @@ fn effect_selectors_never_toggle_on_zero_and_release_ignores_velocity() {
 #[test]
 fn jump_feedback_follows_the_users_order_on_each_page_and_shift_reverses_it() {
     let mut p = feedback::Panel {
-        modes: [2; 4],
-        pages: [0, 1, 0, 1],
+        modes: [2; selecta_engine::DECKS],
+        pages: [0, 1, 0, 1, 0, 0, 0, 0],
         jumps: [
             [64, 16, 4, 1, -1, -4, -16, -64],
             [-8, -4, -2, -1, 1, 2, 4, 8],
@@ -302,8 +304,8 @@ fn jump_feedback_follows_the_users_order_on_each_page_and_shift_reverses_it() {
 fn e1_output_packets_include_paired_values_only_and_no_master_meter() {
     let mut p = feedback::Panel {
         camelot: true,
-        modes: [2, 0, 6, 2],
-        pages: [0, 1, 0, 1],
+        modes: [2, 0, 6, 2, 0, 0, 0, 0],
+        pages: [0, 1, 0, 1, 0, 0, 0, 0],
         ..Default::default()
     };
     for d in &mut p.board.decks {
@@ -313,10 +315,10 @@ fn e1_output_packets_include_paired_values_only_and_no_master_meter() {
         d.pos = 61. * 48000.;
         d.playing = true;
     }
-    p.key = [1, 2, 3, 4];
+    p.key = [1, 2, 3, 4, 0, 0, 0, 0];
     p.board.decks[2].key_shift = -2;
     p.board.decks[2].tempo_lock = true;
-    p.level = [0.5; 4];
+    p.level = [0.5; selecta_engine::DECKS];
     p.cue_bits[1] = 1 << 9;
     p.phones.cue[2] = true;
     p.board.decks[3].sync = true;
@@ -374,7 +376,7 @@ fn e1_output_packets_include_paired_values_only_and_no_master_meter() {
     assert!(
         !out.packets
             .iter()
-            .any(|v| v[1] > 127 || v[2] > 127 || v[0] == 0xb6 || v[0] == 0x96 && v[1] == 99)
+            .any(|v| v[1] > 127 || v[2] > 127 || v[0] == 0xb6)
     );
     out.draw(p, pref);
     assert!(out.packets.is_empty());
@@ -407,6 +409,86 @@ fn e1_output_packets_include_paired_values_only_and_no_master_meter() {
     out.dark();
     assert!(out.packets.is_empty());
 }
+
+#[test]
+fn master_cue_lamp_tracks_monitor_state_on_connect_toggle_and_reconnect() {
+    let mut p = feedback::Panel::default();
+    let mut out = feedback::Driver::default();
+    out.draw(p, Preferences::default());
+    assert!(out.packets.contains(&[0x96, 99, 0]));
+    p.phones.master = true;
+    out.draw(p, Preferences::default());
+    assert_eq!(out.packets, vec![[0x96, 99, 127]]);
+    out.draw(p, Preferences::default());
+    assert!(out.packets.is_empty());
+    out = feedback::Driver::default();
+    out.draw(p, Preferences::default());
+    assert!(out.packets.contains(&[0x96, 99, 127]));
+    p.phones.master = false;
+    out.draw(p, Preferences::default());
+    assert_eq!(out.packets, vec![[0x96, 99, 0]]);
+}
+#[test]
+fn key_notation_reaches_loaded_decks_on_change_on_reconnect_and_by_repeat() {
+    let mut p = feedback::Panel {
+        camelot: true,
+        key: [18; selecta_engine::DECKS],
+        ..Default::default()
+    };
+    for d in &mut p.board.decks {
+        d.length = 48000;
+    }
+    let burst = |v: u8| {
+        let mut all: Vec<_> = (0..4).map(|i| [0x90 + i, 0x5b, v]).collect();
+        all.insert(if v == 0 { 0 } else { 4 }, [0x9f, 0x5b, v]);
+        all.extend((0..4).map(|i| [0xb0 + i, 0x49, 18]));
+        all
+    };
+    let pref = Preferences::default();
+    let mut out = feedback::Driver::default();
+    out.draw(p, pref);
+    // The format comes before the key it applies to.
+    let at = |out: &feedback::Driver, m: [u8; 3]| out.packets.iter().position(|x| *x == m);
+    for i in 0..4 {
+        assert!(at(&out, [0x90 + i, 0x5b, 127]).unwrap() < at(&out, [0xb0 + i, 0x49, 18]).unwrap());
+    }
+    out.draw(p, pref);
+    assert!(out.packets.is_empty());
+    p.camelot = false;
+    out.draw(p, pref);
+    assert_eq!(out.packets, burst(0));
+    p.camelot = true;
+    out.draw(p, pref);
+    assert_eq!(out.packets, burst(127));
+    // A flag the screens missed while starting is repeated, once per interval.
+    let mut repeats = 0;
+    for _ in 0..64 {
+        out.draw(p, pref);
+        if !out.packets.is_empty() {
+            assert_eq!(out.packets, burst(127));
+            repeats += 1;
+        }
+    }
+    assert_eq!(repeats, 1);
+    // Closing and opening the port sends everything again.
+    out.dark();
+    out.draw(p, pref);
+    assert!(burst(127).iter().all(|m| out.packets.contains(m)));
+    // The hardware check steps through the public readings of the flag.
+    for (step, shared, deck) in [(1, 127, 0), (2, 0, 127), (3, 127, 127), (4, 0, 0)] {
+        p.key_step = step;
+        out.draw(p, pref);
+        assert!(out.packets.contains(&[0x9f, 0x5b, shared]));
+        assert!(out.packets.contains(&[0x90, 0x5b, deck]));
+        // Whichever channel asks for Camelot speaks last.
+        let last = out.packets.iter().rfind(|m| m[1] == 0x5b && m[0] < 0xa0);
+        assert_eq!(last.unwrap()[2], shared.max(deck));
+    }
+    let hid: Vec<bool> = (1..=5)
+        .map(|key_step| feedback::Panel { key_step, ..p }.notation().hid)
+        .collect();
+    assert_eq!(hid, [true, true, true, true, false]);
+}
 #[test]
 fn jog_key_code_uses_relative_minor_pairs() {
     for (raw, code) in [
@@ -419,12 +501,34 @@ fn jog_key_code_uses_relative_minor_pairs() {
         ("A#m", 4),
         ("C♯m", 10),
         ("12A", 10),
+        ("9m", 18),
+        ("1d", 1),
+        ("12m", 12),
+        ("13m", 0),
         ("B", 23),
         ("?", 0),
         ("0A", 0),
     ] {
         assert_eq!(feedback::key(raw), code, "{raw}")
     }
+}
+
+#[test]
+fn fast_browse_preserves_turns_reversals_and_load_order() {
+    let m = Midi::new(PathBuf::from("work/unopened/MIDI.json"));
+    for _ in 0..80 {
+        m.navigate("browse", 0, 1);
+    }
+    m.navigate("browse", 0, -1);
+    m.navigate("load", 2, 0);
+    m.navigate("browse", 0, -2);
+    let commands = m.drain(true);
+    assert_eq!(commands.len(), 4);
+    assert_eq!(commands[0].value, 80);
+    assert_eq!(commands[1].value, -1);
+    assert_eq!(commands[2].op, "load");
+    assert_eq!(commands[2].side, 2);
+    assert_eq!(commands[3].value, -2);
 }
 
 #[test]
@@ -480,8 +584,8 @@ fn e1_profile_addresses() {
     for mode in 0..8 {
         for page in 0..2 {
             let mut driver = feedback::Driver::default();
-            panel.modes = [mode; 4];
-            panel.pages = [page; 4];
+            panel.modes = [mode; selecta_engine::DECKS];
+            panel.pages = [page; selecta_engine::DECKS];
             driver.draw(panel, Preferences::default());
             for &[status, n, v] in &driver.packets {
                 assert!(v < 128 && n < 128);
@@ -497,6 +601,17 @@ fn e1_profile_addresses() {
         }
     }
     assert_eq!(inputs.len(), 1611);
+    assert!(outputs.remove(&0x9663), "Master Cue mirror outside E1");
+    // E1 gives the key format channels 1 to 4 but status 9F. The audit follows
+    // the status column, so the channel reading counts as outside it.
+    for id in 0x9000..=0x9300u16 {
+        if id & 0xff == 0 {
+            assert!(
+                outputs.remove(&(id | 0x5b)),
+                "Key format on the deck channel"
+            );
+        }
+    }
     assert_eq!(outputs.len(), 1423);
     if std::env::var_os("SELECTA_DESKTOP_E1_AUDIT").is_some() {
         println!(
@@ -626,7 +741,7 @@ fn separate_controller_edits_never_restore_a_stale_form() {
 #[test]
 fn an_external_strip_owns_its_meter_until_usb_returns() {
     let mut p = feedback::Panel {
-        level: [0.25; 4],
+        level: [0.25; selecta_engine::DECKS],
         ..Default::default()
     };
     let mut driver = feedback::Driver::default();
@@ -859,4 +974,77 @@ fn flx_busy_then_released_toasts_once_each_way() {
     assert_eq!(Absent.announce(&live), None);
     // Taken again after a loss (another app grabbed it on replug).
     assert!(busy.announce(&Absent).is_some());
+}
+
+#[test]
+fn all_color_lamps_start_dark_and_follow_bypass() {
+    let mut driver = feedback::Driver::default();
+    let mut panel = feedback::Panel::default();
+    let prefs = Preferences::default();
+    driver.draw(panel, prefs);
+    for i in 0..6 {
+        assert!(driver.packets.contains(&[0x96, i, 0]));
+    }
+    for (i, fx) in [2, 3, 4, 5, 6, 1].into_iter().enumerate() {
+        panel.board.fx = selecta_engine::ColorFx::ALL[fx];
+        driver.draw(panel, prefs);
+        assert!(driver.packets.contains(&[0x96, i as u8, 127]));
+        panel.board.fx = selecta_engine::ColorFx::Off;
+        driver.draw(panel, prefs);
+        assert!(driver.packets.contains(&[0x96, i as u8, 0]));
+    }
+}
+
+#[test]
+fn a_mic_switch_left_on_never_opens_the_mic_when_the_controller_connects() {
+    let dir = tempfile::tempdir().unwrap();
+    let desk = crate::desk::Desk::new(
+        dir.path().join("Data"),
+        dir.path().to_owned(),
+        "flx10-switch".into(),
+    )
+    .unwrap();
+    desk.midi.test_ports();
+    let send = |v| desk.dispatch(v).unwrap();
+    send(serde_json::json!({"cmd": "audio", "choice":
+        {"main": "", "phones": "", "pair": 0, "microphone": "Test microphone"}}));
+    let see = || {
+        let s = send(serde_json::json!({"cmd": "snapshot"}));
+        (
+            s["audio"]["local"]["mic"].as_u64().unwrap(),
+            s["warning"].as_str().unwrap_or_default().to_owned(),
+        )
+    };
+    // 106 to 108 are the switch's Off, On and Talkover.
+    let switch = |n| desk.midi.feed(&desk, "lab-flx", &[0x96, n, 127]).unwrap();
+    desk.midi.pickup.lock().begin_dump();
+    switch(107);
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    let (mic, warning) = see();
+    assert_eq!(mic, 0);
+    assert!(
+        warning.contains("Flip the mic switch off and on"),
+        "{warning}"
+    );
+    // The answer is over. Now it is a hand on the switch.
+    std::thread::sleep(std::time::Duration::from_millis(900));
+    switch(106);
+    switch(107);
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while see().0 != 1 {
+        assert!(std::time::Instant::now() < end, "the mic never opened");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    // A later answer, such as after a light setting, leaves it on air.
+    desk.midi.pickup.lock().begin_dump();
+    switch(107);
+    assert_eq!(see(), (1, String::new()));
+    // The hand that turns it off in that same second is obeyed.
+    switch(106);
+    assert_eq!(see().0, 0);
+    // On from the screen with the switch at Off: the answer changes nothing.
+    send(serde_json::json!({"cmd": "local_audio", "name": "mic", "side": 0, "value": 1}));
+    desk.midi.pickup.lock().begin_dump();
+    switch(106);
+    assert_eq!(see().0, 1);
 }

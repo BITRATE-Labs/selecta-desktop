@@ -1,3 +1,4 @@
+import { openLibraries } from "./tree-test";
 import { HZ, send } from "./api";
 import { callBP, notCached, type Activity } from "./beatport";
 import { browse } from "./rekordbox";
@@ -156,6 +157,7 @@ export async function testBeatport(
     await click("bp-done");
     notes.folder = (await ready("100013"))?.id;
     notes.tagged = (await ready("100014"))?.id;
+    await openLibraries('[data-source="bp-playlist-92"]');
     (await appear(pane + '[data-source="bp-playlist-92"]')).click();
     await wait(
       () =>
@@ -237,7 +239,12 @@ export async function testBeatport(
     );
     doubleClick(full);
     await sleep(250);
-    const actual = (await snap()).view.board.decks;
+    const allDecks = (await snap()).view.board.decks;
+    const actual = allDecks.slice(0, 4);
+    check(
+      allDecks.slice(4).every((d) => !d.length && !d.starts),
+      "hidden decks stay empty",
+    );
     check(
       el(".bpStudio") &&
         actual.map((d) => d.id).join() === [...played, fourth.id].join() &&
@@ -371,7 +378,41 @@ export async function testBeatport(
     await idle();
     return;
   }
-  await activate("100002");
+  window.dispatchEvent(
+    new KeyboardEvent("keydown", {
+      key: "k",
+      code: "KeyK",
+      ctrlKey: true,
+      bubbles: true,
+      cancelable: true,
+    }),
+  );
+  const search = (await appear(".quickFind input")) as HTMLInputElement;
+  await wait(() => document.activeElement === search, "focus global search");
+  input(search, "Bluebird");
+  await wait(
+    () => el("#quick-hit-0")?.textContent?.includes("Bluebird"),
+    "global result",
+  );
+  search.dispatchEvent(
+    new KeyboardEvent("keydown", {
+      key: "2",
+      code: "Digit2",
+      altKey: true,
+      bubbles: true,
+      cancelable: true,
+    }),
+  );
+  await appear('[data-id="bp-sign-here"]');
+  await click("bp-done");
+  const dataTransfer = new DataTransfer();
+  const source = await row("100002");
+  const drag = { dataTransfer, bubbles: true, cancelable: true };
+  source.dispatchEvent(new DragEvent("dragstart", drag));
+  (await appear('[data-point="deck1"]')).dispatchEvent(
+    new DragEvent("drop", drag),
+  );
+  source.dispatchEvent(new DragEvent("dragend", drag));
   await appear(".bpDetail");
   check(
     button("bp-detail")?.textContent?.includes("Bluebird"),

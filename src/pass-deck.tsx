@@ -8,7 +8,7 @@ import {
   type Room,
   type Side,
   type Role,
-  listening,
+  mayUse,
 } from "./api";
 import { Icon } from "./icons";
 import { hint } from "./deck-hints";
@@ -44,8 +44,23 @@ export function PassDeck({ room, d, i }: { room: Room; d: Deck; i: Side }) {
       },
     });
   }
-  // A listener plays only a deck someone passes to them.
-  if (!d.owner && listening({ room })) return null;
+  const locked = !mayUse(d, { room });
+  const owner = d.owner ? name(d.owner) : "Listen only";
+  const lock = locked && (
+    <span
+      className="deckAccess"
+      data-id={"deck-lock-" + i}
+      {...hint(
+        "Deck " + deck + " locked",
+        (d.owner ? owner + " controls this deck. " : "") +
+          "You can still listen on headphones.",
+      )}
+    >
+      <Icon name="lock" size={12} />
+      <span data-id={"owner-" + i}>{owner}</span>
+    </span>
+  );
+  if (!d.owner && locked) return <div className="ownership">{lock}</div>;
   if (!d.owner)
     return (
       <div className="ownership">
@@ -61,16 +76,18 @@ export function PassDeck({ room, d, i }: { room: Room; d: Deck; i: Side }) {
   if (d.owner !== role)
     return (
       <div className="ownership">
-        <span
-          data-id={"owner-" + i}
-          {...hint(
-            "Deck " + deck + " control",
-            name(d.owner) + " controls this deck.",
-          )}
-        >
-          {name(d.owner)}
-          {target && !incoming ? " → " + name(target) : ""}
-        </span>
+        {lock || (
+          <span
+            data-id={"owner-" + i}
+            {...hint(
+              "Deck " + deck + " control",
+              "Shared control with " + owner + ".",
+            )}
+          >
+            {name(d.owner)}
+            {target && !incoming ? " → " + name(target) : ""}
+          </span>
+        )}
         {incoming && (
           <button
             className="acceptPair"

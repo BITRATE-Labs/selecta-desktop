@@ -21,6 +21,7 @@ fn tags() -> Vec<u8> {
         (b"TPE1", "Test Press"),
         (b"TBPM", "174"),
         (b"TKEY", "Gm"),
+        (b"TDRL", "2026-12-07"),
     ] {
         fields.extend(name);
         fields.extend((text.len() as u32 + 1).to_be_bytes());
@@ -90,6 +91,11 @@ fn tagged_aiff_stops_at_the_last_sample() -> Result<()> {
         assert_eq!(entry.artist, "Test Press");
         assert_eq!(entry.title, "After the break");
         assert_eq!(entry.key, "Gm");
+        assert_eq!(
+            entry.meta.get("ReleaseDate").map(String::as_str),
+            Some("2026-12-07")
+        );
+        assert_eq!(entry.meta["Year"], "2026");
         assert!(entry.tagged && entry.marks.bpm == 174.);
         let clip = decode(&entry)?;
         assert_eq!(clip.frames(), 4097);

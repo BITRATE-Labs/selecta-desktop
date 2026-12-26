@@ -808,6 +808,7 @@ export function Selecta({
             autoComplete="off"
             noValidate
             onSubmit={connect}
+            data-agent-secret
           >
             <p>
               Bring in personal, shared or Group playlists. You choose whether

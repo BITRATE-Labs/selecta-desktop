@@ -1,0 +1,187 @@
+/* The room-link listener. Colours and sizes follow the radio page. */
+.listenPage {
+  --mint: #83f2db;
+  position: fixed;
+  inset: 0;
+  height: auto;
+  display: block;
+  overflow: auto;
+  padding: 0 max(17px, calc(50vw - 420px)) 28px;
+  color: #f2f6ff;
+  font-size: 14px;
+  background:
+    radial-gradient(ellipse at 50% 0, #131927 0, transparent 62%), #0b0f16;
+}
+.listenPage button {
+  min-height: 44px;
+  border-radius: 10px;
+  border-color: #334058;
+  background: #151d2a;
+  font-size: 14px;
+  padding: 0 16px;
+}
+.listenPage > header {
+  height: 70px;
+  padding: 0;
+  justify-content: space-between;
+  background: none;
+  border: 0;
+  box-shadow: none;
+}
+.listenPage > header button {
+  background: none;
+  border-color: transparent;
+  color: #b2bed1;
+}
+.listenBrand {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 19px;
+  font-weight: 700;
+}
+.listenCard {
+  overflow: hidden;
+  border: 1px solid #2c384a;
+  border-radius: 15px;
+  background: #121924;
+}
+.listenHero {
+  padding: 18px 20px 14px;
+  background: linear-gradient(115deg, #182436 0%, #162235 38%, #111b2b 100%);
+}
+.listenHero p {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: #a5b1c5;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.095em;
+  text-transform: uppercase;
+}
+.listenHero p.on {
+  color: var(--mint);
+}
+.listenHero i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.listenHero h1 {
+  margin: 6px 0 8px;
+  font-size: clamp(26px, 4vw, 38px);
+  line-height: 1.1;
+  letter-spacing: -0.03em;
+  overflow-wrap: anywhere;
+}
+.listenVolume {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+}
+.listenVolume button {
+  flex: none;
+  width: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: #2b3a50;
+  color: var(--mint);
+}
+.listenVolume input {
+  flex: 1;
+  height: 28px;
+  accent-color: var(--mint);
+}
+.listenLane {
+  position: relative;
+}
+/* Reactions float over the lane and never take the pointer. */
+.listenLane .reactions {
+  position: absolute;
+  inset: auto 0 45%;
+  height: 155px;
+  overflow: hidden;
+  pointer-events: none;
+  contain: strict;
+}
+.listenLane .reactions > span {
+  position: absolute;
+  bottom: 4px;
+  font-size: 28px;
+  line-height: 1;
+  opacity: 0;
+}
+.listenEnded {
+  padding: 56px 24px 64px;
+  text-align: center;
+}
+.listenEnded p {
+  margin: 0 0 20px;
+  font-size: 17px;
+  text-wrap: balance;
+}
+.listenMore {
+  display: flex;
+  justify-content: flex-end;
+  padding: 4px 8px;
+}
+.listenMore button {
+  border-color: transparent;
+  background: none;
+  color: #a5b1c5;
+  font-size: 13px;
+}
+.listenerActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 18px 0;
+}
+.listenerActions > [role="group"] {
+  display: flex;
+  flex: 1 1 300px;
+  max-width: 380px;
+  gap: 6px;
+}
+.listenerActions > [role="group"] button {
+  flex: 1;
+  height: 46px;
+  padding: 0;
+  border-radius: 13px;
+  font-size: 22px;
+}
+.listenerActions .playAsk {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  color: #a5b1c5;
+}
+@media (max-width: 670px) {
+  .listenerActions > [role="group"] {
+    flex-basis: 100%;
+    max-width: none;
+  }
+  .listenerActions .playAsk {
+    flex: 1;
+    justify-content: center;
+  }
+  .listenerActions .playAsk > button {
+    flex: 1;
+  }
+}
+/* The way back sits in the title bar, and stays reachable on a phone. */
+@media (max-width: 670px) {
+  .simpleView {
+    position: fixed;
+    z-index: 30;
+    right: 12px;
+    bottom: 40px;
+    min-height: 44px;
+  }
+}

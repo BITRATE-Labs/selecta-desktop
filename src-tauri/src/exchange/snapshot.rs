@@ -26,6 +26,8 @@ pub struct Index {
     pub skipped_refs: usize,
     #[serde(default)]
     pub smart: usize,
+    #[serde(skip)]
+    pub unread: Unread,
 }
 
 pub fn standard() -> Option<PathBuf> {
@@ -168,7 +170,8 @@ pub(super) fn safe_audio(path: &Path) -> bool {
             return false;
         }
     }
-    selecta_engine::music_file(path)
+    // The names of a Mac's leftovers go through to `leftovers::drop_from`.
+    selecta_engine::music_file(path) || leftovers::named(&path.to_string_lossy())
 }
 pub fn index_from(
     bytes: &[u8],
@@ -237,4 +240,21 @@ pub fn read(
         "Rekordbox changed while reading. Try again after saving."
     );
     Ok((index, bytes))
+}
+
+impl Default for Index {
+    fn default() -> Self {
+        Self {
+            schema: 1,
+            items: Default::default(),
+            analysis: Default::default(),
+            provider_grids: Default::default(),
+            lists: vec![],
+            outline: vec![],
+            folders: 0,
+            skipped_refs: 0,
+            smart: 0,
+            unread: Default::default(),
+        }
+    }
 }

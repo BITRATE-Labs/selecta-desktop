@@ -34,22 +34,62 @@ impl Cache {
     }
 }
 
+const CHANGED: &str = "Library changed during scanning";
+/// A library edit came in during the pass: go over it again, nothing is wrong.
+pub(super) fn overtaken(e: &anyhow::Error) -> bool {
+    e.downcast_ref() == Some(&CHANGED)
+}
+
 pub(super) fn run(weak: Weak<Desk>) {
-    crate::desk::preload::lower_worker_priority();
-    let mut cache = None;
-    let mut last = None;
-    let mut next = Instant::now();
-    let mut retry = Duration::from_millis(850);
-    let mut settling = false;
+    // Other tests keep every core busy, which would leave a low-priority
+    // thread waiting for minutes.
+    if cfg!(not(test)) {
+        selecta_room::scheduler::background();
+    }
+    let mut worker = Worker::default();
+    let mut listener = sounds::Listener::default();
+    let mut more = false;
     loop {
-        thread::park_timeout(retry);
+        // A short breath between files leaves the disk to everyone else.
+        thread::park_timeout(if more {
+            Duration::from_millis(20)
+        } else {
+            worker.retry
+        });
         let Some(desk) = weak.upgrade() else { return };
+        worker.turn(&desk);
+        more = listener.turn(&desk);
+    }
+}
+
+pub(super) struct Worker {
+    cache: Option<Cache>,
+    last: Option<(u64, u64)>,
+    next: Instant,
+    retry: Duration,
+    settling: bool,
+}
+impl Default for Worker {
+    fn default() -> Self {
+        Self {
+            cache: None,
+            last: None,
+            next: Instant::now(),
+            retry: Duration::from_millis(850),
+            settling: false,
+        }
+    }
+}
+impl Worker {
+    /// Do what is due now. False when nothing was, or the pass stopped.
+    pub(super) fn turn(&mut self, desk: &Desk) -> bool {
         let rt = &desk.beatport.music;
         let epoch = rt.epoch.load(Ordering::Acquire);
         let generation = desk.generation.load(Ordering::Acquire);
-        let refresh = last.is_none_or(|(prior, _)| prior != epoch) || next <= Instant::now();
-        if !refresh && last == Some((epoch, generation)) {
-            continue;
+        let refresh =
+            self.last.is_none_or(|(prior, _)| prior != epoch) || self.next <= Instant::now();
+        if !refresh && self.last == Some((epoch, generation)) {
+            return false;
         }
         let roots = desk.data.lock().catalog.beatport.roots.clone();
         let interval = if roots.is_empty() {
@@ -58,23 +98,23 @@ pub(super) fn run(weak: Weak<Desk>) {
             Duration::from_secs(30)
         };
         if roots.is_empty()
-            && last.is_some_and(|(e, _)| e == epoch)
-            && last == Some((epoch, generation))
+            && self.last.is_some_and(|(e, _)| e == epoch)
+            && self.last == Some((epoch, generation))
         {
-            next = Instant::now() + interval;
-            continue;
+            self.next = Instant::now() + interval;
+            return false;
         }
-        let pass = Pass { desk: &desk, epoch };
+        let pass = Pass { desk, epoch };
         if !pass.current() {
             if !roots.is_empty() {
                 rt.phase("paused");
             }
-            continue;
+            return false;
         }
-        let cache = cache.get_or_insert_with(|| Cache::open(&desk));
-        let changed = last != Some((epoch, generation));
+        let cache = self.cache.get_or_insert_with(|| Cache::open(desk));
+        let changed = self.last != Some((epoch, generation));
         let pair_count = cache.pairs.len();
-        let mut soon = settling && !refresh;
+        let mut soon = self.settling && !refresh;
         let result = (|| -> Result<()> {
             let mut rematch = changed || cache.rebind;
             if refresh {
@@ -93,28 +133,28 @@ pub(super) fn run(weak: Weak<Desk>) {
                 pass.decide(cache, false)?;
                 pass.rebind(cache)?;
                 if cache.pairs.len() != pair_count {
-                    cache.save(&desk)?;
+                    cache.save(desk)?;
                 }
             }
             Ok(())
         })();
-        retry = Duration::from_millis(850);
+        self.retry = Duration::from_millis(850);
         match result {
-            Err(_) if !pass.current() => {
+            Err(e) if !pass.current() || overtaken(&e) => {
                 rt.phase("paused");
-                continue;
+                return false;
             }
             Err(error) => {
                 let mut p = rt.progress.lock();
                 p.phase = "error";
                 p.error = format!("{error:#}");
-                retry = Duration::from_secs(5);
-                continue;
+                self.retry = Duration::from_secs(5);
+                return false;
             }
             Ok(()) => {
                 let mut p = rt.progress.lock();
                 if epoch != rt.epoch.load(Ordering::Acquire) {
-                    continue;
+                    return false;
                 }
                 p.phase = if soon { "settling" } else { "ready" };
                 p.error.clear();
@@ -122,18 +162,19 @@ pub(super) fn run(weak: Weak<Desk>) {
         }
         // A concurrent load or linked library may have arrived during this
         // pass. Only acknowledge the inputs we actually saw.
-        last = Some((epoch, generation));
+        self.last = Some((epoch, generation));
         if refresh {
             // Rematching a new playlist must not cancel or postpone a
             // scheduled rescan of files that were still being written.
-            settling = soon;
-            next = Instant::now()
+            self.settling = soon;
+            self.next = Instant::now()
                 + if soon {
                     Duration::from_secs(3)
                 } else {
                     interval
                 };
         }
+        true
     }
 }
 
@@ -392,10 +433,34 @@ impl Pass<'_> {
             rows.iter()
                 .any(|row| library.get(&row.id).is_some_and(|old| old.path != row.path))
         };
+        // The only failure is a pause.
+        self.desk
+            .listen_now(&rows, false, &self.cancellable(), |_, _| Ok(()))
+            .map_err(|_| anyhow!(CHANGED))?;
+        let ids: Vec<_> = rows.iter().map(|row| row.id).collect();
+        let new = {
+            let library = self.desk.lib.entries.read();
+            ids.iter()
+                .filter(|id| !library.contains_key(id))
+                .copied()
+                .collect()
+        };
         self.commit(rows, None, None, None)?;
         cache.rebind |= moved;
         cache.files.extend(stamps);
         cache.save(self.desk)?;
+        let kept = self.desk.follow_sounds(sounds::Arrival {
+            files: ids
+                .iter()
+                .filter_map(|id| self.desk.lib.lookup(*id).ok())
+                .collect(),
+            new,
+            unasked: true,
+        })?;
+        if kept > 0 {
+            cache.rebind = true;
+            self.desk.warn(sounds::kept_line(kept));
+        }
         Ok(())
     }
 
@@ -410,13 +475,15 @@ impl Pass<'_> {
         let desk = self.desk;
         let discovered = choices.is_none();
         let mut stamps = HashMap::new();
+        let mut copies = vec![];
         for row in &mut rows {
             if let Ok(prior) = desk.lib.lookup(row.id)
                 && prior.path != row.path
                 && available_file(&prior.path)
                 && scan_while(&prior.path, &self.cancellable()).is_ok_and(|e| e.id == row.id)
             {
-                row.path = prior.path;
+                let other = std::mem::replace(&mut row.path, prior.path.clone());
+                copies.push((row.id, other, prior.path));
             }
             stamps.insert(row.id, exchange::stamp(&row.path)?);
         }
@@ -426,13 +493,16 @@ impl Pass<'_> {
         ensure!(
             self.runtime().epoch.load(Ordering::Acquire) == self.epoch
                 && generation.is_none_or(|g| g == desk.generation.load(Ordering::Acquire)),
-            "Library changed during scanning"
+            CHANGED
         );
         let mut data = desk.data.lock();
         let cat = &mut data.catalog;
         let old = cat.beatport.clone();
         let locked = cat.private_tracks.clone();
         let linked = cat.linked_only.clone();
+        for (id, other, kept) in copies {
+            cat.also_at(id, &other, &kept);
+        }
         if let Some(choices) = choices {
             cat.beatport.automatic = choices.automatic;
             cat.beatport.review = choices.review;
@@ -463,10 +533,7 @@ impl Pass<'_> {
             }
         }
         cat.beatport.stamps.extend(stamps);
-        if let Err(e) = desk
-            .collection_bytes(&mut data)
-            .and_then(|b| desk.store_collection(b))
-        {
+        if let Err(e) = desk.store_collection(&mut data) {
             data.catalog.beatport = old;
             data.catalog.private_tracks = locked;
             data.catalog.linked_only = linked;

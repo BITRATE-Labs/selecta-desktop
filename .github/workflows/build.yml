@@ -1,0 +1,84 @@
+name: Build Windows files
+# Shared by check.yml (release files) and preview.yml (test builds). It holds
+# no secret and only a read token.
+on:
+  workflow_call:
+    inputs:
+      kind:
+        description: release or testing
+        type: string
+        required: true
+permissions:
+  contents: read
+jobs:
+  build:
+    name: Build ${{ inputs.kind }}
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: '3.12'
+      - uses: ./.github/actions/setup
+        with:
+          save-cache: ${{ inputs.kind == 'testing' }}
+      - name: Prepare the packaged runtimes
+        shell: pwsh
+        run: |
+          ./Scripts/build-reader.ps1 -Restore
+          ./Scripts/stem-runtime.ps1 -Fetch
+          ./Scripts/openvr-runtime.ps1
+          "REL=$(./Scripts/release-path.ps1)" >> $env:GITHUB_ENV
+
+      - name: Build and check the ZIP, installer and unsigned notice
+        if: inputs.kind == 'release'
+        shell: pwsh
+        env:
+          # Public values that every copy carries. stable.ps1 stops without them.
+          VITE_SELECTA_POSTHOG_REGION: ${{ vars.VITE_SELECTA_POSTHOG_REGION }}
+          VITE_SELECTA_POSTHOG_TOKEN: ${{ vars.VITE_SELECTA_POSTHOG_TOKEN }}
+        run: |
+          ./Scripts/fetch-tool.ps1 work/nsis ba63dffc4410ee89193e1cb5a41989991bd77c61068da17e3156d136b7b0b3d8 `
+            https://github.com/tauri-apps/binary-releases/releases/download/nsis-3.13/nsis-3.13.zip
+          $env:Path = "$PWD/work/nsis/nsis-3.13;$env:Path"
+          ./Scripts/stable.ps1 -Action Build
+          # Starts the new programs to read their version and update channel.
+          node Scripts/release-feed.mjs --prepare $env:REL "$env:REL/notice.json"
+      - if: inputs.kind == 'release'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: selecta-release
+          path: |
+            ${{ env.REL }}/Selecta-win-x64.zip
+            ${{ env.REL }}/Selecta-*-x64-Setup.exe
+            ${{ env.REL }}/notice.json
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+          overwrite: true
+
+      - name: Build a test copy with updates off
+        if: inputs.kind == 'testing'
+        shell: pwsh
+        env:
+          # Not a valid feed address, so the app is built without one.
+          SELECTA_DESKTOP_UPDATE_FEED: 'off'
+          SELECTA_DESKTOP_UPDATE_KEY: 'off'
+        run: |
+          ./Scripts/package.ps1 -UnpackedOnly
+          $probe = (New-Item -ItemType Directory work/probe).FullName
+          & "$env:REL/Selecta/Selecta.exe" --lab $probe update-channel | Out-Host
+          $app = Get-Content "$probe/update-channel.json" -Raw | ConvertFrom-Json
+          if ($app.kind -cne 'testing' -or $null -ne $app.channel) { throw 'This preview could install updates' }
+          "PREVIEW=Selecta-preview-$($env:GITHUB_REF_NAME -replace '[^A-Za-z0-9.-]+', '-')-$($env:GITHUB_SHA.Substring(0, 7))" >> $env:GITHUB_ENV
+      - if: inputs.kind == 'testing'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: ${{ env.PREVIEW }}
+          path: ${{ env.REL }}/Selecta/
+          if-no-files-found: error
+          retention-days: 2
+          overwrite: true

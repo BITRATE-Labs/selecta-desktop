@@ -178,6 +178,7 @@ impl Deck {
     /// 128 beats, doubling) so its passes cannot drift against the master.
     pub(super) fn loop_edge(&mut self, op: Op, x: f64, snap: bool) -> Result<()> {
         let step = beat(self.marks.bpm);
+        let grid_edge = x == 1. && self.has_grid == Some(true);
         match op {
             Op::LoopIn => {
                 if self.looping() {
@@ -187,7 +188,17 @@ impl Deck {
                     self.pos < self.length as f64,
                     "Choose an earlier loop start"
                 );
-                self.jog.pin = Some(self.pos);
+                let mut start = self.pos;
+                if grid_edge {
+                    let grid = self.marks.grid;
+                    let first = (-grid / step).ceil();
+                    let last = ((self.length as f64 - 1. - grid) / step).floor();
+                    if first <= last {
+                        let nearest = ((self.pos - grid) / step - 0.5).ceil();
+                        start = (grid + nearest.clamp(first, last) * step).max(0.);
+                    }
+                }
+                self.jog.pin = Some(start);
             }
             Op::LoopOut => {
                 if self.looping() {
@@ -195,7 +206,12 @@ impl Deck {
                 }
                 let start = self.jog.pin.context("Press Loop In first")?;
                 ensure!(self.pos - start >= step / 16., "Move past the loop start");
-                let end = if snap {
+                let end = if grid_edge {
+                    let available = ((self.length as f64 - start) / step).floor();
+                    ensure!(available >= 1., "No full beat fits after Loop In");
+                    let beats = ((self.pos - start) / step - 0.5).ceil();
+                    start + beats.clamp(1., available.min(128.)) * step
+                } else if snap {
                     (-4..=7)
                         .map(|power| start + step * 2f64.powi(power))
                         .take_while(|&end| end <= self.length as f64)

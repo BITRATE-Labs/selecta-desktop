@@ -6,7 +6,7 @@ const m = JSON.parse(
   fs.readFileSync("work/metadata.json", "utf8").replace(/^\uFEFF/, ""),
 );
 const lock = JSON.parse(fs.readFileSync("package-lock.json"));
-const pkgs = m.packages.filter((x) => x.source);
+const pkgs = m.packages.filter((x) => x.source || x.name === "maolan-asio");
 const notices = [];
 const trial = process.argv[2];
 if (trial && !/^[a-zA-Z0-9_-]+$/.test(trial)) throw Error("Invalid trial name");
@@ -51,6 +51,10 @@ for (const p of pkgs) {
         fs.statSync(path.join(d, f)).isFile(),
     );
   const texts = files.map((f) => f + "\n" + read(path.join(d, f)));
+  if (p.name === "maolan-asio" && !p.source)
+    texts.push(
+      "Selecta modifies the callback lifetime and negotiated buffer reporting.",
+    );
   if (!texts.length) {
     if (p.license === "MPL-2.0") texts.push(mpl);
     else if (p.name.startsWith("webview2-com"))

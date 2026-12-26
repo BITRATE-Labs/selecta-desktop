@@ -1,6 +1,7 @@
 param(
     [switch] $Prepared,
     [switch] $UnpackedOnly,
+    [switch] $WithoutUsageReporting,
     [ValidatePattern('^[a-zA-Z0-9_-]+$')][string] $Trial
 )
 . "$PSScriptRoot/../init.ps1"
@@ -13,9 +14,17 @@ if (Test-Path -LiteralPath "$out/Data") { throw 'Choose a clean staging director
 New-Item -ItemType Directory -Path $out -Force | Out-Null
 New-Item -ItemType Directory -Path 'work' -Force | Out-Null
 if (!$Prepared) {
+    # Vite and Cargo both read these two from the environment.
+    if ($env:SELECTA_BUILD -eq 'release') { & "$PSScriptRoot/usage-values.ps1" -Optional:$WithoutUsageReporting }
     npm run build
     if ($LASTEXITCODE -ne 0) {throw 'React build failed'}
-    cargo build --locked --release --offline --workspace
+    # Rust writes source paths into programs, dependencies' too. Leave out the
+    # folders of whoever builds. The last prefix that fits counts.
+    $flags = $env:CARGO_ENCODED_RUSTFLAGS
+    try {
+        $env:CARGO_ENCODED_RUSTFLAGS = "--remap-path-prefix=$HOME=~", "--remap-path-prefix=$PWD=selecta" -join [char]0x1f
+        cargo build --locked --release --offline --workspace
+    } finally { $env:CARGO_ENCODED_RUSTFLAGS = $flags }
     if ($LASTEXITCODE -ne 0) {throw 'Windows build failed'}
     Copy-Item -LiteralPath target/release/selecta-desktop.exe -Destination "$out/Selecta.exe"
     Copy-Item -LiteralPath target/release/selecta-tool.exe -Destination "$out/SelectaTool.exe"

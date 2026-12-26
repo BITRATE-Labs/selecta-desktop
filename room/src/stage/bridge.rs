@@ -28,6 +28,8 @@ pub struct Proposal {
 }
 #[derive(Default, Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct Leadership {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hosted: bool,
     pub leader: Option<Actor>,
     pub proposal: Option<Proposal>,
     pub generation: u64,
@@ -59,6 +61,10 @@ pub(super) struct Seed {
 }
 #[derive(Debug, Serialize, Deserialize)]
 pub(super) struct State {
+    #[serde(default)]
+    pub loaded_by: [String; DECKS],
+    #[serde(default)]
+    pub cue_maps: [(Option<Actor>, Option<DeckCues>); DECKS],
     pub at: u64,
     pub seq: u64,
     pub board: Board,
