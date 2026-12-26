@@ -1,0 +1,36 @@
+.startupEditor {
+  display: grid;
+  gap: 8px;
+  margin-block: 8px 20px;
+}
+.startupEditor > label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.startupEditor > label :is(input:not([type="checkbox"]), select) {
+  width: min(55%, 17em);
+}
+.startupEditor p {
+  margin: 0;
+  line-height: 1.45;
+}
+body:has(.startupNotice) .toast {
+  bottom: 122px;
+}
+.startupNotice {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: 48px;
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  background: #1a212b;
+  color: #e7edf5;
+  padding: 10px 14px;
+  border: 1px solid #46556b;
+  border-radius: 8px;
+  z-index: 60;
+}

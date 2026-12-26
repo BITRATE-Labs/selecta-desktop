@@ -6,20 +6,20 @@ Use the [local tool](Local%20tool.md) to find passages where two exact edits rea
 
 ```mermaid
 flowchart TD
-  A[Press Record and play a set] --> B[Stop recording]
+  A[Press Record and play a set] --> B[Finish recording]
   C[Open Recordings] --> D[Review locally]
   B --> D
   D --> E[Jump to either entry]
   E --> F[Listen and note what worked]
   F --> G[Save a favorite or try again]
-  G -->|Try again| J[Press Play at the saved cues]
+  G -->|Mix it again| J[Press Play at the saved cues]
   J --> B
   G -->|Keep| H[Ask for a playlist preview]
   H -->|Revise| H
   H -->|Apply| I[Open the local playlist]
 ```
 
-The desk opens with recording off. **Record** saves both the master WAV and a replay unless you choose one format in **Session → Recording settings**. The replay shows who cut the bass. The WAV lets you listen even if you no longer have a friend’s edit. **Try again** starts a new offline replay at the saved cues and waits for Play. You need the exact local music to retry.
+The desk opens with recording off. **Record** saves both the master WAV and a replay unless you choose one format in **Session → Recording settings**. The replay shows who cut the bass. The WAV lets you listen even if you no longer have a friend’s edit. **Mix it again** starts a new offline replay at the saved cues and waits for Play. You need the exact local music to retry.
 
 The important distinction is between what happened and what sounded good. Use measured post-fader passages with the master open. Exclude cue-only play. Keep the gap if a DJ closes and reopens a channel. Describe source positions using the saved grid for that exact edit. A beat jump, loop or grid correction can put a different part of a song under the same overlap. Keep both positions and the action that changed them.
 
@@ -70,7 +70,7 @@ If cloud backup becomes useful, upload the audio once and assign it a stable rec
 
 A higher-quality copy might be a different edit. A future Selecta comparison could suggest an alternative before the track loads. Keep the original by default. Preview the suggested edit and check both ends and every section for cuts, silences and drift. A time shift has to carry the rate at which it was measured. Apply any accepted change to one shared source before cueing. Switching a single participant during a live track would spoil the shared mix.
 
-[Beatport](Connections.md#use-a-beatport-track) can open local playlists, check a browser download folder and preview recordings without account access. The desktop now supplies the public client ID. The next check needs an interactive Beatport sign-in with a consenting test account. Verify catalog, playlists, eligible downloads, cancellation and reconnect before describing them as live. A service listing alone cannot play on a deck.
+[Beatport](Connections.md#use-a-beatport-track) can open local playlists, check a browser download folder and preview recordings without account access. Beatport’s own sign-in page opens in a window using a borrowed client ID. Ask Beatport for a registered application with the return address `http://127.0.0.1:41769/beatport`. Set it as `SELECTA_DESKTOP_BEATPORT_CLIENT_ID` when building and sign-in moves to the system browser. The next check needs an interactive Beatport sign-in with a consenting test account. Verify catalog, playlists, eligible downloads, cancellation and reconnect before describing them as live. A service listing alone cannot play on a deck.
 
 ## What can a listener see?
 
@@ -101,3 +101,7 @@ Open questions include who can publish a shared set, how delayed the listener fe
 ## What happens when I close the window?
 
 Close still exits Selecta. If background processing becomes optional, show what is still running and give people a way to quit from the tray. A separate video output for OBS could show the decks and selected room activity while hiding private controls. The audio feed works independently.
+
+## Can a DJ trust a delayed jump?
+
+A playing seek in a room waits at most two seconds, almost six beats at 174 BPM, and can then land in another passage. After the next set with two DJs, compare time to ready, retries and missed entries. Shorten the window or make **Always confirm** the default if late entries disrupt a mix.

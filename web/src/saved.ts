@@ -20,5 +20,11 @@ export async function load<T>(key: string): Promise<T | undefined> {
 }
 export async function keep(key: string, value: unknown) {
   const db = await database();
-  db.transaction(STORE, "readwrite").objectStore(STORE).put(value, key);
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(STORE, "readwrite");
+    tx.oncomplete = () => resolve();
+    tx.onabort = () =>
+      reject(tx.error ?? new Error("Could not save this browser's changes."));
+    tx.objectStore(STORE).put(value, key);
+  });
 }

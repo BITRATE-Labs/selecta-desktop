@@ -1,0 +1,96 @@
+import type { Song } from "./api";
+
+type Proposal = { title?: string; artist?: string; reasons: string[] };
+
+// Compare complete credits literally. Punctuation, collaborator order and
+// accents can distinguish artists. Keep the spelling of the original fields.
+const folded = (s: string) => s.normalize().toLowerCase();
+const separator = / +[-–] +/;
+const unsafe = /[\p{Cc}\p{Bidi_Control}\u200b]/u;
+const placeholder =
+  /^(?:unknown(?: artist)?|untitled|various artists|(?:track|disc|cd) *\d+|n\/a)$/i;
+
+function usableTitle(value: string) {
+  if (!/[\p{L}\p{N}]/u.test(value) || placeholder.test(value)) return false;
+  // A mix descriptor on its own can belong to the preceding title.
+  if (separator.test(value)) return true;
+  const text = value.replace(/ *[([][^()[\]]*[)\]]$/, "").trim();
+  if (!text || /^(?:feat|ft|featuring)\.? +/i.test(text)) return false;
+  if (/^(?:part|ep|episode|vol|volume)\.? *#?\d+$/i.test(text)) return false;
+  return !/(?:^| )(?:mix|remix|vip|edit|version|bootleg|dub|instrumental|acapella|remaster(?:ed)?|live)(?: \d{4})?$/i.test(
+    text,
+  );
+}
+
+function fromFilename(path: string, artist: string, title: string) {
+  if (/^[a-z][\w+.-]*:\/\//i.test(path)) return;
+  const file = path.split(/[\\/]/).pop() ?? "";
+  if (file.length > 1024 || unsafe.test(file)) return;
+  const stem = file.replace(
+    /\.(?:mp3|aac|m4a|flac|aiff?|wav|ogg|opus|alac)$/i,
+    "",
+  );
+  if (stem === file) return;
+  const parts = stem.split(separator);
+  if (parts.length !== 2) return;
+  const [credit, name] = parts.map((part) => part.trim());
+  if (
+    !/\p{L}/u.test(credit) ||
+    credit.startsWith("[") ||
+    placeholder.test(credit) ||
+    /^(?:\[?\d+[.\] _-]|[A-Z]{2,}\d{3,}$)/i.test(credit) ||
+    !usableTitle(name) ||
+    /^\d+$/.test(name)
+  )
+    return;
+  if (artist && folded(artist) !== folded(credit)) return;
+  if (title && ![name, stem, file].some((t) => folded(t) === folded(title)))
+    return;
+  return {
+    artist: artist || credit,
+    title: folded(title) === folded(name) ? title : name,
+  };
+}
+
+/** A review suggestion only. Never change the file, source tags or track ID. */
+export function cleanupMetadata(song: Song): Proposal {
+  const result: Proposal = { reasons: [] };
+  const originalArtist = song.artist ?? "";
+  const originalTitle = song.title ?? "";
+  if (
+    song.remote ||
+    originalArtist.length > 1024 ||
+    originalTitle.length > 1024 ||
+    unsafe.test(originalArtist) ||
+    unsafe.test(originalTitle)
+  )
+    return result;
+  let artist = originalArtist.trim();
+  let title = originalTitle.trim();
+  if (!artist || !title) {
+    const pair = fromFilename(song.path ?? "", artist, title);
+    if (pair) {
+      ({ artist, title } = pair);
+      result.reasons.push("Artist and title from filename");
+    }
+  }
+  if (artist && !placeholder.test(artist)) {
+    const parts = title.split(separator);
+    let remaining = title;
+    for (const credit of parts) {
+      if (folded(credit) !== folded(artist)) break;
+      const boundary = remaining.match(separator);
+      if (!boundary) break;
+      remaining = remaining.slice(credit.length + boundary[0].length);
+    }
+    if (remaining !== title && usableTitle(remaining)) {
+      title = remaining;
+      result.reasons.push("Artist repeated in title");
+    }
+  }
+  if (artist && artist !== originalArtist) result.artist = artist;
+  if (title && title !== originalTitle) result.title = title;
+  if (!result.reasons.length && (result.artist || result.title))
+    result.reasons.push("Extra spaces at the edges");
+  return result;
+}

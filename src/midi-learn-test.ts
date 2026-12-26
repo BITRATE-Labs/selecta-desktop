@@ -67,7 +67,7 @@ export async function learnTest(
   notes.actions = targets.length;
   const photo = async (phase: string) => {
     await sleep(210);
-    checks[phase] = geometry();
+    if (phase !== "back") checks[phase] = geometry();
     await send("qa_phase", { phase, set: true });
     await wait(
       () => send<boolean>("qa_phase", { phase: "seen-" + phase }),
@@ -136,7 +136,9 @@ export async function learnTest(
   }
   const pack = await h.lib();
   for (const i of [2, 3] as const) await h.loadRow(i, pack.practice![i - 2]);
-  await until("four decks", (s) => s.view.board.decks.every((d) => d.length));
+  await until("four decks", (s) =>
+    s.view.board.decks.slice(0, 4).every((d) => d.length),
+  );
   const startState = await snap();
   const stored = JSON.stringify((await read()).bindings);
   await start();
@@ -144,7 +146,6 @@ export async function learnTest(
   for (const side of "abcd")
     for (const action of [
       "play",
-      "hold",
       "load",
       "sync",
       "lock",
@@ -294,13 +295,45 @@ export async function learnTest(
     "only one hit",
     (s) => s.view.board.decks[0].starts === 1 && s.view.board.decks[0].playing,
   );
+  // Mapping again with the music on: no question, and the deck plays on.
+  await screen(1440, 900, 1);
+  const before = await snap();
+  await start();
+  check(!find("stop-first"), "mapping asked to stop the music");
+  await click("target-a.low");
+  await tx(original, [0x90, 11, 127], [0x80, 11, 0], [0xb0, 8, 40]);
+  await tx(spare, [0xb1, 19, 90], ...hit(6));
+  await photo("live");
+  const during = await snap();
   check(
-    await send("binding", { action: "open" }).then(
-      () => false,
-      () => true,
-    ),
-    "mapping took over while live",
+    during.controller_aside &&
+      during.view.board.decks[0].playing &&
+      during.view.board.decks[0].starts === 1 &&
+      during.view.board.decks[0].pos > before.view.board.decks[0].pos &&
+      near(during.view.board.decks[1].fader, before.view.board.decks[1].fader),
+    "the controller moved the mix while mapping",
   );
+  h.input(find("live-fader-0") as HTMLInputElement, "0.4");
+  await until("volume on screen", (s) =>
+    near(s.view.board.decks[0].fader, 0.4),
+  );
+  await click("live-play-0");
+  await until("paused on screen", (s) => !s.view.board.decks[0].playing);
+  await click("live-play-0");
+  await until("playing again", (s) => s.view.board.decks[0].playing);
+  await stop();
+  // The spare moved meanwhile, so it waits for the fader's place on screen.
+  await tx(spare, [0xb1, 19, 91]);
+  await until(
+    "moved fader waits",
+    (s) => s.midi_positions?.["b.fader"]?.waiting,
+  );
+  await sleep(200);
+  check(
+    near(await fader(), before.view.board.decks[1].fader),
+    "the fader jumped after mapping",
+  );
+  await photo("back");
   await tx(spare, ...hit(6));
   await until("paused", (s) => !s.view.board.decks[0].playing);
   notes.proof = {

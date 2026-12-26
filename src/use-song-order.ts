@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import type { Song } from "./api";
+import type { Catalog } from "./music";
 import { field, type Sort } from "./crate";
 import { positions, retained, type OrderKeys } from "./track-order";
 
@@ -25,6 +26,7 @@ export function useSongOrder(
   sort: Sort,
   camelot: boolean,
   byId: Map<string, Song>,
+  bindings: Catalog["native_ids"],
 ) {
   const [done, setDone] = useState<Sorted>();
   const immediate = rows.length < 1024 || sort.by === "order";
@@ -73,7 +75,7 @@ export function useSongOrder(
     if (immediate) return arrange(rows, positions(keys(rows, sort, camelot)));
     if (!done || source !== done.source) return none;
     if (done.input === rows) return done.result;
-    return retained(done.result, rows, byId);
-  }, [rows, source, immediate, done, sort, camelot, byId]);
+    return retained(done.result, rows, byId, bindings);
+  }, [rows, source, immediate, done, sort, camelot, byId, bindings]);
   return { ordered, sorting: !immediate && !ready };
 }

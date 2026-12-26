@@ -95,10 +95,7 @@ impl Desk {
                 data.catalog.selecta_links.clone(),
             );
             let result = request.apply(&mut data.catalog, &self.lib)?;
-            if let Err(err) = self
-                .collection_bytes(&mut data)
-                .and_then(|b| self.store_collection(b))
-            {
+            if let Err(err) = self.store_collection(&mut data) {
                 (data.catalog.playlists, data.catalog.selecta_links) = before;
                 return Err(err);
             }

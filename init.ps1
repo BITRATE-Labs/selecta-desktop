@@ -1,5 +1,6 @@
 $ErrorActionPreference = 'Stop'
-$env:CARGO_HOME = Join-Path $PSScriptRoot 'work/cargo'
+# On GitHub .github/actions/setup sets it.
+if (!$env:GITHUB_ACTIONS) { $env:CARGO_HOME = Join-Path $PSScriptRoot 'work/cargo' }
 $env:CARGO_BUILD_JOBS = '6'
 $env:CARGO_NET_RETRY = '2'
 $env:npm_config_cache = Join-Path $PSScriptRoot 'work/npm'

@@ -1,0 +1,148 @@
+{
+  "off": {
+    "state": "off",
+    "serious": false,
+    "text": "Visuals are off."
+  },
+  "in-obs": {
+    "state": "in-obs",
+    "serious": false,
+    "text": "Your visuals are in OBS’s live picture."
+  },
+  "on-air": {
+    "state": "on-air",
+    "serious": false,
+    "text": "OBS is streaming your visuals."
+  },
+  "other-scene": {
+    "state": "ready",
+    "serious": false,
+    "text": "Another scene is live in OBS."
+  },
+  "preview": {
+    "state": "ready",
+    "serious": false,
+    "text": "In OBS preview only."
+  },
+  "off-screen": {
+    "state": "ready",
+    "serious": false,
+    "text": "Not in OBS’s live picture."
+  },
+  "closed": {
+    "state": "ready",
+    "serious": false,
+    "text": "OBS is closed or not connected."
+  },
+  "not-added": {
+    "state": "ready",
+    "serious": false,
+    "text": "Not in OBS yet. Press Add to OBS."
+  },
+  "browser": {
+    "state": "ready",
+    "serious": false,
+    "text": "Open in a browser."
+  },
+  "unknown": {
+    "state": "ready",
+    "serious": false,
+    "text": "Open in OBS. Connect OBS to see if it is on screen."
+  },
+  "older": {
+    "state": "ready",
+    "serious": false,
+    "text": "OBS has an older page open. Refresh the source in OBS."
+  },
+  "off-live": {
+    "state": "not-showing",
+    "kind": "off",
+    "serious": true,
+    "text": "Visuals are off, but OBS is using them",
+    "do": "Start visuals"
+  },
+  "limit": {
+    "state": "not-showing",
+    "kind": "limit",
+    "serious": true,
+    "text": "Too many visuals pages are open",
+    "do": "Close other visuals pages"
+  },
+  "address": {
+    "state": "not-showing",
+    "kind": "address",
+    "serious": true,
+    "text": "OBS has an old visuals address",
+    "do": "Delete the source in OBS, then press Add to OBS"
+  },
+  "no-page": {
+    "state": "not-showing",
+    "kind": "no-page",
+    "serious": false,
+    "text": "OBS can’t load the visuals page",
+    "do": "Refresh the source in OBS"
+  },
+  "no-page-live": {
+    "state": "not-showing",
+    "kind": "no-page",
+    "serious": true,
+    "text": "OBS can’t load the visuals page",
+    "do": "Refresh the source in OBS"
+  },
+  "frozen": {
+    "state": "not-showing",
+    "kind": "frozen",
+    "serious": true,
+    "text": "The visuals page in OBS is frozen",
+    "do": "Refresh the source in OBS"
+  },
+  "layout": {
+    "state": "not-showing",
+    "kind": "layout",
+    "serious": true,
+    "text": "The layout can’t be drawn",
+    "do": "Check the layout file in the Stage folder"
+  },
+  "no-data": {
+    "state": "not-showing",
+    "kind": "no-data",
+    "serious": true,
+    "text": "Visuals lost contact with Selecta",
+    "do": "Restart Stage"
+  },
+  "nothing-taken": {
+    "state": "not-showing",
+    "kind": "nothing-taken",
+    "serious": true,
+    "text": "OBS shows Orbit UVs, but nothing was sent there",
+    "do": "Press Take"
+  },
+  "old-scene": {
+    "state": "not-showing",
+    "kind": "old-scene",
+    "serious": true,
+    "text": "The last Take has not reached OBS",
+    "do": "Press Take again"
+  },
+  "test": {
+    "state": "not-showing",
+    "kind": "test",
+    "serious": true,
+    "text": "A test pattern is showing",
+    "do": "Remove test=1 from the address in OBS"
+  },
+  "hidden": {
+    "state": "not-showing",
+    "kind": "hidden",
+    "serious": false,
+    "text": "Hidden in OBS",
+    "do": "Show the source in OBS"
+  },
+  "lost": {
+    "state": "not-showing",
+    "kind": "lost",
+    "serious": true,
+    "text": "Lost contact with OBS while streaming",
+    "do": "Check OBS"
+  }
+}

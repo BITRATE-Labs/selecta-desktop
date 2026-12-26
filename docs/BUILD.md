@@ -18,7 +18,7 @@ npm run check
 
 While editing, run the test for the behavior that changed. Run **npm run check** once for the batch. Reserve the long rehearsals below for release milestones or an explicit request. They do not block ordinary development.
 
-**npm run check** is the fast check. It runs Prettier, TypeScript, ESLint, rustfmt, workspace Clippy and the Rust tests including a generated 174 BPM double. The negative test contaminates a copy of the master with headphone-only playback and requires the signal check to reject it. A second check simulates a change of tempo master. It rejects a one-sample error even if another playing deck lands on the beat. The first run compiles dependencies. The check caches formatter, linter and TypeScript results under work. The Rust tests run every time. The Windows CI definition invokes the same command, then runs two-process checks.
+**npm run check** is the fast check. It runs Prettier, TypeScript, ESLint, rustfmt, workspace Clippy and the Rust tests including a generated 174 BPM double. The negative test contaminates a copy of the master with headphone-only playback and requires the signal check to reject it. A second check simulates a change of tempo master. It rejects a one-sample error even if another playing deck lands on the beat. The first run compiles dependencies. The check caches formatter, linter and TypeScript results under work. The Rust tests run every time. `npm run check -- web`, `shaders`, `lint` or `test` runs one part. GitHub runs the parts side by side on every pushed branch, together with the two-process checks.
 
 The package command builds the React interface and Rust release, writes dependency notices and zips an explicit file list. Run **./Scripts/verify-archive.ps1** to check the ZIP or **Verify.ps1** in the extracted folder to verify the supplied files without touching personal data. Build and run tests with disposable copies in **work**.
 
@@ -34,6 +34,10 @@ cargo test --locked --offline -p selecta-desktop --bin selecta-desktop 'beatport
 Use `$app = ./Scripts/lab-app.ps1` for desktop tests that need music. This copies the release files into a disposable directory under `work` and generates audio only there. Pass `$app` as the test application folder. To run a signal test without the desktop, use `./Scripts/lab-app.ps1 -AudioOnly`.
 
 [Recording comparisons](../Tests/recording-variants.py) use eight-second clips from three practice tracks and a single isolated desktop launch. Run this when the decoder or timing changes. Pass a fresh directory under **work** and the folder containing the development executable and its crate.
+
+## Leave nothing running
+
+A check closes every browser, server and copy of Selecta it started, also when it fails. Start browsers with `browser()` in [cdp.mjs](../web/cdp.mjs) and call `close()` in `finally`. A script that starts Edge itself needs `--edge-skip-compat-layer-relaunch`: without it Edge restarts at launch, and stopping the process you started leaves the real browser running.
 
 ## Check Explorer drops, channel meters and replay
 
@@ -58,18 +62,30 @@ From the project root after building, use a new name for each trial.
 
 **Release channel.** Every build checks the public feed and key in `src-tauri/update-channel.json`: the `channel.json` and `Selecta-win-x64.zip` assets of the latest GitHub release. To test against another HTTPS feed, set `SELECTA_DESKTOP_UPDATE_FEED` and `SELECTA_DESKTOP_UPDATE_KEY` before building. `node Scripts/check-feed.mjs [folder-or-url]` verifies a feed's signature and archive the way the app does. Without an argument it checks the published release.
 
-**Publish a release.** Bump the version, merge, then push an annotated tag whose message is the one-line note shown in **Help → Version and updates**:
+## Publish a release
 
-~~~powershell
-git tag -a v0.6.7 -m 'Brief description for the version panel.'
-git push origin v0.6.7
-~~~
+1. Write **What's new in 0.8.0** in [Versions.md](Versions.md) and commit it. The app shows the first 500 characters, the release page shows every point.
+2. Run `node Scripts/release.mjs 0.8.0 --dry-run`. It lists every problem, or shows the plan.
+3. Run `node Scripts/release.mjs 0.8.0 --push`. It sets the version, commits on `release/0.8.0`, tags that commit, pushes the branch, waits for the checks and only then pushes the tag. Without `--push` everything stays on this PC and it prints the commands.
+4. Approve the **release** environment if GitHub asks. Try the draft, then publish it. Every copy sees the update on its next check. Run `node Scripts/check-feed.mjs` afterwards.
 
-[release.yml](../.github/workflows/release.yml) builds on windows-latest, packages the ZIP and NSIS installer, checks that `Selecta.exe` carries the committed channel, signs the notice with the `SELECTA_UPDATE_SIGNING_KEY` secret, verifies it against the committed key and creates a **draft** release with the installer, ZIP, `channel.json` and `SHA256SUMS`. Check the draft, then publish it. Publishing moves `releases/latest`, so every copy sees the update on its next check. Afterwards run `node Scripts/check-feed.mjs`.
+| Workflow | Runs on | Result |
+| --- | --- | --- |
+| [check.yml](../.github/workflows/check.yml) | Every branch push and pull request | Five parallel jobs. On `release/*` it also builds the ZIP and installer without a cache and records where they were built. |
+| [preview.yml](../.github/workflows/preview.yml) | A push to `preview/*`, or **Run workflow** | A portable test copy with updates off, kept two days. `gh run download <run>` fetches it. Unpack it into a new folder. |
+| [release.yml](../.github/workflows/release.yml) | A `v*` tag | Refuses a commit whose `release/*` checks did not pass. Signs the files that run built and makes a **draft**. |
 
-`./Scripts/stable.ps1 -Action Build` and `-Action Sign -Notes '...'` run the same steps on this PC with the protected signing key under `%LOCALAPPDATA%\Selecta Desktop Publisher`. To set up the repository secret once from that key, run `node Scripts/channel-credentials.mjs export-to-github`. It pipes the key to `gh secret set` without displaying or saving it. To rotate the key, ship the new public key in a release signed with the old one. If the key is lost, existing copies need a manual reinstall.
+**If the checks fail,** the tag was not pushed. Commit the fix on `release/0.8.0`, run `git tag -d v0.8.0` and repeat step 3. The built files are kept three days. After that, re-run all jobs of the check first.
 
-**Room rehearsals**
+**Retried tests.** Only the timing tests named in [nextest.toml](../.config/nextest.toml) may run again, twice at most. The run page lists each one.
+
+**Website.** A release never deploys it. After publishing and merging to main, start **Windows offline mixer** on main with **Deploy** ticked.
+
+**Signing key.** GitHub refuses every release until this is done. Create a GitHub environment named `release`, limited to `v*` tags with a required reviewer. Then run `node Scripts/channel-credentials.mjs export-to-github`, which pipes the key there without displaying or saving it, and delete the older repository secret. To rotate the key, ship the new public key in a release signed with the old one. If the key is lost, existing copies need a manual reinstall.
+
+**Without GitHub.** `./Scripts/stable.ps1 -Action Build`, then `-Action Sign`, runs the same steps with the protected key under `%LOCALAPPDATA%\Selecta Desktop Publisher`.
+
+## Room rehearsals
 
 ~~~powershell
 . ./init.ps1
@@ -108,13 +124,13 @@ The desktop test turns on Key Lock for deck 2 and raises its speed by the ratio 
 
 The first checks reconnect, a change of leader, removal, code rotation and a late arrival. The second starts two isolated desktop processes with different source rates and compares their WAV files at the same room frames. Add `--inspect` to the second command to repeat the comparison without another network session. The deployed relay is separate from the updater. Changing its source does not publish the service.
 
-The 48 kHz mixer can split a block at an individual sample. The audio callback does no disk I/O. The writer receives reusable buffers from a fixed pool, retaining the original callback boundaries and level measurements. The desktop warns when the drive falls two seconds behind. Exhaustion stops the recording and leaves live audio running. An incomplete recording has no completion marker. Moves and levels use the render clock. The desktop acknowledges a displayed state after a paint opportunity. The delayed-display test checks this estimate against recorded pixels. The offline player has no room control handle.
+The 48 kHz mixer can split a block at an individual sample. The audio callback does no disk I/O. The writer receives reusable buffers from a fixed pool, and joins their level measurements into rows of up to 50 ms, or one row for any length of silence. The sample position of every row stays exact. The desktop warns when the drive falls two seconds behind. Exhaustion stops the recording and leaves live audio running. An incomplete recording has no completion marker. Moves and levels use the render clock. The desktop acknowledges a displayed state after a paint opportunity. The delayed-display test checks this estimate against recorded pixels. The offline player has no room control handle.
 
 `SelectaClock` orders accepted moves and confirms which samples can be rendered. Each client checks the chosen edit, revision and available audio. The room uses separate WebSocket connections for controls and audio. Participants supply decoded audio blocks, while paths and headphone settings remain on their own machines. Any DJ can take over the clock by agreement. Each person chooses whether to record a WAV, a replay, both or neither. A clock transfer preserves the common timeline. There is no automatic recovery from losing the active clock.
 
 ## Room relay service
 
-The relay in `Rooms/` runs on Cloudflare at `selecta-rooms.basicbit.net`. The old `selecta-rooms.perkcord-trials.workers.dev` host stays on the same Worker so 0.6.x builds keep connecting. Desktop builds use the host in `room/src/stage/edge.rs`. Set `SELECTA_ROOMS_HOST` before building to point a build somewhere else.
+The relay in `Rooms/` runs on Cloudflare at `selecta-rooms.basicbit.net`. The old `workers.dev` host stays on the same Worker so 0.6.x builds keep connecting. Desktop builds use the host in `room/src/stage/edge.rs`. Set `SELECTA_ROOMS_HOST` before building to point a build somewhere else.
 
 It needs the **Workers Paid** plan (about $5 a month). The free plan allows 100,000 Durable Object requests a day, roughly three hours of one remote person in a room. [Rooms.md](Rooms.md#what-a-room-costs) has the arithmetic.
 
@@ -141,8 +157,8 @@ Without `ADMIN_TOKEN` the endpoint answers 404.
 
 **Allowed browser pages.** The `ORIGINS` variable in `wrangler.jsonc` lists the pages that may open guest lanes and read the list. Requests from any other page get 403. Requests without an `Origin` header (the desktop) are unaffected.
 
-**Local relay.** `node Tests/room-directory.mjs` starts `wrangler dev` on this computer, lists a room from one process and joins it as a listener from a second process. It needs network access once to fetch Wrangler. `SELECTA_ROOMS_LOCAL=127.0.0.1:<port>` points any debug or release build at such a local relay. Only loopback addresses are accepted.
+**Local relay.** `node Tests/room-directory.mjs` starts `wrangler dev` on this computer, lists a room from one process and joins it as a listener from a second process. It needs network access once to fetch Wrangler. `SELECTA_ROOMS_LOCAL=127.0.0.1:<port>` points any debug or release build at such a local relay. Only loopback addresses are accepted. `node Tests/own-devices.mjs` uses the same kind of relay to pair two temporary libraries and copy tracks between them.
 
 ## Optional analytics
 
-Usage analytics is optional and off by default. To use your own PostHog Cloud project, open **Help → Usage analytics**, choose US or EU, enter its public project token, opt in and save. Sharing covers opening the app, opting in, creating or joining a room, receiving the clock, saving a recording and opening review. Events use a fresh random ID on each launch. They exclude music, paths, invitations, notes, controller data and DJ names. The receiver can see the network address. **Forget project** clears the local configuration when saved. Isolated tests never send analytics.
+Usage reporting is off by default. See [Usage analytics](Usage-analytics.md) for desktop and web configuration, consent, identity and verification.

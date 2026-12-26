@@ -7,7 +7,7 @@ function Assert-PartFile([string]$Name, [string]$Hash, [string]$Url) {
     $file = Join-Path $base $Name
     if (!(Test-Path -LiteralPath $file -PathType Leaf)) {
         if (!$Fetch -or !$Url) {throw "Missing $Name. Run Scripts/stem-runtime.ps1 -Fetch to prepare the build cache."}
-        curl.exe -fsSL --retry 2 --output "$file.part" $Url
+        curl.exe -fsSL --retry 6 --output "$file.part" $Url
         if ($LASTEXITCODE -ne 0 -or (Get-FileHash -LiteralPath "$file.part").Hash -ne $Hash) { throw "Download failed validation for $Name" }
         Move-Item -LiteralPath "$file.part" -Destination $file
     }

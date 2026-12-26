@@ -1,0 +1,47 @@
+.discoveryBar {
+  display: flex;
+  gap: 4px;
+  padding: 3px 8px;
+  background: #151a21;
+  flex: none;
+  align-items: center;
+}
+.discoveryBar button,
+.discoveryBar select {
+  height: 24px;
+  padding: 0 6px;
+  font-size: 12px;
+}
+.discoveryBar button[aria-pressed="true"] {
+  background: #183a3c;
+  color: var(--accent);
+  border-color: #347878;
+}
+.discoveryBar select {
+  flex: 1;
+  min-width: 0;
+  max-width: 350px;
+  text-overflow: ellipsis;
+}
+.discoveryBar select.historyActive {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+@container shelf (width < 480px) {
+  .discoveryBar {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .discoveryBar select {
+    max-width: none;
+    width: 100%;
+  }
+  .discoveryBar select:only-child {
+    grid-column: 1 / -1;
+  }
+}
+.recommendBadge {
+  color: var(--accent);
+  font-size: 12px;
+  margin-right: 4px;
+}

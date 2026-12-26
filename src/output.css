@@ -12,8 +12,14 @@
   line-height: 1.5;
 }
 
-.outputPanel.fullBus {
-  width: min(78rem, 95vw);
+dialog:has(.outputNav) {
+  width: min(82rem, 96vw);
+}
+dialog:has(.outputNav) .audioTabs {
+  flex-wrap: wrap;
+}
+dialog:has(.outputNav) .outputNav {
+  flex-wrap: wrap;
 }
 .fullBus .soundStrip {
   display: grid;
@@ -104,32 +110,30 @@
 .busSpectrum output.bad {
   color: #ff898e;
 }
-.spectrumBars {
+.spectrumCurve {
   display: flex;
-  gap: 2px;
-  align-items: stretch;
+  position: relative;
   height: clamp(65px, 11vh, 142px);
   background: #0b121c url("./spectrum-ticks.svg") center / 100% 100% no-repeat;
   border-radius: 4px;
-  padding: 2px 2px 0;
+  overflow: hidden;
 }
-.spectrumBars i {
+.spectrumCurve svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  color: var(--accent);
+  pointer-events: none;
+}
+.spectrumCurve i {
   flex: 1;
-  display: grid;
-  --level: #538ffb;
 }
-.spectrumBars i.body {
-  --level: #ffa25d;
-}
-.spectrumBars i.air {
-  --level: #dae8f7;
-}
-.spectrumBars i b {
-  margin: 0;
-  transform-origin: bottom;
-  background: var(--level);
-  transition: transform 67ms linear;
-  border-radius: 2px 2px 0 0;
+.busSpectrum figcaption output {
+  display: inline-block;
+  min-width: 5ch;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
 }
 .spectrumLegend {
   position: relative;
@@ -222,11 +226,6 @@
 }
 .splitReadings > div {
   display: contents;
-}
-.splitReadings > small {
-  grid-column: 1/-1;
-  color: var(--muted);
-  font-size: 1.05rem;
 }
 .splitReadings output {
   font: 1.08rem var(--mono);
@@ -328,61 +327,15 @@
   }
 }
 .outputPanel {
-  position: fixed;
-  margin: auto;
-  padding: clamp(14px, 1.6rem, 24px);
-  width: min(40rem, 96vw);
-  max-height: min(90vh, calc(100vh - 24px));
-  overflow: auto;
-  overscroll-behavior: contain;
   color: var(--ink);
   font-size: 1.26rem;
-  border: 1px solid #526171;
-  border-radius: 4px;
-  background: #171e27;
-  box-shadow:
-    0 14px 64px #000a,
-    inset 0 1px #ffffff09;
 }
-.outputPanel header,
 .outputReset,
-.processingHead,
-.outputPanel header > div {
+.processingHead {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 0.6rem;
-}
-.outputPanel header {
-  height: auto;
-  min-height: 0;
-  padding: 0;
-  background: none;
-  border: 0;
-  box-shadow: none;
-}
-.outputPanel header > div {
-  background: #0c121b;
-  padding: 3px;
-  border-radius: 4px;
-  gap: 3px;
-}
-.outputPanel header button {
-  border: 0;
-  box-shadow: none;
-  background: none;
-  padding: 0.6rem 0.85rem;
-  color: var(--muted);
-  font-size: 1.24rem;
-  gap: 0.5rem;
-}
-.outputPanel header button[aria-pressed="true"] {
-  color: #95f0e1;
-  background: #21403f;
-}
-.outputPanel header button:hover {
-  color: white;
-  background: #303b48;
 }
 .outputPanel p {
   font-size: 1.15rem;
@@ -482,8 +435,45 @@
   min-height: 2.6rem;
   white-space: nowrap;
 }
-@media (max-height: 600px) {
-  .outputPanel {
-    max-height: calc(100vh - 14px);
-  }
+
+.gainAmount.autoGain > i {
+  position: relative;
+  height: 0.7rem;
+}
+.autoGain > i::after,
+.masterScale .lift::after {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 50%;
+  width: 1px;
+  background: #f2f7ff;
+  pointer-events: none;
+}
+.masterScale .lift::after {
+  inset: 50% 0 auto;
+  width: auto;
+  height: 1px;
+}
+.autoGain > i > i {
+  width: 50%;
+  transform-origin: right center;
+}
+.autoGain.lift > i > i {
+  margin-left: 50%;
+  transform-origin: left center;
+}
+.autoGain > i[aria-valuenow="0"] + output {
+  color: inherit;
+}
+
+/* Fix the painted edges at the track bounds, even at fractional UI scale. */
+.masterScale .lift {
+  flex: 0 0 5px;
+}
+.monitor .masterScale .reduction {
+  border-radius: 0;
+}
+.masterScale .reduction i {
+  position: absolute;
+  inset: 0;
 }

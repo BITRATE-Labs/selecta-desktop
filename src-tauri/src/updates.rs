@@ -12,7 +12,7 @@ use semver::Version;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use stage::Store;
-pub(crate) use stage::{Launch, launch, started};
+pub(crate) use stage::{Launch, launch, open_tray, open_window, started};
 use std::{
     fs,
     io::{Read, Write},
@@ -262,6 +262,9 @@ impl Updates {
             _ => bail!("Unknown update option"),
         }
         Ok(self.settings())
+    }
+    pub fn restarting(&self) -> bool {
+        self.state.lock().restart
     }
     /// The window stayed open after a restart request, so finish normally.
     pub fn keep_running(&self) {

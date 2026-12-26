@@ -1,4 +1,5 @@
-//! ID3v2.3/v2.4 GEOB in MP3 or RIFF/AIFF chunks, and native FLAC comments.
+//! ID3v2.3/v2.4 GEOB in MP3 or RIFF/AIFF chunks, native FLAC comments and
+//! MP4 free-form items.
 //! Seek over audio and art rather than scanning the entire track for strings.
 use super::{Context, Path, Result, base64, be32, ensure, take};
 use std::{
@@ -14,9 +15,17 @@ pub(super) struct Tags {
     pub modern: Option<Vec<u8>>,
     pub older: Option<Vec<u8>>,
     pub grid: Option<Vec<u8>>,
+    pub damaged: bool,
 }
 
 impl Tags {
+    /// FLAC and MP4 wrap the same object in base64. An unreadable one must
+    /// not take the others with it.
+    fn text(&mut self, raw: &[u8], name: &[u8]) {
+        let read = base64(raw, false).and_then(|data| self.object(&data, Some(name)));
+        self.damaged |= read.is_err();
+    }
+
     fn object(&mut self, bytes: &[u8], expected: Option<&[u8]>) -> Result<()> {
         let Some(data) = bytes.strip_prefix(MIME) else {
             return Ok(());
@@ -36,11 +45,8 @@ impl Tags {
             b"Serato BeatGrid" => &mut self.grid,
             _ => return Ok(()),
         };
-        ensure!(
-            target.is_none() && body.len() <= 2 * 1024 * 1024,
-            "Duplicate or oversized marker data"
-        );
-        *target = Some(body[1..].to_vec());
+        ensure!(body.len() <= 2 * 1024 * 1024, "Oversized marker data");
+        target.get_or_insert_with(|| body[1..].to_vec());
         Ok(())
     }
 }
@@ -145,7 +151,7 @@ fn comments(mut data: &[u8], tags: &mut Tags) -> Result<()> {
         } else {
             continue;
         };
-        tags.object(&base64(&field[split + 1..], false)?, Some(expected))?;
+        tags.text(&field[split + 1..], expected);
     }
     Ok(())
 }
@@ -170,6 +176,80 @@ fn flac(file: &mut File, len: u64, tags: &mut Tags) -> Result<()> {
     Ok(())
 }
 
+type Body = std::ops::Range<u64>;
+
+/// The body of the first MP4 box with this name.
+fn child(file: &mut File, within: Body, name: &[u8; 4]) -> Result<Option<Body>> {
+    let mut pos = within.start;
+    for _ in 0..4096 {
+        if pos + 8 > within.end {
+            break;
+        }
+        file.seek(SeekFrom::Start(pos))?;
+        let mut head = [0; 16];
+        file.read_exact(&mut head[..8])?;
+        let mut start = pos + 8;
+        let size = match be32(&head[..4])? {
+            0 => within.end - pos,
+            1 => {
+                file.read_exact(&mut head[8..])?;
+                start += 8;
+                u64::from_be_bytes(head[8..].try_into()?)
+            }
+            n => n.into(),
+        };
+        let end = pos.checked_add(size).filter(|end| *end <= within.end);
+        let end = end.filter(|end| *end >= start).context("Invalid MP4 box")?;
+        if &head[4..8] == name {
+            return Ok(Some(start..end));
+        }
+        pos = end;
+    }
+    Ok(None)
+}
+
+fn mp4(file: &mut File, len: u64, tags: &mut Tags) -> Result<()> {
+    let mut at = 0..len;
+    for name in [b"moov", b"udta", b"meta", b"ilst"] {
+        let Some(mut body) = child(file, at, name)? else {
+            return Ok(());
+        };
+        if name == b"meta" {
+            // A version number comes first, except in QuickTime files.
+            file.seek(SeekFrom::Start(body.start))?;
+            let mut head = [0; 8];
+            file.read_exact(&mut head)?;
+            if &head[4..] != b"hdlr" {
+                body.start += 4;
+            }
+        }
+        at = body;
+    }
+    for _ in 0..4096 {
+        let Some(item) = child(file, at.clone(), b"----")? else {
+            break;
+        };
+        at.start = item.end;
+        let mut part = |name, skip: usize| -> Result<Vec<u8>> {
+            let body = child(file, item.clone(), name)?.context("Incomplete MP4 item")?;
+            file.seek(SeekFrom::Start(body.start))?;
+            let data = block(file, usize::try_from(body.end - body.start)?)?;
+            Ok(data.get(skip..).unwrap_or_default().to_vec())
+        };
+        if part(b"mean", 4)? != b"com.serato.dj" {
+            continue;
+        }
+        let expected: &[u8] = match part(b"name", 4)?.as_slice() {
+            b"markersv2" => b"Serato Markers2",
+            b"markers" => b"Serato Markers_",
+            b"beatgrid" => b"Serato BeatGrid",
+            _ => continue,
+        };
+        tags.text(&part(b"data", 8)?, expected);
+    }
+    Ok(())
+}
+
 pub(super) fn read(path: &Path) -> Result<Tags> {
     let mut file = File::open(path)?;
     let len = file.metadata()?.len();
@@ -185,6 +265,8 @@ pub(super) fn read(path: &Path) -> Result<Tags> {
         chunked(&mut file, len, false, &mut tags)?;
     } else if &head[..4] == b"fLaC" {
         flac(&mut file, len, &mut tags)?;
+    } else if &head[4..8] == b"ftyp" {
+        mp4(&mut file, len, &mut tags)?;
     }
     Ok(tags)
 }

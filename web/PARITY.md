@@ -2,6 +2,14 @@
 
 What it would take for the website to do what Selecta for Windows does. The listener (milestone 1), room interaction (milestone 2), slice 1 (practice on the demo crate), slice 2 (your own music) and slice 3 (taking a deck in a room) are done; see `README.md`.
 
+## Track parts
+
+The browser uses the shared engine's Instant split. Click a part to toggle it, Shift-click to solo it, or use the Solo buttons in Track parts. Select the solo again to restore all three parts. Part EQ uses the same mixer controls on both platforms.
+
+Studio preparation still requires the desktop ONNX worker. The browser has no model runtime or local Studio cache and cannot contribute matching prepared regions to a room. It keeps the Instant split available without running inference on the audio thread.
+
+After building the browser WASM, run `node web/check-stems.mjs` to check stereo output for each solo, silence with every part muted, restoration and Part EQ.
+
 ## Slice 1: practice in the browser (done)
 
 `practice.html`, linked from the home page as **Practice**. After **Start practice** the tab generates the demo crate and shows the desktop UI from `src/`, unchanged. A person can load demo tracks, see waveforms, play, pause, cue, nudge, beat jump, loop, change tempo, sync, key lock, use trim, 3-band EQ, channel faders, the crossfader and master level, watch the meters, and play with mouse and keyboard. The footer says "Separate cue unavailable", as the desktop does with one stereo output.
@@ -9,11 +17,11 @@ What it would take for the website to do what Selecta for Windows does. The list
 How it is built:
 
 - **`desk/` (`selecta-desk`)**, a new workspace crate shared by `src-tauri` and `web/wasm`. Moved, not copied, from `src-tauri/src/desk*`: the control rules (`Core::control`, `submit_control`, `first_free_deck`), the desk view (`Core::view`), `shown`, phones, pads and banks (`Bank`, `Pads`, `Core::pad`, `pad_view`, `prepared`), grid edits (`regrid`, `edited`), the display path (`motion.rs`: waveform, part window, transport view), input provenance, deck preferences (`preferences.rs`), the speaker level ramp and the default jump sizes. The desktop `Desk` holds a `Core` and dereferences to it, so its other 11,000 lines did not change.
-- **One seam, `Platform`**: what the core asks of the computer (pending file checks, line inputs, a running output, microphone, private edits, sampler cuts, grid jobs, jump sizes, hot cues). `Desk` implements it from its audio, MIDI and catalogue; the browser's `Browser` answers "one stereo output and nothing else". Storage is `preferences::Store`: a file written by a thread on Windows, IndexedDB in the browser.
+- **One seam, `Platform`**: what the core asks of the computer (pending file checks, line inputs, a running output, microphone, private edits, sampler cuts, grid jobs, jump sizes, hot cues). `Desk` implements it from its audio, MIDI and catalogue; the browser supplies its own local speaker and headphone routing. Storage is `preferences::Store`: a file written by a thread on Windows, IndexedDB in the browser.
 - **`Session::polled`** in `room/`: the offline coordinator without threads. Nothing happens until `pump`, which commits requests and runs loads inline. The desktop still starts `Session::solo` with its threads.
 - **`web/wasm/src/desk.rs`**: the browser desk on the shared core and the demo crate. `demo::study` makes each track's WAV bytes and samples, so the IDs, rows, samples and waveforms are the desktop's (checked by a native test against `demo::generate` and the decoder).
 - **Threading.** The desk runs in the AudioWorklet next to the mixer, as the listener does, with no `SharedArrayBuffer`: the page's commands arrive as messages between render quanta, and the mixer's event queue hands changes to the audio, as on the desktop. No cross-origin isolation is needed, so hosting needs nothing new. Moving the desk to a Worker with a shared ring is the upgrade if command handling ever shows up in the load.
-- **`web/src/tauri.ts`** stands in for `@tauri-apps/api/core` (a Vite alias in `web/vite.config.ts`). It reads the command table below from this file at build time, answers each command from the desk, the page, or with the row's reason. A tab has no window, so the window buttons are hidden; title bar buttons for rooms, recording, audio devices and MIDI are hidden by `practice.css`; their menu items say why when chosen.
+- **`web/src/tauri.ts`** stands in for `@tauri-apps/api/core` (a Vite alias in `web/vite.config.ts`). It reads the command table below from this file at build time, answers each command from the desk, the page, or with the row's reason. A tab has no window, so the window buttons are hidden; the MIDI button opens Web MIDI controller settings. The title bar has a browser recorder. Native device settings and MIDI Learn are hidden.
 - **wasm SIMD** (`+simd128`, rustfft's `wasm_simd`) for key lock. Every current browser has it.
 
 Measured (`web/check-practice.mjs`, `web/bench-practice.mjs`, headless Edge and Node on this machine):
@@ -119,12 +127,14 @@ Every command the desktop UI can send, and what the practice page does with it. 
 | `snapshot` | desk | The browser desk answers it, as `Desk::snapshot` does: decks, mixer, pads, deck settings, one browser output. |
 | `library` | desk | The demo crate and your own music: rows, cue notes and beat jump sizes, kept in IndexedDB. |
 | `control` | desk | `Core::control` from the shared crate: load, play, cue, nudge, jump, loop, tempo, sync, key lock, trim, EQ, faders, crossfader, master, FX. |
-| `phones` | desk | `Core::phones`. One stereo output, so the cue mix is not heard separately. |
+| `phones` | desk | `Core::phones`. The worklet keeps the private cue, speakers and clean master on separate buses. |
 | `shown` | desk | `Core::shown`. |
+| `buffer_hints` | desk | Prioritize likely room audio positions for the current edit. |
 | `deck_setting` | desk | Deck preferences, saved in IndexedDB. |
+| `stem_cache` | never | Studio stems need Selecta for Windows. |
 | `edit` | desk | `Core::regrid`, `edited` and the shared cue notes: grid and track edits, saved in IndexedDB. |
 | `bank` | desk | `Core::bank`. |
-| `pad` | desk | `Core::pad`: beat jump, loop, FX, keyboard, key and hot cue pads (`catalog::hot_pad`). Sampler pads say they are not available yet. |
+| `pad` | desk | `Core::pad`: beat jump, loop, FX, keyboard, key and hot cue pads (`catalog::hot_pad`). Sampler pads play saved cuts when their source is available. |
 | `midi_view` | desk | `Core::pad_view`. |
 | `speakers` | desk | Speaker level for this tab, saved in IndexedDB. |
 | `spectrum` | desk | The mixer's spectrum. |
@@ -133,17 +143,27 @@ Every command the desktop UI can send, and what the practice page does with it. 
 | `transport_view` | desk | Direct command. `Core::motion`. |
 | `waveform` | desk | Direct command. `Core::waveform`. |
 | `part_window` | desk | Direct command. `Core::part_window`. |
+| `wave_swings` | later | The page draws every waveform look without the sound’s own swing. |
 | `log` | page | Notices go to the browser console; there is no crash log. |
 | `display` | page | The tab's size and pixel ratio. The browser applies its own text size. |
+| `selecta_analytics` | never | The browser sends opt-in events from the page. |
+| `open_friends` | never | The browser opens account links directly. |
 | `privacy_page` | page | Opens the privacy page in a new tab. |
 | `caption` | page | Direct command. A tab has no window: the window buttons are hidden and dragging the title bar does nothing. |
 | `import` | page | A folder you pick, remembered where the browser can (Chromium), or its files for this visit. Read on this computer on Workers, never uploaded or changed. |
 | `drop_files` | never | Drop files or folders anywhere on the page: the browser reads them itself. |
+| `reference_file` | later | Select a local file for a reference in a private desktop playlist. |
+| `soundcloud_search` | never | The desktop opens SoundCloud search in the default browser. |
+| `soundcloud_connect` | later | SoundCloud account connection uses the desktop sign-in callback. |
+| `soundcloud_playlists` | later | The desktop reads SoundCloud playlist metadata for private import. |
+| `playlist_pick` | later | The single-playlist file picker uses the desktop library index. |
+| `playlist_accept` | later | Importing one reviewed XML, M3U, SoundCloud or Selecta playlist is desktop-only. |
+| `playlist_export` | later | Packaging a local playlist with optional audio and analysis requires desktop file access. |
 | `prepare_local` | later | Reading ahead on hover is not in the browser yet: a track is read when you load it. |
 | `previews` | desk | Previews of your next or hovered track for the room, off with Library → previews, as on the desktop. |
-| `privacy` | desk | Private tracks: never previewed to a room, and loading one asks first. Saved in IndexedDB. Playlists are not in the browser yet. |
-| `playlist` | later | Playlists are not in the browser yet. |
-| `cover` | later | Cover art is not shown in the browser yet. |
+| `privacy` | desk | Private tracks: never previewed to a room, and loading one asks first. Saved in IndexedDB. |
+| `playlist` | desk | Local playlists use the shared editor and persist in this browser. |
+| `cover` | page | Reads embedded pictures from local MP3, FLAC and WAV tags. Browsing never downloads audio for artwork. |
 | `analysis` | desk | Tempo, grid and cue suggestions for a loaded track, measured by the Worker that decoded it. |
 | `cancel_grids` | desk | Stops filling in missing tempos. |
 | `native_resolve` | later | rekordbox, Serato and VirtualDJ libraries are not in the browser yet. |
@@ -154,9 +174,12 @@ Every command the desktop UI can send, and what the practice page does with it. 
 | `library_index` | later | rekordbox, Serato and VirtualDJ libraries are not in the browser yet. |
 | `cues` | desk | Memory cues, saved and hot cues, names and colours (the shared `catalog` module), saved in IndexedDB. |
 | `pads` | desk | Beat jump sizes, saved in IndexedDB. |
-| `link` | later | Saved deck pairs are not available in the browser yet. |
-| `recall` | later | Saved deck pairs are not available in the browser yet. |
-| `dual` | later | Four-deck dual control is not available in the browser yet. |
+| `link` | desk | Saves the selected pair and its marks in IndexedDB. |
+| `recall` | desk | Loads a saved pair onto two paused decks in solo mode. |
+| `dual` | desk | Links transport, jogs, loops and jumps on decks 1 and 3 or 2 and 4. |
+| `computers` | never | Pairing your own computers and copying tracks between them needs the desktop app and its music files. |
+| `pick_computer` | never | Pairing your own computers and copying tracks between them needs the desktop app and its music files. |
+| `sharing` | desk | Browse, preview and load desktop shares as an admitted DJ. File downloads, hosting crates and trusted device grants require desktop. |
 | `clip_open` | later | Samples and clips are not available in the browser yet. |
 | `clip_close` | later | Samples and clips are not available in the browser yet. |
 | `clip_preview` | later | Samples and clips are not available in the browser yet. |
@@ -164,27 +187,39 @@ Every command the desktop UI can send, and what the practice page does with it. 
 | `clip_wave` | later | Samples and clips are not available in the browser yet. |
 | `clip_save` | later | Samples and clips are not available in the browser yet. |
 | `clip_copy` | later | Samples and clips are not available in the browser yet. |
-| `sample_open` | later | Samples and clips are not available in the browser yet. |
-| `sample_wave` | later | Samples and clips are not available in the browser yet. |
-| `sample_edit` | later | Samples and clips are not available in the browser yet. |
-| `sample_listen` | later | Samples and clips are not available in the browser yet. |
-| `sample_stop` | later | Samples and clips are not available in the browser yet. |
-| `cue_listen` | later | Cue previews need a second output. Not available in the browser yet. |
-| `cue_stop` | later | Cue previews need a second output. Not available in the browser yet. |
-| `start` | later | Recording is not available in the browser yet. |
-| `stop` | later | Recording is not available in the browser yet. |
-| `record_flag` | later | Recording is not available in the browser yet. |
-| `takes` | later | Recording is not available in the browser yet. |
-| `review` | later | Recording is not available in the browser yet. |
-| `listen` | later | Recording is not available in the browser yet. |
-| `seek` | later | Recording is not available in the browser yet. |
-| `moment` | later | Recording is not available in the browser yet. |
-| `export` | later | Recording is not available in the browser yet. |
-| `retry` | later | Recording is not available in the browser yet. |
-| `tracklist_sources` | later | Recording is not available in the browser yet. |
-| `tracklist_preview` | later | Recording is not available in the browser yet. |
-| `tracklist_save` | later | Recording is not available in the browser yet. |
-| `tracklist_copy` | later | Recording is not available in the browser yet. |
+| `sample_open` | desk | Open a library track or picked file through the decoder worker. |
+| `drop_open` | later | Drop Preview needs Selecta for desktop. |
+| `drop_listen` | later | Drop Preview needs Selecta for desktop. |
+| `drop_mix` | later | Drop Preview needs Selecta for desktop. |
+| `drop_status` | later | Drop Preview needs Selecta for desktop. |
+| `drop_stop` | later | Drop Preview needs Selecta for desktop. |
+| `sample_wave` | desk | Show the selected range at frame precision. |
+| `sample_edit` | desk | Save a cut by source and range or share it with the room. Restore needs the original file. |
+| `sample_listen` | desk | Preview on separate headphones or on idle speakers in solo mode. |
+| `sample_stop` | desk | Stop the sampler preview. |
+| `cue_listen` | desk | Preview an auto cue in solo mode on idle speakers or separate headphones. |
+| `cue_stop` | desk | Stop only the requested cue preview. |
+| `start` | later | Use Record or the folder in the title bar for browser recordings. |
+| `record_phrases` | later | Phrase history is part of desktop replays. |
+| `arm_recording` | later | Use Record in the title bar for browser recordings. |
+| `disarm_recording` | later | Use Record in the title bar for browser recordings. |
+| `stop` | later | Use Record or the folder in the title bar for browser recordings. |
+| `record_flag` | later | Use Record or the folder in the title bar for browser recordings. |
+| `takes` | later | Use Record or the folder in the title bar for browser recordings. |
+| `recordings` | later | Use Record or the folder in the title bar for browser recordings. |
+| `review` | later | Use Record or the folder in the title bar for browser recordings. |
+| `review_range` | later | Open a desktop replay in Selecta for Windows to trim its set range. |
+| `listen` | later | Use Record or the folder in the title bar for browser recordings. |
+| `seek` | later | Use Record or the folder in the title bar for browser recordings. |
+| `moment` | later | Use Record or the folder in the title bar for browser recordings. |
+| `export` | later | Use Record or the folder in the title bar for browser recordings. |
+| `retry` | later | Use Record or the folder in the title bar for browser recordings. |
+| `tracklist_sources` | later | Tracklists need a desktop replay. |
+| `tracklist_preview` | later | Tracklists need a desktop replay. |
+| `tracklist_save` | later | Tracklists need a desktop replay. |
+| `tracklist_copy` | later | Tracklists need a desktop replay. |
+| `tracklist_package` | later | SoundCloud export needs a captured desktop master. |
+| `soundcloud_upload_page` | later | Use the desktop export to open SoundCloud. |
 | `room` | never | Start a room needs Selecta for Windows. |
 | `join` | desk | Join a room by code or from the public list, or as the listener the host accepted. The page opens the sockets; the desk runs the room in the AudioWorklet. |
 | `offline` | desk | Leave the room and return to practice. |
@@ -195,25 +230,34 @@ Every command the desktop UI can send, and what the practice page does with it. 
 | `preview` | desk | Previews of your next or hovered track, as on the desktop. |
 | `pointer` | desk | Shared pointers, as on the desktop. |
 | `public_rooms` | desk | The page reads the relay's list; the desk says which rooms this build can join. |
-| `devices` | later | Controllers are not available in the browser yet. |
-| `midi` | later | Controllers are not available in the browser yet. |
-| `midi_ports` | later | Controllers are not available in the browser yet. |
-| `midi_patch` | later | Controllers are not available in the browser yet. |
-| `midi_check` | later | Controllers are not available in the browser yet. |
-| `calibrate` | later | Controllers are not available in the browser yet. |
-| `midi_options` | later | Controllers are not available in the browser yet. |
-| `binding` | later | Controllers are not available in the browser yet. |
+| `devices` | later | Custom MIDI mapping and desktop port settings need Selecta for Windows. |
+| `midi` | page | Web MIDI pickup preferences. |
+| `midi_pickup` | page | Save the default and per-control pickup modes in this browser. |
+| `midi_ports` | later | Custom MIDI mapping and desktop port settings need Selecta for Windows. |
+| `midi_patch` | later | Custom MIDI mapping and desktop port settings need Selecta for Windows. |
+| `midi_check` | later | Custom MIDI mapping and desktop port settings need Selecta for Windows. |
+| `calibrate` | later | Custom MIDI mapping and desktop port settings need Selecta for Windows. |
+| `midi_options` | later | Custom MIDI mapping and desktop port settings need Selecta for Windows. |
+| `binding` | later | Custom MIDI mapping and desktop port settings need Selecta for Windows. |
 | `diagnostics` | later | Diagnostics are not available in the browser yet. |
 | `host` | never | Hosting a room's clock in a tab is not planned (see Hosting). Needs Selecta for Windows. |
-| `audio` | never | Audio devices, ASIO and line inputs: the browser has one output. Needs Selecta for Windows. |
-| `asio_drivers` | never | Audio devices, ASIO and line inputs: the browser has one output. Needs Selecta for Windows. |
-| `asio_inspect` | never | Audio devices, ASIO and line inputs: the browser has one output. Needs Selecta for Windows. |
-| `local_audio` | never | Audio devices, ASIO and line inputs: the browser has one output. Needs Selecta for Windows. |
+| `audio` | page | Route master and cue to separate authorized outputs, or channels 1+2 and 3+4 on a multichannel device. |
+| `asio_drivers` | never | ASIO, microphones and line inputs require Selecta for Windows. |
+| `asio_inspect` | never | ASIO, microphones and line inputs require Selecta for Windows. |
+| `desktop_cue` | never | Sending computer audio to headphones requires Windows loopback capture. |
+| `desktop_cue_level` | never | Computer audio cue volume requires Windows loopback capture. |
+| `audio_devices` | page | List permitted stereo outputs or request access through the browser output chooser. |
+| `voice_key` | never | Push to talk from other windows needs Selecta for Windows. The page listens for the key itself. |
+| `local_audio` | never | ASIO, microphones and line inputs require Selecta for Windows. |
 | `headset` | never | The VR headset display. Needs Selecta for Windows. |
 | `headset_state` | never | The VR headset display. Needs Selecta for Windows. |
 | `headset_pixels` | never | The VR headset display. Needs Selecta for Windows. |
 | `obs` | never | OBS. Needs Selecta for Windows. |
+| `obs_control` | never | Controlling OBS requires Selecta for Windows. |
+| `visuals` | never | The visual switcher uses local media in Selecta for Windows. |
 | `stage` | never | The stage page for OBS. Needs Selecta for Windows. |
+| `agent_bridge` | never | Only the local desktop session can claim and answer agent requests. |
+| `agent` | never | Local control for AI agents. Needs Selecta for Windows. |
 | `beatport` | never | Beatport, Selecta and VRDex accounts. Needs Selecta for Windows. |
 | `selecta` | never | Beatport, Selecta and VRDex accounts. Needs Selecta for Windows. |
 | `selecta_apply` | never | Beatport, Selecta and VRDex accounts. Needs Selecta for Windows. |
@@ -223,8 +267,8 @@ Every command the desktop UI can send, and what the practice page does with it. 
 | `vrdex_sets` | never | Beatport, Selecta and VRDex accounts. Needs Selecta for Windows. |
 | `stems` | never | Stems. Needs Selecta for Windows. |
 | `updates` | never | The website updates itself. |
-| `usage_settings` | never | The website collects no usage data. |
-| `usage_set` | never | The website collects no usage data. |
+| `usage_settings` | never | Custom PostHog destinations are only available on Windows. |
+| `usage_set` | never | Custom PostHog destinations are only available on Windows. |
 | `feature_set` | never | The website is a release build; it has no development features. |
 | `qa_arm` | never | Desktop test hook. |
 | `qa_blocks` | never | Desktop test hook. |
@@ -258,25 +302,20 @@ Menu items that lead to a refused command. The menus show them disabled, with th
 | `Music folders…` | `beatport` |
 | `music-folders-open` | `beatport` |
 | `Open recording` | `takes` |
-| `Audio outputs` | `audio` |
-| `MIDI Learn…` | `midi` |
-| `midi-settings` | `midi` |
-| `Sampler…` | `sample_open` |
-| `Link marks` | `link` |
+| `MIDI Learn…` | `binding` |
 | `xml` | `xml` |
 | `linked-libraries` | `xml` |
 | `beatport-open` | `beatport` |
 | `selecta-open` | `selecta` |
 | `vrdex-open` | `vrdex` |
 | `Record` | `start` |
-| `Stop recording` | `start` |
+| `Finish recording` | `start` |
 | `performance-mode` | `start` |
 | `recording-settings` | `start` |
 | `Recordings` | `takes` |
 | `Diagnostics…` | `diagnostics` |
 | `Open logs folder` | `diagnostics` |
 | `Version and updates…` | `updates` |
-| `Usage analytics…` | `usage_settings` |
 | `start-room` | `room` |
 
 ## Commands by area
@@ -284,14 +323,14 @@ Menu items that lead to a refused command. The menus show them disabled, with th
 | Area | Commands | What the browser needs |
 | --- | --- | --- |
 | Rooms | `host` `room` `join` `offline` `cancel_room` `manage` `lead` `react` `preview` `pointer` `public_rooms` | Listening, reactions and requests to play: **done** (sans-IO `listen.rs`). Taking a deck: **done** (S3: the desktop's member run by `PolledRoom`, sockets on a Worker). Hosting a clock in a tab: not planned (see Hosting). |
-| Decks and mixer | `control` `phones` `edit` `link` `recall` `dual` `pad` `pads` `bank` `shown` `snapshot` `speakers` `deck_setting` `spectrum`, direct `transport_view` `waveform` `part_window` | wasm desk logic plus the engine's mixer in an AudioWorklet. `snapshot` and `transport_view` become messages from the worklet, as the listener's view is. `phones` needs a second output: `AudioContext.setSinkId` (Chromium only) and a second context, which drifts from the first. |
+| Decks and mixer | `control` `phones` `edit` `link` `recall` `dual` `pad` `pads` `bank` `shown` `snapshot` `speakers` `deck_setting` `spectrum`, direct `transport_view` `waveform` `part_window` | wasm desk logic plus the engine's mixer in an AudioWorklet. `snapshot` and `transport_view` become messages from the worklet, as the listener's view is. The page connects the private headphone bus only after output selection. |
 | Library | `library` `import` `drop_files` `prepare_local` `previews` `privacy` `playlist` `cues` `cover` `analysis` `cancel_grids` `native_resolve` `xml` `cancel_xml` `cancel_import`, direct `library_index` | Decoding (symphonia, already in the engine) and analysis in a Web Worker. Files through the File System Access API (`showDirectoryPicker`, Chromium) or `<input type=file>` elsewhere, re-granted each visit. Catalog and analysis cache in OPFS or IndexedDB instead of the profile folder. rekordbox and VirtualDJ/Serato imports read files the person picks; their database readers are platform-independent. |
 | Clips, samples, cues | `clip_open` `clip_close` `clip_preview` `clip_stop` `clip_wave` `clip_save` `clip_copy` `sample_open` `sample_wave` `sample_edit` `sample_listen` `sample_stop` `cue_listen` `cue_stop` | wasm desk logic and the worklet. `clip_copy` uses the Windows clipboard; the browser can copy a WAV blob with the async Clipboard API only where `ClipboardItem` accepts audio, so offer a download instead. |
-| Recording and review | `start` `stop` `record_flag` `takes` `review` `listen` `seek` `moment` `export` `retry` `tracklist_sources` `tracklist_preview` `tracklist_save` `tracklist_copy` | Recorder writes to OPFS from a Worker; exports become downloads. Replay review is engine code. |
-| MIDI | `devices` `midi` `midi_ports` `midi_patch` `midi_check` `calibrate` `midi_options` `midi_view` `binding` | Web MIDI (Chromium, Firefox with a prompt; not Safari) behind the same port interface `midir` fills on the desktop. The FLX4/6/10 mappings and MIDI Learn are platform-independent. |
-| Audio devices and video | `audio` `asio_drivers` `asio_inspect` `local_audio` `headset` `headset_state` `obs`, direct `headset_pixels` | Not planned. ASIO, line inputs, OpenVR and OBS need the desktop. The browser has one output device per context and the system default input. |
+| Recording and review | `start` `stop` `record_flag` `takes` `recordings` `review` `review_range` `listen` `seek` `moment` `export` `retry` `tracklist_sources` `tracklist_preview` `tracklist_save` `tracklist_copy` | Browser Record saves clean stereo master audio to IndexedDB with flags, playback, seeking and WAV download. Desktop replay commands and generated tracklists remain separate. |
+| MIDI | `devices` `midi` `midi_ports` `midi_patch` `midi_check` `calibrate` `midi_options` `midi_view` `binding` | Web MIDI uses the shared FLX4/6/10 profiles in a separate page-side WASM instance. Built-in controls send checked desk commands. MIDI Learn and custom mappings remain desktop only. |
+| Audio devices and video | `audio` `audio_devices` `desktop_cue` `desktop_cue_level` `asio_drivers` `asio_inspect` `local_audio` `headset` `headset_state` `obs`, direct `headset_pixels` | The page supports authorized stereo sinks or separate pairs. ASIO, line inputs, OpenVR and OBS need the desktop. |
 | Accounts and services | `beatport` `selecta` `selecta_apply` `selecta_download` `vrdex` `vrdex_picture` `vrdex_sets` | Not planned in the browser for now. Beatport sign-in and downloads need a server for OAuth and CORS; VRDex and Selecta services would need their own CORS rules. |
-| Stems | `stems`, direct `part_window` | Blocked. The desktop runs ONNX Runtime natively. The browser would need onnxruntime-web on WebGPU, a large model download per visit and storage for results. |
+| Stems | `stems` `stem_cache`, direct `part_window` | Blocked. The desktop runs ONNX Runtime natively. The browser would need onnxruntime-web on WebGPU, a large model download per visit and storage for results. |
 | App shell | `updates` `usage_settings` `usage_set` `features` `feature_set` `build` `privacy_page` `log` `diagnostics` `display` `pick_native`, direct `caption` | Mostly drop: the site updates itself and has no window chrome. `features` and `build` come from the wasm build. Diagnostics become an in-page report. |
 
 ## Parity table
@@ -305,20 +344,23 @@ The earlier report's table was not committed, so this one is rebuilt from the co
 | Audience, reactions, request to play | Yes | Yes, with the desktop's rules and name field | Done |
 | Accepted as a DJ | Takes a free deck | Becomes the desk in the same page and takes a free deck | Done (S3) |
 | Join a room as a DJ by code or public list | Yes | Yes, through the desktop's B2B dialog | Done (S3) |
-| Play two or four decks, mixer, FX | Yes | Yes, on the demo crate | Done (S1) |
+| Decks, mixer, FX | Yes | Yes, with local and room tracks | Done (S1) |
 | Key lock, beat sync, loops, beat jump pads | Yes | Yes | Done (S1) |
 | Hot cues and memory cues | Yes | Yes | Done (S2) |
-| Sampler pads | Yes | No | Later |
+| Sampler pads | Yes | Yes, with local source files | Done |
+| Shared playlists | Publish and browse | Browse, preview and load as an admitted DJ | Desktop publishes |
+| Linked marks and Dual | Yes | Yes | Done |
 | Own music: folders, analysis, library | Yes | Yes: WAV, FLAC, MP3 | Done (S2) |
 | rekordbox, VirtualDJ, Serato, M3U import | Yes | No | Later (picked files only) |
-| Record, replay review, export, tracklists | Yes | No | S4 |
-| Headphone cue on a second output | Yes | No | S5 (Chromium only) |
-| MIDI controllers, MIDI Learn | Yes | No | S5 (Web MIDI) |
+| Record, replay review, export, tracklists | Yes | Local audio, flags, playback, WAV download. No replay events or tracklist. | Partial |
+| Headphone cue on a second output | Yes | Two authorized sinks or four output channels | Device dependent |
+| MIDI controllers | Yes | FLX4, FLX6 and FLX10 via Web MIDI | Supported controls use the desk's existing commands. |
+| MIDI Learn | Yes | No | Custom mappings remain desktop only. |
 | Host a room | Yes | No: "Start a room needs Selecta for Windows" | Not planned (see Hosting) |
-| Stems | Yes | No | Blocked |
+| Stems | Instant and Studio | Instant with Solo and Part EQ | Studio needs the desktop worker |
 | ASIO, line and mic inputs, OBS, VR headset | Yes | No | Not planned |
 | Beatport account and downloads | Yes | No | Not planned |
-| Updates, window chrome | Yes | Not needed | — |
+| Updates, window chrome | Yes | Not needed | N/A |
 
 ## Order of work
 
@@ -328,7 +370,7 @@ Each slice ends in something a person can try on the website.
 2. **S2, your own music (done).** See the S2 section. *Try it:* import a music folder or drop files, mix your tracks; reload and find the library still there.
 3. **S3, take a deck in a room (done).** A sans-IO DJ client (`client.rs` the way `listen.rs` is) driven by the page's WebSockets, with the desk's `Session` on top. Supplying your own track means decoding it in the browser and serving its pages. *Try it:* ask to play from the website, be accepted, take the free deck and play a track from your folder.
 4. **S4, record and review (1 to 2 weeks).** *Try it:* record a set, review it, download the WAV and tracklist.
-5. **S5, controllers and headphones (2 to 3 weeks).** Web MIDI ports behind the MIDI layer, a second output with `setSinkId`. *Try it:* plug in a DDJ-FLX4 in Chrome and cue in headphones.
+5. **S5, controllers and headphones (2 to 3 weeks).** Built-in Web MIDI ports are available. A separate cue output still needs browser audio routing. *Try it:* plug in a DDJ-FLX4 in Chrome and cue in headphones.
 
 ## Crate restructuring
 

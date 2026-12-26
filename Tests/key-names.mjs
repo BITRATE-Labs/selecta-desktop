@@ -1,5 +1,11 @@
 import assert from "node:assert/strict";
-import { keyHint, displayKey, phaseAt } from "../src/music.ts";
+import {
+  keyPairs,
+  filterKeys,
+  keyHint,
+  displayKey,
+  phaseAt,
+} from "../src/music.ts";
 
 // An independent list in wheel order catches circular table mistakes.
 const expected = {
@@ -42,6 +48,18 @@ for (const [mode, notes] of Object.entries(expected)) {
 }
 assert.deepEqual(keyHint("unknown"), {});
 assert.equal(displayKey("C# minor"), "12A");
+// Open Key tags name the same 24 keys and follow the notation setting too.
+for (const [open, wheel, note] of [
+  ["1m", "8A", "Am"],
+  ["1d", "8B", "C"],
+  ["9m", "4A", "Fm"],
+  ["6d", "1B", "B"],
+  ["12m", "7A", "Dm"],
+]) {
+  assert.equal(displayKey(open), wheel);
+  assert.equal(displayKey(open, false), note);
+}
+assert.equal(displayKey("13m"), "13m");
 assert.equal(displayKey("G flat"), "G flat");
 assert.equal(displayKey("E-flat draft"), "E-flat draft");
 for (let beat = -32; beat < 1000; beat++)
@@ -52,3 +70,15 @@ for (let beat = -32; beat < 1000; beat++)
 console.log(
   "PASS opposite key tooltip in all 24 keys, transpositions, no invented key, beat numbers 1 to 4",
 );
+
+assert.equal(keyPairs.length, 12);
+assert.equal(new Set(keyPairs.flatMap((k) => k.split("/"))).size, 24);
+for (const [i, pair] of keyPairs.entries()) {
+  assert.equal(pair, i + 1 + "A/" + (((i + 3) % 12) + 1) + "B");
+  const [a, b] = pair.split("/");
+  assert.equal(displayKey(displayKey(a, false).slice(0, -1)), b);
+  assert.deepEqual(filterKeys(pair), [a.toLowerCase(), b.toLowerCase()]);
+}
+assert.deepEqual(filterKeys("Fm"), ["4a"]);
+assert.deepEqual(filterKeys("7B"), ["7b"]);
+assert.equal(filterKeys(""), null);

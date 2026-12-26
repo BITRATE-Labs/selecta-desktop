@@ -1,0 +1,73 @@
+.liveStrip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 18px;
+  padding: 7px clamp(12px, 1.6vw, 40px);
+  background: #10251f;
+  border-block: 1px solid #2d6b5a;
+  color: var(--ink);
+}
+.liveStrip > p {
+  margin: 0;
+  flex: 1 1 100%;
+}
+.liveStrip > p:not(.trouble) {
+  color: #c9f1e4;
+}
+.liveTrouble svg {
+  margin-right: 5px;
+  vertical-align: -2px;
+}
+.micOpen[data-speaking] {
+  background: #12693a;
+  border-color: var(--talk);
+  color: #fff;
+}
+.liveDeck {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 230px;
+  max-width: 440px;
+}
+.liveStrip .liveDeck button {
+  flex: none;
+  width: 34px;
+  min-width: 34px;
+  height: 30px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+}
+.liveNumber {
+  color: var(--accent);
+}
+.liveDeck span {
+  flex: 1 1 60px;
+  min-width: 40px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.liveDeck time {
+  font-variant-numeric: tabular-nums;
+}
+.liveStrip .liveDeck input[type="range"] {
+  flex: 0 1 110px;
+  width: 110px;
+  min-width: 60px;
+  margin: 0;
+}
+dialog > .liveStrip {
+  margin-bottom: 1.4rem;
+  border-inline: 1px solid #2d6b5a;
+  border-radius: 6px;
+  padding-inline: 12px;
+}
+/* One deck a row, so its name fits. */
+dialog > .liveStrip .liveDeck {
+  flex-basis: 100%;
+  max-width: none;
+}

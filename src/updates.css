@@ -76,3 +76,36 @@ dialog .updatePanel label:not(.check) {
   margin-right: auto;
   color: var(--muted);
 }
+/* In the library's bottom right corner. With the library hidden it is narrow
+   enough to stay beside the mixer. */
+.crate {
+  anchor-name: --library;
+}
+.audioNotice {
+  position: fixed;
+  position-anchor: --library;
+  position-visibility: always;
+  right: calc(anchor(right, 4px) + 6px);
+  bottom: calc(anchor(bottom, 28px) + 6px);
+  z-index: 60;
+  display: grid;
+  gap: 8px;
+  width: min(580px, anchor-size(width, 340px));
+  max-width: calc(100vw - 20px);
+  max-height: max(170px, anchor-size(height, 70vh) - 12px);
+  overflow: auto;
+  padding: 12px 16px;
+  background: #1a212b;
+  color: #e7edf5;
+  border: 1px solid #46556b;
+  border-radius: 8px;
+}
+.audioNotice h2 {
+  margin: 0;
+}
+.audioNotice .updatePanel {
+  gap: 8px;
+}
+.audioNotice .updateActions .check {
+  margin-right: auto;
+}

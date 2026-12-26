@@ -1,0 +1,13 @@
+import assert from "node:assert/strict";
+import { edgeSpeed, uniqueAdds } from "../src/library-drop.ts";
+assert.deepEqual(uniqueAdds(["a", "b"], ["b", "c", "c", "d"]), ["c", "d"]);
+assert.deepEqual(uniqueAdds(["rb:1"], ["local"], "rb:1"), []);
+assert.deepEqual(uniqueAdds(["a"], ["a"]), []);
+assert.deepEqual(uniqueAdds(["a"], ["c", "b"]), ["c", "b"]);
+assert.equal(edgeSpeed(120, 240), 0);
+assert.ok(edgeSpeed(5, 240) < edgeSpeed(28, 240));
+assert.ok(edgeSpeed(28, 240) < 0);
+assert.equal(edgeSpeed(5, 240), -edgeSpeed(235, 240));
+assert.equal(edgeSpeed(15, 30), 0);
+assert.equal(edgeSpeed(-1, 240), 0);
+assert.equal(edgeSpeed(241, 240), 0);

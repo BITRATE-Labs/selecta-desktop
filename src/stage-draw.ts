@@ -1,6 +1,16 @@
 // Draws stage zones onto one 2D canvas. Everything here must survive a
 // 720p stream: near-white on near-black for anything read, colour only on
 // large fills, no line thinner than 6 px, text never under 29 px (20 px caps).
+import { videoMatte } from "./stage-matte";
+import { composite } from "./stage-layers";
+import { badge, type chromeRenderer } from "./stage-brand";
+import { fabric } from "./stage-fabric";
+import { drawBand, drawPlayer } from "./stage-booth";
+import { music } from "./stage-music";
+import { clipFrame, copiedFrame, mediaRect } from "./stage-live";
+import { shaderPicture } from "./shader/stage";
+import type { PreviewPerformance } from "./stage-resolution";
+import { drawMedia } from "./stage-effects";
 import { Painter, type Lane } from "./wave-painter";
 import type { Anchor } from "./transport-view";
 import type { Layout, Zone } from "./stage-layout";
@@ -16,9 +26,14 @@ export type DeckView = {
   bpm: number;
   beat: number;
   grid: number;
+  barOffset: number;
+  phraseOffset: number;
+  drop: number;
   cue: number;
   key: string;
   title: string;
+  artist?: string;
+  loadedBy?: string;
   playing: boolean;
   privateTrack: boolean;
   /** Audible at some point since it loaded. */
@@ -27,17 +42,34 @@ export type DeckView = {
   glow: number;
   /** Post-fader level, smoothed (attack ~60 ms, release ~350 ms). */
   level: number;
+  /** The same as it arrived. */
+  raw?: number;
+  /** 1 is one second of the file each second; jog and brake move it. */
+  speed?: number;
+  /** The channel fader and low EQ: 1 is up and flat, 0 is down and cut. */
+  fader?: number;
+  low?: number;
+  /** Which parts sound: 1 drums, 2 vocal, 4 instruments, 8 bass, 16 others. */
+  parts?: number;
+  /** False when nobody knows where the beats are. */
+  hasGrid?: boolean;
+  /** Two linear colours from the cover. */
+  tints?: number[];
   bins?: Uint8Array;
   cover?: CanvasImageSource;
   loop_in: number;
   loop_out: number;
 };
 export type Scene = {
+  performance?: PreviewPerformance;
   frame?: Anchor;
   t: number;
   /** Decks the app reports; zones past this draw a placeholder. */
   count: number;
   deck: (zone: Zone) => DeckView | undefined;
+  background?: HTMLCanvasElement;
+  chrome?: ReturnType<typeof chromeRenderer>;
+  windowFrame?: ImageBitmap;
   image: (src: string) => CanvasImageSource | undefined;
   /** A playing clip with a frame to show, or why there is none. */
   clip: (src: string) => HTMLVideoElement | "loading" | "missing";
@@ -137,14 +169,13 @@ function wave(
     grid: d.grid,
     color,
     cue: d.cue,
-    drop: 0,
     markers: false,
     longBars: false,
     barOffset: 0,
     phraseOffset: 0,
     points: [],
     ruler: false,
-    frequency: false,
+    waveColor: "3band",
     fitQuiet: true,
     loop_in: d.loop_in,
     loop_out: d.loop_out,
@@ -232,10 +263,20 @@ function ring(
 type State = { text: string; fill: string; ink: string };
 function state(d: DeckView, color: string): State | undefined {
   if (!d.id || !d.length) return;
-  if (d.playing) return { text: "PLAY", fill: color, ink: dark };
+  if (d.playing)
+    return d.level > 0.02
+      ? { text: "AIR", fill: color, ink: dark }
+      : { text: "PLAY", fill: "#3a4654", ink };
   if (Math.abs(d.pos - d.cue) < 4800)
     return { text: "CUE", fill: "#ffd060", ink: dark };
   return { text: "STOP", fill: "#3a4654", ink };
+}
+function visible(d: DeckView, zone: Zone) {
+  return (
+    !d.privateTrack &&
+    zone.titles !== "never" &&
+    (zone.titles === "always" || d.heard)
+  );
 }
 function title(d: DeckView, zone: Zone) {
   if (!d.id) return { text: "No track", color: dim };
@@ -280,7 +321,7 @@ function deck(
     );
     return;
   }
-  if (h < 150 || w < 240) return small(ctx, d, color, w, h);
+  if (h < 150 || w < 240) return drawPlayer(ctx, d, color, w, h);
   ctx.fillStyle = color;
   ctx.fillRect(0, 0, w, band);
   const top = band + pad,
@@ -290,7 +331,15 @@ function deck(
   const bpm = d.id && d.bpm > 0 ? String(Math.round(d.bpm)) : "--";
   const wide = w >= 1.6 * h;
   const S = Math.floor(wide ? H : Math.min(H * 0.55, w * 0.5));
-  ring(ctx, d, pad + S / 2, top + S / 2, S / 2, color, index + 1);
+  ring(
+    ctx,
+    visible(d, zone) ? d : { ...d, cover: undefined },
+    pad + S / 2,
+    top + S / 2,
+    S / 2,
+    color,
+    index + 1,
+  );
   const x0 = pad + S + pad * 1.5,
     cw = w - x0 - pad;
   if (wide) {
@@ -364,87 +413,6 @@ function deck(
       );
   }
 }
-/**
- * CDJ-screen size (Orbit's are 212x116, point-sampled): deck colour, a big
- * BPM, a state block and a thick progress bar. No platter, art or title.
- */
-function small(ctx: Ctx, d: DeckView, color: string, w: number, h: number) {
-  const band = Math.max(8, Math.round(w * 0.05)),
-    pad = 6,
-    bar = Math.max(14, Math.round(h * 0.2));
-  ctx.fillStyle = color;
-  ctx.fillRect(0, 0, band, h);
-  const x0 = band + pad,
-    cw = w - x0 - pad,
-    top = h - bar - pad * 2;
-  const st = state(d, color);
-  let right = x0 + cw;
-  if (st) {
-    ctx.font = face(MIN, 700);
-    const bw = Math.min(cw * 0.5, ctx.measureText(st.text).width + 12);
-    right -= bw;
-    ctx.fillStyle = st.fill;
-    ctx.fillRect(right, pad, bw, top);
-    ctx.fillStyle = st.ink;
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText(fit(ctx, st.text, bw - 4), right + bw / 2, pad + top / 2 + 1);
-    ctx.textAlign = "left";
-    right -= pad;
-  }
-  const bpm = d.id && d.bpm > 0 ? String(Math.round(d.bpm)) : "--";
-  ctx.textBaseline = "middle";
-  label(
-    ctx,
-    bpm,
-    x0,
-    pad + top / 2 + 2,
-    right - x0,
-    top * 0.95,
-    "#ffffff",
-    MIN,
-    700,
-  );
-  ctx.textBaseline = "alphabetic";
-  progress(ctx, d, color, x0, h - bar - pad, cw, bar);
-}
-/**
- * One logical strip drawn across `parts` zones of equal size, so a strip cut
- * into rows (Orbit's ring A then B) reads as one band. Until the audio wash
- * arrives: the loudest deck's colour flowing one stripe per beat, as bright
- * as its level, never below a floor.
- */
-function strip(
-  ctx: Ctx,
-  zone: Zone,
-  s: Scene,
-  w: number,
-  h: number,
-  layout: Layout,
-) {
-  ctx.fillStyle = "#0b1118";
-  ctx.fillRect(0, 0, w, h);
-  const d = s.deck(zone);
-  if (!d?.id) return;
-  const total = w * zone.parts,
-    stripes = 16,
-    pitch = total / stripes;
-  const beats = d.beat > 0 ? (d.pos - d.grid) / d.beat : 0;
-  const shift = (((beats % 1) + 1) % 1) * pitch - zone.part * w;
-  ctx.globalAlpha = 0.3 + 0.7 * Math.min(1, d.level * 1.6);
-  ctx.fillStyle = colorOf(layout, d.index);
-  for (let i = -1; i <= stripes; i++) {
-    const x = i * pitch + shift;
-    if (x > w || x + pitch < 0) continue;
-    ctx.beginPath();
-    ctx.moveTo(x, h);
-    ctx.lineTo(x + pitch * 0.45, h);
-    ctx.lineTo(x + pitch * 0.45 + h * 0.6, 0);
-    ctx.lineTo(x + h * 0.6, 0);
-    ctx.fill();
-  }
-  ctx.globalAlpha = 1;
-}
 function progress(
   ctx: Ctx,
   d: DeckView,
@@ -476,7 +444,8 @@ function centred(
   let size = px;
   ctx.font = face(size);
   const wide = ctx.measureText(text).width;
-  if (wide > w * 0.92) size = Math.max(floor, (size * w * 0.92) / wide);
+  if (wide > w * 0.92)
+    size = Math.max(floor, Math.floor((size * w * 0.9) / wide));
   ctx.font = face(size);
   ctx.fillStyle = color;
   ctx.fillText(fit(ctx, text, w * 0.92), w / 2, h / 2);
@@ -544,12 +513,17 @@ function testCard(ctx: Ctx, zone: Zone, index: number, w: number, h: number) {
 }
 
 export function drawScene(ctx: Ctx, layout: Layout, s: Scene) {
-  ctx.resetTransform();
+  const scale = ctx.canvas.width / layout.w;
+  ctx.setTransform(scale, 0, 0, ctx.canvas.height / layout.h, 0, 0);
   ctx.globalAlpha = 1;
   ctx.fillStyle = layout.background;
   ctx.fillRect(0, 0, layout.w, layout.h);
   layout.zones.forEach((zone, i) => {
     ctx.save();
+    // A turned surface cannot paint into neighbouring packed UVs or gutters.
+    ctx.beginPath();
+    ctx.rect(zone.x, zone.y, zone.w, zone.h);
+    ctx.clip();
     ctx.translate(zone.x + zone.w / 2, zone.y + zone.h / 2);
     ctx.rotate((zone.rotate * Math.PI) / 180);
     ctx.scale(
@@ -560,11 +534,19 @@ export function drawScene(ctx: Ctx, layout: Layout, s: Scene) {
     ctx.beginPath();
     ctx.rect(0, 0, zone.lw, zone.lh);
     ctx.clip();
-    if (s.test) testCard(ctx, zone, i, zone.lw, zone.lh);
+    if (s.test && zone.id !== "dmx") testCard(ctx, zone, i, zone.lw, zone.lh);
     else {
       // The inset is a dark gutter between neighbouring surfaces.
       ctx.fillStyle = "#000000";
-      ctx.fillRect(0, 0, zone.lw, zone.lh);
+      if (
+        !zone.overlay &&
+        zone.blend === "normal" &&
+        !zone.mask &&
+        zone.opacity === 1 &&
+        (zone.opacityBand === "off" || zone.opacityDepth === 0) &&
+        zone.inset > 0
+      )
+        ctx.fillRect(0, 0, zone.lw, zone.lh);
       const g = zone.inset,
         w = zone.lw - g * 2,
         h = zone.lh - g * 2;
@@ -572,11 +554,142 @@ export function drawScene(ctx: Ctx, layout: Layout, s: Scene) {
       ctx.beginPath();
       ctx.rect(0, 0, w, h);
       ctx.clip();
-      content(ctx, zone, s, w, h, layout);
+      composite(
+        ctx,
+        zone,
+        w,
+        h,
+        music,
+        zone.mask.endsWith(".webm")
+          ? videoMatte(
+              s.clip(zone.mask),
+              zone.invertMask,
+              zone.maskFeather,
+              zone.maskBias,
+              s.performance ? Math.max(1, Math.ceil(w * scale)) : undefined,
+              s.performance ? Math.max(1, Math.ceil(h * scale)) : undefined,
+            )
+          : zone.mask
+            ? s.image(zone.mask)
+            : undefined,
+        (layer) =>
+          content(
+            layer,
+            zone,
+            zone.content === "chrome" ? { ...s, background: ctx.canvas } : s,
+            w,
+            h,
+            layout,
+          ),
+        scale,
+      );
     }
     ctx.restore();
   });
 }
+// Track identity follows the same reveal rules on the booth and the laptop.
+function trackCard(
+  ctx: Ctx,
+  zone: Zone,
+  s: Scene,
+  d: DeckView | undefined,
+  index: number,
+  w: number,
+  h: number,
+  layout: Layout,
+  laptop: boolean,
+) {
+  ctx.save();
+  const loaded = !!d?.length && !!d.id;
+  const show = loaded && visible(d, zone);
+  const color = loaded ? colorOf(layout, index) : dim;
+  const pad = Math.max(3, Math.round(h * 0.07));
+  const art = Math.min(h - 2 * pad, w * (laptop ? 0.15 : 0.32));
+  const x = art + 2 * pad,
+    right = w - pad;
+  const textWidth = (laptop ? w * 0.62 : w) - x - pad;
+  const textHeight = laptop ? h : art + 2 * pad;
+  ctx.fillStyle = "#0b1118";
+  ctx.fillRect(0, 0, w, h);
+  ctx.fillStyle = "#202936";
+  ctx.fillRect(pad, pad, art, art);
+  if (show && d.cover) ctx.drawImage(d.cover, pad, pad, art, art);
+  else {
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = color;
+    ctx.font = face(art * 0.52, 700);
+    ctx.fillText(String(index + 1), pad + art / 2, pad + art / 2);
+  }
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+  const sz = Math.min(laptop ? 21 : 19, h * 0.26);
+  label(
+    ctx,
+    loaded ? title(d, zone).text : "Empty",
+    x,
+    textHeight * 0.22,
+    textWidth,
+    sz,
+    ink,
+    sz * 0.8,
+    700,
+  );
+  if (loaded) {
+    const line = show && d.artist ? d.artist : "";
+    label(
+      ctx,
+      line,
+      x,
+      textHeight * 0.49,
+      textWidth,
+      sz * 0.84,
+      soft,
+      sz * 0.68,
+    );
+    const name = show && d.loadedBy ? "DJ " + d.loadedBy : "";
+    const tempo = d.bpm > 0 ? Math.round(d.bpm) + " BPM" : "";
+    label(
+      ctx,
+      "D" + (index + 1) + "  " + (name || tempo),
+      x,
+      textHeight * 0.76,
+      textWidth,
+      sz * 0.85,
+      color,
+      sz * 0.7,
+      700,
+    );
+    if (laptop)
+      wave(
+        ctx,
+        zone.id + "-card-" + index,
+        d,
+        s,
+        w * 0.62,
+        pad,
+        right - w * 0.62,
+        h - 2 * pad,
+        12,
+        color,
+      );
+    else
+      wave(
+        ctx,
+        zone.id + "-card",
+        d,
+        s,
+        pad,
+        art + 2 * pad,
+        w - 2 * pad,
+        h - art - 3 * pad,
+        8,
+        color,
+      );
+  }
+  ctx.restore();
+}
+
 function content(
   ctx: Ctx,
   zone: Zone,
@@ -585,11 +698,120 @@ function content(
   h: number,
   layout: Layout,
 ) {
+  if (zone.display === "track" && zone.content === "deck") {
+    const d = s.deck(zone);
+    if (zone.overlay && (!d?.id || !visible(d, zone))) return;
+    return trackCard(
+      ctx,
+      zone,
+      s,
+      d,
+      d?.index ?? (typeof zone.deck === "number" ? zone.deck : 0),
+      w,
+      h,
+      layout,
+      false,
+    );
+  }
+  if (zone.display === "track" && zone.content === "mirror") {
+    const count = Math.max(1, s.count),
+      row = h / count;
+    for (let i = 0; i < count; i++) {
+      ctx.save();
+      ctx.translate(0, i * row);
+      trackCard(
+        ctx,
+        zone,
+        s,
+        s.deck({ ...zone, deck: i }),
+        i,
+        w,
+        row - 1,
+        layout,
+        true,
+      );
+      ctx.restore();
+    }
+    return;
+  }
   switch (zone.content) {
+    case "badge":
+      return badge(ctx, w, h, music.energy, music.bass, s.t, music.pulse);
+    case "chrome": {
+      if (!s.chrome) return;
+      const logo = s.chrome(s.background ?? ctx.canvas, s.t, music.energy);
+      const scale = Math.min(w / logo.width, h / logo.height);
+      return ctx.drawImage(
+        logo,
+        (w - logo.width * scale) / 2,
+        (h - logo.height * scale) / 2,
+        logo.width * scale,
+        logo.height * scale,
+      );
+    }
+    case "window": {
+      ctx.fillStyle = "#080d14";
+      ctx.fillRect(0, 0, w, h);
+      const image = s.windowFrame;
+      if (!image)
+        return centred(
+          ctx,
+          "Selecta window",
+          w,
+          h,
+          Math.max(MIN, h / 12),
+          soft,
+          16,
+        );
+      const scale = Math.min(w / image.width, h / image.height);
+      const width = scale * image.width,
+        height = scale * image.height;
+      return ctx.drawImage(
+        image,
+        (w - width) / 2,
+        (h - height) / 2,
+        width,
+        height,
+      );
+    }
+    case "shader": {
+      // Neighbouring screens can each show their part of one wide picture.
+      const size = s.performance ? 0.5 : ctx.canvas.width / layout.w;
+      const wide = w * zone.parts;
+      const made = shaderPicture(
+        ...([zone.scene, wide * size, h * size, s.t, music] as const),
+        zone.intensity,
+      );
+      if (!made)
+        return zone.id.startsWith("ring-")
+          ? drawBand(ctx, zone, w, h, layout)
+          : performanceView(ctx, zone, s, w, h, layout);
+      if (wide > h * 6) {
+        // Each part of a long strip wears the middle of the picture. Mirroring
+        // would hide the joins, but it would also turn the logo round.
+        const band = (made.w * h) / w;
+        return ctx.drawImage(
+          made.canvas,
+          ...([0, made.y + (made.h - band) / 2, made.w, band] as const),
+          ...([0, 0, w, h] as const),
+        );
+      }
+      const cut = made.w / zone.parts;
+      return ctx.drawImage(
+        made.canvas,
+        ...([zone.part * cut, made.y, cut, made.h, 0, 0, w, h] as const),
+      );
+    }
+    case "show":
+    case "mirror":
+    case "spectrum":
+    case "wash":
+      return performanceView(ctx, zone, s, w, h, layout);
     case "deck":
       return deck(ctx, zone, s, w, h, layout);
     case "waveform": {
       const d = s.deck(zone);
+      if (zone.overlay && !d?.id) return;
       ctx.fillStyle = "#0b1118";
       ctx.fillRect(0, 0, w, h);
       if (!d) return centred(ctx, "No deck", w, h, Math.max(MIN, h / 5), dim);
@@ -602,12 +824,17 @@ function content(
       return wave(ctx, zone.id, d, s, 0, 0, h, w, zone.beats, color);
     }
     case "ring":
-      return strip(ctx, zone, s, w, h, layout);
+      return drawBand(ctx, zone, w, h, layout);
     case "clip": {
       const v = s.clip(zone.src);
       ctx.fillStyle = "#0b1118";
       ctx.fillRect(0, 0, w, h);
-      if (typeof v === "string")
+      const frame = typeof v === "string" ? undefined : clipFrame(v, s.t);
+      if (s.performance && typeof v !== "string") {
+        const key = copiedFrame(v);
+        if (key !== undefined) s.performance.picture(v, key, s.t);
+      }
+      if (!frame)
         return centred(
           ctx,
           v === "missing" ? `put ${zone.src} in Stage/media` : zone.src,
@@ -617,17 +844,17 @@ function content(
           v === "missing" ? soft : dim,
           16,
         );
-      // Cover-fit: fill the zone, crop the overflow evenly.
-      const k = Math.max(w / v.videoWidth, h / v.videoHeight);
-      return ctx.drawImage(
-        v,
-        (w - v.videoWidth * k) / 2,
-        (h - v.videoHeight * k) / 2,
-        v.videoWidth * k,
-        v.videoHeight * k,
+      return drawMedia(
+        ctx,
+        frame,
+        mediaRect(zone, layout.zones, frame.width, frame.height),
+        zone,
+        music,
+        s.t,
       );
     }
     case "blank":
+      if (zone.color === "transparent") return ctx.clearRect(0, 0, w, h);
       ctx.fillStyle = zone.color;
       return ctx.fillRect(0, 0, w, h);
     case "text":
@@ -644,19 +871,22 @@ function content(
       );
     case "image": {
       const img = s.image(zone.src);
-      ctx.fillStyle = "#0b1118";
-      ctx.fillRect(0, 0, w, h);
+      if (zone.overlay && !img) return;
+      if (!zone.overlay) {
+        ctx.fillStyle = "#0b1118";
+        ctx.fillRect(0, 0, w, h);
+      }
       if (!img)
         return centred(ctx, zone.src, w, h, Math.max(MIN, h / 6), dim, 16);
       const iw = (img as HTMLImageElement).width || w,
         ih = (img as HTMLImageElement).height || h;
-      const k = Math.min(w / iw, h / ih);
-      return ctx.drawImage(
+      return drawMedia(
+        ctx,
         img,
-        (w - iw * k) / 2,
-        (h - ih * k) / 2,
-        iw * k,
-        ih * k,
+        mediaRect(zone, layout.zones, iw, ih),
+        zone,
+        music,
+        s.t,
       );
     }
     default:
@@ -665,10 +895,22 @@ function content(
 }
 
 /** Shown instead of the layout while the app is not answering. */
-export function standby(ctx: Ctx, w: number, h: number, t: number) {
+export function standby(
+  ctx: Ctx,
+  w: number,
+  h: number,
+  t: number,
+  audience = false,
+) {
   ctx.resetTransform();
   ctx.fillStyle = "#05080c";
   ctx.fillRect(0, 0, w, h);
+  // Keep diagnostics and the last track off the venue screens on disconnect.
+  if (audience) {
+    ctx.fillStyle = "#000";
+    ctx.fillRect(0, 0, w, h);
+    return;
+  }
   // A slow breath, never below 60 % brightness.
   const k = 0.8 + 0.2 * Math.sin(t / 900);
   ctx.globalAlpha = k;
@@ -702,4 +944,116 @@ export function problem(
       ctx.fillText(fit(ctx, line, w - 140), 84, 130 + i * 38),
     );
   ctx.textBaseline = "alphabetic";
+}
+
+// Use the same clock and channel colours for every surface in the room.
+function performanceView(
+  ctx: Ctx,
+  z: Zone,
+  s: Scene,
+  w: number,
+  h: number,
+  layout: Layout,
+) {
+  const lead = music.decks[music.lead],
+    v = lead?.v;
+  const accent = colorOf(layout, Math.max(0, music.lead));
+  const mirror = z.content === "mirror";
+  const split = mirror && z.split === "dj|vj";
+  const width = split ? w / 2 : w;
+  if (mirror && z.split !== "vj") {
+    ctx.fillStyle = dark;
+    ctx.fillRect(0, 0, width, h);
+    ctx.globalAlpha = 0.45 + 0.55 * music.brightness;
+    const row = h / Math.max(1, music.count);
+    music.decks.forEach(({ v: d }, i) => {
+      const color = colorOf(layout, i);
+      ctx.fillStyle = d?.playing ? color : dim;
+      ctx.font = face(Math.min(28, row * 0.4), 700);
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      ctx.fillText(String(i + 1), 8, (i + 0.5) * row);
+      if (d?.id)
+        wave(
+          ctx,
+          z.id + "-deck" + i,
+          d,
+          s,
+          36,
+          i * row + 4,
+          width - 42,
+          row - 8,
+          12,
+          color,
+        );
+    });
+    ctx.globalAlpha = 1;
+    if (!split) return;
+    ctx.translate(width, 0);
+  }
+  if (z.content === "wash" || z.content === "spectrum") {
+    ctx.fillStyle = accent;
+    if (z.content === "wash") {
+      ctx.globalAlpha =
+        0.14 +
+        0.86 *
+          (z.band === "all"
+            ? music.energy
+            : music[z.band === "low" ? "bass" : z.band]);
+      ctx.fillRect(0, 0, w, h);
+    } else
+      for (let i = 0; i < z.bands; i++) {
+        const height = h * music.spectrum[Math.floor((i * 30) / z.bands)];
+        ctx.fillRect(
+          (i * w) / z.bands,
+          h - height,
+          (w / z.bands) * 0.8,
+          height,
+        );
+      }
+    return;
+  }
+  fabric(ctx, s.t, width, h, mirror ? "mirror" : z.style, z.variant);
+  if (
+    mirror ||
+    z.style === "pillar" ||
+    !v ||
+    !music.playing ||
+    !v.heard ||
+    v.privateTrack ||
+    !v.title ||
+    z.titles === "never"
+  )
+    return;
+  const a = music.announce;
+  if (a.id !== v.id || a.age >= 12) return;
+  const alpha = Math.min(1, a.age / 1.4, (12 - a.age) / 2.5);
+  const front = z.style === "front";
+  ctx.globalAlpha = alpha;
+  const inset = w * 0.055;
+  const shade = ctx.createLinearGradient(0, 0, 0, h);
+  shade.addColorStop(front ? 0 : 0.69, "#02030b00");
+  shade.addColorStop(1, "#02030bda");
+  ctx.fillStyle = shade;
+  ctx.fillRect(0, 0, w, h);
+  if (front) {
+    ctx.fillStyle = "#03031373";
+    ctx.fillRect(0, 0, w, h);
+    ctx.translate(w * 0.045, 0);
+    centred(ctx, v.title, w * 0.91, h, h * 0.27, ink, 42);
+  } else {
+    ctx.textAlign = "left";
+    ctx.textBaseline = "alphabetic";
+    label(
+      ctx,
+      v.title,
+      inset,
+      h * 0.89,
+      w - 2 * inset,
+      h * 0.065,
+      ink,
+      32,
+      600,
+    );
+  }
 }

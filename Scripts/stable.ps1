@@ -1,6 +1,6 @@
-# Build and sign a release. .github/workflows/release.yml runs the same two
-# steps and attaches the results to a draft GitHub Release. Signing takes the
-# key from SELECTA_UPDATE_SIGNING_KEY or this account's protected copy.
+# Build and sign a release on this PC. On GitHub, build.yml runs the same Build
+# and release.yml signs with the same script. Signing here takes the key from
+# this account's protected copy. Notes default to docs/Versions.md.
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][ValidateSet('Build','Sign')][string] $Action,
@@ -26,8 +26,9 @@ if ($Action -eq 'Build'){
 }
 $checked=& "$PSScriptRoot/verify-archive.ps1" | ConvertFrom-Json
 if ($checked.appVersion -ne $version){throw 'Verify the release version first'}
-if (!$Notes) {throw 'Supply short release notes with -Notes'}
-node Scripts/release-feed.mjs --release $rel "$rel/Feed" $Notes
+node Scripts/release-feed.mjs --prepare $rel "$rel/notice.json" @($Notes | Where-Object { $_ })
+if ($LASTEXITCODE) {throw 'The build is not ready to sign'}
+node Scripts/sign-notice.mjs $rel
 if ($LASTEXITCODE) {throw 'The build was not signed'}
-node Scripts/check-feed.mjs "$rel/Feed"
-if ($LASTEXITCODE) {throw 'The signed feed does not verify'}
+New-Item -ItemType Directory -Path "$rel/Feed" | Out-Null
+Copy-Item -LiteralPath "$rel/Selecta-win-x64.zip","$rel/channel.json" -Destination "$rel/Feed"

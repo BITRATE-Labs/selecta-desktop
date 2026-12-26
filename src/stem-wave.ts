@@ -1,3 +1,10 @@
+import {
+  localDetail,
+  mergeRegions,
+  regionUpdate,
+  type RegionUpdate,
+  type PartLayer,
+} from "./stem-bins";
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 import { HZ, type Deck } from "./api";
@@ -28,6 +35,7 @@ export function usePartLayer(
   peaks: Bands,
   span: number,
   active: boolean,
+  playhead = 0.5,
 ) {
   const mask = d.parts ?? 7;
   const [a, b, c] = d.part_eq
@@ -38,22 +46,33 @@ export function usePartLayer(
   const stride = Math.max(120, Math.ceil(length / 64000));
   const chunk = Math.ceil(stemFrames / stride);
   const width = chunk * stride;
-  const center = Math.floor(d.pos / width);
+  const center = Math.floor((d.pos + (0.5 - playhead) * span) / width);
   const radius = Math.max(1, Math.ceil(span / (2 * width)));
-  const from = d.detail?.from;
-  const until = d.detail?.until;
+  const segments = Math.ceil(peaks.length / (4 * chunk));
+  const first = Math.max(0, center - radius - 1);
+  const last = Math.min(segments - 1, center + radius + 1);
+  const visible = localDetail(
+    first * width,
+    (last + 1) * width,
+    stemFrames,
+    d.detail?.from,
+    d.detail?.until,
+  );
+  const from = visible?.from,
+    until = visible?.until;
   const show = active && !!peaks.length && !original;
-  const key = [id, mask, a, b, c, from, until].join(":");
-  const [layer, setLayer] = useState<{ key: string; bins: Bands }>();
+  const key = [id, mask, a, b, c].join(":");
+  const [layer, setLayer] = useState<PartLayer>();
   useEffect(() => {
     if (!show) return;
     let cancelled = false;
     const run = async () => {
-      const bins = new Uint8Array(peaks.length * 2);
-      bins.set(peaks);
-      const segments = Math.ceil(peaks.length / (4 * chunk));
-      const first = Math.max(0, center - radius - 1);
-      const last = Math.min(segments - 1, center + radius + 1);
+      let pending: RegionUpdate[] = [];
+      const flush = () => {
+        const updates = pending;
+        pending = [];
+        setLayer((previous) => mergeRegions(previous, peaks, key, updates));
+      };
       let lastPaint = 0;
       const order = Array.from(
         { length: Math.max(0, last - first + 1) },
@@ -64,30 +83,62 @@ export function usePartLayer(
           if (cancelled) return;
           const offset = i * chunk;
           const count = Math.min(chunk, peaks.length / 4 - offset);
+          const detail = localDetail(
+            offset * stride,
+            (offset + count) * stride,
+            stemFrames,
+            from,
+            until,
+          );
           const q = {
             id,
             mask,
             offset,
             count,
             gain: [a, b, c],
-            detail: from != null ? { from, until } : null,
+            detail,
           };
-          const packed = await region(key + ":" + offset, q);
+          const packed = await region(
+            [key, stride, offset, count, detail?.from, detail?.until].join(":"),
+            q,
+          );
           if (cancelled) return;
-          if (packed.length === 4 * count)
-            bins.set(packed, peaks.length + 4 * offset);
-          if (i !== order.at(-1) && performance.now() - lastPaint > 180) {
-            setLayer({ key, bins: bins.slice() });
+          const update = regionUpdate(offset, packed, count);
+          if (update) pending.push(update);
+          if (
+            pending.length &&
+            i !== order.at(-1) &&
+            performance.now() - lastPaint > 180
+          ) {
+            flush();
             lastPaint = performance.now();
           }
         }
-      if (!cancelled) setLayer({ key, bins });
+      if (!cancelled && (pending.length || !mask)) flush();
     };
     const timer = window.setTimeout(() => void run(), 45);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [a, b, c, key, mask, show, id, peaks, from, until, center, chunk, radius]);
-  return show && layer?.key === key ? layer.bins : peaks;
+  }, [
+    a,
+    b,
+    c,
+    key,
+    mask,
+    show,
+    id,
+    peaks,
+    from,
+    until,
+    center,
+    chunk,
+    first,
+    last,
+    stride,
+  ]);
+  return show && layer?.key === key && layer.peaks === peaks
+    ? layer.bins
+    : peaks;
 }

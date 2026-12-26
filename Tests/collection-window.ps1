@@ -88,9 +88,9 @@ foreach ($attempt in 1..2) {
         $report.launches_ms += $sw.ElapsedMilliseconds
         if ($attempt -eq 1) {
             Invoke-DeskAction $list.name
-            [void](Wait-DeskElement ('Options for ' + $list.name) -Button)
+            [void](Wait-DeskElement $list.name -Button)
             $first = $info.entries.Where({$_.id -eq $list.ids[0]},'First')[0].title
-            [void](Wait-DeskElement ('Track actions for ' + $first) -Button)
+            [void](Wait-DeskElement $first)
             Invoke-DeskAction 'Four panes'
             $watch = [Diagnostics.Stopwatch]::StartNew()
             while (@(Get-SearchBoxes).Count -ne 4) {
@@ -118,7 +118,7 @@ foreach ($attempt in 1..2) {
             }
         }
         foreach ($i in 0..3) {Wait-SearchResults $i}
-        [void](Wait-DeskElement ('Options for ' + $list.name) -Button)
+        [void](Wait-DeskElement $list.name -Button)
         if ($attempt -eq 2) { $report.restored = $true }
     } finally { Close-DeskTestWindow }
 }

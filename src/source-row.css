@@ -1,0 +1,162 @@
+/* The row of playlist sources, in the place of the old heading. */
+.sourceBar {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: inherit;
+}
+.sourceList .sourceBar .listSearch {
+  position: static;
+}
+.sourceBar > .listHeading {
+  margin-top: 0;
+}
+.sourceLine {
+  display: flex;
+  align-items: center;
+  min-height: 23px;
+  border-top: 1px solid #313741;
+}
+.sourceTools {
+  flex: none;
+  padding-right: 4px;
+  display: flex;
+}
+.sourceList .sourceTools button.bare {
+  width: auto;
+  padding: 0 3px;
+  color: #b8c6da;
+  height: 20px;
+}
+.sourceRow {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+}
+.sourceList .sourceRow button.bare {
+  flex: none;
+  height: 23px;
+  min-width: 0;
+  padding: 0;
+  justify-content: center;
+  opacity: 0.75;
+}
+.sourceList .sourceRow button.bare:hover,
+.sourceList .sourceRow button.bare[aria-pressed="true"] {
+  opacity: 1;
+}
+.sourceList .sourceRow button.bare[aria-pressed="true"] {
+  box-shadow: inset 0 -2px var(--accent);
+}
+.sourceList .sourceRow button.moreSources {
+  font-size: 10.5px;
+  font-weight: 650;
+}
+.allBadge {
+  font-style: normal;
+  font-weight: 650;
+  font-size: 10.5px;
+  line-height: 15px;
+}
+.sourceList .djAvatar,
+.sourceMenu .djAvatar {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  font-size: 9px;
+  line-height: 1;
+  letter-spacing: -0.3px;
+}
+.sourceList .djAvatar img,
+.sourceMenu .djAvatar img {
+  width: 16px;
+  height: 16px;
+}
+/* The view of everything. */
+.sourceList .sourceItem .sectionHead.bare {
+  gap: 5px;
+  padding: 0 7px 0 8px;
+  color: #aebccf;
+  font-size: 1.1rem;
+  font-weight: 650;
+  border-top: 1px solid #29303a;
+}
+.sectionHead > span[data-hint-clip] {
+  flex: 1;
+  text-align: left;
+}
+.sectionHead small {
+  color: #8291a7;
+  font-size: 1rem;
+  font-weight: 500;
+}
+@container sources (max-width: 118px) {
+  .sectionHead small {
+    display: none;
+  }
+}
+.sectionHead > svg:last-child {
+  color: #8291a7;
+}
+.controllerTree .sourceList button.aimed {
+  box-shadow: inset 3px 0 var(--accent);
+  background: #24403f;
+}
+/* One mark at a time: the knob is not on the list in view. */
+.paneBody.controllerTree:has(.aimed) button[data-source][aria-pressed="true"] {
+  outline: none;
+}
+.sourceLeft {
+  height: 100%;
+  padding: 0 8px;
+  display: flex;
+  align-items: center;
+  color: var(--muted);
+  font-size: 1.1rem;
+}
+.sourceLeft > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Whose a found list is. Its own name gets the room first. */
+.sourceList button .whose {
+  flex: 1 1 0;
+  min-width: 0;
+  text-align: right;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #8291a7;
+  font-size: 1rem;
+}
+/* The sources that did not fit. */
+.sourceMenu {
+  display: grid;
+  min-width: 190px;
+}
+.sourceMenu button.bare {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  height: 28px;
+  padding: 0 10px 0 6px;
+  text-align: left;
+  border-radius: 3px;
+}
+.sourceMenu button > span {
+  display: grid;
+  place-items: center;
+}
+.sourceMenu b {
+  font-weight: 550;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sourceMenu small {
+  color: #93a1b6;
+}

@@ -160,8 +160,14 @@ export const harness = {
   layoutCheck,
 };
 export async function trial(name: string) {
-  // Idle lab window for looking at the app by hand; never exits.
-  if (name === "look") return;
+  // Idle lab windows, for looking at the app by hand and for
+  // Tests/voice-pair.mjs, which drives two of them; they never exit.
+  if (
+    name === "look" ||
+    name === "internet-voice" ||
+    name === "beatport-signin"
+  )
+    return;
   const notes: Record<string, unknown> = { scenario: name };
   const report = async (result: Record<string, unknown>) =>
     send("qa_result", {
@@ -179,13 +185,14 @@ export async function trial(name: string) {
           name === "meters-one" ||
             name === "drops-one" ||
             name === "replay-one" ||
-            name === "libraries-one" ||
             name === "auto-empty" ||
             name.startsWith("updates-") ||
             name.startsWith("internet-") ||
             name.startsWith("pointers-")
             ? ".emptyLibrary"
-            : ".song",
+            : name === "libraries-one"
+              ? ".emptyLibrary,.song"
+              : ".song",
         ),
       "initial library",
       name.startsWith("auto-") ? 45000 : 12000,
@@ -721,6 +728,24 @@ export async function trial(name: string) {
       const dom = (q: string) => document.querySelector<HTMLInputElement>(q)!;
       const search = dom('input[aria-label="Search"]');
       const amount = () => Number(dom('[data-pane="0"] .rowCount').textContent);
+      await click("output-master");
+      const audioDialog = dom("#master-panel").closest("dialog");
+      check(
+        audioDialog?.open &&
+          audioDialog.querySelectorAll(".audioTabs [role=tab]").length === 4,
+        "shared audio tabs",
+      );
+      for (const tab of ["phones", "devices", "obs", "master"]) {
+        await click(
+          tab === "phones" || tab === "master" ? "bus-" + tab : tab + "-tab",
+        );
+        check(
+          audioDialog.querySelector("#" + tab + "-panel")?.checkVisibility(),
+          "audio panel " + tab,
+        );
+      }
+      await click("bus-close");
+      notes.audioTabs = true;
       input(search, "selecta lab");
       await wait(() => amount() === 4, "artist filter");
       input(search, "orchard");
@@ -770,20 +795,41 @@ export async function trial(name: string) {
         "manual grid",
         (s) => s.view.board.decks[0].marks.grid === 960,
       );
+      const keyFilter = document.querySelector<HTMLButtonElement>(
+        'button[aria-label="Key"]',
+      )!;
+      keyFilter.click();
+      const picker = keyFilter.parentElement!.querySelector(".keyPicker")!;
+      await wait(
+        () => picker.querySelectorAll(".keyGrid button").length === 12,
+        "key pairs",
+      );
+      const pair = picker.querySelector<HTMLButtonElement>(
+        '[data-key="8A/11B"]',
+      )!;
+      check(
+        pair.checkVisibility() && picker.scrollWidth <= picker.clientWidth,
+        "paired key layout",
+      );
+      pair.click();
       await wait(
         () =>
-          Array.from(
-            document.querySelectorAll<HTMLOptionElement>(
-              'select[aria-label="Key"] option',
-            ),
-          ).find((t) => t.text === "8A" && t.value === "8A"),
-        "manual key option",
+          keyFilter.value === "8A/11B" &&
+          amount() ===
+            list.songs.filter(
+              (t) =>
+                ["Am", "8A", "A", "11B"].includes(t.key) ||
+                t.id === list.demos[0],
+            ).length,
+        "paired key results",
       );
-      const keyFilter = document.querySelector<HTMLSelectElement>(
-        'select[aria-label="Key"]',
-      )!;
-      keyFilter.value = "8A";
-      keyFilter.dispatchEvent(new Event("change", { bubbles: true }));
+      keyFilter.click();
+      picker.querySelector<HTMLButtonElement>('[data-mode="1"]')!.click();
+      await wait(
+        () => picker.querySelector('[data-key="8A"]'),
+        "minor key option",
+      );
+      picker.querySelector<HTMLButtonElement>('[data-key="8A"]')!.click();
       const minor = list.songs.filter(
         (t) => t.key === "Am" || t.id === list.demos[0],
       );
@@ -796,8 +842,8 @@ export async function trial(name: string) {
         "key filter",
       );
       notes.minorMatches = minor.length;
-      keyFilter.value = "";
-      keyFilter.dispatchEvent(new Event("change", { bubbles: true }));
+      keyFilter.click();
+      picker.querySelector<HTMLButtonElement>('[data-key=""]')!.click();
       await wait(() => amount() === list.songs.length, "reset filters");
       await click("demo");
       const reloaded = await until("reload by exact hash", (s) =>
@@ -867,9 +913,18 @@ export async function trial(name: string) {
       await click("play0");
       const playing = await until("live", (s) => s.view.board.decks[0].playing);
       const actions = await rowMenu(dom(".song"));
-      check(dom('[data-load="0"]').disabled, "active deck load allowed");
-      actions.dispatchEvent(new Event("cancel"));
-      await wait(() => !actions.open, "close row actions");
+      dom('[data-load="0"]').click();
+      await wait(
+        () => !actions.open && dom('[data-id="replace-live-0"]'),
+        "confirm live replacement",
+      );
+      dom('[aria-label="Cancel load"]').click();
+      await until(
+        "original playing after cancel",
+        (s) =>
+          s.view.board.decks[0].playing &&
+          s.view.board.decks[0].id === playing.view.board.decks[0].id,
+      );
       await live(0, "seek", playing.view.board.decks[0].length - 2400);
       await until(
         "stopped at end",

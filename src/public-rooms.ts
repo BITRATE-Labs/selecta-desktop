@@ -4,20 +4,21 @@ import { useSyncExternalStore } from "react";
 import { complain, issue, send, type PublicRoom, type Room } from "./api";
 import { djName, outside, readRoom, type Feed } from "./shell-rules";
 
-export type Listing = {
-  name: string;
-  listed: boolean;
-  requests: boolean;
-  reactions: boolean;
-};
+import type { Listing } from "./room-preferences";
+export type { Listing } from "./room-preferences";
 export type Bubble = { kind: string; from: string };
 
-export const listPublicRooms = () => send<PublicRoom[]>("public_rooms");
+export const listPublicRooms = (code?: string) =>
+  send<PublicRoom[]>("public_rooms", code ? { code } : {});
 const manage = (change: object) => issue("manage", { change });
 // Owner only, and only rooms with a code. The relay's answer arrives as
 // settings.listed.
 export const setListing = (name: string | null) =>
   manage({ action: "listing", name });
+export const setOpenControl = (enabled: boolean) =>
+  manage({ action: "open_control", enabled });
+export const setAutoApprove = (enabled: boolean) =>
+  manage({ action: "auto_approve", enabled });
 export const setSettings = (requests: boolean, reactions: boolean) =>
   manage({ action: "settings", requests, reactions });
 export const respond = (target: string, accept: boolean) =>
@@ -58,6 +59,8 @@ let joined = "";
 export const joinedWith = (invite: string) => void (joined = invite);
 let after: (() => void) | undefined;
 let askedAt = 0;
+/** Between leaving without a name and coming back with one. */
+export const rejoining = () => !!after;
 
 // Call with every snapshot's room.
 export function roomSnapshot(r: Room | undefined) {
@@ -74,6 +77,11 @@ export function roomSnapshot(r: Room | undefined) {
   if (start && next.access === "owner") {
     const l = start;
     start = undefined;
+    if (
+      next.settings?.open_control != null &&
+      next.settings.open_control !== l.openControl
+    )
+      void setOpenControl(l.openControl);
     if (l.listed) void setListing(djName(l.name) || next.name);
     if (!l.requests || !l.reactions) void setSettings(l.requests, l.reactions);
   }
@@ -95,7 +103,10 @@ export async function named(name: string, then: () => void) {
   if (!joined) throw Error("Leave the room and join again with a name.");
   after = then;
   try {
-    await send("offline", { endShared: false });
+    // A listener is renaming themselves, even if other DJs are playing.
+    await send("offline", {
+      endShared: feed.live && feed.access === "listener",
+    });
     await send("join", { invite: joined, name, attempt: Date.now() });
   } catch (e) {
     after = undefined;

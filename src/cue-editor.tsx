@@ -1,16 +1,18 @@
 import { useState } from "react";
-import { clock, HZ, send, type Snapshot } from "./api";
+import { clock, send, type PhraseOverride } from "./api";
 import { Icon } from "./icons";
 import { CueStyle } from "./cue-style";
-import {
-  EditorWave,
-  EditorWindow,
-  useCursor,
-  type EditorProps,
-} from "./editor-wave";
-import { Suggestions } from "./auto-cues";
-import { nearestBeat } from "./editor-time";
+import type { useCursor, EditorProps } from "./editor-wave";
+import type { useMarkerAudition } from "./marker-audition";
+import "./phrase-markers.css";
+import { AnatomyEditor } from "./anatomy-editor";
+import { useAnatomy } from "./use-anatomy";
 
+type PhraseState = {
+  phrase_anchor: number | null;
+  phrases: PhraseOverride[];
+  primary_drop: number | null;
+};
 type Change = { remove: string } | { rename: string; text: string };
 
 export function CueList({
@@ -18,18 +20,24 @@ export function CueList({
   d,
   song,
   close,
-  snapshot,
-  phrases,
-}: EditorProps & { snapshot: Snapshot }) {
-  const cursor = useCursor(d);
+  cursor,
+  editing,
+  listenButton,
+  onChanged,
+}: EditorProps & {
+  cursor: ReturnType<typeof useCursor>;
+  editing: boolean;
+  listenButton: ReturnType<typeof useMarkerAudition>["listenButton"];
+  onChanged?: () => void;
+}) {
   const [name, enter] = useState("");
   const [slot, pick] = useState("");
   const [change, edit] = useState<Change>();
   const [error, warn] = useState("");
+  const [notice, notify] = useState("");
+  const [history, remember] = useState<PhraseState[]>([]);
   const [pending, submitting] = useState(false);
-  const [snap, toggle] = useState(false);
-  const [automatic, switchList] = useState(false);
-  const suggestions = song.suggestions ?? [];
+  const { rows, edits } = useAnatomy(song, d, editing);
   const mine = song.mine?.cues ?? [],
     source = song.source?.cues ?? [];
   const hidden = song.mine?.hidden ?? [];
@@ -37,13 +45,12 @@ export function CueList({
     ...mine.map((c) => ({ c, imported: false })),
     ...source.map((c) => ({ c, imported: true })),
   ].sort((a, b) => a.c.at - b.c.at);
-  const at = snap
-    ? nearestBeat(cursor.at, d.marks.grid, (HZ * 60) / d.marks.bpm, d.length)
-    : cursor.at;
+  const at = cursor.at;
 
   async function apply(action: string, key = "", options = {}) {
-    if (pending) return;
+    if (pending) return false;
     warn("");
+    notify("");
     submitting(true);
     try {
       await send("cues", {
@@ -56,38 +63,47 @@ export function CueList({
       });
       if (action === "go") {
         close();
-        return;
+        return true;
       }
       if (action === "store") {
         enter("");
         pick("");
       }
       edit(undefined);
+      if (action === "phrases" || action === "store") await onChanged?.();
+      return true;
     } catch (e) {
       warn(String(e));
+      return false;
     } finally {
       submitting(false);
     }
   }
 
+  const destination = (
+    <select
+      aria-label="Save as"
+      value={slot}
+      onChange={(e) => pick(e.target.value)}
+    >
+      <option value="">Memory cue</option>
+      {Array.from({ length: 16 }, (_, n) => (
+        <option key={n} value={n} disabled={mine.some((p) => p.slot === n)}>
+          Pad {n + 1}
+          {source.some((p) => p.slot === n) ? " · linked" : ""}
+        </option>
+      ))}
+    </select>
+  );
+
   return (
-    <EditorWindow title="Cues and loops" i={i} song={song} close={close}>
-      <div className="cueList editorCues">
-        <EditorWave
-          i={i}
-          d={d}
-          song={song}
-          marks={d.marks}
-          cursor={cursor}
-          snap={snap}
-          toggle={() => toggle(!snap)}
-          phrases={phrases}
-        />
+    <div className="cueList editorCues">
+      {!editing && (
         <form
           className="editorAdd"
           onSubmit={(e) => {
             e.preventDefault();
-            const follow = cursor.following && !snap;
+            const follow = cursor.following;
             void apply("store", "", {
               name,
               slot: slot === "" ? null : Number(slot),
@@ -103,263 +119,278 @@ export function CueList({
             value={name}
             onChange={(e) => enter(e.target.value)}
           />
-          <select
-            aria-label="Save as"
-            value={slot}
-            onChange={(e) => pick(e.target.value)}
-          >
-            <option value="">Memory cue</option>
-            {Array.from({ length: 16 }, (_, n) => (
-              <option
-                key={n}
-                value={n}
-                disabled={mine.some((p) => p.slot === n)}
-              >
-                Pad {n + 1}
-                {source.some((p) => p.slot === n) ? " · linked" : ""}
-              </option>
-            ))}
-          </select>
+          {destination}
           <button className="primary" data-id="store-cue" disabled={pending}>
             <Icon name="plus" />
             Save here
           </button>
         </form>
-        {error && (
-          <div role="alert" className="bad">
-            {error}
-          </div>
-        )}
-        {suggestions.length > 0 && (
-          <div className="cueTabs" role="group" aria-label="Cue list">
-            <button
-              type="button"
-              className="bare"
-              aria-pressed={!automatic}
-              onClick={() => switchList(false)}
-            >
-              Saved cues
-            </button>
-            <button
-              type="button"
-              className="bare"
-              data-id="auto-cues"
-              aria-pressed={automatic}
-              onClick={() => switchList(true)}
-            >
-              <span className="autoDiamond" aria-hidden="true" />
-              Auto cues
-            </button>
-          </div>
-        )}
-        {automatic && suggestions.length ? (
-          <Suggestions
-            side={i}
-            snapshot={snapshot}
-            points={suggestions}
-            bpm={
-              !song.onGrid && song.analysis ? song.analysis.bpm : d.marks.bpm
+      )}
+      {error && (
+        <div role="alert" className="bad">
+          {error}
+        </div>
+      )}
+      {editing ? (
+        <AnatomyEditor
+          key={song.id}
+          listenButton={listenButton}
+          readOnly={"roomGrid" in song || !!song.phraseReadOnly}
+          loading={song.phrases === undefined}
+          primary={song.primary_drop}
+          chosen={song.mine?.primary_drop}
+          review={song.phrase_review}
+          deck={d}
+          rows={rows}
+          edits={edits}
+          move={cursor.move}
+          at={at}
+          cursorAt={cursor.at}
+          busy={pending}
+          canUndo={!!history.length}
+          write={async (next, primary = song.mine?.primary_drop ?? null) => {
+            const anchor = song.mine?.phrase_anchor ?? null;
+            const anchored = edits.find((e) => e.replacement?.at === anchor);
+            const keep = next?.some((e) => e.replacement?.at === anchor);
+            const moved =
+              anchored &&
+              next?.find(
+                (e) =>
+                  e.original === anchored.original &&
+                  e.replacement &&
+                  !edits.includes(e),
+              );
+            const state = next
+              ? {
+                  phrases: next,
+                  primary_drop: primary,
+                  phrase_anchor: keep
+                    ? anchor
+                    : (moved?.replacement?.at ?? null),
+                }
+              : history.at(-1);
+            if (state && (await apply("phrases", "", state))) {
+              remember(
+                next
+                  ? [
+                      ...history.slice(-29),
+                      {
+                        phrases: edits,
+                        phrase_anchor: anchor,
+                        primary_drop: song.mine?.primary_drop ?? null,
+                      },
+                    ]
+                  : history.slice(0, -1),
+              );
             }
-            onGrid={!!song.onGrid}
-            at={cursor.at}
-            move={(at) => cursor.move(at)}
-            saved={cues
-              .filter(
-                ({ c, imported }) =>
-                  c.slot == null &&
-                  c.end == null &&
-                  !(imported && hidden.includes(c.key)),
-              )
-              .map(({ c }) => c.at)}
-            busy={pending}
-            save={(at, name) =>
-              void apply("store", "", { at, name, slot: null })
+          }}
+          destination={destination}
+          kept={(frame) =>
+            slot === "" &&
+            cues.some(
+              ({ c, imported }) =>
+                c.at === frame &&
+                c.slot == null &&
+                c.end == null &&
+                !(imported && hidden.includes(c.key)),
+            )
+          }
+          save={async (at, name) => {
+            const pad = slot === "" ? null : Number(slot);
+            // Exact section names are imported as phrase hints. A copied cue must stay independent.
+            if (
+              await apply("store", "", { at, name: name + " cue", slot: pad })
+            ) {
+              notify(
+                (pad == null ? "Memory cue" : "Pad " + (pad + 1)) +
+                  " saved at " +
+                  clock(at, true),
+              );
             }
-          />
-        ) : (
-          <div className="editorEntries" key="saved">
-            {!cues.length && (
-              <div className="editorEmpty">
-                Pick a spot above to save your first cue.
-              </div>
-            )}
-            {cues.map(({ c, imported }) => {
-              const muted = imported && hidden.includes(c.key);
-              const covered =
-                imported &&
-                c.slot != null &&
-                mine.some((p) => p.slot === c.slot);
-              const unavailable = c.at >= d.length || Number(c.end) > d.length;
-              const isHot = c.slot != null;
-              const kind = isHot
-                ? "Pad " + (c.slot! + 1)
+          }}
+          notice={notice}
+        />
+      ) : (
+        <div className="editorEntries" key="saved">
+          {!cues.length && (
+            <div className="editorEmpty">
+              Pick a spot above to save your first cue.
+            </div>
+          )}
+          {cues.map(({ c, imported }) => {
+            const muted = imported && hidden.includes(c.key);
+            const covered =
+              imported && c.slot != null && mine.some((p) => p.slot === c.slot);
+            const unavailable = c.at >= d.length || Number(c.end) > d.length;
+            const isHot = c.slot != null;
+            const kind = isHot
+              ? "Pad " + (c.slot! + 1)
+              : c.end != null
+                ? "Loop"
+                : "Memory";
+            const label =
+              c.name ||
+              (isHot
+                ? "Hot cue " + (c.slot! + 1)
                 : c.end != null
                   ? "Loop"
-                  : "Memory";
-              const label =
-                c.name ||
-                (isHot
-                  ? "Hot cue " + (c.slot! + 1)
-                  : c.end != null
-                    ? "Loop"
-                    : "Memory cue");
-              const renaming =
-                change && "rename" in change && change.rename === c.key;
-              const confirming =
-                change && "remove" in change && change.remove === c.key;
-              const info = [
-                kind,
-                c.end != null && "to " + clock(c.end, true),
-                imported && (c.origin ?? "Rekordbox"),
-                muted ? "hidden" : covered && "local cue on pad",
-                unavailable && "outside track",
-              ]
-                .filter(Boolean)
-                .join(" · ");
-              return (
-                <div
-                  key={c.key}
-                  data-cue={c.key}
-                  className={
-                    "cueEntry editorEntry" + (muted ? " mutedCue" : "")
-                  }
-                  data-active={Math.abs(c.at - cursor.at) < 1}
-                  data-type={isHot ? "hot" : "memory"}
+                  : "Memory cue");
+            const renaming =
+              change && "rename" in change && change.rename === c.key;
+            const confirming =
+              change && "remove" in change && change.remove === c.key;
+            const info = [
+              kind,
+              c.end != null && "to " + clock(c.end, true),
+              imported && (c.origin ?? "Rekordbox"),
+              muted ? "hidden" : covered && "local cue on pad",
+              unavailable && "outside track",
+            ]
+              .filter(Boolean)
+              .join(" · ");
+            return (
+              <div
+                key={c.key}
+                data-cue={c.key}
+                className={"cueEntry editorEntry" + (muted ? " mutedCue" : "")}
+                data-active={Math.abs(c.at - cursor.at) < 1}
+                data-type={isHot ? "hot" : "memory"}
+              >
+                <CueStyle
+                  label={label}
+                  id={c.key}
+                  value={song.mine?.styles?.[c.key] ?? c.art}
+                  hot={isHot}
+                  loop={c.end != null}
+                  busy={pending}
+                  apply={async (style) => {
+                    await apply("style", c.key, { style });
+                  }}
+                />
+                <button
+                  type="button"
+                  className="bare editorShow"
+                  disabled={unavailable}
+                  data-id={"show-" + c.key}
+                  onClick={() => cursor.move(c.at)}
                 >
-                  <CueStyle
-                    label={label}
-                    id={c.key}
-                    value={song.mine?.styles?.[c.key]}
-                    hot={isHot}
-                    loop={c.end != null}
-                    busy={pending}
-                    apply={(style) => apply("style", c.key, { style })}
-                  />
-                  <button
-                    type="button"
-                    className="bare editorShow"
-                    disabled={unavailable}
-                    data-id={"show-" + c.key}
-                    onClick={() => cursor.move(c.at)}
+                  <time>{clock(c.at, true)}</time>
+                </button>
+                {renaming ? (
+                  <form
+                    className="editorRename"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void apply("rename", c.key, { name: change.text });
+                    }}
                   >
-                    <time>{clock(c.at, true)}</time>
-                  </button>
-                  {renaming ? (
-                    <form
-                      className="editorRename"
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        void apply("rename", c.key, { name: change.text });
-                      }}
-                    >
-                      <input
-                        aria-label="Rename cue"
-                        maxLength={128}
-                        autoFocus
-                        value={change.text}
-                        onKeyDown={(e) => {
-                          if (e.key === "Escape") {
-                            e.preventDefault();
-                            edit(undefined);
-                          }
-                        }}
-                        onChange={(e) =>
-                          edit({ rename: c.key, text: e.target.value })
+                    <input
+                      aria-label="Rename cue"
+                      maxLength={128}
+                      autoFocus
+                      value={change.text}
+                      onKeyDown={(e) => {
+                        if (e.key === "Escape") {
+                          e.preventDefault();
+                          edit(undefined);
                         }
-                      />
-                      <button disabled={pending}>Save</button>
-                      <button type="button" onClick={() => edit(undefined)}>
-                        Cancel
-                      </button>
-                    </form>
-                  ) : (
-                    <>
-                      <button
-                        type="button"
-                        className="bare editorName"
-                        disabled={unavailable}
-                        onClick={() => cursor.move(c.at)}
-                      >
-                        <strong>{label}</strong>
-                        <small>{info}</small>
-                      </button>
-                      {confirming ? (
-                        <>
+                      }}
+                      onChange={(e) =>
+                        edit({ rename: c.key, text: e.target.value })
+                      }
+                    />
+                    <button disabled={pending}>Save</button>
+                    <button type="button" onClick={() => edit(undefined)}>
+                      Cancel
+                    </button>
+                  </form>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      className="bare editorName"
+                      disabled={unavailable}
+                      onClick={() => cursor.move(c.at)}
+                    >
+                      <strong>{label}</strong>
+                      <small>{info}</small>
+                    </button>
+                    {confirming ? (
+                      <>
+                        <button
+                          type="button"
+                          className="bad"
+                          disabled={pending}
+                          onClick={() => apply("remove", c.key)}
+                        >
+                          Remove cue
+                        </button>
+                        <button type="button" onClick={() => edit(undefined)}>
+                          Cancel
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        {imported ? (
                           <button
                             type="button"
-                            className="bad"
+                            className="bare"
+                            data-id={"visibility-" + c.key}
+                            data-hint="Only in this library"
                             disabled={pending}
-                            onClick={() => apply("remove", c.key)}
+                            onClick={() =>
+                              apply(muted ? "restore" : "hide", c.key)
+                            }
                           >
-                            Remove cue
+                            {muted ? "Restore" : "Hide"}
                           </button>
-                          <button type="button" onClick={() => edit(undefined)}>
-                            Cancel
-                          </button>
-                        </>
-                      ) : (
-                        <>
-                          {imported ? (
+                        ) : (
+                          <>
                             <button
                               type="button"
                               className="bare"
-                              data-id={"visibility-" + c.key}
-                              data-hint="Only in this library"
                               disabled={pending}
                               onClick={() =>
-                                apply(muted ? "restore" : "hide", c.key)
+                                edit({ rename: c.key, text: c.name })
                               }
                             >
-                              {muted ? "Restore" : "Hide"}
+                              Rename
                             </button>
-                          ) : (
-                            <>
-                              <button
-                                type="button"
-                                className="bare"
-                                disabled={pending}
-                                onClick={() =>
-                                  edit({ rename: c.key, text: c.name })
-                                }
-                              >
-                                Rename
-                              </button>
-                              <button
-                                type="button"
-                                className="bare"
-                                aria-label={"Remove " + label}
-                                disabled={pending}
-                                onClick={() => edit({ remove: c.key })}
-                              >
-                                <Icon name="close" />
-                              </button>
-                            </>
-                          )}
-                          <button
-                            type="button"
-                            data-id={"go-" + c.key}
-                            data-hint={"Moves deck " + (i + 1) + " to " + label}
-                            disabled={unavailable || muted || pending}
-                            onClick={() => apply("go", c.key)}
-                          >
-                            Go <Icon name="jump" size={14} />
-                          </button>
-                        </>
-                      )}
-                    </>
-                  )}
-                </div>
-              );
-            })}
-            {Number(song.source?.tempos.length) > 1 && (
-              <small>
-                This track has {song.source?.tempos.length} tempo markers. The
-                grid uses the first tempo.
-              </small>
-            )}
-          </div>
-        )}
-      </div>
-    </EditorWindow>
+                            <button
+                              type="button"
+                              className="bare"
+                              aria-label={"Remove " + label}
+                              disabled={pending}
+                              onClick={() => edit({ remove: c.key })}
+                            >
+                              <Icon name="close" />
+                            </button>
+                          </>
+                        )}
+                        <button
+                          type="button"
+                          data-id={"go-" + c.key}
+                          data-hint={"Moves deck " + (i + 1) + " to " + label}
+                          disabled={unavailable || muted || pending}
+                          onClick={() => apply("go", c.key)}
+                        >
+                          Go <Icon name="jump" size={14} />
+                        </button>
+                      </>
+                    )}
+                  </>
+                )}
+              </div>
+            );
+          })}
+          {Number(song.source?.tempos.length) > 1 && (
+            <small>
+              This track has {song.source?.tempos.length} tempo markers. The
+              grid uses the first tempo.
+            </small>
+          )}
+        </div>
+      )}
+    </div>
   );
 }

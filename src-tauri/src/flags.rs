@@ -15,25 +15,27 @@ pub enum Flag {
     BeatportSignIn,
     Stems,
     Stage,
+    Agent,
 }
 
 // Same order as Flag: name, menu label, release default, testing default.
-const TABLE: [(&str, &str, bool, bool); 6] = [
+const TABLE: [(&str, &str, bool, bool); 7] = [
     (
         "flx",
         "Pioneer DDJ-FLX4, FLX6 and FLX10 profiles",
         true,
         true,
     ),
-    ("asio", "ASIO output", false, true),
-    ("steamvr", "SteamVR headset display", false, true),
-    ("beatport_signin", "Beatport sign-in", false, true),
+    ("asio", "ASIO output", true, true),
+    ("steamvr", "SteamVR headset display", true, true),
+    ("beatport_signin", "Beatport sign-in", true, true),
     ("stems", "Studio stems", true, true),
-    ("stage", "Stage page for OBS", false, true),
+    ("stage", "Stage page for OBS", true, true),
+    ("agent", "Agent control (local API)", true, true),
 ];
 const FILE: &str = "features.json";
 type Overrides = BTreeMap<String, bool>;
-static ON: OnceLock<[bool; 6]> = OnceLock::new();
+static ON: OnceLock<[bool; 7]> = OnceLock::new();
 
 pub fn release() -> bool {
     option_env!("SELECTA_BUILD") == Some("release")
@@ -41,7 +43,7 @@ pub fn release() -> bool {
 pub fn kind() -> &'static str {
     if release() { "release" } else { "testing" }
 }
-fn resolve(release: bool, overrides: &Overrides) -> [bool; 6] {
+fn resolve(release: bool, overrides: &Overrides) -> [bool; 7] {
     std::array::from_fn(|i| {
         let (name, _, shipped, testing) = TABLE[i];
         if release {
@@ -64,7 +66,7 @@ fn saved(root: &Path) -> Overrides {
 pub fn init(root: &Path) {
     let _ = ON.set(resolve(release(), &saved(root)));
 }
-fn current() -> [bool; 6] {
+fn current() -> [bool; 7] {
     ON.get()
         .copied()
         .unwrap_or_else(|| resolve(release(), &Overrides::new()))
@@ -125,6 +127,7 @@ mod tests {
             "beatport_signin",
             "stems",
             "stage",
+            "agent",
         ];
         let all_on: Overrides = names.iter().map(|n| (n.to_string(), true)).collect();
         let all_off: Overrides = names.iter().map(|n| (n.to_string(), false)).collect();
@@ -135,6 +138,7 @@ mod tests {
             Flag::BeatportSignIn,
             Flag::Stems,
             Flag::Stage,
+            Flag::Agent,
         ]
         .into_iter()
         .zip(names)
@@ -144,7 +148,16 @@ mod tests {
                 let release = resolve(true, overrides)[flag as usize];
                 assert_eq!(
                     release,
-                    matches!(name, "flx" | "stems"),
+                    matches!(
+                        name,
+                        "flx"
+                            | "stems"
+                            | "stage"
+                            | "steamvr"
+                            | "asio"
+                            | "beatport_signin"
+                            | "agent"
+                    ),
                     "{name} in a release build"
                 );
             }

@@ -17,14 +17,19 @@ VIAddVersionKey /LANG=1033 "LegalCopyright" "Selecta contributors"
 !ifdef REHEARSAL
   InstallDir "${REHEARSAL}\Programs\Selecta"
   !define STARTENTRY "${REHEARSAL}\Selecta.lnk"
+  !define DESKTOPENTRY "${REHEARSAL}\Desktop-Selecta.lnk"
+  !define PROFILE "${REHEARSAL}\Selecta\Data"
 !else
   InstallDir "$LOCALAPPDATA\Programs\Selecta"
   !define STARTENTRY "$SMPROGRAMS\Selecta.lnk"
+  !define DESKTOPENTRY "$DESKTOP\Selecta.lnk"
+  !define PROFILE "$LOCALAPPDATA\Selecta\Data"
 !endif
 !include "MUI2.nsh"
 !include "WordFunc.nsh"
 !include "LogicLib.nsh"
 !include "FileFunc.nsh"
+!include "Win\COM.nsh"
 Var Previous
 Var Pending
 Var Staged
@@ -35,7 +40,15 @@ Var Backup
 !define MUI_WELCOMEPAGE_TEXT "Install Selecta ${RELEASE} for this Windows account.$\r$\n$\r$\nClose Selecta first. Setup keeps your library, mappings and recordings in their own folder. When updating, it also keeps the old program folder.$\r$\n$\r$\nThe app can read your local Rekordbox collection. Your original files stay untouched."
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_INSTFILES
-!define MUI_FINISHPAGE_TEXT "Open Selecta from Start. Tracks and playlists from your local Rekordbox library appear automatically. You can also add a music folder from the Library menu."
+!define MUI_FINISHPAGE_TEXT "You can open Selecta from the Start menu. Add music folders from the Library menu."
+!define MUI_FINISHPAGE_RUN "$INSTDIR\Selecta.exe"
+!define MUI_FINISHPAGE_RUN_TEXT "Launch Selecta"
+; Use the second optional action on the standard finish page.
+!define MUI_FINISHPAGE_SHOWREADME
+!define MUI_FINISHPAGE_SHOWREADME_TEXT "Create a desktop shortcut"
+!define MUI_FINISHPAGE_SHOWREADME_NOTCHECKED
+!define MUI_FINISHPAGE_SHOWREADME_FUNCTION CreateDesktopShortcut
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW FinishOptions
 !insertmacro MUI_PAGE_FINISH
 !define MUI_UNWELCOMEPAGE_TEXT "This removes Selecta from your Start menu and the program folder. Your local library, mappings and recordings will be kept."
 !insertmacro MUI_UNPAGE_WELCOME
@@ -43,6 +56,40 @@ Var Backup
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_UNPAGE_FINISH
 !insertmacro MUI_LANGUAGE "English"
+
+Function FinishOptions
+  IfFileExists "${DESKTOPENTRY}" 0 +2
+    ShowWindow $mui.FinishPage.ShowReadme ${SW_HIDE}
+FunctionEnd
+
+Function CreateDesktopShortcut
+  ; Never replace an existing link, even if it appeared after showing the page.
+  System::Call 'kernel32::CopyFileW(w "${STARTENTRY}", w "${DESKTOPENTRY}", i 1) i.r0'
+  StrCmp $0 0 0 +2
+    MessageBox MB_ICONEXCLAMATION|MB_OK "Windows couldn't create the desktop shortcut. You can open Selecta from the Start menu."
+FunctionEnd
+
+Function un.RemoveDesktopShortcut
+  IfFileExists "${DESKTOPENTRY}" 0 done
+  ; Leave unrelated or retargeted shortcuts alone.
+  !insertmacro ComHlpr_CreateInProcInstance ${CLSID_ShellLink} ${IID_IShellLink} r0 ""
+  ${If} $0 P<> 0
+    ${IUnknown::QueryInterface} $0 '("${IID_IPersistFile}",.r1)'
+    ${If} $1 P<> 0
+      ${IPersistFile::Load} $1 '("${DESKTOPENTRY}",0).r2'
+      ${If} $2 = 0
+        ${IShellLink::GetPath} $0 '(.r3,${NSIS_MAX_STRLEN},0,4).r2'
+        ${If} $2 = 0
+        ${AndIf} $3 == "$INSTDIR\Selecta.exe"
+          Delete "${DESKTOPENTRY}"
+        ${EndIf}
+      ${EndIf}
+      ${IUnknown::Release} $1 ""
+    ${EndIf}
+    ${IUnknown::Release} $0 ""
+  ${EndIf}
+  done:
+FunctionEnd
 
 Function .onInit
   SetShellVarContext current
@@ -112,24 +159,28 @@ Function .onInit
     Abort
 FunctionEnd
 
+!define TRAYHELP "If Selecta is in the tray, right-click its icon and choose Quit Selecta."
+; Probe an existing file for exclusive access without writing to it.
+!macro CheckFree PATH
+  ${If} ${FileExists} "${PATH}"
+    System::Call 'kernel32::CreateFileW(w "${PATH}", i 0x40000000, i 0, p 0, i 3, i 0x80, p 0) p.r0'
+    StrCmp $0 -1 locked
+    System::Call 'kernel32::CloseHandle(p r0)'
+  ${EndIf}
+!macroend
 Function CheckClosed
-  ; Probe existing programs for exclusive access without writing to them.
-  !macro CheckProgram FILE
-    ${If} ${FileExists} "$INSTDIR\${FILE}"
-      System::Call 'kernel32::CreateFileW(w "$INSTDIR\${FILE}", i 0x40000000, i 0, p 0, i 3, i 0x80, p 0) p.r0'
-      StrCmp $0 -1 locked
-      System::Call 'kernel32::CloseHandle(p r0)'
-    ${EndIf}
-  !macroend
-  !insertmacro CheckProgram "Selecta.exe"
-  !insertmacro CheckProgram "SelectaClock.exe"
-  !insertmacro CheckProgram "SelectaTool.exe"
-  !insertmacro CheckProgram "LibraryReader.exe"
-  !insertmacro CheckProgram "StemEngine\SelectaParts.exe"
+  ; An updated Selecta runs from Versions, not from the program checked
+  ; below. The window and the tray icon both keep this file open.
+  !insertmacro CheckFree "${PROFILE}\window.lock"
+  !insertmacro CheckFree "$INSTDIR\Selecta.exe"
+  !insertmacro CheckFree "$INSTDIR\SelectaClock.exe"
+  !insertmacro CheckFree "$INSTDIR\SelectaTool.exe"
+  !insertmacro CheckFree "$INSTDIR\LibraryReader.exe"
+  !insertmacro CheckFree "$INSTDIR\StemEngine\SelectaParts.exe"
   Return
   locked:
     Call DiscardStaged
-    MessageBox MB_ICONSTOP|MB_OK "Close Selecta and its tools before updating. Setup will leave them running." /SD IDOK
+    MessageBox MB_ICONSTOP|MB_OK "Close Selecta and its tools before updating. ${TRAYHELP} Setup will leave them running." /SD IDOK
     SetErrorLevel 5
     Abort
 FunctionEnd
@@ -234,6 +285,9 @@ Section "Selecta"
   StrCmp $Previous "" 0 +2
     CreateShortcut "${STARTENTRY}" "$INSTDIR\Selecta.exe" "" "$INSTDIR\Selecta.exe" 0 SW_SHOWNORMAL "" "Selecta"
   !ifndef REHEARSAL
+    WriteRegStr HKCU "Software\Classes\selecta" "" "URL:Selecta room"
+    WriteRegStr HKCU "Software\Classes\selecta" "URL Protocol" ""
+    WriteRegStr HKCU "Software\Classes\selecta\shell\open\command" "" '"$INSTDIR\Selecta.exe" --invite "%1"'
     WriteRegStr HKCU "${REGKEY}" "DisplayName" "Selecta"
     WriteRegStr HKCU "${REGKEY}" "DisplayVersion" "${RELEASE}"
     WriteRegStr HKCU "${REGKEY}" "InstallLocation" "$INSTDIR"
@@ -266,14 +320,27 @@ Section "Uninstall"
     StrCmp $INSTDIR $0 +2
       Abort "Open the uninstaller from Windows Settings."
   !endif
+  !insertmacro CheckFree "${PROFILE}\window.lock"
   ClearErrors
   Delete "$INSTDIR\Selecta.exe"
   IfErrors 0 +2
-    Abort "Close Selecta before uninstalling."
+  locked:
+    Abort "Close Selecta before uninstalling. ${TRAYHELP}"
   !include "${REMOVE_FILES}"
   Delete "${STARTENTRY}"
+  Call un.RemoveDesktopShortcut
   !ifndef REHEARSAL
+    ReadRegStr $0 HKCU "Software\Classes\selecta\shell\open\command" ""
+    StrCmp $0 '"$INSTDIR\Selecta.exe" --invite "%1"' 0 +2
+      DeleteRegKey HKCU "Software\Classes\selecta"
     DeleteRegKey HKCU "${REGKEY}"
+    ; Start with Windows, only when it starts this installation.
+    ReadRegStr $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Selecta"
+    StrCpy $1 '"$INSTDIR\'
+    StrLen $2 $1
+    StrCpy $0 $0 $2
+    StrCmp $0 $1 0 +2
+      DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Selecta"
   !endif
   Delete "$INSTDIR\Selecta.install"
   Delete "$INSTDIR\Uninstall.exe"

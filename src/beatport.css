@@ -731,3 +731,33 @@ dialog .bpFault button {
   color: var(--ink);
   font-weight: 500;
 }
+.bpAcquire,
+.bpSignIn {
+  display: grid;
+  gap: 9px;
+}
+.bpAcquire {
+  background: #111a22;
+  border: 1px solid #34474d;
+  border-radius: 6px;
+  padding: 12px;
+  margin: 12px 0;
+}
+.bpAcquire strong {
+  font-size: 1.23rem;
+}
+.bpAcquire button,
+.bpSignIn button {
+  justify-content: center;
+}
+.bpSignIn p {
+  margin: 0;
+  font-size: 1.15rem;
+  line-height: 1.4;
+}
+.bpSignIn .check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 1.15rem;
+}

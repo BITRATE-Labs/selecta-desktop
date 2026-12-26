@@ -81,9 +81,11 @@ pub struct MasterBus {
     /// Smooth limiter attack plus a soft clipper that guarantees the ceiling.
     #[serde(default = "performance_clip")]
     pub clip: bool,
-    /// Slow automatic attenuation ahead of the chain while the limiter stays busy.
+    /// Slow automatic gain before the master chain and booth.
     #[serde(default = "performance_rider")]
     pub rider: bool,
+    /// Maximum slow lift in dB. Zero keeps downward riding active.
+    pub rider_max: f32,
     // Used only when listening to a recording from before the output strip.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub legacy: bool,
@@ -113,6 +115,7 @@ impl Default for MasterBus {
             headroom: 0.,
             clip: false,
             rider: false,
+            rider_max: 6.,
             legacy: false,
         }
     }
@@ -123,6 +126,12 @@ impl MasterBus {
     pub fn performance() -> Self {
         Self {
             compressor: true,
+            upward: true,
+            lift_threshold: -36.,
+            lift_max: 2.,
+            lift_ratio: 1.5,
+            lift_attack_ms: 300.,
+            multiband: true,
             makeup: 2.5,
             attack_ms: 8.,
             headroom: 5.,
@@ -153,6 +162,7 @@ impl MasterBus {
             && (-9.0..=-0.5).contains(&self.ceiling)
             && (20.0..=800.).contains(&self.recovery_ms)
             && (0.0..=12.).contains(&self.headroom)
+            && (0. ..=RIDER_LIFT_DB).contains(&self.rider_max)
     }
     pub fn set(&mut self, op: Op, value: f64) -> Result<()> {
         ensure!(value.is_finite(), "Invalid output setting");
@@ -181,6 +191,7 @@ impl MasterBus {
             Op::Recovery => self.recovery_ms = v.clamp(20., 800.),
             Op::Headroom => self.headroom = v.clamp(0., 12.),
             Op::Clip => self.clip = v != 0.,
+            Op::RiderMax => self.rider_max = v.clamp(0., RIDER_LIFT_DB),
             Op::Rider => self.rider = v != 0.,
             Op::ResetOutput => *self = Self::performance(),
             _ => bail!("Unknown output control"),
@@ -218,6 +229,7 @@ impl Op {
                 | Self::Headroom
                 | Self::Clip
                 | Self::Rider
+                | Self::RiderMax
                 | Self::ResetOutput
         )
     }
@@ -384,7 +396,65 @@ const RIDER_LOUD_DB: f32 = 10.;
 const RIDER_FREEZE_S: u32 = 20;
 const RIDER_FREEZE: u32 = RIDER_FREEZE_S * RATE;
 
-/// Rider gain, linear in (0, 1], applied to the summed mix ahead of the chain.
+const RIDER_LIFT_DB: f32 = 12.;
+const WINDOW: u32 = RATE / 10;
+const QUALIFY: u32 = 30;
+
+/// Measure the raw mix before headroom and the master fader. Neither turning
+/// down the speakers nor applying the rider itself should ask for more lift.
+/// Evaluate energy on the sample clock, independent of driver block boundaries.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Program {
+    average: f32,
+    loud: bool,
+    power: f32,
+    samples: u32,
+    steady: u32,
+    lift: f32,
+}
+impl Program {
+    fn observe(&mut self, dry: Stereo) {
+        self.power += (dry[0] * dry[0] + dry[1] * dry[1]) * 0.5;
+        self.samples += 1;
+        if self.samples == WINDOW {
+            let power = self.power / WINDOW as f32;
+            self.power = 0.;
+            self.samples = 0;
+            // Loud material speeds up the return to unity. It never arms
+            // a timer that prevents subsequent quiet music from lifting.
+            self.loud = power >= 0.25 * 0.25;
+            // Smooth energy over roughly one second. Judge the phrase,
+            // rather than requiring every 100 ms window to be quiet.
+            self.average = if self.steady == 0 {
+                power
+            } else {
+                self.average + 0.1 * (power - self.average)
+            };
+            if power >= 0.0001 {
+                self.steady = (self.steady + 1).min(QUALIFY);
+            } else {
+                self.steady = 0;
+            }
+            self.lift = if self.steady == QUALIFY {
+                (linear(-18.) / self.average.sqrt()).clamp(1., linear(RIDER_LIFT_DB)) - 1.
+            } else {
+                0.
+            };
+        }
+    }
+    fn valid(&self) -> bool {
+        self.average.is_finite()
+            && self.average >= 0.
+            && self.samples < WINDOW
+            && self.steady <= QUALIFY
+            && (0. ..=linear(RIDER_LIFT_DB) - 1.).contains(&self.lift)
+            && self.power.is_finite()
+            && self.power >= 0.
+    }
+}
+
+/// Linear gain applied to the summed mix ahead of the chain.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(transparent)]
 struct Rider(f32);
@@ -397,6 +467,8 @@ impl Default for Rider {
 /// it has been quiet, up to `RIDER_FREEZE`.
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
 struct Heard {
+    #[serde(default)]
+    program: Program,
     peak: f32,
     quiet: u32,
 }
@@ -419,9 +491,29 @@ impl Rider {
             } else {
                 (heard.quiet + 1).min(RIDER_FREEZE)
             };
-            if limiter < strip.rider_target {
+            let target = if heard.peak >= strip.threshold * 0.9 {
+                1.
+            } else {
+                (1. + heard.program.lift).min(strip.rider_cap)
+            };
+            if self.0 > target {
+                // Remove lift smoothly before handing a sustained overload
+                // to the existing cut controller. Never jump across unity.
+                // On a returning drop, shed even 12 dB within 50 ms.
+                // Use the slower release for ordinary changes of program level.
+                let back = if heard.program.loud || heard.peak >= strip.threshold * 0.9 {
+                    strip.rider_drop
+                } else {
+                    strip.rider_back
+                };
+                self.0 = (self.0 * back).max(target);
+            } else if limiter < strip.rider_target {
                 let excess = 1. - limiter / strip.rider_target;
                 self.0 = (self.0 * (1. - excess * RIDER_STEP)).max(strip.rider_floor);
+            } else if self.0 >= 1. {
+                if heard.peak < strip.threshold * 0.8 {
+                    self.0 = (self.0 * strip.rider_rise).min(target);
+                }
             } else if heard.quiet == 0 || heard.quiet == RIDER_FREEZE {
                 self.0 = (self.0 * strip.rider_rise).min(1.);
             }
@@ -430,19 +522,48 @@ impl Rider {
     }
 }
 
+/// Each local pair owns its own filter history. Only the EQ settings are shared.
+#[derive(Clone, Copy, Default, Debug)]
+pub struct MonitorEq {
+    tone: ToneState,
+    curve: graphic::Bank,
+}
+impl MonitorEq {
+    fn prepare(&mut self, eq: &Tone) {
+        self.curve.prepare(eq, self.tone.gains == [0.; 3]);
+    }
+    #[inline]
+    fn process(&mut self, v: Stereo, gains: [f32; 3], graphic: bool) -> Stereo {
+        let basic = self.tone.process(v, gains);
+        self.curve.blend(v, basic, graphic)
+    }
+    /// Apply to the local device copy at mixer rate, after the master taps.
+    pub fn speakers(&mut self, frames: &mut [Output], eq: &Tone) {
+        let mut filter = self.filter(eq);
+        for frame in frames {
+            frame.master = filter(frame.master);
+        }
+    }
+
+    pub(super) fn filter(&mut self, eq: &Tone) -> impl FnMut(Stereo) -> Stereo + '_ {
+        self.prepare(eq);
+        let gains = eq.gains();
+        let graphic = eq.graphic;
+        move |pair| self.process(pair, gains, graphic)
+    }
+}
+
 #[derive(Clone, Copy, Default, Debug, Serialize, Deserialize)]
 pub(crate) struct Processors {
     master: ToneState,
     #[serde(default, skip_serializing_if = "graphic::Bank::idle")]
     curve: graphic::Bank,
-    #[serde(skip)]
-    headphones: graphic::Bank,
     #[serde(default, skip_serializing_if = "dynamics::Upward::silent")]
     up: dynamics::Upward,
     #[serde(default, skip_serializing_if = "dynamics::Split::off")]
     split: dynamics::Split,
     #[serde(skip)]
-    monitor: ToneState,
+    monitor: MonitorEq,
     compression: f32,
     limiter: Limiter,
     #[serde(default)]
@@ -453,6 +574,12 @@ pub(crate) struct Processors {
     phones: Limiter,
 }
 impl Processors {
+    pub(super) fn measure_from(&mut self, frame: u64) {
+        self.heard.program = Program {
+            samples: (frame % u64::from(WINDOW)) as u32,
+            ..Program::default()
+        };
+    }
     // Never retain the private cue filter or its preceding stereo samples in the timeline.
     pub(super) fn checkpoint(self) -> Self {
         Self {
@@ -467,29 +594,59 @@ impl Processors {
             ..Self::default()
         }
     }
-    pub(super) fn rider(&self) -> f32 {
+    pub(super) fn rider_state(&self, strip: &Block) -> Option<RiderState> {
+        let p = &strip.params;
+        if !p.rider || !p.limiter || p.legacy {
+            return None;
+        }
+        let program = &self.heard.program;
+        Some(if self.rider.0 < 1. {
+            RiderState::Cutting
+        } else if self.heard.peak >= strip.threshold * 0.8 {
+            RiderState::PeakGuard
+        } else if program.loud {
+            RiderState::AtLevel
+        } else if program.steady == 0 {
+            RiderState::NoSignal
+        } else if program.steady < QUALIFY {
+            RiderState::Measuring
+        } else if program.lift > 0. && p.rider_max > 0. {
+            RiderState::Lifting
+        } else {
+            RiderState::AtLevel
+        })
+    }
+    pub(super) fn rider(&mut self, dry: Stereo, p: &MasterBus) -> f32 {
+        if p.rider && p.limiter && !p.legacy {
+            self.heard.program.observe(dry);
+        } else {
+            self.heard.program = Program::default();
+        }
+        if !p.rider || !p.limiter || p.legacy {
+            return 1.;
+        }
         self.rider.0
     }
     pub(super) fn valid(&self) -> bool {
         self.master.valid()
-            && self.monitor.valid()
+            && self.monitor.tone.valid()
+            && self.monitor.curve.valid()
             && (0.0..=180.).contains(&self.compression)
             && self.limiter.valid()
             && self.rider.0 > 0.
-            && self.rider.0 <= 1.
+            && self.rider.0 <= linear(RIDER_LIFT_DB)
+            && self.heard.program.valid()
             && (0. ..1e7).contains(&self.heard.peak)
             && self.heard.quiet <= RIDER_FREEZE
             && self.phones.valid()
             && self.curve.valid()
-            && self.headphones.valid()
             && self.up.valid()
             && self.split.valid()
     }
     pub(super) fn prepare(&mut self, b: &Board, h: &Phones) {
         self.curve
             .prepare(&b.output.eq, self.master.gains == [0.; 3]);
-        self.headphones
-            .prepare(&h.eq, self.monitor.gains == [0.; 3]);
+        self.monitor.prepare(&h.eq);
     }
     #[inline]
     pub(super) fn master(&mut self, src: Stereo, strip: &mut Block) -> Stereo {
@@ -501,13 +658,20 @@ impl Processors {
         }
         let basic = self.master.process(src, strip.master);
         let input = self.curve.blend(src, basic, opt.eq.graphic);
-        let x = if opt.multiband || !self.split.off() {
+        // Reserve slow gain first. Each band can only use the remaining
+        // dynamic lift. Manual makeup remains an independent trim.
+        strip.fast_cap = if opt.rider && opt.limiter && opt.upward {
+            (opt.rider_max - 20. * self.rider.0.max(1.).log10()).max(0.)
+        } else {
+            12.
+        };
+        let x = if strip.params.multiband || !self.split.off() {
             let previous = (strip.boost, strip.compression);
-            let full = dynamics::process(input, &mut self.compression, &mut self.up, strip);
+            let full = dynamics::process(input, &mut self.compression, &mut self.up, strip).0;
             (strip.boost, strip.compression) = previous;
             self.split.render(input, full, strip)
         } else {
-            dynamics::process(input, &mut self.compression, &mut self.up, strip)
+            dynamics::process(input, &mut self.compression, &mut self.up, strip).0
         };
         let y = self.limiter.process(x, strip);
         strip.reduction = strip.reduction.min(self.limiter.gain);
@@ -524,8 +688,7 @@ impl Processors {
         if strip.params.legacy {
             return v.map(|x| x.clamp(-1., 1.));
         }
-        let x = self.monitor.process(v, strip.phones);
-        let x = self.headphones.blend(v, x, strip.phone_curve);
+        let x = self.monitor.process(v, strip.phones, strip.phone_curve);
         self.phones.apply(x, 0.8912509, strip.monitor_release, 1.)
     }
 }
@@ -542,6 +705,7 @@ pub(super) struct Block {
     detector: f32,
     boost: f32,
     bands: [[f32; 3]; 3],
+    band_peaks: [[f32; 4]; 3],
     master: [f32; 3],
     phones: [f32; 3],
     level: f32,
@@ -559,6 +723,10 @@ pub(super) struct Block {
     compression: f32,
     rider_target: f32,
     rider_rise: f32,
+    rider_back: f32,
+    rider_drop: f32,
+    rider_cap: f32,
+    fast_cap: f32,
     rider_floor: f32,
     rider_fall: f32,
     /// Limiter input peak, at unity rider gain, that counts as loud.
@@ -580,6 +748,7 @@ impl Block {
             detector: time(28.),
             boost: 0.,
             bands: [[0.; 3]; 3],
+            band_peaks: [[0.; 4]; 3],
             master: p.eq.gains(),
             phones: h.eq.gains(),
             level: b.master,
@@ -599,6 +768,10 @@ impl Block {
             rider_target: linear(-RIDER_TARGET_DB),
             rider_rise: linear(RIDER_RELEASE_DB / RATE as f32),
             rider_floor: linear(-RIDER_MAX_DB),
+            rider_cap: linear(p.rider_max),
+            fast_cap: 12.,
+            rider_drop: linear(-240. / RATE as f32),
+            rider_back: linear(-4. / RATE as f32),
             rider_fall: linear(-RIDER_PEAK_FALL_DB / RATE as f32),
             rider_loud: threshold * linear(-RIDER_LOUD_DB),
             rider: 1.,
@@ -612,12 +785,13 @@ impl Block {
         };
         levels.compression = self.compression;
         levels.boost = self.boost;
-        levels.rider = if self.rider < 1. {
+        levels.rider = if self.rider != 1. {
             -20. * self.rider.log10()
         } else {
             0.
         };
         levels.bands = self.params.multiband.then_some(self.bands);
+        levels.band_peaks = self.params.multiband.then_some(self.band_peaks);
     }
 }
 
@@ -626,12 +800,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn rider_restores_active_lift_and_partial_measurement() {
+        let mut p = Processors {
+            rider: Rider(1.2),
+            ..Processors::default()
+        };
+        for _ in 0..WINDOW * QUALIFY + 51 {
+            p.heard.program.observe([0.08; 2]);
+        }
+        let text = serde_json::to_string(&p.checkpoint()).unwrap();
+        let back: Processors = serde_json::from_str(&text).unwrap();
+        assert!(back.valid() && back.rider.0 == 1.2);
+        assert_eq!(back.heard.program.samples, 51);
+        assert_eq!(back.heard.program.power, p.heard.program.power);
+        assert!(back.heard.program.lift > 0.);
+    }
+
+    #[test]
     fn rider_checkpoints_load_without_what_it_heard() {
         let mut p = Processors {
             rider: Rider(0.5),
             heard: Heard {
                 peak: 0.3,
                 quiet: 7,
+                ..Heard::default()
             },
             ..Processors::default()
         };
@@ -648,6 +840,7 @@ mod tests {
         p.heard = Heard {
             peak: f32::NAN,
             quiet: 0,
+            ..Heard::default()
         };
         assert!(!p.valid());
     }

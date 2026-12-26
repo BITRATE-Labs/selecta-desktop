@@ -1,0 +1,24 @@
+# Used by the "Rust tests" job in .github/workflows/check.yml.
+nextest-version = "0.9.154"
+
+# Nothing is retried unless it is named below. Exact-audio tests fail at once.
+[profile.ci]
+retries = 0
+fail-fast = false
+slow-timeout = { period = "60s", terminate-after = 5 }
+failure-output = "immediate-final"
+
+[profile.ci.junit]
+path = "junit.xml"
+
+# These wait for real clocks, sockets or worker threads, so a busy machine can
+# fail them. Each runs with nothing beside it and gets two more tries. Every
+# retry is listed on the run page by Scripts/flaky.mjs. Fix the test, then
+# remove it here.
+[[profile.ci.overrides]]
+filter = '''
+(package(selecta-room) and test(/^stage::(listen::host|client::own|computers)::/))
+or (package(selecta-desktop) and test(/^(desk::(agent|computers|sharing|catalog::tests::live_mapping)::|desk::hardware::a_smart_double_click|midi::pickup::)/))
+'''
+threads-required = "num-test-threads"
+retries = 2

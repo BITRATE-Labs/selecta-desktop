@@ -64,18 +64,21 @@ fn input_meters_follow_the_signal_with_every_fader_down() {
     for i in 0..4 {
         set(&mut m, i, Op::Fader, 0.);
     }
-    let peaks = [0.125, 0.0625, 0.25, 0.125];
+    let peaks = [0.125, 0.0625, 0.25, 0.125, 0., 0., 0., 0.];
     let levels = m.render(&mut buffer);
     assert_eq!(levels.pre_fader, Some(peaks));
-    assert_eq!(levels.channels(), [0.; 4]);
+    assert_eq!(levels.channels(), [0.; DECKS]);
     assert!(buffer.iter().all(|frame| frame.master == [0.; 2]));
     assert_eq!(std::mem::take(&mut m.pre_fader), peaks);
     assert_eq!(std::mem::take(&mut m.levels).pre_fader, Some(peaks));
     set(&mut m, 1, Op::Fader, 0.5);
     set(&mut m, 2, Op::Pause, 0.);
     let levels = m.render(&mut buffer);
-    assert_eq!(levels.pre_fader, Some([0.125, 0.0625, 0., 0.125]));
-    assert_eq!(levels.channels(), [0., 0.03125, 0., 0.]);
+    assert_eq!(
+        levels.pre_fader,
+        Some([0.125, 0.0625, 0., 0.125, 0., 0., 0., 0.])
+    );
+    assert_eq!(levels.channels(), [0., 0.03125, 0., 0., 0., 0., 0., 0.]);
     assert_eq!(std::mem::take(&mut m.levels).pre_fader, Some(m.pre_fader));
     let mut old = serde_json::to_value(levels).unwrap();
     old.as_object_mut().unwrap().remove("pre_fader");
@@ -113,7 +116,7 @@ fn channel_meters_separate_energy_from_brief_peaks_without_opening_a_fader() {
         rms[2]
     );
     assert_eq!(level.master, 0.);
-    assert_eq!(level.channels(), [0.; 4]);
+    assert_eq!(level.channels(), [0.; DECKS]);
     assert!(out.iter().all(|f| f.master == [0.; 2]));
     let tail = m.render(&mut out);
     assert!(tail.pre_rms.unwrap()[0] < rms[0]);
@@ -140,7 +143,7 @@ fn metering_closed_decks_preserves_the_recording_and_audible_history() -> anyhow
     let mut live = Live::default();
     live.mix = four();
     set(&mut live.mix, 0, Op::Master, 0.5);
-    live.mix.phones.cue = [false, true, true, true];
+    live.mix.phones.cue[..4].copy_from_slice(&[false, true, true, true]);
     live.recorder = Some(Recorder::start(
         dir.clone(),
         true,
@@ -156,8 +159,11 @@ fn metering_closed_decks_preserves_the_recording_and_audible_history() -> anyhow
     assert_eq!(history.entries[0].side, 0);
     assert_eq!(history.entries[0].end, 1920);
     for row in history.rows {
-        assert_eq!(row.levels.pre_fader, Some([0.125, 0.0625, 0.25, 0.125]));
-        assert_eq!(row.levels.channels(), [0.125, 0., 0., 0.]);
+        assert_eq!(
+            row.levels.pre_fader,
+            Some([0.125, 0.0625, 0.25, 0.125, 0., 0., 0., 0.])
+        );
+        assert_eq!(row.levels.channels(), [0.125, 0., 0., 0., 0., 0., 0., 0.]);
     }
     let pcm = hound::WavReader::open(dir.join("master.wav"))?
         .samples::<f32>()
@@ -174,10 +180,10 @@ fn four_faders_assignments_headphone_isolation_and_sum() {
     let mut m = four();
     let mut buffer = [Output::default(); 64];
     m.phones.level = 1.;
-    m.phones.cue = [false, false, true, true];
+    m.phones.cue[..4].copy_from_slice(&[false, false, true, true]);
     set(&mut m, 0, Op::Master, 0.5);
     let levels = m.render(&mut buffer);
-    assert_eq!(levels.channels(), [0.125, 0., 0., 0.]);
+    assert_eq!(levels.channels(), [0.125, 0., 0., 0., 0., 0., 0., 0.]);
     for frame in &buffer {
         assert_eq!(frame.phones, [0.375, -0.03125]);
         assert_eq!(frame.master, [0.03125, -0.0625]);
@@ -186,7 +192,10 @@ fn four_faders_assignments_headphone_isolation_and_sum() {
         set(&mut m, i, Op::Fader, 1.);
     }
     let levels = m.render(&mut buffer);
-    assert_eq!(levels.channels(), [0.125, 0.0625, 0.25, 0.125]);
+    assert_eq!(
+        levels.channels(),
+        [0.125, 0.0625, 0.25, 0.125, 0., 0., 0., 0.]
+    );
     for frame in &buffer {
         assert_eq!([frame.a, frame.b, frame.c, frame.d], SOURCE);
         assert_eq!(frame.master, [0.203125, -0.046875]);
@@ -196,7 +205,7 @@ fn four_faders_assignments_headphone_isolation_and_sum() {
     set(&mut m, 2, Op::Assign, 1.);
     set(&mut m, 3, Op::Fader, 0.5);
     let levels = m.render(&mut buffer);
-    assert_eq!(levels.channels(), [0.125, 0., 0., 0.0625]);
+    assert_eq!(levels.channels(), [0.125, 0., 0., 0.0625, 0., 0., 0., 0.]);
     for frame in &buffer {
         assert_eq!(frame.master, [0.0625, -0.078125]);
         assert_eq!(frame.phones, [0.375, -0.03125]);
@@ -209,8 +218,11 @@ fn four_faders_assignments_headphone_isolation_and_sum() {
     }
     set(&mut m, 0, Op::Cross, 1.);
     let levels = m.render(&mut buffer);
-    assert_eq!(levels.channels(), [0., 0.0625, 0.25, 0.0625]);
-    assert_eq!(m.board.decks.map(|d| d.starts), [1; 4]);
+    assert_eq!(
+        levels.channels(),
+        [0., 0.0625, 0.25, 0.0625, 0., 0., 0., 0.]
+    );
+    assert_eq!(m.board.decks.map(|d| d.starts), [1, 1, 1, 1, 0, 0, 0, 0]);
 }
 
 #[test]
@@ -262,5 +274,9 @@ fn offering_live_d_does_not_transfer_or_reset_c() {
     let cut = Change::new(3, Op::Fader, 0.).on(&m.board.decks[3]);
     assert!(m.board.apply(Actor::Solo, cut).is_err());
     m.render(&mut [Output::default(); 32]);
-    assert!(m.board.decks.iter().all(|d| d.pos == 32. && d.starts == 1));
+    assert!(
+        m.board.decks[..4]
+            .iter()
+            .all(|d| d.pos == 32. && d.starts == 1)
+    );
 }

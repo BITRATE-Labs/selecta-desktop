@@ -1,0 +1,44 @@
+name: Set up a Windows build
+description: Node 24, the project's Cargo folder, a dependency cache, npm and Cargo packages.
+inputs:
+  npm:
+    description: Install npm packages
+    default: 'true'
+  target:
+    description: Cargo target folder to cache
+    default: target
+  save-cache:
+    description: Also save the cache outside main
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+      with:
+        node-version: 24
+        package-manager-cache: false
+    - shell: pwsh
+      run: |
+        # Outside the project: rust-cache takes every package inside it for
+        # ours and deletes it before it saves.
+        "CARGO_HOME=$(Join-Path $env:RUNNER_TEMP 'cargo')" >> $env:GITHUB_ENV
+        rustup component add rustfmt clippy
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        rustup target add wasm32-unknown-unknown
+    # Other branches can read what main saved, never each other's. Nothing on
+    # release/* uses a cache: every job of that run could reach its files.
+    - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      if: ${{ !startsWith(github.ref, 'refs/heads/release/') }}
+      with:
+        workspaces: . -> ${{ inputs.target }}
+        cache-bin: 'false'
+        save-if: ${{ github.ref == 'refs/heads/main' || inputs.save-cache == 'true' }}
+    - if: inputs.npm == 'true'
+      shell: pwsh
+      run: |
+        . ./init.ps1
+        npm ci --ignore-scripts
+    - shell: pwsh
+      run: |
+        . ./init.ps1
+        cargo fetch --locked --target x86_64-pc-windows-msvc

@@ -1,4 +1,4 @@
-import { send, sides, type Side } from "./api";
+import { send, defaultSides as sides, type Side } from "./api";
 import type { harness } from "./trial";
 import { traceWaves } from "./wave-screen";
 import { measureMotion, measurePaints, current } from "./motion";
@@ -18,14 +18,18 @@ export async function runMotion(
       change: { side, id: t.id, marks: t.marks, rev: 1, op: "select" },
     });
   }
-  await until("load four", (s) => s.view.board.decks.every((d) => d.length));
+  await until("load four", (s) =>
+    s.view.board.decks.slice(0, 4).every((d) => d.length),
+  );
   for (const side of sides) {
     await live(side, "seek", 48000 * 5);
     await live(side, "fader", 0.38);
   }
   notes.take = await send("start", { replay: true, wav: true });
   for (const side of sides) await live(side, "play");
-  await until("play", (s) => s.view.board.decks.every((d) => d.playing));
+  await until("play", (s) =>
+    s.view.board.decks.slice(0, 4).every((d) => d.playing),
+  );
   await sleep(700);
   const screen: number[] = [];
   const callbacks: number[] = [];

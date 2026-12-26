@@ -282,21 +282,6 @@ export function measure(
   };
 }
 
-export function checkRoomAudio(room) {
-  const reference = path.join(room, "Reference");
-  for (const role of members) {
-    const r = json(path.join(reference, role + "-replay.json"));
-    assert.equal(r.worst_absolute_sample_difference, 0);
-    assert.equal(
-      r.duration_frames,
-      json(path.join(room, role, "take.json")).frames,
-    );
-    assert.equal(r.actor, json(path.join(room, role, "trial.json")).role);
-  }
-  const result = examine(reference, path.join(room, "two"));
-  assert.deepEqual(result, json(path.join(reference, "mix.json")));
-  return result;
-}
 if (
   process.argv[1] &&
   import.meta.url === pathToFileURL(process.argv[1]).href

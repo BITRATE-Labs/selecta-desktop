@@ -34,8 +34,8 @@ impl Report {
     }
 
     pub fn usable(self, last_primary: u64, confirmed: u64, received: u64) -> bool {
-        // Never let a stalled control connection survive on copies alone.
-        // Half a second is also the regular primary-clock timeout.
+        // Never let a stalled control connection play on copies alone for
+        // longer than half a second.
         received == self.seq
             && self.through > confirmed
             && self.through > last_primary

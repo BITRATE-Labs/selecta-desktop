@@ -10,16 +10,51 @@ export const contents = [
   "ring",
   // A looping muted video from <profile>/Stage/media.
   "clip",
-  // Later stages: parsed and shown as labelled placeholders.
+  // A composed VJ picture driven by the decks; `style` picks which.
+  "show",
+  // A live GPU scene from src/shader/scenes; `scene` names its file.
+  "shader",
+  // Master spectrum bars, a deck-colour field, a mini DJ + VJ view.
   "spectrum",
   "wash",
   "mirror",
+  "window",
+  "badge",
+  "chrome",
+  // Reserved: parsed and shown as a labelled placeholder.
   "video",
 ] as const;
+export const styles = ["simple", "pillar", "front"] as const;
+export const splits = ["dj|vj", "dj", "vj"] as const;
+export const washBands = ["low", "mid", "high", "all"] as const;
+export const visualEffects = ["off", "pulse", "prism", "impact"] as const;
+export type VisualEffect = (typeof visualEffects)[number];
+export const defaultIntensity = 0.65;
 export type Content = (typeof contents)[number];
 /** A 0-based deck index, or the deck ranked by post-fader level. */
 export type DeckRef = number | "loudest" | "loudest2";
+export const passes = [
+  "bloom",
+  "zoom",
+  "spiral",
+  "radial",
+  "mirror",
+  "mono",
+] as const;
+export const opacityBands = ["off", "bass", "mid", "high", "energy"] as const;
+export const defaultOpacityDepth = 0.75;
+export const blends = ["normal", "screen", "add", "multiply"] as const;
 export type Zone = {
+  blend: (typeof blends)[number];
+  stack: (typeof passes)[number][];
+  mask: string;
+  invertMask: boolean;
+  maskFeather: number;
+  maskBias: number;
+  opacity: number;
+  opacityBand: (typeof opacityBands)[number];
+  opacityDepth: number;
+  overlay: boolean;
   id: string;
   x: number;
   y: number;
@@ -40,9 +75,26 @@ export type Zone = {
   part: number;
   parts: number;
   titles: "audible" | "always" | "never";
+  display: "standard" | "track";
   text: string;
   src: string;
+  effects: VisualEffect;
+  intensity: number;
+  flashes: boolean;
+  /** blank: a colour, or "transparent" so OBS can show a source below. */
   color: string;
+  /** show: which composition. */
+  style: (typeof styles)[number];
+  /** show: 0-7, shifts the look by phrase so neighbours differ. */
+  variant: number;
+  /** shader: which scene, or "auto" for the director. `part` of `parts` cuts one picture across screens. */
+  scene: string;
+  /** spectrum: bar count, 6-30. */
+  bands: number;
+  /** wash: which band drives the brightness. */
+  band: (typeof washBands)[number];
+  /** mirror: DJ view, VJ view or both side by side. */
+  split: (typeof splits)[number];
 };
 export type Layout = {
   name: string;
@@ -133,6 +185,8 @@ export function parseLayout(input: unknown): Layout {
       if (!["", "h", "v", "hv"].includes(flip as string))
         at('flip must be "h", "v" or "hv".');
       const content = z.content as Content;
+      if (content === "window" && id !== "laptop")
+        at("Only the laptop can show Selecta.");
       if (!contents.includes(content))
         at("content must be one of " + contents.join(", ") + ".");
       let deck: DeckRef = "loudest";
@@ -153,7 +207,7 @@ export function parseLayout(input: unknown): Layout {
       const scroll = z.scroll ?? "left";
       if (scroll !== "left" && scroll !== "down")
         at('scroll must be "left" or "down".');
-      const parts = z.parts ?? 2,
+      const parts = z.parts ?? (content === "shader" ? 1 : 2),
         part = z.part ?? 0;
       const whole = (n: unknown): n is number =>
         finite(n) && Number.isInteger(n) && n >= 0;
@@ -166,6 +220,9 @@ export function parseLayout(input: unknown): Layout {
       )
         at("part must be 0 up to parts - 1 (parts 1-8).");
       const titles = z.titles ?? "audible";
+      const display = z.display ?? "standard";
+      if (display !== "standard" && display !== "track")
+        at('display must be "standard" or "track".');
       if (!["audible", "always", "never"].includes(titles as string))
         at('titles must be "audible", "always" or "never".');
       const text = z.text ?? "";
@@ -186,8 +243,78 @@ export function parseLayout(input: unknown): Layout {
       )
         at("src must name a video file in the Stage/media folder.");
       const color = z.color ?? "#000000";
-      if (typeof color !== "string" || !hex.test(color))
-        at("color must be like #000000.");
+      if (
+        typeof color !== "string" ||
+        !(hex.test(color) || (content === "blank" && color === "transparent"))
+      )
+        at(
+          content === "blank"
+            ? 'color must be like #000000 or "transparent".'
+            : "color must be like #000000.",
+        );
+      const style = z.style ?? "simple";
+      const blend = z.blend ?? "normal",
+        opacity = z.opacity ?? 1,
+        opacityBand = z.opacityBand ?? "off",
+        opacityDepth = z.opacityDepth ?? defaultOpacityDepth,
+        mask = z.mask ?? "",
+        maskFeather = z.maskFeather ?? 0,
+        maskBias = z.maskBias ?? 0,
+        stack = z.stack ?? [];
+      if (!blends.includes(blend as Zone["blend"]))
+        at("blend must be normal, screen, add or multiply.");
+      if (!finite(opacity) || opacity < 0 || opacity > 1)
+        at("opacity must be between 0 and 1.");
+      if (!opacityBands.includes(opacityBand as Zone["opacityBand"]))
+        at("opacityBand must be off, bass, mid, high or energy.");
+      if (!finite(opacityDepth) || opacityDepth < 0 || opacityDepth > 1)
+        at("opacityDepth must be between 0 and 1.");
+      if (!finite(maskFeather) || maskFeather < 0 || maskFeather > 1)
+        at("maskFeather must be between 0 and 1.");
+      if (!finite(maskBias) || maskBias < -1 || maskBias > 1)
+        at("maskBias must be between -1 and 1.");
+      if (
+        typeof mask !== "string" ||
+        (mask !== "" &&
+          !/^[a-z0-9-]{1,40}\.(png|webp)$/.test(mask) &&
+          !/^[A-Za-z0-9_-][A-Za-z0-9._-]{0,73}\.webm$/.test(mask))
+      )
+        at("Choose a PNG, WebP or WebM mask.");
+      if (
+        !Array.isArray(stack) ||
+        stack.length > 6 ||
+        stack.some((v) => !passes.includes(v))
+      )
+        at("stack must contain up to six supported effects.");
+      const effects = z.effects ?? "off";
+      if (!visualEffects.includes(effects as VisualEffect))
+        at("effects must be one of " + visualEffects.join(", ") + ".");
+      const intensity =
+        z.intensity ?? (content === "shader" ? 1 : defaultIntensity);
+      if (!finite(intensity) || intensity < 0 || intensity > 1)
+        at("intensity must be between 0 and 1.");
+      const flashes = z.flashes ?? false;
+      if (typeof flashes !== "boolean") at("flashes must be true or false.");
+      if (!styles.includes(style as Zone["style"]))
+        at("style must be one of " + styles.join(", ") + ".");
+      const scene = z.scene ?? (content === "shader" ? "auto" : "");
+      if (
+        typeof scene !== "string" ||
+        (content === "shader" && !/^[a-z0-9-]{1,40}$/.test(scene))
+      )
+        at("scene must name a shader scene.");
+      const variant = z.variant ?? 0;
+      if (!whole(variant) || variant > 7)
+        at("variant must be a whole number 0-7.");
+      const bands = z.bands ?? 30;
+      if (!whole(bands) || bands < 6 || bands > 30)
+        at("bands must be a whole number 6-30.");
+      const band = z.band ?? "low";
+      if (!washBands.includes(band as Zone["band"]))
+        at("band must be one of " + washBands.join(", ") + ".");
+      const split = z.split ?? "dj|vj";
+      if (!splits.includes(split as Zone["split"]))
+        at("split must be one of " + splits.join(", ") + ".");
       if (!r) return;
       const turn = Math.round((finite(rotate) ? rotate : 0) / 90);
       const quarter = Math.abs(turn) % 2 === 1;
@@ -212,9 +339,29 @@ export function parseLayout(input: unknown): Layout {
         part: whole(part) ? part : 0,
         parts: whole(parts) && parts >= 1 ? parts : 1,
         titles: titles as Zone["titles"],
+        display: display as Zone["display"],
         text: typeof text === "string" ? text : "",
         src: typeof src === "string" ? src : "",
+        blend: blend as Zone["blend"],
+        opacity: opacity as number,
+        opacityBand: opacityBand as Zone["opacityBand"],
+        opacityDepth: opacityDepth as number,
+        mask: mask as string,
+        invertMask: z.invertMask === true,
+        maskFeather: maskFeather as number,
+        maskBias: maskBias as number,
+        stack: stack as Zone["stack"],
+        overlay: z.overlay === true,
+        effects: effects as VisualEffect,
+        intensity: finite(intensity) ? intensity : defaultIntensity,
+        flashes: flashes === true,
         color: typeof color === "string" ? color : "#000000",
+        style: style as Zone["style"],
+        variant: whole(variant) ? variant : 0,
+        scene: typeof scene === "string" ? scene : "",
+        bands: whole(bands) ? bands : 30,
+        band: band as Zone["band"],
+        split: split as Zone["split"],
       });
     });
   if (problems.length) throw Error(problems.join("\n"));

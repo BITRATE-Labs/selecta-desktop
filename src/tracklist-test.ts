@@ -89,6 +89,41 @@ export async function tracklistTest(
       !id("label1").value,
     "nothing shared by default",
   );
+  await click("tracklist-description");
+  await wait(
+    () => document.querySelector('[data-id="tracklist-credit1"]'),
+    "draft credits",
+  );
+  check(
+    !document.querySelector('[data-id="tracklist-credit2"]'),
+    "consecutive duplicate",
+  );
+  input(id("credit0"), "Night - Tide");
+  await sleep(70);
+  input(id("credit1"), "ID");
+  await sleep(70);
+  await click("tracklist-preview");
+  const draft = await wait(
+    () => document.querySelector(".tlDescription"),
+    "description preview",
+  );
+  check(
+    draft.textContent === "Track List:\n1. Night - Tide\n2. ID" &&
+      !writes.length,
+    "review before copy",
+  );
+  deny = false;
+  await click("tracklist-copy");
+  await wait(() => writes.length === 1, "copy description");
+  check(writes[0] === draft.textContent, "description changed after review");
+  notes.description = writes.pop();
+  deny = true;
+  await click("tracklist-edit");
+  await click("tracklist-vrdex");
+  check(
+    !id("label0").value && !id("label1").value,
+    "draft credits leaked into VRDex",
+  );
   input(id("label0"), "C:/Music/Unreleased.wav");
   await click("tracklist-preview");
   await wait(() => document.querySelector(".tlError"), "no local paths");
@@ -179,4 +214,13 @@ export async function tracklistTest(
     "private edit appeared",
   );
   notes.private = true;
+  await click("tracklist-description");
+  await wait(
+    () => document.querySelector('[data-id="tracklist-credit0"]'),
+    "remaining draft credit",
+  );
+  check(
+    document.querySelectorAll(".tlCredit").length === 1,
+    "private draft credit appeared",
+  );
 }

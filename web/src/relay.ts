@@ -4,8 +4,9 @@
 // A browser lane is `wss://<relay>/v1?v=1&room=<id>` from an allowed origin
 // (Rooms/worker.mjs), and the public list is `GET /v1/rooms`. A listed room
 // joins with the invite `listen/<room>/<key>`.
+import { findPublic } from "../../src/room-link.ts";
 export const RELAY: string =
-  import.meta.env.VITE_SELECTA_RELAY || "selecta-rooms.basicbit.net";
+  import.meta.env?.VITE_SELECTA_RELAY || "selecta-rooms.basicbit.net";
 // A local `wrangler dev` relay for checks on this computer has no TLS.
 const local = /^(127\.0\.0\.1|localhost):\d+$/.test(RELAY);
 const http = local ? "http" : "https";
@@ -44,6 +45,41 @@ export function refusal(code: number): Refusal | null {
 }
 
 const hex = /^[0-9a-f]{64}$/;
+/** Null means offline, undefined means no unique listener match. */
+export async function lookupRoom(
+  raw: string,
+): Promise<PublicRoom | null | undefined> {
+  const code = raw.trim().toUpperCase();
+  if (!/^[A-Z0-9]{6}$/.test(code)) return undefined;
+  const base = `${http}://${RELAY}`;
+  try {
+    // The old relay returns a 404 without CORS, which fetch treats as a
+    // network error. Confirm the old version before trying its public list.
+    const response = await fetch(base + "/v1/rooms/" + code, {
+      cache: "no-store",
+    }).catch(() => null);
+    if (!response || response.status === 404) {
+      const health = await fetch(base + "/health", { cache: "no-store" });
+      if (!health.ok) return null;
+      const info = await health.json();
+      if (
+        info.service !== "selecta-rooms" ||
+        info.relay !== 2 ||
+        "listenerCodes" in info
+      )
+        return null;
+      const rooms = await publicRooms();
+      return rooms ? findPublic(rooms, code) : null;
+    }
+    if (!response.ok) return null;
+    const { rooms } = (await response.json()) as { rooms: PublicRoom[] };
+    if (!Array.isArray(rooms)) return null;
+    if (rooms.length !== 1 || !hex.test(rooms[0]?.key)) return undefined;
+    return findPublic(rooms, code);
+  } catch {
+    return null;
+  }
+}
 /** The public list, or null when the relay can't be reached. */
 export async function publicRooms(): Promise<PublicRoom[] | null> {
   try {

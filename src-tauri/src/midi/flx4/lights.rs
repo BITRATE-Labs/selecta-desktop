@@ -1,6 +1,6 @@
 //! Hardware output is deliberately separate from FLX10 color and display data.
 use super::super::{Preferences, feedback::Panel};
-use selecta_engine::{Id, KEYS, beat};
+use selecta_engine::{ColorFx, Id, KEYS, beat};
 use std::collections::BTreeMap;
 
 #[derive(Default)]
@@ -50,8 +50,8 @@ impl Driver {
 
     pub fn draw(&mut self, p: Panel, _pref: Preferences) {
         self.packets.clear();
-        // Smart CFX cycles the app's color effects. Smart Fader is Learn-only.
-        self.lamp(0x96, 0x00, p.board.fx.index() > 1);
+        // Mirror the planned effect, including Filter. Smart Fader is Learn-only.
+        self.lamp(0x96, 0x00, p.board.fx != ColorFx::Off);
         self.lamp(0x96, 0x01, false);
         for i in 0..2 {
             let d = p.board.decks[i];

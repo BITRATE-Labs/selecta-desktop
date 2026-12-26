@@ -9,7 +9,7 @@ root.mkdir(parents=True,exist_ok=False)
 cached=len(sys.argv)>3
 if cached:
     page=Path(sys.argv[3]).resolve(strict=True)
-    assert page.name=='0007.bin' and page.parent.name=='9a96407509e7f163272779c0097e1df060419f82fd720e2a96416e6293c0f891'
+    assert page.name=='0007.four' and page.parent.name=='9a96407509e7f163272779c0097e1df060419f82fd720e2a96416e6293c0f891'
     target=root/"one"/"Stems-v1"/page.parent.name
     target.mkdir(parents=True)
     shutil.copyfile(page,target/page.name)

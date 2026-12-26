@@ -10,6 +10,10 @@ pub struct Motion {
     review: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     seeks: Option<u64>,
+    /// Sound load now and its recent worst, in percent. Only the desktop app
+    /// fills it in.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub load: Option<[u16; 2]>,
 }
 #[derive(Serialize)]
 struct Head {
@@ -43,15 +47,7 @@ impl Core {
             }
         };
         if let Some((status, live)) = session {
-            let bins = status
-                .lock()
-                .group
-                .as_ref()
-                .and_then(|g| g.previews.get(&id))
-                .cloned();
-            if let Some(bins) = bins {
-                return Ok(bins.as_flattened().to_vec());
-            }
+            // The compact room overview is for peers without local audio.
             let active = self.lib.cached(id).or_else(|| {
                 live.lock()
                     .mix
@@ -61,6 +57,21 @@ impl Core {
                     .find(|c| c.id == id)
                     .cloned()
             });
+            if let Some(clip) = active
+                .as_ref()
+                .filter(|c| !c.remote() && !c.peaks.is_empty())
+            {
+                return Ok(clip.peaks.as_flattened().to_vec());
+            }
+            let bins = status
+                .lock()
+                .group
+                .as_ref()
+                .and_then(|g| g.previews.get(&id))
+                .cloned();
+            if let Some(bins) = bins {
+                return Ok(bins.as_flattened().to_vec());
+            }
             if let Some(clip) = active.filter(|c| !c.peaks.is_empty()) {
                 return Ok(clip.peaks.as_flattened().to_vec());
             }
@@ -70,6 +81,24 @@ impl Core {
             None => self.lib.load(id)?,
         };
         Ok(clip.peaks.as_flattened().to_vec())
+    }
+
+    /// Two bytes per waveform bin, measured when the track was loaded. Empty
+    /// when only the room's compact overview is here.
+    pub fn wave_swings(&self, id: Id) -> Vec<u8> {
+        let clip = self.lib.cached(id).or_else(|| match &*self.mode.lock() {
+            Mode::Review(..) => None,
+            Mode::Active(s) => s
+                .live
+                .lock()
+                .mix
+                .clips
+                .iter()
+                .flatten()
+                .find(|c| c.id == id)
+                .cloned(),
+        });
+        clip.map_or_else(Vec::new, |c| c.swings.as_flattened().to_vec())
     }
 
     pub fn part_window(&self, query: detail::WaveRegion) -> Result<Vec<u8>> {
@@ -140,6 +169,7 @@ impl Core {
             levels,
             review,
             seeks,
+            load: None,
         })
     }
 }

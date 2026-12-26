@@ -13,14 +13,13 @@
 .search,
 .quick,
 .bpmFilter,
-.loadButtons,
 .fieldChoices {
   display: flex;
   align-items: center;
 }
-.browserTools {
-  margin-left: auto;
-  padding-left: 5px;
+.libraryLayoutSlot {
+  display: flex;
+  align-items: center;
   flex: none;
 }
 .sourceList .sourceItem .sourceBranch {
@@ -31,6 +30,30 @@
 .sourceList .sourceBranch[aria-expanded="false"] svg {
   transform: rotate(-90deg);
 }
+.sourceItem > .sourceFold {
+  display: flex;
+  height: 100%;
+}
+.sourceFold > :last-child {
+  flex: 1;
+  min-width: 0;
+}
+.sourceList .sourceItem button.bare[data-fold] {
+  flex: none;
+  width: 18px;
+  padding: 0 0 0 4px;
+  color: #adbfd2;
+}
+.sourceFold > [aria-expanded="false"] svg {
+  transform: rotate(-90deg);
+}
+/* Nothing inside: only the names stay in line. */
+.sourceFold > [data-fold]:disabled {
+  visibility: hidden;
+}
+.sourceList .sourceFold button[data-source] {
+  padding-left: 2px;
+}
 .sourceItem .listHeading {
   margin-top: 0;
 }
@@ -40,7 +63,8 @@
   height: 100%;
 }
 .sourcesWindow,
-.sourceList {
+.sourceList,
+.songs {
   overflow-anchor: none;
 }
 .practiceRow {
@@ -48,7 +72,7 @@
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
 }
-.sourceList .pairDemo.bare:not(.listDots) {
+.sourceList .pairDemo.bare {
   color: var(--accent);
   padding-inline: 4px;
   min-width: 21px;
@@ -77,7 +101,7 @@
   gap: 1px;
   background: #0f1218;
 }
-.filters .paneCounts button {
+footer .paneCounts button {
   padding: 1px 5px;
   height: 22px;
   border: none;
@@ -90,7 +114,7 @@
   font-size: 1.15rem;
   font-weight: 600;
 }
-.filters .paneCounts button[aria-pressed="true"] {
+footer .paneCounts button[aria-pressed="true"] {
   color: #081816;
   background: var(--accent);
 }
@@ -209,9 +233,51 @@
   }
 }
 .quick {
-  gap: 6px;
+  gap: 0;
 }
-.quick select {
+.quick button.masterFilter,
+.masterShortcuts button.masterFilter {
+  flex: none;
+  color: var(--accent);
+  background: #18242d;
+  border: 1px solid #383f4c;
+  padding: 2px 4px;
+  min-width: 24px;
+}
+button.bare.masterFilter:disabled {
+  color: var(--muted);
+}
+.quick button.masterFilter {
+  border-radius: 3px 0 0 3px;
+  border-right: 0;
+}
+.quick button.masterFilter ~ button.masterFilter {
+  margin-left: 6px;
+}
+.quick > .keyTrigger,
+.quick .bpmFilter {
+  border-radius: 0 3px 3px 0;
+}
+.masterShortcuts {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin-top: 1rem;
+  color: #b4c2d5;
+}
+.masterShortcuts button.masterFilter {
+  flex: 1;
+  gap: 0.5rem;
+}
+button.bare.masterFilter[aria-pressed="true"] {
+  background: #77e6db;
+  color: #071717;
+}
+button.masterFilter:enabled:hover {
+  background: #21403e;
+  border-color: #467069;
+}
+.quick .keyTrigger {
   width: 82px;
 }
 .bpmFilter,
@@ -244,6 +310,9 @@
 .bpmFilter:focus-within {
   border-color: var(--accent);
 }
+.search kbd[aria-hidden="true"] {
+  visibility: hidden;
+}
 .search kbd {
   margin-right: 3px;
 }
@@ -266,11 +335,13 @@
 }
 .bpmReveal {
   overflow: hidden;
-  width: 5.6em;
+  width: auto;
   align-self: stretch;
   display: flex;
 }
 .bpmFilter .bpmReveal select {
+  field-sizing: content;
+  min-width: 0;
   border: none;
   border-left: 1px solid #343c49;
   border-radius: 0 3px 3px 0;
@@ -279,7 +350,7 @@
   padding-inline: 5px 1px;
   height: 100%;
   flex: none;
-  width: 5.6em;
+  width: auto;
   font-size: inherit;
   outline-offset: -2px;
   font-weight: 550;
@@ -291,11 +362,9 @@
 }
 @keyframes revealRange {
   from {
-    width: 0;
     opacity: 0;
   }
   to {
-    width: 5.6em;
     opacity: 1;
   }
 }
@@ -306,10 +375,9 @@
   text-align: center;
 }
 
-main:has(
-  [data-id="panes-quad"][aria-pressed="true"],
-  [data-id="panes-splitY"][aria-pressed="true"]
-) {
+/* Set by the library. A :has() on the pane buttons restyled main whenever any
+   button in the window was pressed. Doubled to outrank the other ceilings. */
+main[data-pane-rows][data-pane-rows] {
   --ceiling: clamp(364px, calc(100vh - 338px), 890px);
 }
 .paneBody {
@@ -319,6 +387,33 @@ main:has(
   grid-template-columns: min(var(--side), 35%) 4px minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
 }
+.filters .sideToggle {
+  flex: none;
+  padding: 0 4px;
+}
+.filters .sideToggle[aria-expanded="true"] {
+  color: var(--accent);
+}
+.paneBody.sideHidden {
+  grid-template-columns: 0px 0px minmax(0, 1fr);
+}
+.paneBody.sideHidden .sourceList,
+.paneBody.sideHidden .sourceGrip {
+  visibility: hidden;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .paneBody:not(:has(.sourceGrip:active)) {
+    transition: grid-template-columns 180ms ease-out;
+  }
+  .paneBody .sourceList {
+    transition:
+      transform 180ms ease-out,
+      visibility 180ms;
+  }
+  .paneBody.sideHidden .sourceList {
+    transform: translateX(-100%);
+  }
+}
 .sourceList {
   container: sources / inline-size;
   background: #171c24;
@@ -327,7 +422,7 @@ main:has(
   min-width: 0;
   scrollbar-gutter: auto;
 }
-.sourceList button.bare:not(.listDots) {
+.sourceList button.bare {
   justify-content: flex-start;
   gap: 6px;
   width: 100%;
@@ -357,24 +452,6 @@ main:has(
   display: flex;
   align-items: center;
   position: relative;
-}
-.sourceList .playlistItem.dropping {
-  box-shadow: inset 0 0 0 2px var(--accent);
-  background: #194441;
-}
-.sourceList .playlistItem.dropping button {
-  background: transparent;
-  color: var(--accent);
-}
-.sourceList button.listDots {
-  min-height: 20px;
-  border-radius: 0;
-  padding: 0 4px;
-  height: 22px;
-  color: var(--muted);
-}
-.sourceList .playlistItem:not(:hover, :focus-within) .listDots svg {
-  opacity: 0.5;
 }
 .sourceList .listHeading {
   padding: 0 7px 0 9px;
@@ -423,16 +500,38 @@ main:has(
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-.sourceList .listHeading input {
+.sourceList .listHeading > span {
+  flex: 1;
+}
+.sourceList .listSearch {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 4px 3px 7px;
+  background: inherit;
+  color: #93a1b6;
+}
+.sourceList .listSearch > svg {
+  flex: none;
+}
+.sourceList .listSearch input {
+  flex: 1;
   min-width: 0;
-  width: 100%;
-  height: 1.7em;
-  min-height: 17px;
-  padding: 0 3px;
+  height: 2em;
+  min-height: 20px;
+  padding: 0 4px;
   font-size: 1.1rem;
 }
-.sourceList .listHeading .findLists {
-  margin-left: auto;
+.sourceList .listSearch button.bare {
+  flex: none;
+  width: auto;
+  padding: 0 3px;
+}
+.sourceItem.marked {
+  box-shadow: inset 0 0 0 1px var(--accent);
 }
 .sourceList .listHeading button.bare {
   flex: none;
@@ -486,9 +585,9 @@ main:has(
 .songHead,
 .song {
   display: grid;
-  grid-template-columns: var(--columns);
+  grid-template-columns: var(--columns) 25px;
   align-items: center;
-  min-width: var(--min);
+  min-width: calc(var(--min) + 25px);
   width: 100%;
 }
 .songHead {
@@ -561,6 +660,22 @@ main:has(
 .sourceList .playlistItem.chosen {
   background: #24403f;
 }
+.sourceList .playlistItem.dropping {
+  background: #235956;
+}
+.sourceList .playlistItem.dropping > button.bare {
+  background: transparent;
+  color: #ebfffc;
+}
+.sourceList .playlistItem.dropping::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  border: 2px solid var(--accent);
+  border-left-width: 5px;
+}
 .songHead button[data-id="sort-title"],
 .song .trackCell {
   padding-left: 10px;
@@ -572,8 +687,7 @@ main:has(
 .songHead span.ascending {
   transform: rotate(180deg);
 }
-.songHead button.columnButton,
-.song .moreTrack {
+.songHead button.columnButton {
   position: sticky;
   right: 0;
   justify-content: center;
@@ -678,18 +792,15 @@ main:has(
 .song.missing .trackCell {
   color: #ffb687;
 }
+.song.played.loaded .trackCell {
+  color: #a6afbb;
+}
+.song.played:not(.loaded) .trackCell {
+  color: #ff828a;
+}
 .song .trackCell svg {
   vertical-align: calc(0.35em - 7px);
   margin-right: 4px;
-}
-.song .moreTrack {
-  background: var(--row-bg);
-}
-.song .moreTrack:hover {
-  background: #3d4956;
-}
-.song:not(:hover, :focus-within) .moreTrack svg {
-  opacity: 0.47;
 }
 .songs p {
   font-size: 1.2rem;
@@ -698,6 +809,7 @@ main:has(
 }
 dialog.libraryMenu {
   position: fixed;
+  z-index: 100;
   inset: auto;
   margin: 0;
   padding: 0;
@@ -706,9 +818,6 @@ dialog.libraryMenu {
   width: max-content;
   max-height: min(78vh, 600px);
   box-shadow: 0 12px 36px #0009;
-}
-dialog.libraryMenu::backdrop {
-  background: #04091236;
 }
 .libraryMenu > div {
   padding: 10px;
@@ -815,43 +924,38 @@ dialog.libraryMenu::backdrop {
   accent-color: var(--accent);
 }
 @container browser (max-height:250px) {
-  .browserTools button {
-    min-height: 19px;
-  }
   .filters {
     height: 32px;
     padding-block: 3px;
   }
 }
-@container shelf (max-width:640px) {
-  .filters:has(.browserTools) {
-    gap: 4px;
-  }
-  .filters .browserTools .paneCounts button {
-    min-width: 0;
-    padding: 1px 4px;
-  }
+footer .paneCounts {
+  padding: 1px;
 }
-@container shelf (max-width:410px) {
-  .filters .browserTools {
-    padding: 0;
-  }
-  .filters .browserTools .paneCounts button {
-    min-width: 0;
-    padding: 1px;
-  }
-  .filters .browserTools .paneCounts button svg {
-    width: 16px;
-  }
+footer .paneCounts button {
+  height: 21px;
+  min-height: 0;
+  display: grid;
+  place-items: center;
 }
-@container shelf (max-width:320px) {
-  .browserTools {
-    display: none;
+footer .paneCounts button svg {
+  width: 16px;
+  height: 16px;
+}
+@media (max-width: 1400px) {
+  footer .paneCounts button {
+    min-width: 21px;
+    padding: 1px 2px;
   }
 }
 @container shelf (max-width:545px) {
-  .quick {
+  .quick > .keyTrigger,
+  .quick .bpmFilter {
     display: none;
+  }
+  .quick button.masterFilter {
+    border-radius: 3px;
+    border-right: 1px solid #383f4c;
   }
   .filters {
     gap: 5px;
@@ -862,6 +966,9 @@ dialog.libraryMenu::backdrop {
   }
 }
 @container shelf (max-width:400px) {
+  .quick {
+    display: none;
+  }
   .filters {
     padding-inline: 5px;
     gap: 4px;
@@ -876,14 +983,14 @@ dialog.libraryMenu::backdrop {
   .rowCount {
     display: none;
   }
-  .sourceList button.bare:not(.listDots) {
+  .sourceList button.bare {
     font-size: 1.15rem;
     padding-inline: 4px;
     gap: 4px;
   }
 }
 @container sources (max-width:118px) {
-  .sourceList button.bare:not(.listDots) {
+  .sourceList button.bare {
     font-size: 1.15rem;
     padding-inline: 4px;
     gap: 4px;
@@ -908,11 +1015,10 @@ dialog.libraryMenu::backdrop {
   .search,
   .filters button,
   .bpmFilter,
-  .quick select {
+  .quick .keyTrigger {
     height: 23px;
   }
-  .sourceList button.bare:not(.listDots),
-  .sourceList button.listDots,
+  .sourceList button.bare,
   .sourceList .listHeading {
     min-height: 18px;
     height: 20px;
@@ -955,8 +1061,12 @@ dialog.libraryMenu::backdrop {
   overflow-wrap: anywhere;
 }
 
+.collectionSetup .sourceTitle > .line {
+  flex: 0 0 auto;
+  margin: 0;
+}
 .collectionSetup .sourceStatus + .sourceStatus {
-  margin-top: 1rem;
+  margin-top: 0.5rem;
 }
 .collectionSetup .line {
   display: flex;
@@ -1003,7 +1113,8 @@ dialog.libraryMenu::backdrop {
   font-size: 0.93em;
   overflow-wrap: anywhere;
 }
-.followSource {
+.xmlSetup .followSource {
+  flex-direction: row;
   margin-top: 0.85rem;
 }
 .xmlSetup .sourceChoices {
@@ -1032,10 +1143,26 @@ dialog.libraryMenu::backdrop {
   color: #78dfd6;
 }
 .libraryBusy {
-  width: 0.6rem;
-  height: 0.6rem;
+  display: inline-block;
+  width: 0.8rem;
+  height: 0.8rem;
+  border: 2px solid #406461;
+  border-top-color: #78dfd6;
   border-radius: 50%;
-  background: #78dfd6;
+  vertical-align: middle;
+}
+.rowCount .libraryBusy {
+  margin-right: 0.35rem;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .libraryBusy {
+    animation: library-spin 0.85s linear infinite;
+  }
+}
+@keyframes library-spin {
+  to {
+    transform: rotate(1turn);
+  }
 }
 
 /* One non-modal filter panel, pinned to the active pane's funnel. */
@@ -1104,4 +1231,414 @@ dialog.libraryMenu::backdrop {
 .filterButtons button {
   font-size: 1.23rem;
   min-height: 2.6rem;
+}
+
+.playlistItem[data-insert]::after {
+  content: "";
+  position: absolute;
+  inset-inline: 2px;
+  height: 2px;
+  background: var(--accent);
+  pointer-events: none;
+}
+.playlistItem[data-insert="before"]::after {
+  top: 0;
+}
+.playlistItem[data-insert="after"]::after {
+  bottom: 0;
+}
+
+.filters button.clearFilters {
+  flex: none;
+  width: 25px;
+  padding: 2px;
+  margin-left: -3px;
+}
+.filters button.clearFilters:enabled {
+  color: var(--accent);
+}
+
+.arrangePanes {
+  padding: 12px;
+  width: min(460px, 80vw);
+}
+.arrangePanes p {
+  margin: 0 0 10px;
+  overflow-wrap: anywhere;
+}
+.paneMap {
+  display: grid;
+  gap: 6px;
+}
+.paneMap.splitX,
+.paneMap.quad {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.paneMap button {
+  position: relative;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 74px;
+  padding: 10px;
+  gap: 4px;
+}
+.paneMap span {
+  color: var(--muted);
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.paneMap button[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: #163834;
+}
+.paneMap strong {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+}
+
+.song .cell:last-child {
+  grid-column: span 2;
+}
+.columnHeading {
+  position: relative;
+  min-width: 0;
+}
+.columnHeading button {
+  overflow: hidden;
+}
+.columnGrip {
+  position: absolute;
+  inset: 0 -4px 0 auto;
+  width: 9px;
+  z-index: 1;
+  cursor: col-resize;
+  touch-action: none;
+}
+.columnGrip:is(:hover, :focus-visible, :active)::after {
+  content: "";
+  position: absolute;
+  inset: 1px 3px;
+  background: var(--accent);
+}
+.audioFilters,
+.audioFilters label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.audioFilters {
+  margin: 0 0 1.2rem;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  font-size: 1.15rem;
+}
+.audioFilters select {
+  max-width: 100%;
+  font-size: inherit;
+  padding: 4px;
+}
+
+dialog:has(.duplicateTracks) {
+  width: min(415px, 90vw);
+}
+.duplicateTracks .line {
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 18px;
+}
+.duplicateTracks p {
+  overflow-wrap: anywhere;
+}
+
+.trackOptions .playlistPicker > button {
+  width: 100%;
+}
+.playlistPicker > button svg:last-child {
+  margin-left: auto;
+}
+.playlistPicker > button[aria-expanded="true"] {
+  background: #283945;
+  color: var(--accent);
+}
+.playlistSide {
+  position: fixed;
+  z-index: 1;
+  width: min(286px, 94vw);
+  max-height: calc(100vh - 12px);
+  overflow: auto;
+  padding: 8px;
+  background: #1a212b;
+  border: 1px solid #465565;
+  border-radius: 6px;
+  box-shadow: 0 8px 24px #0008;
+}
+.libraryMenu .trackOptions button.bare[data-load] {
+  color: var(--color);
+}
+.trackOptions button[data-load] b {
+  background: var(--color);
+  color: #071017;
+  border-radius: 3px;
+  min-width: 18px;
+  text-align: center;
+}
+.libraryMenu [data-id="private-track"] svg,
+.libraryMenu [data-id="private-list"] svg,
+.song .trackCell .trackPrivacy svg {
+  color: #ffda57;
+}
+.libraryMenu
+  :is([data-id="remove-from-list"], [data-id="remove-addition"])
+  svg {
+  color: #ff8088;
+}
+.playlistPicker input {
+  width: 100%;
+  margin-bottom: 4px;
+}
+.playlistMatches {
+  max-height: min(30vh, 230px);
+  overflow: auto;
+}
+.playlistMatches > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 30px;
+}
+.playlistMatches span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.playlistMatches svg {
+  flex: none;
+}
+.playlistMatches button[aria-pressed="true"] {
+  color: var(--accent);
+}
+
+button.keyTrigger {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 3px;
+  padding: 0 5px;
+  background: #0c0f14;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.quick button.keyTrigger {
+  width: 96px;
+  font-size: 12px;
+}
+.paneKeyField {
+  display: grid;
+  gap: 4px;
+}
+div.keyPicker {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 10px;
+  width: min(368px, calc(100vw - 12px));
+  box-sizing: border-box;
+  max-height: calc(100dvh - 12px);
+  overflow: auto;
+  background: #141b24;
+  color: #e3ebf4;
+  border: 1px solid #465568;
+  border-radius: 9px;
+  box-shadow: 0 10px 34px #0009;
+}
+.keyPicker .keyModes,
+.keyPicker .keyGrid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+.keyPicker .keyActions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border-top: 1px solid #34404e;
+  padding-top: 8px;
+  margin-top: 10px;
+  color: #bac7d7;
+}
+div.keyPicker .keyActions button {
+  background: transparent;
+  border: none;
+  padding: 0 8px;
+  border-radius: 4px;
+}
+.keyPicker .keyModes {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin-bottom: 9px;
+}
+.keyPicker .keyOther {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+}
+div.keyPicker button {
+  height: 32px;
+  border-radius: 16px;
+  padding: 0 3px;
+  justify-content: center;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+div.keyPicker .keyModes button {
+  border-radius: 4px;
+  height: 27px;
+  background: transparent;
+  border-color: transparent;
+  color: #bac7d7;
+}
+div.keyPicker button[aria-pressed="true"],
+div.keyPicker button:hover {
+  background: #1b4142;
+  color: #8afff2;
+  border-color: #47bcb2;
+}
+div.keyPicker button:focus-visible {
+  outline: 2px solid #e2ffff;
+  outline-offset: 1px;
+}
+
+.collectionSetup {
+  max-height: 70dvh;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  padding-right: 0.5rem;
+}
+.filters > button,
+.filters > .rowCount,
+.filters > .quick {
+  flex: none;
+  white-space: nowrap;
+}
+@container shelf (max-width: 76rem) {
+  .filters:has(.previewSlot, [data-id^="load-queue-"]) .filtersButton span {
+    display: none;
+  }
+}
+@container shelf (max-width: 70rem) {
+  .filters:has(.previewSlot, [data-id^="load-queue-"])
+    .quick
+    :is(.keyTrigger, .bpmFilter) {
+    display: none;
+  }
+  .filters .quick button.masterFilter {
+    border-radius: 3px;
+    border-right: 1px solid #383f4c;
+  }
+}
+@container shelf (max-width: 51rem) {
+  .filters:has(.previewSlot, [data-id^="load-queue-"])
+    :is(.quick, .rowCount, kbd) {
+    display: none;
+  }
+}
+
+.playlistReview {
+  width: min(26rem, 74vw);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+.soundcloudTracks {
+  margin: 0;
+  padding-left: 2.5em;
+  max-height: min(16rem, 32vh);
+  overflow: auto;
+}
+.soundcloudTracks li {
+  padding-block: 3px;
+  color: var(--muted);
+}
+.soundcloudTracks strong {
+  color: var(--ink);
+}
+.soundcloudTracks small {
+  color: #ffca9d;
+}
+.soundCloudPlayer {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.soundCloudPlayer iframe {
+  width: 100%;
+  height: 166px;
+  border: 0;
+}
+.soundCloudPlayer iframe.setPlayer {
+  height: clamp(210px, 36vh, 340px);
+}
+.playlistReview label {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.playlistReview select {
+  width: 100%;
+  min-width: 0;
+}
+.playlistReview p {
+  margin: 0;
+  color: #bdc9d9;
+  line-height: 1.45;
+}
+.song .referenceBadge {
+  display: inline-block;
+  vertical-align: middle;
+  line-height: 1.3;
+  padding-inline: 4px;
+  margin-right: 6px;
+  color: #ffca9d;
+  background: #48372d;
+  border-radius: 3px;
+  font-size: 0.86em;
+}
+.playlistReview.linkRecording {
+  width: min(34rem, 75vw);
+  grid-template-columns: minmax(0, 1fr);
+}
+.referenceMatches {
+  display: grid;
+  gap: 4px;
+  max-height: min(12rem, 25vh);
+  overflow: auto;
+}
+.referenceMatches button {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 12px;
+  text-align: left;
+  align-items: center;
+  padding: 6px 10px;
+}
+.referenceMatches strong,
+.referenceMatches small {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.referenceMatches small {
+  color: var(--muted);
+  direction: rtl;
+  text-align: left;
+  unicode-bidi: plaintext;
+}
+.referenceMatches button > span:last-child {
+  color: var(--accent);
 }

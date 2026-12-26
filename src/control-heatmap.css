@@ -1,0 +1,61 @@
+.controlReport {
+  width: min(58rem, 82vw);
+  display: grid;
+  gap: 1.2rem;
+}
+.controlReport p {
+  color: var(--muted);
+  margin: 0;
+  line-height: 1.45;
+}
+.heatTools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+.heatTools span {
+  text-transform: capitalize;
+}
+.heatScroll {
+  overflow: auto;
+  max-height: 42vh;
+}
+.controlReport table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.controlReport :is(th, td) {
+  white-space: nowrap;
+  padding: 0.6rem;
+  border-bottom: 1px solid #36404b;
+}
+.controlReport :is(th, td):first-child {
+  text-align: left;
+}
+.controlReport th {
+  position: sticky;
+  top: 0;
+  background: #1c242d;
+  color: #b9c8d7;
+}
+.controlHeat {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 9000;
+  pointer-events: none;
+}
+.heatClose {
+  position: fixed;
+  bottom: 4rem;
+  right: 1.5rem;
+  z-index: 9001;
+  background: #151d25;
+  color: #89ece3;
+  border-color: currentColor;
+}

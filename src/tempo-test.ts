@@ -141,7 +141,7 @@ export async function tempoTest(
     await click("record");
     for (const i of decks) await click("play" + i);
     await until("four decks", (s) =>
-      s.view.board.decks.every((d) => d.playing && d.lock),
+      s.view.board.decks.slice(0, 4).every((d) => d.playing && d.lock),
     );
     const observations = [];
     for (const leader of [0, 1] as const) {
@@ -153,9 +153,9 @@ export async function tempoTest(
         "all following",
         (s) =>
           s.view.board.tempo_master === leader &&
-          s.view.board.decks.every(
-            (d, i) => i === leader || (d.sync && d.leader === leader),
-          ),
+          s.view.board.decks
+            .slice(0, 4)
+            .every((d, i) => i === leader || (d.sync && d.leader === leader)),
       );
       for (const mode of ["detail", "overview"]) {
         for (const i of [1, 0] as const) {
@@ -198,7 +198,9 @@ export async function tempoTest(
           const source = released.board.decks[leader];
           check(
             released.board.tempo_master === leader &&
-              released.board.decks.every((d) => d.starts === 1 && d.playing),
+              released.board.decks
+                .slice(0, 4)
+                .every((d) => d.starts === 1 && d.playing),
             "changed master or started twice",
           );
           const error = Math.abs(
@@ -215,9 +217,9 @@ export async function tempoTest(
                 mode +
                 " follower drag",
             );
-          const beats = released.board.decks.map(
-            (d) => ((d.pos - d.marks.grid) * d.marks.bpm) / 2880000,
-          );
+          const beats = released.board.decks
+            .slice(0, 4)
+            .map((d) => ((d.pos - d.marks.grid) * d.marks.bpm) / 2880000);
           const phase = Math.max(
             ...beats.map((b) =>
               Math.abs(b - beats[leader] - Math.round(b - beats[leader])),
@@ -310,9 +312,10 @@ export async function tempoTest(
       const d = s.view.board.decks[1];
       return d.length && d.sync && d.leader === 0 && d.lock && d.assign === 0;
     });
+    await click("edit0");
     await click("points0");
     await wait(
-      () => document.querySelector('[data-id="auto-cues"]'),
+      () => document.querySelector('[data-id="phrase-markers"]'),
       "recomputed suggestions",
     );
     check(
@@ -360,7 +363,24 @@ export async function tempoTest(
   await wait(async () => (await zoomed()) === initialSize, "restore window");
   notes.restore = true;
   await click("viewPrefs");
-  await click("options-Decks");
+  const beforeVisibility = (await snap()).deck_settings;
+  await click("pref-pads");
+  await click("pref-pads");
+  check(
+    JSON.stringify((await snap()).deck_settings) ===
+      JSON.stringify(beforeVisibility),
+    "layout changes preserve deck defaults",
+  );
+  await click("all-settings");
+  check(
+    !document.querySelector('.settingsPage [data-id^="pref-"]'),
+    "layout switches stay in the Layout panel",
+  );
+  await click("settings-decks");
+  check(
+    !document.querySelector('[data-id="pref-sync"]'),
+    "load settings separate from visibility",
+  );
   await click("load-sync");
   await until(
     "sync only",
@@ -369,7 +389,7 @@ export async function tempoTest(
   await click("load-lock");
   await until("both set", (s) => s.deck_settings.sync && s.deck_settings.lock);
   await mark("deck-defaults");
-  await click("doneView");
+  await click("settings-back");
   await click("import");
   const library = await wait(async () => {
     const l = await lib();
@@ -473,28 +493,28 @@ export async function tempoTest(
     "phrase changes",
     (s) => s.view.board.decks[0].marks.phrase_offset === 3,
   );
+  await click("edit0");
   await click("points0");
-  await click("auto-cues");
+  await click("phrase-markers");
   const beat = (60 * 48000) / d.marks.bpm;
   const expected = (n: number) => Math.round(d.marks.grid + n * beat);
   function checkCue(n: number, bass = false) {
     return wait(
       () =>
         Array.from(
-          document.querySelectorAll<HTMLElement>(".autoList .editorEntry"),
+          document.querySelectorAll<HTMLElement>(".phraseEntries .editorEntry"),
         ).find(
           (e) =>
             Math.abs(Number(e.dataset.frame) - expected(n)) <= 1 &&
             e.dataset.bass === String(bass),
         ),
-      "auto cue at beat " + n,
+      "marker at beat " + n,
     );
   }
-  const drop = await checkCue(120);
-  const bass = await checkCue(128, true);
+  let drop = await checkCue(120);
+  let bass = await checkCue(128, true);
   check(
-    drop.textContent?.includes("Drop phrase") &&
-      bass.textContent?.includes("8 beats later"),
+    drop.dataset.drop === "true" && bass.textContent?.includes("8 beats later"),
     "late bass and phrase",
   );
   const pos = (await snap()).view.board.decks[0].pos;
@@ -538,25 +558,37 @@ export async function tempoTest(
   await mark("automatic-cues");
   keep(bass).click();
   await wait(
+    () => !keep(bass).isConnected || keep(bass).textContent?.includes("Saved"),
+    "save bass",
+  );
+  bass = await checkCue(128, true);
+  drop = await checkCue(120);
+  await wait(
     () => keep(bass).textContent?.includes("Saved") && !keep(drop).disabled,
     "bass saved independently",
   );
   keep(drop).click();
+  await wait(
+    () => !keep(drop).isConnected || keep(drop).textContent?.includes("Saved"),
+    "save drop",
+  );
+  drop = await checkCue(120);
   await wait(
     () => keep(drop).textContent?.includes("Saved"),
     "phrase saved too",
   );
   await close();
   await until("window close silences preview", (s) => s.audition == null);
+  await click("edit2");
   await click("points2");
-  await click("auto-cues");
+  await click("phrase-markers");
   const original = await checkCue(128);
   check(
     original.textContent?.includes("Drop"),
     "other deck's original drop moved",
   );
   check(
-    !document.querySelector('.autoList [data-bass="true"]'),
+    !document.querySelector('.phraseEntries [data-bass="true"]'),
     "custom offsets crossed decks",
   );
   await close();
@@ -615,8 +647,9 @@ export async function tempoTest(
     "record should start immediately",
   );
   // The two recording formats must exclude headphone-only previews.
+  await click("edit0");
   await click("points0");
-  await click("auto-cues");
+  await click("phrase-markers");
   const recordingBass = await checkCue(128, true);
   listen(recordingBass).click();
   const during = await until(

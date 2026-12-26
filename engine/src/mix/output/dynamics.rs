@@ -44,7 +44,7 @@ impl Upward {
         } else {
             strip.raise
         };
-        self.boost += speed * (target - self.boost);
+        self.boost = (self.boost + speed * (target - self.boost)).min(strip.fast_cap);
         if self.boost < 0.0001 && target == 0. {
             self.boost = 0.;
         }
@@ -70,10 +70,11 @@ pub(super) fn process(
     compression: &mut f32,
     upward: &mut Upward,
     strip: &mut Block,
-) -> Stereo {
+) -> (Stereo, f32) {
     // Detect before master level. Fading out the mix must not turn up the lift.
     let lift = upward.gain(src, strip);
     let mut x = src.map(|v| v * strip.level * lift);
+    let lifted = peak(x);
     let opt = &strip.params;
     if opt.compressor {
         // Preserve the original full-band transfer curve for previous recordings.
@@ -98,7 +99,7 @@ pub(super) fn process(
         *compression = 0.;
     }
     strip.compression = strip.compression.max(*compression);
-    x
+    (x, lifted)
 }
 
 #[derive(Clone, Copy, Default, Debug, Serialize, Deserialize)]
@@ -147,10 +148,14 @@ impl Split {
         }
         let mut sum = [0.; 2];
         for (i, (s, b)) in bands.into_iter().zip(&mut self.bands).enumerate() {
-            let x = process(s, &mut b.compression, &mut b.gain, strip);
+            let (x, lifted) = process(s, &mut b.compression, &mut b.gain, strip);
             let y = b.limiter.process(x, strip);
             for (v, part) in sum.iter_mut().zip(y) {
                 *v += part;
+            }
+            let taps = [peak(s) * strip.level.abs(), lifted, peak(x), peak(y)];
+            for (stored, level) in strip.band_peaks[i].iter_mut().zip(taps) {
+                *stored = stored.max(level);
             }
             let m = &mut strip.bands[i];
             m[0] = m[0].max(b.gain.boost);

@@ -3,7 +3,7 @@
 // to each channel so that misrouting is observable even on the first frame.
 import {
   send,
-  sides,
+  defaultSides as sides,
   HZ,
   type Deck,
   type Midi,
@@ -44,6 +44,20 @@ export async function controllerPlus(
       () => "",
       (e) => String(e),
     );
+  // One choice opens the driver with its last or default pairs.
+  const openVirtual = async () => {
+    const driver = "Virtual 8-channel interface • isolated";
+    await wait(
+      () => document.querySelector(`option[value="${driver}"]`),
+      "driver list",
+    );
+    select("audio-driver", driver);
+    await wait(() => el("asio-master"), "virtual ASIO open");
+    check(
+      (await snap()).audio.choice.asio?.device.driver === driver,
+      "One step did not open ASIO",
+    );
+  };
   if (name === "flx10-restart") {
     const state = await snap();
     check(
@@ -54,13 +68,7 @@ export async function controllerPlus(
     );
     notes.audioDisarmed = true;
     await click("audio-settings");
-    select("audio-driver", "asio");
-    await wait(
-      () => el("asio-inspect") && !el("asio-inspect").matches(":disabled"),
-      "driver list",
-    );
-    await click("asio-inspect");
-    await wait(() => el("asio-recalled"), "review last output pairs");
+    await openVirtual();
     const output = (key: string) =>
       (el("asio-" + key) as HTMLSelectElement).value;
     check(
@@ -69,11 +77,10 @@ export async function controllerPlus(
         output("booth") === "0" &&
         ["mic", "line-0", "line-1", "line-2", "line-3"].every(
           (key) => output(key) === "",
-        ) &&
-        !(await snap()).audio.choice.asio,
+        ),
       "Recalled an input or a mismatched output",
     );
-    await click("asio-inspect");
+    await click("asio-reset");
     await wait(
       () =>
         output("master") === "0" &&
@@ -137,10 +144,9 @@ export async function controllerPlus(
         !(await lights()).length,
       "Review emitted live changes",
     );
-    check(
-      !!(await reject(send("midi_check", { action: "start" }))),
-      "Diagnostics allowed during review",
-    );
+    await send("midi_check", { action: "start" });
+    await send("midi_check", { action: "stop" });
+    check((await snap()).review, "A control check closed the review");
     notes.reviewLocked = true;
     await wait(() => el("move-filter"), "review filters");
     select("move-filter", "layers");
@@ -204,21 +210,23 @@ export async function controllerPlus(
     select(id, x);
     await sleep(90);
   };
-  const observe = async (expected: number[]) =>
-    wait(
+  const observe = async (expected: number[]) => {
+    let values: number[] = [];
+    return wait(
       async () => {
-        const values = await bus();
+        values = await bus();
         return values?.length === expected.length &&
           expected.every((v, i) => near(v, values[i]))
           ? values
           : null;
       },
       "output bus " + expected.join(","),
-    );
+    ).catch((e) => {
+      throw Error(`${e}, heard ${values?.join(",")}`);
+    });
+  };
   await click("audio-settings");
-  select("audio-driver", "asio");
-  await click("asio-inspect");
-  await wait(() => el("asio-master"), "inspected");
+  await openVirtual();
   await change("asio-master", "1");
   await change("asio-phones", "1");
   check(el("asio-apply").matches(":disabled"), "Duplicate cue not blocked");
@@ -300,7 +308,9 @@ export async function controllerPlus(
   await press(0x94, 71);
   await until(
     "microphone fx",
-    (s) => s.view.board.beat_fx?.target === 6 && s.view.board.beat_fx.on,
+    (s) =>
+      s.view.board.beat_fx?.target === s.view.board.decks.length + 2 &&
+      s.view.board.beat_fx.on,
   );
   await click("audio-settings");
   await wait(() => el("mic-0"), "live routing");
@@ -335,14 +345,13 @@ export async function controllerPlus(
       roomGuard.includes("Disconnect"),
     "Raw audio crossed a session boundary",
   );
-  const activeInputGuard = await reject(
-    send("midi_check", { action: "start" }),
-  );
+  const inputs = (await snap()).audio.local;
+  await send("midi_check", { action: "start" });
+  await send("midi_check", { action: "stop" });
   check(
-    activeInputGuard.includes("inputs"),
-    "Hot input allowed during controller test",
+    JSON.stringify((await snap()).audio.local) === JSON.stringify(inputs),
+    "A control check changed the live inputs",
   );
-  notes.activeInputGuard = activeInputGuard;
   notes.dryGuard = [guard, roomGuard];
   await click("audio-settings");
   await click("asio-disarm");
@@ -445,12 +454,12 @@ export async function controllerPlus(
       afterCheck.audio.local.booth === beforeCheck.audio.local.booth,
     "Control check leaked into live playback",
   );
-  check(
-    !!(await reject(send("start", { wav: false, replay: true }))) &&
-      !!(await reject(send("host", { ip: "127.0.0.1" }))) &&
-      !!(await reject(send("review", { key: "example" }))),
-    "Session changed during inspection",
-  );
+  // The rest of the desk stays with the DJ. Only the controller is taken.
+  for (const cmd of ["learn", "devices", "midi_patch", "midi_options"])
+    check(
+      (await reject(send(cmd))).includes("Finish checking controls"),
+      cmd + " changed the controller during a check",
+    );
   const illuminated = [];
   for (const side of sides) {
     await click("lamp-" + side);

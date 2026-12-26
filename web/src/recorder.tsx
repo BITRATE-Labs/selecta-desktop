@@ -1,0 +1,331 @@
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { browserMusic } from "../../src/browser-music";
+import { Icon } from "../../src/icons";
+import {
+  append,
+  listTakes,
+  openTakes,
+  readTake,
+  removeTake,
+  type Take,
+} from "./record-store";
+import recorderUrl from "./record-worklet.ts?worker&url";
+import "./recorder.css";
+
+function time(seconds: number) {
+  const whole = Math.floor(seconds);
+  return Math.floor(whole / 60) + ":" + String(whole % 60).padStart(2, "0");
+}
+const leave = (event: BeforeUnloadEvent) => {
+  event.preventDefault();
+  event.returnValue = true;
+};
+
+export let recordingActive = false;
+
+export function installRecorder(
+  ctx: AudioContext,
+  source: AudioWorkletNode,
+  stopPreviews: () => Promise<void>,
+) {
+  let db: IDBDatabase | undefined;
+  const store = async () => (db ??= await openTakes());
+  let module: Promise<void> | undefined;
+  let sink: AudioWorkletNode | undefined;
+  let status = { busy: false, active: false, seconds: 0, flags: 0, error: "" };
+  const listeners = new Set<() => void>();
+  const subscribe = (notify: () => void) => {
+    listeners.add(notify);
+    return () => {
+      listeners.delete(notify);
+    };
+  };
+  function update(fields: Partial<typeof status>) {
+    status = { ...status, ...fields };
+    recordingActive = status.active || status.busy;
+    listeners.forEach((notify) => notify());
+  }
+  function finish(error = "") {
+    if (sink) {
+      // Storage failures can end the take before the user presses Stop.
+      // Tell the processor to release its render callback in that case too.
+      sink.port.postMessage("stop");
+      source.disconnect(sink);
+      sink.port.close();
+      sink = undefined;
+    }
+    window.removeEventListener("beforeunload", leave);
+    update({ busy: false, active: false, error, seconds: 0, flags: 0 });
+  }
+  function stop() {
+    if (!sink || status.busy) return;
+    update({ busy: true });
+    sink.port.postMessage("stop");
+  }
+  async function start() {
+    if (status.busy || status.active) return;
+    update({ busy: true, error: "" });
+    try {
+      await ctx.resume();
+      const database = await store();
+      await (module ??= ctx.audioWorklet.addModule(recorderUrl));
+      await stopPreviews();
+      const node = new AudioWorkletNode(ctx, "selecta-record", {
+        numberOfOutputs: 0,
+        channelCount: 2,
+        channelCountMode: "explicit",
+      });
+      const take: Take = {
+        id: crypto.randomUUID(),
+        started: Date.now(),
+        frames: 0,
+        rate: ctx.sampleRate,
+        flags: [],
+        complete: false,
+      };
+      let pending = 0;
+      function failed() {
+        if (sink === node)
+          finish(
+            "Recording stopped. Check free space and open Recordings for saved audio.",
+          );
+      }
+      node.onprocessorerror = failed;
+      node.port.onmessage = ({ data }) => {
+        if (sink !== node) return;
+        if (data.flag !== undefined) {
+          take.flags.push(data.flag);
+          update({ flags: take.flags.length });
+          return;
+        }
+        take.frames += data.bytes.byteLength / 4;
+        take.complete = data.done;
+        if (!take.frames && data.done) {
+          finish("No audio was recorded.");
+          return;
+        }
+        update({ seconds: take.frames / take.rate });
+        if (++pending > 8) {
+          failed();
+          return;
+        }
+        try {
+          void append(database, take, data.bytes).then(() => {
+            pending--;
+            if (data.done && sink === node)
+              finish(
+                status.busy ? "" : "Recording saved at the WAV size limit.",
+              );
+          }, failed);
+        } catch {
+          failed();
+        }
+      };
+      // The other outputs include local volume, EQ and cue.
+      source.connect(node, 2, 0);
+      sink = node;
+      window.addEventListener("beforeunload", leave);
+      update({ busy: false, active: true });
+    } catch {
+      module = undefined;
+      finish(
+        "Could not start recording. Check audio and browser storage permissions.",
+      );
+    }
+  }
+  function Recorder() {
+    const state = useSyncExternalStore(subscribe, () => status);
+    const [open, show] = useState(false);
+    return (
+      <>
+        <button
+          className={"captureButton" + (state.active ? " recording" : "")}
+          data-id="web-record"
+          disabled={state.busy}
+          aria-description="Record the master mix in this browser."
+          onClick={state.active ? stop : start}
+        >
+          <Icon name={state.active ? "stop" : "rec"} size={14} fill />{" "}
+          {state.active ? "Stop " + time(state.seconds) : "Record"}
+        </button>
+        {state.active ? (
+          <button
+            disabled={state.busy}
+            onClick={() => sink?.port.postMessage("flag")}
+            data-id="web-flag"
+          >
+            Flag {state.flags || ""}
+          </button>
+        ) : (
+          <button
+            className="bare"
+            data-id="web-takes"
+            aria-label="Browser recordings"
+            onClick={() => show(true)}
+          >
+            <Icon name="folder" />
+          </button>
+        )}
+        {open && <Review store={store} close={() => show(false)} />}
+        {state.error && (
+          <button
+            role="alert"
+            className="webRecordError"
+            onClick={() => update({ error: "" })}
+          >
+            {state.error} ×
+          </button>
+        )}
+      </>
+    );
+  }
+  browserMusic.selectaRecorder = Recorder;
+  return stop;
+}
+
+function Review({
+  store,
+  close,
+}: {
+  store: () => Promise<IDBDatabase>;
+  close: () => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const audio = useRef<HTMLAudioElement>(null);
+  const [takes, set] = useState<Take[]>([]);
+  const [id, choose] = useState("");
+  const [url, play] = useState("");
+  const [error, fail] = useState("");
+  const current = takes.find((t) => t.id === id);
+  useEffect(() => {
+    const modal = dialog.current!;
+    modal.showModal();
+    void store()
+      .then(listTakes)
+      .then(
+        (rows) => {
+          set(rows);
+          choose(rows[0]?.id ?? "");
+        },
+        () => fail("Could not open browser recordings."),
+      );
+    return () => modal.close();
+  }, [store]);
+  useEffect(() => {
+    if (!current) return;
+    let cancelled = false;
+    let link = "";
+    void store()
+      .then((db) => readTake(db, current))
+      .then(
+        (blob) => {
+          if (cancelled) return;
+          link = URL.createObjectURL(blob);
+          play(link);
+        },
+        () => {
+          if (!cancelled) fail("Could not open this recording.");
+        },
+      );
+    return () => {
+      cancelled = true;
+      if (link) URL.revokeObjectURL(link);
+    };
+  }, [current, store]);
+  function select(next: string) {
+    fail("");
+    play("");
+    choose(next);
+  }
+  async function remove() {
+    if (
+      !current ||
+      !confirm("Delete this recording and its flags from this browser?")
+    )
+      return;
+    try {
+      await removeTake(await store(), current.id);
+      const rest = takes.filter((t) => t !== current);
+      set(rest);
+      select(rest[0]?.id ?? "");
+    } catch {
+      fail("Could not delete this recording.");
+    }
+  }
+  return (
+    <dialog
+      className="webRecordings"
+      ref={dialog}
+      onCancel={close}
+      aria-label="Browser recordings"
+    >
+      <header>
+        <strong>Browser recordings</strong>
+        <button className="bare" aria-label="Close" onClick={close}>
+          <Icon name="close" />
+        </button>
+      </header>
+      {error && <p role="alert">{error}</p>}
+      {!takes.length ? (
+        <p>
+          Record the master mix to listen here. Clearing site data removes saved
+          recordings.
+        </p>
+      ) : (
+        <>
+          <select
+            aria-label="Recording"
+            value={id}
+            onChange={(e) => select(e.target.value)}
+          >
+            {takes.map((t) => (
+              <option key={t.id} value={t.id}>
+                {new Date(t.started).toLocaleString()} ·{" "}
+                {time(t.frames / t.rate)}
+                {!t.complete ? " · Incomplete" : ""}
+              </option>
+            ))}
+          </select>
+          {url && current && (
+            <>
+              <audio
+                controls
+                src={url}
+                ref={audio}
+                onError={() =>
+                  fail("Could not play this recording. Try downloading it.")
+                }
+              />
+              <div>
+                {current.flags.map(
+                  (f, i) =>
+                    f <= current.frames && (
+                      <button
+                        key={i}
+                        onClick={() => {
+                          audio.current!.currentTime = f / current.rate;
+                        }}
+                      >
+                        Flag {i + 1} · {time(f / current.rate)}
+                      </button>
+                    ),
+                )}
+              </div>
+              <a
+                href={url}
+                download={
+                  "Selecta-" +
+                  new Date(current.started).toISOString().replaceAll(":", "-") +
+                  ".wav"
+                }
+              >
+                Download WAV
+              </a>
+            </>
+          )}
+          <button onClick={remove}>Delete recording</button>
+        </>
+      )}
+    </dialog>
+  );
+}

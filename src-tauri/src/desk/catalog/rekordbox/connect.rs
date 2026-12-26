@@ -26,8 +26,11 @@ impl Desk {
     }
     pub(in crate::desk) fn read_native(&self, method: &str, _v: &Value) -> Result<Value> {
         if matches!(method, "pause" | "resume") {
-            self.data.lock().catalog.source_paused = method == "pause";
-            self.persist_library()?;
+            self.change(|data| {
+                data.catalog.source_paused = method == "pause";
+                Ok(())
+            })?;
+            self.generation.fetch_add(1, Ordering::Relaxed);
             return Ok(Value::Null);
         }
         let (paused, prior) = {
@@ -121,6 +124,7 @@ impl Desk {
                     }
                 }
             };
+            let dropped = exchange::leftovers::drop_from(&mut index.items, &mut index.lists);
             let references = exchange::beatport::matching::References::from_items(&index.items);
             let choices=self.data.lock().catalog.beatport.clone();
             index.provider_grids=exchange::beatport::project(&mut index.items,&mut index.lists,&choices,&self.lib.list(),true);
@@ -132,7 +136,7 @@ impl Desk {
             progress(1, 1)?;
             let edition = Arc::new(Edition {
                 epoch: self.native.next.fetch_add(1, Ordering::Relaxed) + 1,
-                reader: Reader::Rekordbox, index, references, file, stamp: key, missing, buffer,
+                reader: Reader::Rekordbox, index, references, file, stamp: key, missing, dropped, buffer,
                 known: Default::default(),
             });
             self.install_index(edition, matches!(method, "database" | "native"))?;
@@ -221,7 +225,7 @@ impl Desk {
     ) -> Result<usize> {
         let _writer = self.files.lock();
         let mut data = self.data.lock();
-        let previous_lists = data.catalog.playlists.len();
+        let mut copied = false;
         let mut undo = vec![];
         {
             let mut library = self.lib.entries.write();
@@ -246,6 +250,7 @@ impl Desk {
             }
         }
         let previous_stamps = data.catalog.beatport.stamps.clone();
+        let previous_additions = data.catalog.additions.clone();
         let previous_automatic = data.catalog.beatport.automatic.clone();
         for (k, b) in &bindings {
             if let Some(item) = edition.index.items.get(k)
@@ -275,6 +280,11 @@ impl Desk {
                 volume: edition.reader.volume(),
             }),
         );
+        let reconnected = edition
+            .reader
+            .kind()
+            .filter(|k| data.catalog.removed_sources.remove(k));
+        data.catalog.keep_places(&edition.file, &edition.dropped);
         let paused = data.catalog.source_paused;
         if explicit {
             data.catalog.source_paused = false
@@ -284,10 +294,11 @@ impl Desk {
             if let Some(edit) = copy {
                 data.catalog
                     .list(edit, &self.lib, Some(&edition.index.lists))?;
+                copied = true;
                 count = data
                     .catalog
                     .playlists
-                    .get(previous_lists)
+                    .first()
                     .context("Playlist was not copied")?
                     .ids
                     .len();
@@ -296,14 +307,20 @@ impl Desk {
                     "There are no available local tracks in this playlist."
                 );
             }
-            self.store_collection(self.collection_bytes(&mut data)?)
+            self.store_collection(&mut data)
         })();
         if let Err(e) = result {
             data.catalog.beatport.stamps = previous_stamps;
+            data.catalog.additions = previous_additions;
             data.catalog.beatport.automatic = previous_automatic;
             edition.install(&mut data.catalog, previous);
+            if let Some(kind) = reconnected {
+                data.catalog.removed_sources.insert(kind);
+            }
             data.catalog.source_paused = paused;
-            data.catalog.playlists.truncate(previous_lists);
+            if copied {
+                data.catalog.playlists.remove(0);
+            }
             let mut library = self.lib.entries.write();
             for (id, entry) in undo.into_iter().rev() {
                 if let Some(entry) = entry {
@@ -320,6 +337,8 @@ impl Desk {
         } else {
             *self.native.state.lock() = Some(edition);
         }
+        // Private playlists of a library that just opened cover its files.
+        self.settle_privacy(&mut data);
         self.generation.fetch_add(1, Ordering::Relaxed);
         Ok(count)
     }

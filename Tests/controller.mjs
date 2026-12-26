@@ -68,7 +68,11 @@ export function controllerEvidence(root) {
   const get = (s, n) => lights.get(s * 128 + n);
   const wide = (n) => 128 * get(0xbf, n) + get(0xbf, n + 32);
   assert.equal(lights.size, a.screenCommands);
-  assert.equal(get(0x96, 99), undefined, "Master Cue has no assigned output");
+  assert.equal(
+    get(0x96, 99),
+    0,
+    "Master Cue is off in the initial monitor mix",
+  );
   assert.equal(get(0x96, 5), 127, "Filter light");
   assert.equal(get(0x94, 71), 127, "Beat FX light");
   assert.equal(get(0x9f, 91), 127, "Camelot format");
@@ -235,33 +239,6 @@ export function controllerEvidence(root) {
     worstSampleError: r.worst_absolute_sample_difference,
     hardwareVerified: false,
   };
-}
-
-export function checkControllerPair(role, trial) {
-  const turns = trial.hardware.map((x) => x.packets);
-  const button = (s, n) => [
-    [s, n, 127],
-    [s, n, 0],
-  ];
-  const control = (s, n, x) => [
-    [s, n, x >> 7],
-    [s, n + 32, x & 127],
-  ];
-  const home = button(0x90, 11),
-    other = button(0x91, 11);
-  assert.deepEqual(
-    turns,
-    role === "host"
-      ? [home, control(0xb0, 15, 0), home]
-      : [
-          [...button(0x91, 84), ...control(0xb1, 15, 0)],
-          other,
-          [...control(0xb1, 19, 16383), ...control(0xb1, 15, 8192)],
-          control(0xb1, 19, 0),
-          control(0xb1, 19, 16383),
-          other,
-        ],
-  );
 }
 
 if (import.meta.main) {

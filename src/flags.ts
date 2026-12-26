@@ -1,8 +1,8 @@
-import { send, complain } from "./api";
+import { send, complain, onSettingsChanged } from "./api";
 
 // The table lives in src-tauri/src/flags.rs. See docs/Feature-flags.md.
 export type Flag =
-  "flx" | "asio" | "steamvr" | "beatport_signin" | "stems" | "stage";
+  "flx" | "asio" | "steamvr" | "beatport_signin" | "stems" | "stage" | "agent";
 type Features = {
   kind: "release" | "testing";
   on: Partial<Record<Flag, boolean>>;
@@ -13,8 +13,25 @@ export const on = (flag: Flag) => !!features.on[flag];
 export const buildKind = () => features.kind;
 export const loadFeatures = () =>
   send<Features>("features").then((f) => void (features = f), complain);
+// An agent may change an override: read the list again.
+if (typeof window !== "undefined") onSettingsChanged(() => void loadFeatures());
 
 // Testing builds only: overrides apply at the next start.
+let saving = false;
+async function setFeature(name: Flag, enabled: boolean) {
+  if (saving) return;
+  saving = true;
+  try {
+    await send("feature_set", { name, on: enabled });
+    features.list = features.list.map((f) =>
+      f.name === name ? { ...f, next: enabled } : f,
+    );
+  } catch (error) {
+    complain(error);
+  } finally {
+    saving = false;
+  }
+}
 export const developmentMenu = (): Record<
   string,
   { name: string; selected: boolean; run: () => void }[]
@@ -24,11 +41,7 @@ export const developmentMenu = (): Record<
         Development: features.list.map((f) => ({
           name: f.label + (f.next === on(f.name) ? "" : " · after restart"),
           selected: f.next,
-          run: () =>
-            void send("feature_set", { name: f.name, on: !f.next }).then(
-              () => void (f.next = !f.next),
-              complain,
-            ),
+          run: () => void setFeature(f.name, !f.next),
         })),
       }
     : {};

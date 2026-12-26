@@ -1,11 +1,8 @@
 //! DDJ-FLX10 MIDI Message List E1, AlphaTheta, pp. 1-6.
 //! The table numbers are hexadecimal data bytes. No application preset is read.
 //! Windows sometimes prefixes an endpoint with a device index.
-use super::{Gesture, Key};
-use std::{
-    collections::HashMap,
-    time::{Duration, Instant},
-};
+use super::{Gesture, Instant, Key};
+use std::{collections::HashMap, time::Duration};
 
 pub fn matches_port(label: &str) -> bool {
     let mut name: String = label
@@ -150,8 +147,8 @@ pub fn native(k: &Key, w: &Wire) -> Option<Gesture> {
             95 => "right4",
             112 => "repeatleft",
             113 => "repeatright",
-            97 => "back",
-            98 => "ahead",
+            97 => "left16",
+            98 => "right16",
             // Channel cue and the three independent selector notes.
             84 => "cue",
             57 => "parteq",

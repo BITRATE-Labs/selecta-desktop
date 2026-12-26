@@ -10,7 +10,7 @@
 !endif
 !define OLDAPP "${LOCALROOT}\Programs\Second Rise"
 !define OLDDATA "${LOCALROOT}\Second Rise\Data"
-!define NEWDATA "${LOCALROOT}\Selecta\Data"
+!define NEWDATA "${PROFILE}"
 Var Upgrade
 Var MovedData
 

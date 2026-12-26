@@ -10,6 +10,7 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
+crossbeam-channel.workspace = true
 selecta-room.workspace = true
 selecta-engine.workspace = true
 selecta-desk.workspace = true

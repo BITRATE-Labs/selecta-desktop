@@ -55,9 +55,3 @@ export function peakColor(level: number, channel: boolean) {
           ? "#ffe090"
           : "#a2f6ce";
 }
-export function markerPosition(level: number, horizontal: boolean) {
-  const offset = ((1 - level) * 100).toFixed(3);
-  return horizontal
-    ? "translateX(-" + offset + "%)"
-    : "translateY(" + offset + "%)";
-}

@@ -1,0 +1,62 @@
+.pickupSettings {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.pickupSettings small {
+  color: var(--muted);
+  font-size: 1.25rem;
+}
+dialog .pickupSettings label:not(.check) {
+  display: flex;
+  align-items: center;
+  flex-direction: row;
+  justify-content: space-between;
+  gap: 10px;
+}
+.pickupSettings details label {
+  margin-top: 10px;
+}
+.pickupSettings select {
+  max-width: 62%;
+}
+.firstRun .pickupSettings {
+  margin-block: 4px;
+}
+.firstRun .pickupSettings label {
+  font-weight: 600;
+}
+.rail[data-offset] .cap:not(.ghostCap) {
+  border-color: var(--red);
+}
+.rail .railBase .cap.ghostCap {
+  background: #fe57652e;
+  border: 1px dashed var(--red);
+  box-shadow: none;
+  z-index: 1;
+}
+.rail .railBase .cap.ghostCap:after,
+.rotor > b.ghostPointer:after {
+  background: var(--red);
+}
+.dial[data-offset] .rotor > i {
+  border-color: var(--red);
+}
+.rotor > b.ghostPointer {
+  inset: 1%;
+  pointer-events: none;
+}
+.rotor > b.ghostPointer:after {
+  height: 28%;
+  width: 3px;
+  box-shadow: 0 0 2px black;
+}
+input[type="range"].physicalRange {
+  accent-color: var(--red);
+  background: linear-gradient(
+    to right,
+    transparent calc(var(--physical) - 2px),
+    var(--red) calc(var(--physical) - 2px) calc(var(--physical) + 2px),
+    transparent calc(var(--physical) + 2px)
+  );
+}

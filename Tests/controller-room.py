@@ -29,6 +29,21 @@ def scenario(who):
 started = time.monotonic()
 try:
     for who in ("host", "friend"):
+        # The verifier compares exact samples, so keep the master neutral.
+        (root / who).mkdir()
+        (root / who / "decks.json").write_text(
+            json.dumps(
+                {
+                    "output": {
+                        "compressor": False,
+                        "makeup": 0,
+                        "headroom": 0,
+                        "clip": False,
+                        "rider": False,
+                    }
+                }
+            )
+        )
         p = subprocess.Popen(
             [str(exe), "--lab", str(root / who), scenario(who)], cwd=app
         )
@@ -53,7 +68,7 @@ for who, a in runs.items():
     take = root / who / "Takes" / a["take"]
     subprocess.run(
         [
-            "target/release/replay-check.exe",
+            str(Path("target/release/replay-check.exe").resolve(strict=True)),
             str(app / "Crate"),
             str(take),
             str(take / "replayed.json"),

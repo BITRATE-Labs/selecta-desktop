@@ -13,14 +13,47 @@ type Imported = {
   new: number;
   skipped: number;
   errors: string[];
+  kept?: number;
 };
+
+/** Files whose cues and playlists came along from their older version. */
+export const keptNote = (n = 0) =>
+  n
+    ? "Kept cues for " +
+      n.toLocaleString() +
+      (n === 1 ? " changed file" : " changed files")
+    : "";
 
 export const hasFiles = (data: DataTransfer) => data.types.includes("Files");
 
-function stage(files: File[]) {
+export type PlaylistReview = {
+  ticket: string;
+  package?: { files: number; analysis: number; offline: number };
+  tracks?: {
+    title: string;
+    artist: string;
+    access: "playable" | "preview" | "blocked" | null;
+  }[];
+  lists: {
+    name: string;
+    folder: string[];
+    local: number;
+    references: number;
+    missing: number;
+  }[];
+};
+export async function stagePlaylist(files: File[]) {
+  if (files.length !== 1) throw Error("Drop one playlist file at a time.");
+  return stage<PlaylistReview>(files, true);
+}
+function stage<T = Imported>(files: File[], playlist = false) {
   const post = (
     window as Window & {
-      selectaImportFiles?: (files: File[], ticket: string) => Promise<Imported>;
+      selectaImportFiles?: (
+        files: File[],
+        ticket: string,
+        playlist: boolean,
+      ) => Promise<T>;
     }
   ).selectaImportFiles;
   if (!post)
@@ -35,7 +68,7 @@ function stage(files: File[]) {
     n.toString(16).padStart(2, "0"),
   ).join("");
   // Post synchronously while the native drag data store is readable.
-  return post(files, ticket);
+  return post(files, ticket, playlist);
 }
 
 export async function importDrop(data: DataTransfer) {
@@ -67,6 +100,7 @@ export function dropSummary(result: Imported, message?: string) {
         : n === 1
           ? "Added to library"
           : n + " tracks added to library")) +
+    (result.kept ? " · " + keptNote(result.kept) : "") +
     (skipped ? " · " + skipped + " skipped" : "")
   );
 }
@@ -75,7 +109,11 @@ export function dropSummary(result: Imported, message?: string) {
 // window listener runs. A drop anywhere else only imports the selected files.
 export function useExplorer(
   latest: RefObject<Snapshot | undefined>,
-  put: (i: Side, song: Song) => boolean | undefined,
+  put: (
+    i: Side,
+    song: Song,
+    gesture?: "drop" | "paused",
+  ) => boolean | undefined,
   canLoad: (d: Deck, s: Snapshot) => boolean | undefined,
 ) {
   useEffect(() => {
@@ -118,7 +156,7 @@ export function useExplorer(
     };
   }, []);
   return useCallback(
-    (i: Side, data: DataTransfer, available: boolean) => {
+    (i: Side, data: DataTransfer, available: boolean, align: boolean) => {
       const start = latest.current;
       const deck = start && (start.plan ?? start.view.board).decks[i];
       void importDrop(data)
@@ -142,7 +180,7 @@ export function useExplorer(
             return;
           }
           if (
-            put(i, result.first) &&
+            put(i, result.first, align ? "drop" : "paused") &&
             (result.ids.length > 1 || result.skipped || result.errors.length)
           ) {
             complain(dropSummary(result) + " · First track to deck " + (i + 1));

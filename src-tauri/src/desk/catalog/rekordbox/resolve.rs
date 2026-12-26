@@ -104,7 +104,15 @@ impl Desk {
             exchange::stamp(path)? == stamp,
             "Track changed while reading its markers"
         );
-        let _select = self.native.resolving.lock();
+        // Serato writes each cue into the file. Its older version may have the
+        // DJ's own cues, which must be here for this load.
+        let changed = Entry::clone(&row);
+        let new = self.lib.lookup(row.id).is_err()
+            || self.data.lock().catalog.replaced().contains_key(&row.id);
+        if new {
+            self.listen_now(&[row.clone()], false, &|| true, |_, _| Ok(()))?;
+        }
+        let select = self.native.resolving.lock();
         self.native.by_epoch(epoch)?;
         let mut bindings = {
             let data = self.data.lock();
@@ -134,6 +142,20 @@ impl Desk {
             edition.missing,
         );
         self.commit_index(edition, bindings, linked, vec![row], false, None)?;
+        drop(select);
+        if new {
+            let kept = self.follow_sounds(sounds::Arrival {
+                files: vec![changed],
+                new: HashSet::from([id]),
+                unasked: false,
+            });
+            match kept {
+                Ok(0) => (),
+                Ok(n) => self.warn(sounds::kept_line(n)),
+                // The track is here. The background reader tries again.
+                Err(e) => self.warn(format!("Could not save your library. {e}")),
+            }
+        }
         Ok(json!(self.lib.lookup(id)?))
     }
 }
@@ -253,20 +275,24 @@ impl Desk {
         };
         let before = s.planned().decks[side];
         ensure!(
-            !before.playing && !before.holding && !before.jog.moving() && before.rev == rev,
+            (!before.playing || v["replace"] == true || (v["smart"] == true && before.fader == 0.))
+                && !before.holding
+                && !before.jog.moving()
+                && before.rev == rev,
             "The deck changed. Pause it and choose the track again."
         );
         let ticket = self.serial.fetch_add(1, Ordering::Relaxed);
         let mut pending = self.native.pending.lock();
         ensure!(
-            v["emptyOnly"] != true
-                || (before.id == Id::default()
+            (v["emptyOnly"] != true && v["smart"] != true && v["replace"] != true)
+                || ((v["emptyOnly"] != true || before.id == Id::default())
                     && pending[side].is_none()
                     && (!self.audio.input_enabled(side)
                         || self.audio.local.lock().input[side] != 1)),
             "This deck is occupied"
         );
         pending[side] = Some(ticket);
+        self.drop_copy(side);
         Ok(Reservation {
             side,
             before: rev,
@@ -292,7 +318,10 @@ impl Desk {
         self.native.by_epoch(field(v, "epoch")?)?;
         let d = s.planned().decks[side];
         ensure!(
-            !d.playing && !d.holding && !d.jog.moving() && d.rev == before,
+            (!d.playing || v["replace"] == true || (v["smart"] == true && d.fader == 0.))
+                && !d.holding
+                && !d.jog.moving()
+                && d.rev == before,
             "The deck changed. Choose the track again."
         );
         let approval = v["allowRoom"]
@@ -301,8 +330,12 @@ impl Desk {
         let mut change = Change::new(side, Op::Select, 0.);
         change.id = row.id;
         change.empty_only = v["emptyOnly"] == true;
+        change.smart_before = (v["smart"] == true).then_some(before);
+        change.replace_before = (v["replace"] == true).then_some(before);
+        change.mute_on_load = v["muteOnLoad"] == true;
+        change.start_at_zero = v["startAtZero"] == true;
         change.marks = Some(row.marks);
-        self.submit_control(s, change, approval)?;
-        Ok(Value::Null)
+        self.smart_load(v, || self.submit_control(s, change, approval))?;
+        Ok(json!(row.id))
     }
 }

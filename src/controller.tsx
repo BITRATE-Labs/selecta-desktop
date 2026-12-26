@@ -1,3 +1,4 @@
+import { PhysicalRange } from "./physical";
 import { useRef, useEffect, useState } from "react";
 import {
   act,
@@ -7,6 +8,7 @@ import {
   type Snapshot,
   letter,
 } from "./api";
+import { useVisibleSides } from "./deck-count";
 import { MidiPorts } from "./midi-ports";
 import { Icon } from "./icons";
 import { SendParts, partNames } from "./track-parts";
@@ -29,12 +31,13 @@ export const beatNames = [
 export const lengths = ["1/16", "1/8", "1/4", "1/2", "1", "2", "4", "8", "16"];
 
 export function BeatFx({ s }: { s: Snapshot }) {
+  const visible = useVisibleSides();
   const ref = useRef<HTMLDivElement>(null);
   const {
     decks,
     beat_fx: fx = {
       effect: 1,
-      target: 4,
+      target: decks.length,
       on: false,
       step: 4,
       depth: 0.5,
@@ -43,11 +46,11 @@ export function BeatFx({ s }: { s: Snapshot }) {
   } = s.view.board;
   const effect = beatNames[fx.effect],
     target =
-      fx.target === 4
+      fx.target === decks.length
         ? "Master"
-        : fx.target === 5
+        : fx.target === decks.length + 1
           ? "Sampler"
-          : fx.target === 6
+          : fx.target === decks.length + 2
             ? "Mic"
             : "Deck " + letter(fx.target);
   const change = (op: string, value = 0) =>
@@ -151,20 +154,23 @@ export function BeatFx({ s }: { s: Snapshot }) {
                 }
               >
                 {[
-                  "Deck 1",
-                  "Deck 2",
-                  "Deck 3",
-                  "Deck 4",
+                  ...decks.map((_, i) => "Deck " + letter(i)),
                   "Master",
                   "Sampler",
-                  ...(s.audio.choice.asio?.mic != null || fx.target === 6
+                  ...(s.audio.choice.microphone ||
+                  s.audio.choice.asio?.mic != null ||
+                  fx.target === decks.length + 2
                     ? ["Mic"]
                     : []),
-                ].map((n, i) => (
-                  <option key={n} value={i}>
-                    {n}
-                  </option>
-                ))}
+                ].map((n, i) =>
+                  i >= decks.length ||
+                  visible.some((side) => side === i) ||
+                  fx.target === i ? (
+                    <option key={n} value={i}>
+                      {n}
+                    </option>
+                  ) : null,
+                )}
               </select>
             </label>
           </div>
@@ -197,7 +203,8 @@ export function BeatFx({ s }: { s: Snapshot }) {
           </div>
           <label className="depth">
             Depth
-            <input
+            <PhysicalRange
+              target="mix.beatdepth"
               type="range"
               aria-label="Beat effect depth"
               min={0}
@@ -291,7 +298,24 @@ export function ControllerProfile({
             Time remaining
           </label>
         )}
+        {profile.model === "FLX10" && (
+          <label className="check">
+            <input
+              type="checkbox"
+              data-id="flx-media"
+              disabled={!settings.automatic || !settings.feedback}
+              checked={settings.jog_media}
+              onChange={(e) => change({ jog_media: e.target.checked })}
+            />
+            Waveforms &amp; cover art (beta)
+          </label>
+        )}
       </fieldset>
+      {settings.jog_media &&
+        profile.screen_error &&
+        profile.model === "FLX10" && (
+          <p className="bad">Jog screens unavailable. Retrying.</p>
+        )}
       {profile.notice && <p className="bad">{profile.notice}</p>}
       <details>
         <summary>Controller setup and jog sensitivity</summary>
@@ -401,8 +425,8 @@ export function ControllerProfile({
         )}
         <small>
           Higher counts make the wheel less sensitive. The starting value of
-          3600 is an estimate. Measure while paused offline. One full turn
-          should move 1.8 seconds at normal speed.
+          3600 is an estimate. One full turn should move 1.8 seconds at normal
+          speed.
         </small>
       </details>
       {!turn && <MidiPorts m={m} onApply={onPorts} />}

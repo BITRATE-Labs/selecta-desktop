@@ -46,6 +46,14 @@ test("the first sealed reply has the size the relay expects", () => {
   assert.match(text(r.reason), /rejected|authentication/i);
 });
 
+test("a picture the room has not sent is empty", () => {
+  const e = ear();
+  assert.equal(e.picture(bytes("ab".repeat(32))).length, 0);
+  e.open(bytes("0123-4567-89ab-cdef-ghjk"), bytes(""), 48000);
+  assert.equal(e.picture(bytes("ab".repeat(32))).length, 0);
+  assert.equal(e.picture(bytes("?")).length, 0);
+});
+
 test("silence before joining, at the device rate", () => {
   const e = ear();
   e.open(bytes("0123-4567-89ab-cdef-ghjk"), bytes(""), 44100);
@@ -83,6 +91,12 @@ test("a public listing dials its published room; a listener can't act before it 
 
 test("a listed room from another protocol version says why", () => {
   const e = ear();
-  assert.match(text(e.problem(bytes("3.0-0"))), /newer app/);
+  assert.equal(text(e.problem(bytes("2.13-13"))), "");
+  assert.match(text(e.problem(bytes("2.12-11"))), /older format/);
+  assert.match(text(e.problem(bytes("2.10-10"))), /older format/);
+  assert.equal(
+    text(e.problem(bytes("3.0-0"))),
+    "This page is out of date. Reload to update.",
+  );
   assert.match(text(e.problem(bytes(""))), /./);
 });

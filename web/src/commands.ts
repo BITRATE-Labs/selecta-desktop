@@ -1,3 +1,4 @@
+import type { PickupPreferences } from "../../src/api";
 // The command table (rows of ../PARITY.md) and the commands the page answers
 // itself. Kept apart from tauri.ts so web/test can check them in Node.
 export type Kind = "desk" | "page" | "later" | "never";
@@ -13,6 +14,31 @@ export function readTable(markdown: string) {
   return rows;
 }
 
+/** Every command the desktop answers, from the sources of `desk.rs` and `main.rs`. */
+export function desktopCommands(desk: string, main: string) {
+  const names = new Set<string>();
+  // Desk::command's match arms: `"a" | "b" if guard =>`, over several lines.
+  const body = desk.slice(
+    desk.indexOf("match cmd {"),
+    desk.indexOf('_ => return Err(anyhow!("Unknown operation"))'),
+  );
+  for (const m of body.matchAll(
+    /^\s+\|?\s*("[a-z_]+"(?:\s*\|\s*"[a-z_]+")*)\s*(?:\||if\b|=>)/gm,
+  ))
+    for (const n of m[1].matchAll(/"([a-z_]+)"/g)) names.add(n[1]);
+  // A guard such as `if self.qa == "friend"` is not a command.
+  names.delete("friend");
+  // main.rs: direct Tauri commands and the requests it answers itself.
+  const handler = /generate_handler!\[([^\]]+)\]/.exec(main)![1];
+  for (const n of handler.split(","))
+    names.add(n.trim().replace("caption::", ""));
+  names.delete("request");
+  for (const m of main.matchAll(/req\["cmd"\] == "([a-z_]+)"/g))
+    names.add(m[1]);
+  for (const m of main.matchAll(/Some\("(qa_[a-z_]+)"\)/g)) names.add(m[1]);
+  return names;
+}
+
 /** `| \`menu item\` | \`command\` |` rows: what each menu item leads to. */
 export function readMenu(markdown: string) {
   const items = new Map<string, string>();
@@ -23,8 +49,17 @@ export function readMenu(markdown: string) {
   return items;
 }
 
-// Your own music needs Workers and the DOM; tauri.ts fills these in.
+// The browser installs these handlers when the desk starts.
+export const midi: {
+  read?: () => PickupPreferences;
+  write?: (value: PickupPreferences) => Promise<void>;
+} = {};
+export const outputs: {
+  refresh?: (choose: boolean) => Promise<void>;
+  open?: (choice: import("../../src/api").Choice) => Promise<void>;
+} = {};
 export const music: {
+  cover?: (id: string) => Promise<string | null>;
   import?: (o: { nested?: boolean; analyze?: boolean }) => Promise<unknown>;
   cancel?: () => void;
 } = {};
@@ -32,10 +67,19 @@ export const music: {
 // Each has a `page` row in PARITY.md.
 export const page: Record<string, (args: Record<string, unknown>) => unknown> =
   {
+    audio_devices: (args) =>
+      outputs.refresh!((args.req as { choose?: boolean }).choose === true),
+    audio: (args) =>
+      outputs.open!(
+        (args.req as { choice: import("../../src/api").Choice }).choice,
+      ),
+    midi: () => ({ pickup: midi.read!() }),
+    midi_pickup: (args) => midi.write!(args.req as PickupPreferences),
     // A folder picked (or its files, where the browser can't remember a
     // folder), read here, never uploaded.
     import: (args) => music.import!(args.req as { nested?: boolean }),
     cancel_import: () => void music.cancel?.(),
+    cover: (args) => music.cover!((args.req as { id: string }).id),
     log: (args) => {
       const req = args.req as { action?: string; text?: string };
       if (req.action === "crashed") return false;

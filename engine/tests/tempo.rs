@@ -1,6 +1,31 @@
 use selecta_engine::*;
 use std::sync::Arc;
 
+#[test]
+fn live_load_opener_is_ready_at_zero_without_moving_the_saved_cue() {
+    let mut b = Board::default();
+    let mut select = Change::select(
+        0,
+        Id([7; 32]),
+        Marks {
+            bpm: 174.,
+            cue: 1_064_208.,
+            ..Default::default()
+        },
+        1,
+    );
+    select.start_at_zero = true;
+    b.apply(Actor::Solo, select).unwrap();
+    let ready = Change::new(0, Op::Ready, 5_000_000.).on(&b.decks[0]);
+    b.apply(Actor::System, ready).unwrap();
+    assert_eq!(b.decks[0].pos, 0.);
+    assert_eq!(b.decks[0].marks.cue, 1_064_208.);
+    act(&mut b, 0, Op::Play, 1.);
+    assert_eq!(b.decks[0].pos, 0.);
+    load(&mut b, 1, 174., false);
+    assert_eq!(b.decks[1].pos, 50521.);
+}
+
 fn load(b: &mut Board, i: usize, bpm: f64, sync: bool) {
     let seq = b.decks[i].rev + 1;
     let mut c = Change::select(
@@ -153,6 +178,50 @@ fn queued_master_handoff_preserves_both_wide_endpoints() {
         for invalid in [-0.1, 720.1, f64::NAN] {
             queued.event.board.decks[0].held_bpm = Some(invalid);
             assert!(queued.validate().is_err());
+        }
+    }
+}
+
+#[test]
+fn waveform_release_keeps_the_rendered_frame_and_clears_velocity() {
+    for playing in [false, true] {
+        for (op, value) in [(Op::Scrub, 7.), (Op::Scrub, -7.), (Op::ScrubTo, 77777.)] {
+            let mut b = Board::default();
+            load(&mut b, 0, 174., false);
+            if playing {
+                act(&mut b, 0, Op::Play, 1.);
+            }
+            let starts = b.decks[0].starts;
+            act(&mut b, 0, op, value);
+            b.advance(719);
+            let rendered = b.decks[0].pos;
+            assert!(b.decks[0].jog.pointer);
+            act(&mut b, 0, Op::EndScrub, 0.);
+            assert_eq!(b.decks[0].pos, rendered);
+            assert!(b.decks[0].jog.empty());
+            assert_eq!(b.decks[0].playing, playing);
+            assert_eq!(b.decks[0].starts, starts);
+            b.advance(4800);
+            assert_eq!(b.decks[0].pos, rendered + if playing { 4800. } else { 0. });
+        }
+    }
+}
+
+#[test]
+fn synced_pointer_release_chooses_the_nearest_phase_on_either_side_of_the_beat() {
+    for fraction in [-0.51, -0.49, -0.02, 0., 0.02, 0.49, 0.51] {
+        for elapsed in [0, 240, 960, 3800] {
+            let mut b = pair();
+            act(&mut b, 1, Op::Scrub, 0.);
+            b.advance(elapsed);
+            let base = phase(&b, 2) + 3.;
+            let d = &mut b.decks[1];
+            let step = beat(d.marks.bpm);
+            d.pos = d.marks.grid + (base + fraction) * step;
+            let master = b.decks[2].pos;
+            act(&mut b, 1, Op::EndScrub, 0.);
+            assert_eq!(b.decks[2].pos, master);
+            assert!((phase(&b, 1) - base - fraction.round()).abs() < 1e-7);
         }
     }
 }
@@ -412,6 +481,8 @@ fn synced_marker_jump_never_lands_after_the_attack() {
             assert_eq!(b.decks[2].pos, original);
             if target == 0. {
                 assert_eq!(landed, 0.);
+                assert!(!b.decks[1].sync);
+                assert_eq!(b.bpm(1), 174.);
             } else {
                 aligned(&b);
             }
@@ -448,8 +519,37 @@ fn zero_lock_is_a_latch_not_an_override_of_the_shared_clock() {
 }
 
 #[test]
-fn align_honors_two_chosen_markers_and_never_starts_a_deck() {
+fn align_moves_the_second_deck_even_when_it_is_the_tempo_master() {
     let mut b = pair();
+    let anchor = b.decks[1];
+    let old = b.decks[2];
+    let mut m = Change::new(2, Op::AlignPoint, 170_000.).on(&old);
+    m.align = Some(Alignment {
+        leader: 1,
+        id: anchor.id,
+        rev: anchor.rev,
+        at: 110_000.,
+    });
+    b.apply(Actor::Solo, m).unwrap();
+    assert_eq!(b.tempo_master, Some(2));
+    assert_eq!(b.decks[1], anchor);
+    assert_ne!(old.pos, b.decks[2].pos);
+    assert_eq!(old.starts, b.decks[2].starts);
+    aligned(&b);
+    let raw = 170_000. - (110_000. - anchor.pos) * b.speed(2) / b.speed(1);
+    assert!((b.decks[2].pos - raw).abs() <= beat(old.marks.bpm) / 2.);
+    let aligned = b.decks;
+    for invalid in [2, DECKS, usize::MAX] {
+        m.align.as_mut().unwrap().leader = invalid;
+        assert!(b.apply(Actor::Solo, m).is_err());
+        assert_eq!(b.decks, aligned);
+    }
+}
+
+#[test]
+fn align_matches_reference_transport_and_preserves_the_chosen_markers() {
+    let mut b = pair();
+    act(&mut b, 1, Op::Sync, 0.);
     let source = b.decks[2];
     let starts = b.decks[1].starts;
     let mut m = Change::new(1, Op::AlignPoint, 170000.).on(&b.decks[1]);
@@ -467,8 +567,19 @@ fn align_honors_two_chosen_markers_and_never_starts_a_deck() {
     );
     assert_eq!(b.decks[2].pos, source.pos);
     act(&mut b, 1, Op::Pause, 0.);
-    assert!(b.apply(Actor::Solo, m).is_err());
+    b.apply(Actor::Solo, m).unwrap();
+    assert!(b.decks[1].playing);
+    assert_eq!(b.decks[1].starts, starts + 1);
+    assert!(
+        ((170000. - b.decks[1].pos) / b.speed(1) - (110000. - source.pos) / b.speed(2)).abs()
+            < 1e-6
+    );
+    act(&mut b, 2, Op::Pause, 0.);
+    let reference = b.decks[2];
+    b.apply(Actor::Solo, m).unwrap();
     assert!(!b.decks[1].playing);
+    assert_eq!(b.decks[2], reference);
+    assert_eq!(b.decks[1].starts, starts + 1);
     m.align.as_mut().unwrap().rev += 1;
     assert!(b.apply(Actor::Solo, m).is_err());
 }
@@ -493,7 +604,7 @@ fn loop_start_survives_a_beat_jump_until_the_end_is_set() {
 }
 
 #[test]
-fn eject_is_explicit_solo_only_preserves_levels_and_cannot_target_a_newer_edit() {
+fn eject_is_explicit_owner_only_preserves_levels_and_cannot_target_a_newer_edit() {
     let mut b = pair();
     act(&mut b, 2, Op::Low, 0.45);
     let old = b.decks[2];
@@ -523,4 +634,254 @@ fn eject_is_explicit_solo_only_preserves_levels_and_cannot_target_a_newer_edit()
     assert_eq!(b.bpm(1), tempo);
     act(&mut b, 2, Op::Unload, 0.);
     assert!(!b.decks[2].ready());
+}
+
+#[test]
+fn a_dj_in_a_room_ejects_only_their_own_paused_deck() {
+    let mut b = pair();
+    b.decks[2].owner = Some(Actor::Dj(1));
+    b.decks[2].playing = true;
+    let live = Change::new(2, Op::Unload, 1.).on(&b.decks[2]);
+    assert!(b.apply(Actor::Dj(1), live).is_err(), "never a playing deck");
+    b.decks[2].playing = false;
+    let eject = Change::new(2, Op::Unload, 0.).on(&b.decks[2]);
+    for other in [Actor::Dj(2), Actor::Solo] {
+        assert!(b.apply(other, eject).is_err());
+        assert!(b.apply_shared(other, eject).is_err());
+    }
+    b.apply(Actor::Dj(1), eject).unwrap();
+    assert_eq!((b.decks[2].id, b.decks[2].owner), (Id::default(), None));
+}
+
+#[test]
+fn muted_select_is_opt_in_on_empty_and_stopped_decks_and_persists_through_ready() {
+    for (empty, smart) in [(true, false), (false, false), (false, true)] {
+        for mute in [false, true] {
+            let mut b = Board::default();
+            if !empty {
+                load(&mut b, 0, 174., false);
+            }
+            act(&mut b, 0, Op::Fader, 0.75);
+            act(&mut b, 0, Op::Trim, 1.25);
+            act(&mut b, 1, Op::Fader, 0.5);
+            let before = b.decks[0].rev;
+            let mut c = Change::select(0, Id([42; 32]), Marks::default(), before + 1);
+            c.empty_only = empty;
+            c.smart_before = smart.then_some(before);
+            c.mute_on_load = mute;
+            b.apply(Actor::Solo, c).unwrap();
+            let expected = if mute { 0. } else { 0.75 };
+            assert_eq!(b.decks[0].fader, expected);
+            b.apply(
+                Actor::System,
+                Change::new(0, Op::Ready, 480_000.).on(&b.decks[0]),
+            )
+            .unwrap();
+            assert_eq!(b.decks[0].fader, expected);
+            assert_eq!(b.decks[0].trim, 1.25);
+            assert_eq!(b.decks[1].fader, 0.5);
+            assert!(!b.decks[0].playing);
+        }
+    }
+}
+
+#[test]
+fn mute_on_load_never_authorizes_replacing_audible_or_stale_decks() {
+    let mut b = Board::default();
+    load(&mut b, 0, 174., false);
+    act(&mut b, 0, Op::Fader, 0.75);
+    let mut c = Change::select(0, Id([42; 32]), Marks::default(), 2);
+    c.mute_on_load = true;
+    c.smart_before = Some(0);
+    assert!(b.apply(Actor::Solo, c).is_err());
+    assert_eq!(b.decks[0].fader, 0.75);
+    act(&mut b, 0, Op::Play, 1.);
+    for smart in [None, Some(1)] {
+        c.smart_before = smart;
+        assert!(b.apply(Actor::Solo, c).is_err());
+        assert!(b.decks[0].playing);
+        assert_eq!(b.decks[0].fader, 0.75);
+    }
+}
+
+#[test]
+fn confirmed_live_load_is_bound_to_one_playing_revision_and_preserves_or_mutes_the_fader() {
+    for mute in [false, true] {
+        let mut b = Board::default();
+        load(&mut b, 0, 174., false);
+        act(&mut b, 0, Op::Fader, 0.75);
+        act(&mut b, 0, Op::Play, 1.);
+        let mut c = Change::select(0, Id([42; 32]), Marks::default(), 2);
+        c.replace_before = Some(0);
+        c.mute_on_load = mute;
+        assert!(b.apply(Actor::Solo, c).is_err());
+        assert!(b.decks[0].playing);
+        assert_eq!(b.decks[0].fader, 0.75);
+        c.replace_before = Some(1);
+        b.apply(Actor::Solo, c).unwrap();
+        assert!(!b.decks[0].playing);
+        assert_eq!(b.decks[0].fader, if mute { 0. } else { 0.75 });
+        assert_eq!(b.decks[0].id, c.id);
+        c.rev = 3;
+        assert!(b.apply(Actor::Solo, c).is_err());
+    }
+}
+
+#[test]
+fn smart_load_checks_the_actual_fader_and_revision_at_commit() {
+    let mut b = Board::default();
+    load(&mut b, 0, 174., false);
+    act(&mut b, 0, Op::Play, 1.);
+    act(&mut b, 0, Op::Fader, 0.);
+    let mut c = Change::select(0, Id([42; 32]), Marks::default(), 2);
+    assert!(b.apply(Actor::Solo, c).is_err());
+    c.smart_before = Some(1);
+    act(&mut b, 0, Op::Fader, 0.001);
+    assert!(b.apply(Actor::Solo, c).is_err());
+    assert!(b.decks[0].playing);
+    act(&mut b, 0, Op::Fader, 0.);
+    b.apply(Actor::Solo, c).unwrap();
+    assert!(!b.decks[0].playing);
+    assert_eq!(b.decks[0].fader, 0.);
+    c.rev = 3;
+    assert!(b.apply(Actor::Solo, c).is_err());
+}
+
+#[test]
+fn room_snap_moves_only_the_djs_own_target() {
+    let mut b = pair();
+    b.decks[1].owner = Some(Actor::Dj(1));
+    b.decks[2].owner = Some(Actor::Dj(2));
+    let source = b.decks[2];
+    let mut m = Change::new(1, Op::AlignPoint, 170000.).on(&b.decks[1]);
+    m.align = Some(Alignment {
+        leader: 2,
+        id: source.id,
+        rev: source.rev,
+        at: 110000.,
+    });
+    assert!(b.apply(Actor::Dj(2), m).is_err());
+    b.apply(Actor::Dj(1), m).unwrap();
+    assert_eq!(source, b.decks[2]);
+    aligned(&b);
+}
+
+#[test]
+fn raw_and_precorrected_align_share_the_same_final_beat() {
+    for error in [-480., 480.] {
+        let mut b = pair();
+        let source = b.decks[2];
+        let target = b.decks[1];
+        let at = source.marks.grid + 6.25 * beat(source.marks.bpm);
+        let exact = target.marks.grid + 9.25 * beat(target.marks.bpm);
+        act(&mut b, 1, Op::Pause, 0.);
+        let mut m = Change::new(1, Op::AlignPoint, exact + error).on(&target);
+        m.align = Some(Alignment {
+            leader: 2,
+            id: source.id,
+            rev: source.rev,
+            at,
+        });
+        let mut smart = b;
+        b.apply(Actor::Solo, m).unwrap();
+        m.value = exact;
+        smart.apply(Actor::Solo, m).unwrap();
+        assert!((b.decks[1].pos - smart.decks[1].pos).abs() < 1e-6);
+        assert_eq!(b.decks[2], source);
+        assert_eq!(b.decks[1].marks, target.marks);
+        assert!(b.decks[1].playing && b.decks[1].follows(1));
+        assert_eq!(b.decks[1].starts, target.starts + 1);
+    }
+}
+
+#[test]
+fn aligning_master_keeps_the_reference_and_other_followers_in_phase() {
+    let mut b = pair();
+    load(&mut b, 0, 174., true);
+    act(&mut b, 0, Op::Play, 1.);
+    let source = b.decks[1];
+    let step = beat(b.decks[2].marks.bpm);
+    let pos = b.decks[2].pos;
+    let mut m = Change::new(2, Op::AlignPoint, pos + 2.5 * step).on(&b.decks[2]);
+    m.align = Some(Alignment {
+        leader: 1,
+        id: source.id,
+        rev: source.rev,
+        at: source.pos,
+    });
+    b.apply(Actor::Solo, m).unwrap();
+    assert_eq!(b.decks[1], source);
+    assert!((b.decks[2].pos - pos - 2. * step).abs() < 1e-6);
+    let gap = phase(&b, 0) - phase(&b, 2);
+    assert!((gap - gap.round()).abs() < 1e-7);
+    aligned(&b);
+}
+
+#[test]
+fn dropped_track_starts_once_in_sync_at_the_existing_fader_even_after_dispatch_delay() {
+    for level in [0., 0.43, 1.] {
+        let mut b = Board::default();
+        load(&mut b, 2, 174., true);
+        act(&mut b, 2, Op::Play, 1.);
+        load(&mut b, 1, 170., false);
+        act(&mut b, 1, Op::Fader, level);
+        let mut sync = Change::new(1, Op::Sync, 4.).on(&b.decks[1]);
+        sync.source_rev = Some(b.decks[2].rev);
+        b.apply(Actor::Solo, sync).unwrap();
+        assert!(!b.decks[1].playing);
+        let lead = b.decks[2];
+        let at = lead.marks.grid + 9. * beat(174.);
+        let target = b.decks[1].marks.grid + 11. * beat(170.);
+        // The imported cue sits just after the phase-corrected drop.
+        let cue = target + 0.1 * beat(170.);
+        b.decks[1].marks.cue = cue;
+        b.decks[1].pos = cue;
+        let mut m = Change::new(1, Op::AlignPoint, target).on(&b.decks[1]);
+        m.align = Some(Alignment {
+            leader: 2,
+            id: lead.id,
+            rev: lead.rev,
+            at,
+        });
+        let mut moved = b;
+        moved.decks[1].pos += 1.;
+        assert!(moved.apply(Actor::Solo, m).is_err());
+        b.advance(4173);
+        let reference = b.decks[2];
+        b.apply(Actor::Solo, m).unwrap();
+        assert_eq!(b.decks[2], reference);
+        assert!(b.decks[1].playing && b.decks[1].follows(1));
+        assert_eq!(b.decks[1].marks.cue, cue);
+        assert_eq!(b.decks[1].fader, level as f32);
+        aligned(&b);
+        b.advance((at - reference.pos).round() as u64);
+        assert!((b.decks[1].pos - target).abs() < 1.);
+        assert!((b.decks[2].pos - at).abs() < 1.);
+    }
+}
+
+#[test]
+fn play_after_the_end_restarts_at_frame_zero_even_when_synced() {
+    for sync in [false, true] {
+        let mut b = Board::default();
+        load(&mut b, 0, 174., true);
+        load(&mut b, 1, 174., sync);
+        act(&mut b, 1, Op::Play, 1.);
+        b.advance(300_000);
+        assert_eq!(b.decks[1].pos, 250_000.);
+        act(&mut b, 0, Op::Play, 1.);
+        b.advance(3000);
+        let other = b.decks[0].pos;
+        act(&mut b, 1, Op::Play, 1.);
+        assert_eq!(b.decks[1].pos, 0.);
+        assert_eq!(b.decks[0].pos, other);
+        assert_eq!(b.decks[1].starts, 2);
+        assert!(b.decks[1].playing);
+        assert_eq!(b.decks[1].marks.cue, 50521.);
+        b.advance(300);
+        act(&mut b, 1, Op::Pause, 0.);
+        let paused = b.decks[1].pos;
+        act(&mut b, 1, Op::Play, 1.);
+        assert!(b.decks[1].pos >= paused);
+    }
 }

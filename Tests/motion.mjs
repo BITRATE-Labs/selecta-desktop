@@ -5,6 +5,8 @@ import {
   atScreen,
   position,
   firstAfter,
+  reachAfter,
+  readingTime,
 } from "../src/transport-view.ts";
 import { DeskRefresh } from "../src/desk-view.ts";
 import { chase, SCRUB_MAX, SCRUB_MULTIPLIER } from "../src/scratch.ts";
@@ -32,6 +34,27 @@ const tick = (at, changes = {}) => ({
   decks: [{ ...head, pos: head.pos + at, ...changes }],
 });
 const a = anchor(undefined, tick(0), 100);
+// A window that reads every 4 ms answer 160 ms late, as on a slow laptop, must
+// keep the waveform moving and in place instead of stopping it.
+{
+  let frame;
+  for (let sent = 0; sent < 3000; sent += 200) {
+    const read = readingTime(sent, sent + 160, 4);
+    const reach = reachAfter(frame, sent + 160 - read);
+    frame = anchor(frame, tick((sent + 2) * 48), read, reach);
+    // Until the next answer is read, 200 ms later.
+    for (const t of [sent + 170, sent + 359])
+      assert.equal(atScreen(frame, wave, t), 48000 + t * 48);
+  }
+  // Prompt reports bring the short limit back, and it never runs away.
+  for (let n = 0; n < 200; n++)
+    frame = { ...frame, reach: reachAfter(frame, 1) };
+  assert.ok(frame.reach < 183);
+  assert.equal(reachAfter(frame, 9000), 980);
+  assert.equal(readingTime(100, 260, 90), undefined, "a slow desk is vague");
+  assert.equal(readingTime(100, 260), undefined, "unknown answer time");
+  assert.equal(readingTime(100, 120), 110);
+}
 const b = anchor(a, tick(960), 120);
 assert.equal(
   atScreen(b, wave, 115),
@@ -49,6 +72,18 @@ assert.equal(atScreen(b, { ...wave, rev: 3 }, 130), 831);
 assert.equal(atScreen(b, { ...wave, id: "new" }, 130), 831);
 assert.equal(atScreen(b, { ...wave, length: 49000 }, 125), 49000);
 assert.equal(anchor(b, tick(960), 180).when, 120);
+// A busy worker can receive multiple mixer reports before painting a frame
+// whose timestamp predates those reports. At 4 beats, 180 BPM and 1920 px,
+// snapping ahead by 10 ms shifts the whole lane by 14.4 px.
+const burst = anchor(b, tick(1440), 130);
+assert.equal(atScreen(burst, wave, 115), 48720, "retain continuous playback");
+assert.equal(atScreen(burst, wave, 125), 49200, "advance a full 10 ms");
+const largeBlock = anchor(a, tick(1920), 140);
+assert.equal(atScreen(largeBlock, wave, 110), 48480, "40 ms mixer block");
+const seek = anchor(b, tick(960, { pos: 12000 }), 121);
+assert.equal(atScreen(seek, wave, 115), 12000, "seek at the same mixer frame");
+const resumed = anchor(seek, tick(1440, { pos: 12480 }), 130);
+assert.equal(atScreen(resumed, wave, 105), 12000, "never rewind past a seek");
 assert.equal(
   anchor(b, tick(960 + 480), 500).when,
   500,
@@ -123,8 +158,17 @@ sample.record[0] = 1024;
 assert(change(33)); // remaining time has crossed a second
 sample.view.board.decks[0].pos += 32;
 assert(!change(66));
-assert(!change(125));
-assert(change(150));
+// An open mic, on air or off, is no change to the desk.
+sample.audio = { mic_peak: 0.01, local: { mic: 0 } };
+assert(change(67));
+sample.audio.mic_peak = 0.02;
+assert(!change(99));
+sample.audio.local.mic = 1;
+assert(change(100));
+delete sample.audio;
+assert(change(101));
+assert(!change(215));
+assert(change(216));
 sample.view.board.decks[0].fader = 0.6;
 assert(change(160));
 sample.view.phones.cue[0] = true;
@@ -141,6 +185,33 @@ assert(change(200));
 assert(!change(4000));
 sample.view.board.decks[0].pos++;
 assert(change(4001));
+// A room counts bytes on every snapshot. That alone is no reason to draw the
+// whole window again, but the counts may not go stale either.
+sample.room = {
+  online: true,
+  rtt_ms: 1,
+  group: {
+    sent: 0,
+    received: 0,
+    buffer_ms: 90,
+    correction: 0,
+    people: [{ name: "One", rtt_ms: 1 }],
+    decks: [{ available: [0, 1], focus: 0, prepared: 1, waiting: true }, null],
+  },
+};
+assert(change(4002));
+sample.room.group.sent += 900;
+sample.room.group.buffer_ms = 88;
+sample.room.group.decks[0].available[1] = 2;
+sample.room.group.people[0].rtt_ms = 2;
+assert(!change(4003));
+sample.room.group.decks[0].waiting = false;
+assert(change(4004));
+sample.room.online = false;
+assert(change(4005));
+assert(change(4125));
+delete sample.room;
+assert(change(4126));
 sample.review = { key: "one", cursor: 0, playing: false, seeks: 1 };
 sample.view.board.decks[0].playing = true;
 assert(change(4010));
@@ -223,6 +294,66 @@ for (const fault of [
   assert.equal(edge.owed, -1000);
   edge.drag(500);
   assert.equal(edge.owed, 500 * fpp - 1000);
+
+  // The track keeps playing between pointer-down and the drag threshold.
+  // A 4 ms dispatch delay also lets the previous speed run into each tick.
+  const playing = chase(head.pos, wave.length, fpp, 48000);
+  playing.drag(40);
+  let actual = head.pos + 80 * 48,
+    previous = 1;
+  for (let t = 0; t < 24; t++) {
+    const report = anchor(
+      undefined,
+      tick(t * 768, {
+        pos: actual - previous * 48 * 3,
+        speed: previous,
+        remaining: t ? 4000 : 0,
+      }),
+      100 + t * 16 - 3,
+    );
+    const rendered = atScreen(report, wave, 100 + t * 16);
+    assert.ok(Math.abs(rendered - actual) < 0.01);
+    const speed = playing.tick(16, 20, { ...report.decks[0], pos: rendered });
+    actual += 48 * (previous * 4 + speed * 12);
+    previous = speed;
+  }
+  assert.ok(
+    Math.abs(actual - (head.pos + 40 * fpp)) < 1,
+    "a held drag must settle at the grabbed frame despite ongoing playback",
+  );
+  assert.equal(previous, 0);
+  // A blocked renderer can miss the entire mixer lease. A fresh report
+  // after expiry can show normal playback or a stationary deck.
+  const stalled = chase(head.pos, wave.length, fpp, 48000);
+  stalled.drag(40);
+  assert.equal(stalled.tick(16, 20), SCRUB_MAX);
+  const stopped = { pos: head.pos + 40 * fpp, speed: 0, remaining: 0 };
+  assert.equal(
+    stalled.tick(208, 90, stopped),
+    0,
+    "a delayed tick must not reverse from the target",
+  );
+  const stale = chase(head.pos, wave.length, fpp, 48000);
+  stale.drag(40);
+  stale.tick(16, 20);
+  assert.equal(
+    stale.tick(200, 90),
+    0,
+    "hold instead of extrapolating beyond the lease",
+  );
+  assert.equal(stale.tick(16, 20, stopped), 0, "resume from actual position");
+  // A report for the previous velocity can arrive after the pointer turns.
+  // It must not drive a second correction in the old direction.
+  const reversing = chase(head.pos, wave.length, fpp, 48000);
+  reversing.drag(40);
+  assert.equal(reversing.tick(16, 20), SCRUB_MAX);
+  reversing.drag(-40);
+  const reverse = reversing.tick(16, 20, {
+    pos: head.pos - 2000,
+    speed: -1,
+    remaining: 4000,
+  });
+  assert.ok(reverse < 0);
 }
 
 console.log(

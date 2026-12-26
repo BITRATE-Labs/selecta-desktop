@@ -1,6 +1,7 @@
 //! Read a playlist XML export or a local library snapshot without write-back.
 //! Only hashes of prepared, playable audio can become room deck identities.
 pub(crate) mod beatport;
+pub(crate) mod leftovers;
 pub mod serato;
 pub mod snapshot;
 pub mod virtualdj;
@@ -12,7 +13,7 @@ use quick_xml::{
 use selecta_engine::{Entry, HZ, beat, scan};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     fs,
     io::{BufRead, BufReader},
     path::{Path, PathBuf},
@@ -58,12 +59,29 @@ pub struct Linked {
     pub outline: Vec<Folder>,
     pub missing: usize,
     pub skipped_refs: usize,
+    #[serde(skip)]
+    pub unread: Unread,
+}
+
+/// What this reading of a library could not see. A song missing from a list
+/// may then still be in it.
+#[derive(Clone, Debug, Default)]
+pub struct Unread {
+    /// Keys of damaged lists.
+    pub lists: HashSet<String>,
+    /// A whole part, such as another drive's lists.
+    pub part: bool,
+}
+impl Unread {
+    pub fn covers(&self, list: &str) -> bool {
+        self.part || self.lists.contains(list)
+    }
 }
 
 #[derive(Default)]
-struct Document {
-    songs: Vec<Exported>,
-    lists: Vec<(List, bool)>,
+pub(crate) struct Document {
+    pub(crate) songs: Vec<Exported>,
+    pub(crate) lists: Vec<(List, bool)>,
     outline: Vec<Folder>,
 }
 
@@ -118,10 +136,11 @@ fn point(m: &Fields) -> Option<Cue> {
         end,
         slot,
         kind: kind.into(),
+        art: None,
     })
 }
 
-fn read_document(data: impl BufRead) -> Result<Document> {
+pub(crate) fn read_document(data: impl BufRead) -> Result<Document> {
     let mut r = Reader::from_reader(data);
     let mut buf = Vec::new();
     let mut elements = Vec::<Vec<u8>>::new();
@@ -202,14 +221,21 @@ fn read_document(data: impl BufRead) -> Result<Document> {
                             Some(i)
                         } else {
                             if title != "ROOT" && !title.is_empty() {
-                                let depth = nodes
+                                let mut path: Vec<_> = nodes
                                     .iter()
                                     .filter(|(t, i)| i.is_none() && t != "ROOT" && !t.is_empty())
-                                    .count();
+                                    .map(|(t, _)| t)
+                                    .collect();
+                                path.push(&title);
+                                // Named by its path, so an open one stays open
+                                // when the next export has more folders.
+                                let key = format!("xml-folder-{}", serde_json::to_string(&path)?);
+                                let same = doc.outline.iter();
+                                let nth = same.filter(|f| f.key.starts_with(&key)).count();
                                 doc.outline.push(Folder {
-                                    key: format!("xml-folder-{}", doc.outline.len()),
+                                    key: format!("{key}{nth}"),
                                     name: title.clone(),
-                                    depth,
+                                    depth: path.len() - 1,
                                     at: doc.lists.len(),
                                 });
                             }
@@ -259,7 +285,7 @@ fn read_document(data: impl BufRead) -> Result<Document> {
     Ok(doc)
 }
 
-fn local(uri: &str) -> Result<PathBuf> {
+pub(crate) fn local(uri: &str) -> Result<PathBuf> {
     let u = Url::parse(uri).context("Invalid file location")?;
     ensure!(
         u.scheme() == "file"
@@ -289,6 +315,78 @@ pub fn stamp(file: &Path) -> Result<String> {
         .unwrap_or_default()
         .as_nanos();
     Ok(format!("{}-{time}", data.len()))
+}
+
+/// The date on this computer's clock at a Unix time, with the offset in force
+/// back then. DJ apps show dates this way.
+pub(crate) fn local_day(seconds: i64) -> Option<String> {
+    let at = u64::try_from(seconds).ok()?;
+    if !(1..=253_402_300_799).contains(&at) {
+        return None;
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::{
+            Foundation::{FILETIME, SYSTEMTIME},
+            System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTimeEx},
+        };
+        let ticks = (at + 11_644_473_600) * 10_000_000;
+        let file = FILETIME {
+            dwLowDateTime: ticks as u32,
+            dwHighDateTime: (ticks >> 32) as u32,
+        };
+        #[cfg(not(test))]
+        let zone = std::ptr::null();
+        #[cfg(test)]
+        let zone = &new_york();
+        let (mut utc, mut local) = (SYSTEMTIME::default(), SYSTEMTIME::default());
+        // SAFETY: every pointer is to a live local. A null zone is the
+        // computer's own.
+        let done = unsafe {
+            FileTimeToSystemTime(&file, &mut utc) != 0
+                && SystemTimeToTzSpecificLocalTimeEx(zone, &utc, &mut local) != 0
+        };
+        if done {
+            return Some(format!(
+                "{:04}-{:02}-{:02}",
+                local.wYear, local.wMonth, local.wDay
+            ));
+        }
+    }
+    Some(selecta_room::logs::day(at))
+}
+
+/// Tests run in one time zone wherever the computer is.
+#[cfg(all(test, windows))]
+fn new_york() -> windows_sys::Win32::System::Time::DYNAMIC_TIME_ZONE_INFORMATION {
+    use windows_sys::Win32::System::Time::DYNAMIC_TIME_ZONE_INFORMATION;
+    let mut zone = DYNAMIC_TIME_ZONE_INFORMATION::default();
+    for (to, from) in zone
+        .TimeZoneKeyName
+        .iter_mut()
+        .zip("Eastern Standard Time".encode_utf16())
+    {
+        *to = from;
+    }
+    zone
+}
+
+#[cfg(windows)]
+#[test]
+fn dates_follow_the_clock_on_the_wall() {
+    for (at, day) in [
+        // 02:00 UTC on 21 November is 9 pm the evening before.
+        (1_795_226_400, "2026-11-20"),
+        // In winter the day turns at 05:00 UTC, in summer at 04:00.
+        (1_795_237_199, "2026-11-20"),
+        (1_795_237_200, "2026-11-21"),
+        (1_783_828_799, "2026-07-11"),
+        (1_783_828_800, "2026-07-12"),
+    ] {
+        assert_eq!(local_day(at).as_deref(), Some(day));
+    }
+    assert_eq!(local_day(0), None);
+    assert_eq!(local_day(-5), None);
 }
 
 pub struct Prepared {
@@ -496,3 +594,12 @@ pub fn discover(app: &Path, profile: &Path, lab: bool) -> Discovery {
         personal: false,
     }
 }
+
+pub mod djay;
+pub mod engine_dj;
+pub mod itunes;
+pub mod mediamonkey;
+pub mod mixxx;
+pub mod sqlite;
+pub mod traktor;
+pub mod usb;

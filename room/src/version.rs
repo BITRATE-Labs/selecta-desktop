@@ -11,8 +11,16 @@ pub const ROOM: Network = Network {
     // requests and reactions would fail to parse in a 2.8 roster.
     // 2.10 adds master headroom and soft clip. Every DJ must run the same
     // master chain, including after a handoff.
-    minor: 10,
-    min_minor: 10,
+    // 2.11 adds Studio readiness and clock activation messages. Even
+    // browsers playing in Instant mode must understand the new protocol.
+    // 2.12 optionally routes private library messages between capable DJs.
+    // 2.13 expands deck arrays and moves the master and sampler FX targets.
+    // Four-deck peers cannot decode these snapshots or replay their edits.
+    // 2.14 carries resolved phrase markers. 2.13 peers receive legacy cues.
+    // 2.15 can select Studio bass and other instruments separately.
+    // 2.16 lets a DJ play their own copy of a track instead of downloading it.
+    minor: 16,
+    min_minor: 13,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -46,6 +54,9 @@ impl fmt::Display for Mismatch {
                 "This invite predates room versions. Ask for a fresh invite from an updated app."
             }
             Self::Invalid => "The room version could not be read. Ask for a new invite.",
+            Self::GuestTooOld if cfg!(target_arch = "wasm32") => {
+                "This page is out of date. Reload to update."
+            }
             Self::GuestTooOld => "This room needs a newer app. Check for updates before joining.",
             Self::RoomTooOld => {
                 "This room uses an older format. Ask the leader to update and create a new room."

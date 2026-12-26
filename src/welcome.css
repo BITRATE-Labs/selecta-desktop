@@ -44,7 +44,7 @@ dialog .welcome input.welcomeName {
   caret-color: var(--accent);
   font-weight: 650;
   letter-spacing: -0.01em;
-  line-height: 1.15;
+  line-height: 1.3;
   /* Shrink long names to fit the column instead of scrolling them. */
   font-size: clamp(3.2rem, calc(min(90rem, 86vw) / (var(--chars) * 0.6)), 8rem);
 }
@@ -164,4 +164,106 @@ dialog .startOptions label:not(.check) {
 .playAsk {
   gap: 1.2rem;
   color: var(--muted);
+}
+
+dialog .startOptions label.check {
+  display: flex;
+  flex-direction: row-reverse;
+  justify-content: space-between;
+  align-items: center;
+  cursor: pointer;
+  margin: 0;
+  min-height: 3.2rem;
+  border-bottom: 1px solid var(--line);
+  padding: 0.4rem 0;
+}
+dialog .startOptions label.check:last-child {
+  border-bottom: 0;
+}
+dialog .startOptions label.check:hover {
+  color: var(--accent);
+}
+dialog .startOptions .check input[type="checkbox"] {
+  appearance: none;
+  flex: none;
+  width: 34px;
+  height: 20px;
+  border-radius: 12px;
+  background: #36414f;
+  border: 1px solid #627083;
+  padding: 2px;
+  margin: 0;
+}
+dialog .startOptions .check input[type="checkbox"]::before {
+  content: "";
+  display: block;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #edf3fa;
+}
+dialog .startOptions .check input[type="checkbox"]:checked {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+dialog .startOptions .check input[type="checkbox"]:checked::before {
+  transform: translateX(14px);
+  background: #10272b;
+}
+dialog .startOptions .check input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+dialog .startOptions .check input:disabled {
+  opacity: 0.5;
+}
+@media (prefers-reduced-motion: no-preference) {
+  dialog .startOptions .check input[type="checkbox"]::before {
+    transition: transform 130ms ease-out;
+  }
+}
+@media (forced-colors: active) {
+  dialog .startOptions .check input[type="checkbox"] {
+    appearance: auto;
+  }
+  dialog .startOptions .check input[type="checkbox"]::before {
+    display: none;
+  }
+}
+
+#room-reactions:popover-open {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  position: fixed;
+  margin: 0;
+  inset: auto;
+  width: 220px;
+  padding: 8px;
+  background: #19232e;
+  border: 1px solid #425063;
+  border-radius: 12px;
+  box-shadow: 0 8px 32px #0007;
+}
+#room-reactions button.bare {
+  display: grid;
+  place-items: center;
+  font-size: 26px;
+  min-height: 49px;
+  border-radius: 8px;
+  padding: 0;
+}
+#room-reactions button.bare:is(:hover, :focus-visible) {
+  background: #304455;
+}
+@media (prefers-reduced-motion: no-preference) {
+  #room-reactions button {
+    transition: transform 0.12s ease-out;
+  }
+  #room-reactions button:hover {
+    transform: scale(1.14);
+  }
+  #room-reactions button:active {
+    transform: scale(0.96);
+  }
 }

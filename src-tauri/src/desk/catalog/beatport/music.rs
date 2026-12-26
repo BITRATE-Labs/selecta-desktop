@@ -30,7 +30,10 @@ pub(super) struct Runtime {
     epoch: AtomicU64,
     focus: Mutex<queue::Focus>,
     progress: Mutex<Progress>,
-    wake: Mutex<Option<thread::Thread>>,
+    wake: Mutex<Option<thread::JoinHandle<()>>>,
+    /// Tests take the worker's turns themselves instead of starting it.
+    #[cfg(test)]
+    stepped: Mutex<worker::Worker>,
 }
 impl Runtime {
     fn changed(&self) {
@@ -40,7 +43,7 @@ impl Runtime {
             progress.phase = "waiting";
         }
         if let Some(worker) = self.wake.lock().as_ref() {
-            worker.unpark();
+            worker.thread().unpark();
         }
     }
     fn phase(&self, phase: &'static str) {
@@ -64,15 +67,16 @@ impl Desk {
         let weak = Arc::downgrade(self);
         let mut guard = self.beatport.music.wake.lock();
         if guard.is_none() {
-            let handle = thread::Builder::new()
-                .name("local-music-index".into())
-                .spawn(move || worker::run(weak))?;
-            *guard = Some(handle.thread().clone());
+            *guard = Some(
+                thread::Builder::new()
+                    .name("local-music-index".into())
+                    .spawn(move || worker::run(weak))?,
+            );
         }
         Ok(())
     }
 
-    fn music_idle(&self) -> bool {
+    pub(in crate::desk::catalog) fn music_idle(&self) -> bool {
         if self.importing.lock().active
             || self.beatport.task.lock().active
             || self.beatport.preview.lock().is_some()
@@ -89,7 +93,10 @@ impl Desk {
             return false;
         }
         let live = s.live.lock();
-        live.idle_for_preview()
+        // A preview may start beside an open recording. This reads whole files,
+        // perhaps from the drive that holds the recording and the next track.
+        live.recorder.is_none()
+            && live.idle_for_preview()
             && live
                 .audition
                 .as_ref()
@@ -177,10 +184,7 @@ impl Desk {
                 _ => bail!("Unknown music action"),
             }
             if prior.0 != bp.roots || prior.1 != bp.original_only {
-                if let Err(e) = self
-                    .collection_bytes(&mut data)
-                    .and_then(|b| self.store_collection(b))
-                {
+                if let Err(e) = self.store_collection(&mut data) {
                     (
                         data.catalog.beatport.roots,
                         data.catalog.beatport.original_only,
@@ -213,16 +217,20 @@ impl<'a> Pass<'a> {
         Ok(())
     }
     fn cancellable(&self) -> impl Fn() -> bool + '_ {
-        let at = std::cell::Cell::new(Instant::now());
-        let paused = std::cell::Cell::new(false);
-        move || {
-            if at.get().elapsed() >= Duration::from_millis(16) {
-                at.set(Instant::now());
-                if !self.current() {
-                    paused.set(true);
-                }
+        polled(|| self.current())
+    }
+}
+/// Ask `current` at most every 16 ms, and stay stopped once it says no.
+pub(in crate::desk::catalog) fn polled(current: impl Fn() -> bool) -> impl Fn() -> bool {
+    let at = std::cell::Cell::new(Instant::now());
+    let paused = std::cell::Cell::new(false);
+    move || {
+        if at.get().elapsed() >= Duration::from_millis(16) {
+            at.set(Instant::now());
+            if !current() {
+                paused.set(true);
             }
-            !paused.get()
         }
+        !paused.get()
     }
 }

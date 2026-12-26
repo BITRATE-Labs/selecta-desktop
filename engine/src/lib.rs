@@ -1,14 +1,18 @@
 //! Platform-independent audio, transport and take format.
+pub mod audio_id;
 pub mod beat_fx;
 pub use beat_fx::BeatFx;
 pub mod color;
 pub use color::ColorFx;
 pub mod demo;
 pub mod mix;
+pub mod phrases;
+pub mod predict;
 pub mod rate;
 pub mod rhythm;
 pub mod spectrum;
 pub mod take;
+pub mod tonality;
 pub mod track;
 pub use mix::*;
 pub use track::*;

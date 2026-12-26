@@ -4,7 +4,7 @@
 
 ## Before inviting anyone
 
-Both DJs need internet access and a [compatible version of Selecta](Versions.md) with room codes. The person who creates the room leads the clock first. You can move it while the set plays. A wired connection helps. Keep **SelectaClock.exe** beside **Selecta.exe**. Pause the decks, finish any recording and close external audio inputs before switching modes.
+Both DJs need internet access and a [compatible version of Selecta](Versions.md) with room codes. The person who creates the room leads the clock first. You can move it while the set plays. A wired connection helps. Keep **SelectaClock.exe** beside **Selecta.exe**. Close external audio inputs before switching modes. Starting or joining a room stops your decks after asking, and saves an open recording in Recordings.
 
 Use **Library → Music folders** to keep checking local folders. New tracks start private. **Library → Import folders & playlists** copies M3U or M3U8 lists once and preserves order and repeated tracks. Each entry must resolve to music in the selected folders. An unchanged list is skipped. A changed one becomes a separate editable copy. The original files stay untouched.
 
@@ -27,30 +27,65 @@ flowchart TD
   G -->|Still loading| H[Check room audio or pick another beat]
   H --> G
   G -->|Ready| I[Press Play]
-  I --> J[Mix and stop recording]
+  I --> J[Mix and finish recording]
   J --> K[Recordings and offline review]
-  K -->|I have the edits| L[Try again in practice]
+  K -->|I have the edits| L[Mix it again in practice]
 ~~~
 
 ### Point to a control
 
-Move across a deck, waveform or mixer control. A friend sees your name beside the pointer and a short ring when you press. The pointer follows the control on their layout, even when your windows differ in size. It fades when you stop. The library, dialogs and headphones stay private.
+On the desktop or in the browser app, move across a deck, waveform or mixer control. Guests can point before a DJ passes them a deck. This gives them no control over the mix. The radio page only shows DJ cursors. A friend sees your name beside the pointer and a short ring when you press. The pointer follows the control on their layout, even when your windows differ in size. It fades when you stop. In the library, the pointer shows a relative position in the same pane’s filters, playlists or track list. Different sorting or scrolling can put a different song under it. Cursor messages never include titles, file paths or search text. Text fields, dialogs and headphones stay private.
 
 Open **B2B → Cursors** to hide the pointers and stop sharing yours. Selecta remembers this on your computer. Cursor movements never enter the mix or the recording. The clock can skip an update if the connection is busy.
 
 ### Mix by hand
 
 - Load an edit onto a free deck. Use the overview to choose a beat even while the track is preparing, when a duration is available. The progress bar in **B2B** shows the common playable section. **Connection details → Recent transfers** shows which DJ is receiving which track and position.
-- Wait for **Ready** and press **Play**. A blocked press expires. Scrubbing a stopped deck prioritizes the new position and the audio on either side. If a jump during playback needs more audio, the current passage continues. Try the jump again once the destination is buffered.
+- Wait for **Ready** and press **Play**. A blocked press expires. Scrubbing a stopped deck prioritizes the new position and the audio on either side. If a click on the playing deck needs more audio, the current passage continues. The dashed marker shows the requested position. With Sync on, it follows the beat while the room gets ready. Click elsewhere to replace it.
+- A jump runs automatically if the room has the audio before the two-second deadline. After that, the marker stops moving. Click it to try again. Change **Settings → Decks → Advanced → Wait for room audio** or choose **Always confirm** to require another click for any delayed jump. A buffered click is immediate. Older room hosts may still ask you to press again.
+- The thin blue strip on the overview shows audio shared by active DJs. The separate stem strip shows local preparation. A jump needs a little audio on either side of the destination. Paired deck commands, scratching and loops still require ready audio.
 - To hear deck 2 privately, bring its channel fader down and light its headphone button. Check the separate output first. The first kick stays out of the master. When you're ready, raise the channel fader and swap the lows.
-- To give deck 2 to a friend while it plays, open **Pass deck** on deck 2 and choose their name. They can select **Accept deck** or **Decline**. You keep control until they accept. You can cancel a pending handoff.
+- New rooms let all admitted DJs control the decks. Only the owner can turn off **Let all DJs control every deck** in audience settings. This setting gives spectators no additional controls. Moving a fader or transport leaves the assigned DJ in place.
+- With shared control off, to give deck 2 to a friend while it plays, open **Pass deck** on deck 2 and choose their name. They can select **Accept deck** or **Decline**. You keep control until they accept. You can cancel a pending handoff.
 - Choose **Decks → Sampler** to [cut a sound](Library-and-pads.md#cut-a-sample). The room has its own pads. Your practice cuts stay local.
+
+### Talk to the other DJs
+
+Choose **Voice chat** beside the faces in the title bar. Only the DJs in the room hear it. The audience, recordings and stream never do. The [audience mic](manual.md#microphone-and-monitor-recovery) is a different button.
+
+1. Choose **Talk and listen** or **Just listen**. Just listen never asks for a microphone.
+2. Pick your headphones and press **Play test sound**. Selecta stays on that device. If you unplug it, voices go silent instead of moving to the speakers. If the main mix plays on that same device, Selecta asks before you join, and goes silent if you move the main mix there during a call. Choose **Use it anyway** when there is no crowd. A controller's own ASIO driver can't be compared, so check that one by ear. If your headphones are on the same device as the main mix, send voice to a spare Windows device and add it under **Audio → Computer audio in headphones**.
+3. Check that the meter moves. **Hear it back** plays you to yourself two seconds later.
+4. Choose how you talk, then **Join**. Next time it is one click.
+
+| | How it works |
+| --- | --- |
+| **Push to talk** | Friends hear you while you press the key or the **Talk** button. The key is F8 until you change it. It can also be another function key, a key such as Insert or Pause, or a middle or side mouse button. Ctrl, Shift and Alt can’t be used, because they change what the deck keys do. **Press on, press off** needs no holding. |
+| **Voice activity** | Opens when you speak. It follows the noise in your room, or drag the level yourself. You join muted. Music louder than about half your voice, or heavy typing beside the mic, can still open it or cut you off. Use push to talk there. |
+
+A green ring lights around whoever is speaking. **Mute**, **Deafen**, the volume and **Leave** are behind the arrow. Open the room for each person's volume and **Mute for me**. In **MIDI Learn**, the mixer's **Voice chat · Talk** and **Mute** work from a controller.
+
+Voice goes directly between computers, so the other DJs can see your network address. Some home and work networks block direct calls. Selecta tries four times and then shows **Retry**. DJs on Selecta 0.7.12 can join, but usually only from the same network. If the room connection drops, the call goes on for up to 30 seconds. Someone removed from the room is cut off at once.
+
+### Share your library
+
+On Windows, open **Library → Sharing** or right-click a playlist and choose **Share**. Choose **All tracks** or one playlist. Start with **This session only** to give one connected DJ access. **All room DJs** includes DJs in future rooms. Listeners cannot browse your library. Private locks always win.
+
+To remember someone, compare the fingerprint in **Devices** with the one on their screen. Choose **Friend** for custom access or **Trusted friend** for browsing, previews and deck loads across the shareable library. Saving trust applies to that device, even if the DJ changes their name. A new device needs a new grant. Selecta exchanges a stable public device key with other compatible DJs in the room. The room clock forwards requests and responses.
+
+Playlist permissions take precedence for that list. Within each scope Selecta checks the session, device, trusted friends, all friends and room rules in that order. Hiding a playlist leaves individual tracks accessible through any other share that includes them. Choose **Block** for a specific exception.
+
+Click a DJ's picture in the row above the playlists. You see the same folders, playlists and order as in their own library. Folders with nothing shared are left out. A DJ on 0.7.12 or older appears as one alphabetical list without folders. Choose a playlist and right-click a track for options. Previews play a short sample on this computer's default output. Loading sends the track to the room and leaves the deck paused. **Download** saves an original file in **Data/Downloads**. **Add tracks** appends matching tracks already on the owner's computer to a personal playlist. Both permissions start off. Withdrawing a grant stops future requests. It cannot recall audio that has already arrived. Sharing needs both desktops and the room clock online. It does not upload your library to Vault.
 
 ### Keep a dubplate private
 
-Check **Keep these tracks private** before choosing a folder. This applies to the exact files found at import time, including copies already in the library. Check it again when you import new files. You can also lock an individual track or playlist from its menu. A playlist lock follows its membership and protects the same edits in every pane.
+Check **Keep these tracks private** before choosing a folder. This applies to the files found at import time, including copies already in the library. Check it again when you import new files. You can also lock an individual track or playlist from its menu. A lock also covers later versions of the file after a tag edit, in every folder where Selecta found that exact file. A playlist lock follows its membership and protects the same edits in every pane.
 
-Room previews can send short sections to everyone after you hover or select a track in a playlist. A deck load takes priority over a waiting preview. Changing the selection cancels preparation once no deck or preview needs the old edit. Turn off **Layout → Library → Preload tracks for B2B** to stop this. Private tracks skip previews. To play one, use its load action and choose **Share and load** for that one selection. Cancel with **Keep private**. The lock remains for future loads.
+A lock stays when you edit a file's tags or replace the file at the same path. It also follows a track in a linked library, such as Rekordbox, when its file moves. To share the new version, right-click it and choose **Remove track lock**. Selecta prefers to hide a track too often, so check for the lock if a friend can't see one.
+
+**After an update from 0.7.12.** A track in one of your **Music folders** that you unlocked in 0.7.12 stays unlocked. Elsewhere 0.7.12 kept no record of why a new version of a private file had no lock, so Selecta makes it private again and names up to five such tracks once, when it opens. If you go back to 0.7.12, everything that is private here is private there. After that, 0.7.12 treats each of those locks as your own.
+
+Room previews can send short sections to everyone after you hover or select a track in a playlist. A deck load takes priority over a waiting preview. Changing the selection cancels preparation once no deck or preview needs the old edit. Turn off **Layout → Library → Preload tracks for B2B** to stop this. Private tracks skip previews. If someone else loads a track you keep private, your computer downloads theirs and doesn’t tell the room that you have it. To play one, use its load action and choose **Share and load** for that one selection. Cancel with **Keep private**. The lock remains for future loads.
 
 A shared selection can send the full decoded audio. Participants can record the output. Locks cannot recall audio already sent. File paths and the original container stay local. Files received from other DJs never appear as new songs in your library.
 
@@ -66,6 +101,8 @@ Choose **Join** to enter as a **listener**. No code is needed:
 - The title bar shows **Listening**. You hear the mix and see the decks, but deck and mixer controls stay off and **Take deck** is hidden. Your computer sends no track previews.
 - To react or ask to play you need a name. The first time you try, Selecta asks for one and joins the room again with it. That takes a moment and doesn't change the music.
 - **Reactions** are fire, hands, heart, wow, laugh and wave. They float briefly in the title bar of everyone in the room. They never cover the decks. Anyone in the room can turn off **Show reactions on this computer**. Reactions are limited to one per second per person and eight per second per room, and a busy connection drops them rather than delay the music.
+- The owner can click **Make DJ** beside a named listener to give them access to all decks. With room-wide control off, **All decks** on a DJ’s row toggles their individual access. Turning it off keeps them in the room as a DJ. Individual grants end when the DJ leaves, ownership changes or the owner switches the room-wide setting. Library sharing is separate.
+- Updated rooms show the supplying DJ’s memory cues, hot cue slots and Smart Cue positions on each deck. They stay with that selection, even if someone else takes control. Cue names and private notes stay local.
 - **Request to play** sends your name to the owner and moderators. The panel shows **Waiting for the host**. If they decline, you see **The host said not now** and can ask again after a minute.
 - The owner or a moderator sees **Name asks to play · Accept · Decline** in the title bar. It never opens a dialog. **Accept** makes the listener a DJ who can take a free deck like anyone else. At most eight requests wait at once.
 - Even without a request, a DJ can give a deck to a named listener with **Pass deck**. The listener plays only that deck.
@@ -80,9 +117,13 @@ A room holds eight listeners. When it is full, joining says **Room is full**. Pa
 
 ### Listen in a browser
 
+Someone who only listens sees the songs they can hear and nothing about decks. Each audible track is a wave with a small rider on it, and its title and artist above. A louder track is bigger, so a blend shows one growing while the other shrinks. A track arrives after 400 ms of sound, or once a sparse beat has gone on for a while, and leaves after about five seconds of silence. At most four show at once; a fifth takes a place only when it is clearly louder. Cuts, scratches and short drop-outs change nothing on screen. A track with no title shows as **Secret song**. Covers aren’t sent to listeners. **Show DJ view** opens the full desk from a room link, or the deck list on the radio page. **Show simple view** goes back, and the browser remembers the choice. When the room ends, the page says so and offers another room. DJs, listeners who have been passed a deck and Selecta for Windows keep the full desk.
+
 The Selecta website plays a room in a desktop browser, from the public list or with a room code. It always joins as a listener, with the listener key, even with a code, so it never becomes a DJ and never counts in votes. No listener, on a desktop or in a browser, holds up **Ready** or pauses a deck: one whose connection falls behind hears a gap instead. Reacting or asking to play asks for a name first; the page then rejoins with it, a gap of under a second. If the host accepts a request, the page says to open Selecta on Windows to take a deck: browsers can't play yet.
 
-A browser joins at the current moment instead of replaying the set so far. It tells the clock so in its hello, and the clock then admits it as soon as it has the audio around each playhead, about a second of transfer. Older clocks ignore this and send the whole set first. The browser's mix is not bit-identical to the desktop's.
+A browser joins at the current moment instead of replaying the set so far. It tells the clock so in its hello, and the clock then admits it as soon as it has the audio around each playhead, about a second of transfer. Older clocks ignore this and send the whole set first. The browser's mix is not bit-identical to the desktop's: Auto gain starts fresh. If the host's had lifted a quiet set, the browser starts quieter by up to that lift (6 dB by default) and catches up within about 15 seconds. If the host's was cutting, the browser starts without the cut. The rest of the mix matches within a second of joining.
+
+A desktop DJ still receives the whole set and the audio already played before it joins, but it first mixes only the last 20 seconds of it, in small steps between the room's messages, and goes live once it has caught up with the room. A slow computer that once replayed a long set from the start, fell behind and reconnected over and over now catches up in seconds: twice as fast as real time takes about 20. Twenty seconds lets the master bus settle, so the DJ hears the host's level, but this mix is only close to the room's: key lock and Auto gain work in steps counted from their own start, and older effect tails are missing. Meanwhile the whole set is mixed at low priority in the background. Once that has caught up, it takes over with a 5 ms fade, and the DJ hears the room's mix sample for sample. A DJ who reconnects goes on from the mix they had, so only the time away is mixed; up to 20 seconds away, they go live with the exact mix. The app log says when the exact mix took over. The clock drops the moves from before the oldest track still loaded. A DJ who joins after that still gets the exact mix, unless Auto gain or the limiter was switched on again before those moves: then Auto gain can differ slightly. If the join is still catching up after 15 seconds, the app log says how far behind it is.
 
 A browser can't send WebSocket headers, so it dials `/v1?v=1&room=<id>` from an allowed page. The relay can't refuse a browser with an HTTP status the page could read. It accepts the socket and closes it: `4404` no such room, `4429` room full or too many connections, `4426` the page is older than the relay's browser lane, `4400` an invalid request. Desktop connections keep their HTTP statuses.
 
@@ -102,17 +143,31 @@ The first clock runs in **SelectaClock.exe** on the creator’s PC. After a hand
 
 ### If someone leaves
 
-**Leave room** releases your decks to the others. If you’re recording, **Save and leave** finishes your local recording. Someone else can take a playing deck without stopping it.
+**Leave room** releases your decks to the others. An open recording is saved in Recordings. If you started it yourself, Selecta asks first with **Save and leave**. Someone else can take a playing deck without stopping it.
 
-For a brief network interruption, leave the window open. The client retries the same code and catches up before accepting more commands. An interrupted recording ends at its last verified frame. Start another after reconnecting. During a longer absence a deck can change hands. If the supplier left before all the music arrived, **Partial** shows the remaining buffered passage. The deck pauses before missing audio. Choose another buffered position or reload from a local copy.
+To end the set for everyone, the owner or current DJ leader can choose **B2B → Close room… → Close for everyone**. Playback stops for DJs and listeners, the room disappears from the directory and its invites expire. This action requires a compatible room clock and is unavailable during a leadership change.
+
+For a brief network interruption, leave the window open. The client retries the same code and catches up before accepting more commands. A recording goes on after the reconnection, with silence for the time away. If the room’s clock started over, or you were away for more than an hour, the recording is saved and a new one is needed. During a longer absence a deck can change hands. If the supplier left before all the music arrived, **Partial** shows the remaining buffered passage. The deck pauses before missing audio. Choose another buffered position or reload from a local copy.
 
 If the clock computer goes offline there is no automatic move to a second computer. Start a new room on an available computer.
 
+### When a room goes wrong
+
+Every clock writes to **selecta.log** in its computer’s [Logs folder](manual.md#when-something-goes-wrong), also after the app that started it has closed. A room therefore has its full story in one file, on the computer that led it. Lines call people by role, such as `Dj(2)`, never by name, code or address. The clock’s lines begin with its own number, such as `room 4312.1:`, because two rooms can write to one file and each counts its people from `Dj(1)`.
+
+- Once a minute, and at each pause, refused press or drop, there is one line per person: round trip, seconds of audio held ahead on each playing deck, and the pages sent to them and requested from them. The speed counts only the time when pages were queued, without the round trip, and is left out if that was too short.
+- A pause, a refused press or a deck that waits over a second says which page was missing, and whether it was stuck at the supplier or on the way to a receiver. A page on the way can be held up at either end: the clock computer’s own upload carries every page. If the page only just reached the clock, the line says how long the supplier took. A held control makes one report a second.
+- A join says how long it took, how many pages arrived first and the size of the move history.
+- A burst of loads and fader moves does not end a link. While messages wait to leave, a newer fader position replaces the waiting one and an ejected track takes its pages with it. Moves the room accepted all arrive, in order. A link ends after three seconds of silence, after ten seconds in which nothing gets through, when a move has waited more than ten seconds although the link still moves, or when over 32 MB of room messages or 8 MB of audio wait. The last two are logged as too far behind. The app then connects again and joins at the current time, so one slow connection can't hold up the room's loads for long. While someone joins, the set so far may take as long as it needs, and what waited behind it has ten seconds to catch up.
+- A line also appears if the clock itself stood still for over half a second. Pauses in the ten seconds after that blame nobody.
+
+If the connection with the same person holds up the room twice within three minutes, the leader sees one message about it, at most every five minutes. Stalls while someone is joining, or in their first 30 seconds, don’t count.
+
 ## Review later
 
-Press **Record** to save both replay and a stereo WAV on this computer. **Replay** keeps the actions, levels, positions, waveforms, DJ names and room timing. **Master WAV** keeps what went to your master output, including a friend’s music. You can turn either format off under **Session → Recording settings**. With the exact local edits, replay can reconstruct the sound. For any music you don’t have locally, keep the WAV to listen alongside the timeline. Replay alone still lets you inspect the data. **Try again** requires the local edits for the practice cues. You can favorite and annotate passages without sending any live controls.
+Press **Record** to save both replay and a stereo WAV on this computer. **Replay** keeps the actions, levels, positions, waveforms, DJ names and room timing. **Master WAV** keeps what went to your master output, including a friend’s music. You can turn either format off under **Session → Recording settings**. With the exact local edits, replay can reconstruct the sound. For any music you don’t have locally, keep the WAV to listen alongside the timeline. Replay alone still lets you inspect the data. **Mix it again** requires the local edits for the practice cues. You can favorite and annotate passages without sending any live controls.
 
-To compare two recordings, line them up by their saved room start frames. Each WAV contains the mix assembled on that computer. A recording can sound continuous even when a device went quiet. Check the room’s audio gap indicator before using a WAV to assess live playback.
+To compare two recordings, line them up by their saved room start frames. Each WAV contains the mix assembled on that computer. A recording can sound continuous even when a device went quiet. Check **B2B → Connection details** for interruptions before using a WAV to assess live playback.
 
 ## What goes through the service
 
@@ -126,9 +181,13 @@ The clock allows 96 ms for timing messages and buffering. Each computer estimate
 
 The supplying computer reads and checks the whole file, decodes it once to stereo at 48 kHz and sends quarter-second blocks on demand. The room serves the playhead, seeks and loop entrances before spare transfers. When more than four people connect, the clock spaces out the background transfers for each listener. The pages around a new seek still go first. Audio uses a separate connection from controls. Exact 16-bit samples can travel as integers. Other samples travel as their original 32-bit float values. Each block is checked before use.
 
+If you already have the same file in your library, your computer can play your copy instead (room 2.16). The supplying computer hashes its whole decoded track. Yours decodes the same file in the background, at a lower priority than the mixer, and compares. If every sample matches, it tells the clock to stop sending. The download runs until then, so a deck never waits for this. With no such file, a private one, a file on a network drive or in the cloud, a different result or an older app at either end, the whole track downloads. The clock always collects the track from the supplier, so a DJ without the file can still get it. Listening in a browser always downloads. The clock’s log says how many pages it did not have to send.
+
 The clock orders accepted moves at a particular sample. Every client uses the same Rust mixer. Its audio output waits for the clock to confirm which samples are safe to play. From room 2.7 onward, the leader also sends a small copy of the time on the audio connection. A DJ can use that copy during a brief delay only if they have every move up to that point. A missing Play or fader change still causes a wait. If a device runs at a different rate, a filter converts the complete mix and the headphone feed together. At 44.1 kHz this step adds about 1.5 ms before the driver's own buffers. Native 48 kHz solo playback skips the filter. Device-rate correction moves the entire output together. It never shifts one deck against another to catch up. A delay can still make a press feel later or briefly stop local sound. The room panel reports timing waits. The recording folder includes **output-holds.json** when an output wait occurs during recording.
 
-A brief wait for timing data can leave the mixer behind the room. If the ordered data arrives in time, the mixer can catch up by processing the delayed section into the recording. The speakers cannot play that missed section retroactively. **output-holds.json** keeps the local silences. **output-recovery.json** records the sections processed during catch-up. Both files use pairs of start frame and frame count at 48 kHz, measured from the start of that recording. They describe different moments. A lost connection still ends the recording.
+A stalled link or sound device can leave the mixer behind the room. Once the timing data arrives, the mixer processes the missed section at once, with every move at its own frame, while the speakers stay silent. Then the sound goes on at the room’s time, with a 5 ms fade on each side of the gap. The speakers cannot play the missed section retroactively, but the recording includes it and stays on the room’s time. **output-holds.json** keeps the local silences. **output-recovery.json** records the sections processed during catch-up. Both files use pairs of start frame and frame count at 48 kHz, measured from the start of that recording. The app log has one line per stall, or one every ten seconds while it lasts. Three seconds without any timing data, or ten seconds of catching up, still end the connection and the recording.
+
+Pages and timing messages use separate connections but share your internet line. While a DJ’s answers to the clock are more than 40 ms later than usual, the clock holds back background pages to and from that DJ. The pages around a playhead, the next four seconds of a playing deck and the sampler pads still go. If the longer delay lasts, it counts as usual after a few seconds and the background pages go on.
 
 More listeners use more connections, memory and bandwidth. A stereo float stream consumes about 3.1 Mbit/s per deck per recipient at normal speed before overhead, with extra traffic while preparing and sending ahead. The roster has no fixed DJ count. Practical capacity depends on the network and the computers. The leader's computer uploads every stream, so with two decks playing each extra remote person adds about 6 Mbit/s to its upload.
 

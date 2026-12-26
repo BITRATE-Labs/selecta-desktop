@@ -6,24 +6,24 @@ Open **Selecta** from Start or extract the Windows ZIP to a writable folder and 
 
 The four strip meters receive independent pre-fader levels over MIDI (CC 02 on channels 1 to 4). Selecta stops sending a strip's level when it receives the external input selection. Each computer input restores that meter. USB audio output pairs and MIDI meters are set up independently.
 
-To check the lights, pause the decks offline, select USB for all four inputs and open **Check controls → Sweep meters**. Look for one rise and fall per channel in mixer order, 3, 1, 2, 4. **Stop sweep** clears the meters. Disconnecting or changing away from USB interrupts the check. A completed run submits 132 samples and four resets to the MIDI driver. Verify the response on the hardware.
+To check the lights, select USB for all four inputs and open **Check controls → Sweep meters**. Look for one rise and fall per channel in mixer order, 3, 1, 2, 4. **Stop sweep** clears the meters. Disconnecting or changing away from USB interrupts the check. A completed run submits 132 samples and four resets to the MIDI driver. Verify the response on the hardware.
 
 ## Connect and check the signal
 
 1. Connect the controller by USB and select your computer on the channel inputs. In **File → Controller settings**, leave **Auto-connect** on. **Input + lights** means the app opened the input and the feedback port. If another application such as Rekordbox holds the port, Selecta says so and connects by itself within a couple of seconds of that application closing.
 2. For multiple devices or a different Windows name, expand **MIDI ports**. Pick the input, choose DDJ-FLX10 if prompted and select its matching output, or choose **Input only**. Click **Apply ports**. The app remembers that selection and waits if the selected port is missing. **Auto-detect** restores automatic matching.
-3. Pause all decks offline, finish any recording and clear live inputs. Click **Check controls**. Move one knob, try Play and change layers. **Messages** shows the incoming bytes and factory action before MIDI Learn. Try each **Deck lights** button and compare the selected deck's pads, cue, Play and meter with the controller. **Clear** restores ordinary feedback. These presses stay out of the mix.
+3. Click **Check controls**. Music keeps playing, but the lights show a test and your controller can’t move the mix. Move one knob, try Play and change layers. **Messages** shows the incoming bytes and factory action before MIDI Learn. Try each **Deck lights** button and compare the selected deck's pads, cue, Play and meter with the controller. **Clear** restores ordinary feedback. These presses stay out of the mix.
 4. For a silent pad test select **Beat Jump** in the window and on the controller. Tap and release each pad once. The grid follows the latest deck, page and Shift state and uses your saved jump amounts. Check both pages and hold Shift for the reverse layout. The app distinguishes a complete tap, a held pad, an interrupted press, an extra release and a suppressed repeat. **Reset taps** clears the counters. **Save local log** writes the latest 4,096 messages and tap counts to **Data/Checks**. Only a manual save creates that log. Choose **Finish check** before playing.
-5. Expand **Controller setup and jog sensitivity**. Click **Measure a turn**, rotate one wheel exactly once in one direction and click **Use turn**. **Cancel** keeps the previous value. MIDI actions pause during measurement. The initial 3,600 counts are an estimate. A revolution represents 1.8 seconds at normal speed.
+5. Expand **Controller setup and jog sensitivity**. Click **Measure a turn**, rotate one wheel exactly once in one direction and click **Use turn**. **Cancel** keeps the previous value. Your controller can’t move the mix during measurement. The initial 3,600 counts are an estimate. A revolution represents 1.8 seconds at normal speed.
 6. Choose the audio route below. Load two of your tracks. Test the cue with the channel fader closed. Check the four faders and the centered Color knobs. Start with Quantize and fader start off. You decide when to press Play.
 
 ## Route the audio
 
 **WASAPI.** Choose the master device in **Audio**. The master uses 1 + 2. For private cue select another exposed pair or an independent endpoint. With just one stereo pair you can practice on the master. The app flags the missing separate cue.
 
-**ASIO.** If you already have a compatible Windows driver, choose it in **Audio > ASIO** and click **Inspect**. Read your driver's channel names. Assign different stereo pairs for **Master**, **Headphones** and optionally **Booth**. Leave a destination off if the driver does not expose it. Begin with the driver’s default buffer. Click **Open ASIO outputs** while stopped. An output change interrupts audio.
+**ASIO.** If you already have a compatible Windows driver, choose it under **Audio > Audio driver** while stopped. It opens with your last pairs, or master on 1 + 2 and cue on 3 + 4 for a four-output FLX10. Read your driver's channel names. Assign different stereo pairs for **Master**, **Headphones** and optionally **Booth**. Leave a destination off if the driver does not expose it. Begin with the driver’s default buffer. Click **Open ASIO outputs** to apply a change. An output change interrupts audio.
 
-The last output pairs and buffer appear for review on the next inspection of the same driver, version, rate and output list. **Reset patch** restores defaults. No ASIO stream or physical input reopens on startup. The app never assumes which pair feeds the headphone jack. It stops a failed ASIO route and requires you to reopen it. Test a closed channel in headphones and listen at the master and booth as well. Check for any direct monitoring or duplicated hardware gain before raising levels.
+The last output pairs and buffer return with the same driver, version, rate and output list. **Reset patch** restores defaults. ASIO opens on connection only if you chose **Always** for this controller. Physical inputs never reopen by themselves. The FLX10 cue pair still needs a listening check. It stops a failed ASIO route and requires you to reopen it. Test a closed channel in headphones and listen at the master and booth as well. Check for any direct monitoring or duplicated hardware gain before raising levels.
 
 The mixer runs at 48 kHz. You can leave a supported interface at 44.1 kHz. The app converts all three output pairs together. At 44.1 kHz the conversion adds 1.5 ms before driver and hardware buffering. Check the total delay on the physical setup using the equipment checklist.
 
@@ -31,13 +31,15 @@ The mixer runs at 48 kHz. You can leave a supported interface at 44.1 kHz. The a
 
 Only assign **isolated** line or mic channels exposed by the driver. Avoid a master return or a signal already heard through the hardware. Open **Local line and mic inputs**, select the physical sources, then choose **Open ASIO with inputs**. A channel receives its selected line pair in the middle input position. Both computer positions use the local app deck. The line/phono switch on channels 3 and 4 identifies the hardware source. The app does no phono preamplification. Switching away from a playing edit leaves its transport running.
 
-The mic opens muted. Use **Off**, **On** or **Talkover**. Talkover reduces the music by about 12 dB while selected. The two mic EQ knobs act on the assigned microphone. Set software mic level in **Audio**. Booth has its own level before the master knob. MIDI alone cannot supply an audio feed.
+The mic opens muted. The controller's mic switch also opens a Windows microphone you chose in **Audio**. If the switch is already up when the controller connects, flip it off and on. Use **Off**, **On** or **Talkover**. Talkover reduces the music by about 12 dB while selected. The two mic EQ knobs act on the assigned microphone. Set software mic level in **Audio**. Booth has its own level before the master knob. MIDI alone cannot supply an audio feed.
 
 **Master WAV** captures audible external inputs. To use local replay or play with a friend, press **Clear inputs** and reopen the outputs first. An unassigned line selection keeps the app deck audible and gives a warning. An unavailable mic target shuts off the previous Beat FX send.
 
 ## Find a track and start it
 
 Turn **Browse** in the active library pane. Shift + turn zooms the waveforms in (clockwise) or out, one step per click. **Back** steps out from tracks to playlists and, when the library is split into several views, to the views themselves, where Browse moves between them. Press Browse to go back in one level at a time, or to load the highlighted track on that side’s selected deck. An outline shows which list the knob is driving. **View** toggles the library. Hold View for a larger library. **Shift + Back** and **Shift + View** move between panes.
+
+When a beatgrid mismatch covers the waveform, press **Browse** again on that deck for **Later**. The grid stays unchanged and you can find the track in **Library → Filters → Needs grid review**. From **Later**, turn left for **Compare**, right once for **Keep grid**, or right twice for **Use Selecta**. Press to confirm. The selection stops at each end. **Use Selecta** immediately applies the suggested grid. Turns control the newest visible prompt. Pressing Browse on another deck still targets that deck.
 
 **Shift + Browse** copies the opposite track in the same row to your selected deck, paused. Decks 1 and 2 face each other, as do 3 and 4. You can copy a friend's edit without touching their transport. A live, loading, externally fed or unavailable destination stays protected.
 
@@ -47,7 +49,7 @@ Turn **Browse** in the active library pane. Shift + turn zooms the waveforms in 
 
 **Sync** follows the master. Hold Sync to line the beats up again. A different sync target chosen on screen applies only to that follower. **Tempo Reset** returns the fader to zero and locks it there. Press again to release. A synced deck keeps following the master. Shift + Tempo Reset cycles through ±6%, ±10%, ±16% and ±100%. The onscreen menu also offers ±12%. **Key Sync** uses the closest relative major/minor pair from the two stored keys. Hold it to reset the shift. Shift + Key Sync toggles Key Lock. Turning Key Lock off clears a persistent shift. The sampler, effects and key processing are original Selecta instruments.
 
-Press **4 Beat** for a one-bar loop or to exit. Shift + 4 Beat toggles four bars. Use In and Out for manual edges, with Shift to halve or double. The jump arrows move four beats, or eight bars with Shift. The long-press message repeats four beats until release, a layer change, the track boundary or a ten-second cutoff. The wheel bends tempo at the rim. Touch the top to scrub. Shift turns scan. Shift + Slip toggles bend-only operation. Slip keeps an underlying position for a return. Hold Reverse to go backward.
+Press **4 Beat** for a one-bar loop or to exit. Shift + 4 Beat toggles four bars. Use In and Out for manual edges, with Shift to halve or double. The jump arrows move four beats, or 16 beats with Shift. The long-press message repeats four beats until release, a layer change, the track boundary or a ten-second cutoff. The wheel bends tempo at the rim. Touch the top to scrub. Shift turns scan. Shift + Slip toggles bend-only operation. Slip keeps an underlying position for a return. Hold Reverse to go backward.
 
 ## Eight pads and two pages
 
@@ -85,7 +87,7 @@ The fifth knob is **Color**. Select Space, Dub Echo, Crush, Pitch, Noise or Filt
 
 **Fader start is off by default.** Enable it under **File → Controller settings → Controller setup and jog sensitivity** to accept the controller's dedicated Shift + channel-fader start, sync and cue messages. A normal fader movement only changes level. If the device does not transmit a dedicated message, there is no automatic start.
 
-To replace a worn fader, pause offline, stop any recording and click **MIDI**. Connect a second controller and rescan with the round arrow. Under **Listen to** select the spare. Click the affected channel fader on the mixer and move its replacement. Check the new input and click **Replace binding**, then **Done**. Both bytes from the original fader and its dedicated start messages are ignored. Remove the binding to restore the native input. Bindings, preferences and ports live in **Data/midi.json**, **Data/controller.json** and **Data/controller-ports.json**. Headphones and booth stay local.
+To replace a worn fader, click **MIDI**. You can do this with music playing. Connect a second controller and rescan with the round arrow. Under **Listen to** select the spare. Click the affected channel fader on the mixer and move its replacement. Check the new input and click **Replace binding**, then **Done**. Both bytes from the original fader and its dedicated start messages are ignored. Remove the binding to restore the native input. Bindings, preferences and ports live in **Data/midi.json**, **Data/controller.json** and **Data/controller-ports.json**. Headphones and booth stay local.
 
 ## Coverage against the manufacturer's table
 
@@ -106,4 +108,30 @@ The audit reads the [AlphaTheta DDJ-FLX10 MIDI Message List E1](https://download
 
 The profile follows the hexadecimal status column, expands M11 across four decks and restricts M16 to channels 3 and 4. Some F13 and F14 selector annotations exceed a seven-bit MIDI byte. The app uses the documented note number with a legal nonzero value for selection and ignores zero releases.
 
-E1 supplies no command here for the Master Cue lamp, physical master meter, streamed artwork or waveform. The build sends only documented MIDI feedback. The package contains no driver installer, firmware, DMX control or proprietary display protocol. Screen modes, color palette, jog feel, physical routing and contact-to-headphone latency still need a controller.
+**Master meter.** The four channel meters accept MIDI. The physical master meter has no MIDI control (Pioneer E1, M21). When sound goes to another Windows device, read the master level in Selecta.
+
+**Jog screens (Windows beta).** In **Controllers**, enable **Lights & jog screens**, then **Waveforms & cover art**. Load a local track with an embedded cover. Switch the jog display between waveform and artwork views. The controller uses its own USB display interface. Leave the audio routing alone. If the display is wrong, turn off the beta option to keep ordinary lights and MIDI feedback.
+
+The waveform mixes blue for bass, orange for mids and white for highs. Height combines peaks and sustained energy. Tracks longer than about 7 minutes 17 seconds skip the waveform because the controller's sample count would overflow. Cover art is a 240 by 240 JPEG. Selecta reduces quality as needed to fit the transfer. Reloading the track sends the cover again.
+
+**Key notation on the jogs.** The screens follow **Key notation** in Settings. Selecta sends the choice in three places, because the public sources disagree and none of them has been checked on Selecta's own hardware:
+
+- Note 5B on channel 16. This is the status column (9F) of E1's "Key display format" row. Versions up to 0.7.12 sent only this one, and the FLX10 still showed musical keys.
+- Note 5B on channels 1 to 4. This is the MIDI channel column of the same row, and the key itself also uses those channels.
+- Bit 7 of the key byte in the USB display packet, used with **Waveforms & cover art** on. A [DDJ-1000 project](https://github.com/ntamas94/pioneered-by-ntamas/blob/main/ddj1000-linux/bridge/djbox-ddj-bridge.py) found by testing that this bit selects Camelot. The FLX10 mapping below shows Camelot with it set. Nobody has published an FLX10 test with it clear.
+
+The two notes are repeated about every two seconds, with the key, in case the screens miss them while starting. E1 also prints a Camelot row that numbers C major 1B instead of 8B. The FLX10 mapping measured the usual numbers over USB. [Swiftbox](https://github.com/matteoscaringi/Swiftbox) keeps the screens on musical keys because it says their Camelot labels do not follow the usual wheel. If step 3 shows 9A, do not mix by the jog's key label. Choose Musical until Selecta corrects the numbers.
+
+To find out which one your controller follows, open **Check controls** and press **Jog key**. Deck 1's screen gets the same key five times, a step per press. Note which steps show 4A, which show Fm and anything else.
+
+| Step | Note on channel 16 | Note on channels 1 to 4 | Bit 7 over USB |
+| --- | --- | --- | --- |
+| 1, as in 0.7.12 | Camelot | Musical | Camelot |
+| 2 | Musical | Camelot | Camelot |
+| 3, in use now | Camelot | Camelot | Camelot |
+| 4 | Musical | Musical | Camelot |
+| 5 | Camelot | Camelot | Musical |
+
+To check the [community display mapping](https://github.com/Veezuhz/Mixxx_FLX10_Controller_Mapping/blob/main/PioneerDDJFLX10-screen.js) on hardware, choose Camelot in Selecta and load a local 4A track with visible cover art. Look for 4A on the jog, then 11A after shifting up a semitone. Compare a quiet passage with the drop and switch to artwork view. Packet tests cover these values. The physical display still needs verification. The option does not install a driver or change the controller's saved backgrounds.
+
+**Sound Color FX.** New mixes start with no effect selected. Press a button to select an effect. Press it again to turn it off. When all six lamps are dark, the Color knobs have no effect.

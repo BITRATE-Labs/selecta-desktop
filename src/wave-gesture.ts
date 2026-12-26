@@ -3,7 +3,9 @@ import { HZ, slide, act, type Deck, type Side } from "./api";
 import type { Layout, Update } from "./layout";
 
 import { changeScale } from "./visible-audio";
-import { chase } from "./scratch";
+import { chase, scrubLeaseMs } from "./scratch";
+import { current } from "./motion";
+import { now, position } from "./transport-view";
 export function useWaveZoom(
   { zoom, detail }: Layout,
   patch: Update,
@@ -51,7 +53,7 @@ export function useWaveZoom(
 type Grip = {
   pointer: number;
   move: (x: number, at: number) => void;
-  end: (at?: number, raw?: number) => void;
+  end: (click?: () => number | undefined, releaseX?: number) => void;
 };
 export function useScrub(
   i: Side,
@@ -61,13 +63,8 @@ export function useScrub(
   disabled: boolean,
 ) {
   const active = useRef<Grip | undefined>(undefined);
-  // A released drag keeps paying what it owes. This stops it at once.
-  const stop = useRef<(() => void) | undefined>(undefined);
   useLayoutEffect(() => {
-    const cancel = () => {
-      active.current?.end();
-      stop.current?.();
-    };
+    const cancel = () => active.current?.end();
     window.addEventListener("blur", cancel);
     document.addEventListener("visibilitychange", cancel);
     return () => {
@@ -75,51 +72,62 @@ export function useScrub(
       document.removeEventListener("visibilitychange", cancel);
       cancel();
     };
-  }, [d.id, d.rev, i, disabled, overview]);
+  }, [d.id, d.rev, i, disabled, overview, passive]);
   return {
     active,
     grab(pointer: number, start: number, framesPerPixel: number, from: number) {
       active.current?.end();
-      stop.current?.();
       let x = start,
         when = performance.now(),
         scheduled = 0;
       let scratching = false,
-        released = false,
         lastSent = -1,
         at = -1;
       const travel = chase(from, d.length, framesPerPixel, HZ);
-      const halt = () => {
-        cancelAnimationFrame(scheduled);
-        if (stop.current === finish) stop.current = undefined;
-      };
-      const finish = () => {
-        halt();
-        void act(i, d, "end_scrub");
-      };
-      const tick = (t: number) => {
-        if (stop.current !== finish) return;
+      let lastObservation = -Infinity;
+      let interval = 16;
+      const commands = new AbortController();
+      const tick = () => {
+        // Animation frame timestamps can predate a long main-thread task.
+        const t = performance.now();
+        if (active.current !== grip) return;
         if (t - when >= 15) {
           // The engine lease ends a speed after 90 ms on its own.
-          const ran = Math.min(90, t - when);
+          const ran = t - when;
+          interval = Math.min(scrubLeaseMs, Math.max(ran, interval * 0.85));
           when = t;
           if (overview) {
             if (at !== lastSent) {
-              void slide(i, d, "scrub_to", at);
+              void slide(i, d, "scrub_to", at, commands.signal);
               lastSent = at;
-            } else void slide(i, d, "scrub", 0);
+            } else void slide(i, d, "scrub", 0, commands.signal);
           } else {
             // Aim a little past the next tick so jitter undershoots
             // instead of rocking back and forth around the target.
-            const speed = travel.tick(ran, Math.max(16, ran) * 1.25);
-            if (released && !speed) {
-              if (d.playing) return finish();
-              // A stopped deck lands exactly on the target. The paid
-              // travel can be a few pixels off at full speed.
-              halt();
-              return void act(i, d, "seek", travel.target);
-            }
-            void slide(i, d, "scrub", speed);
+            const frame = current(),
+              head = frame?.decks[i],
+              time = now();
+            const observed =
+              frame &&
+              head &&
+              frame.review === undefined &&
+              frame.when > lastObservation &&
+              time - frame.when <= scrubLeaseMs &&
+              head.id === d.id &&
+              head.rev === d.rev
+                ? {
+                    pos: position(head, time - frame.when, d.length),
+                    speed: head.speed,
+                    remaining: head.remaining,
+                  }
+                : undefined;
+            if (observed && frame) lastObservation = frame.when;
+            const speed = travel.tick(
+              ran,
+              Math.max(16, interval) * 1.25,
+              observed,
+            );
+            void slide(i, d, "scrub", speed, commands.signal);
           }
         }
         scheduled = requestAnimationFrame(tick);
@@ -133,28 +141,24 @@ export function useScrub(
           if (passive || scratching || Math.abs(x - start) < 3) return;
           scratching = true;
           when = performance.now() - 16;
-          stop.current = finish;
-          tick(performance.now());
+          tick();
         },
-        end(target, raw) {
-          if (active.current === grip) active.current = undefined;
-          // Let go of the detail: finish the owed travel, then resume.
-          if (scratching && !overview && target !== undefined) {
-            released = true;
+        end(click, releaseX) {
+          if (active.current !== grip) return;
+          active.current = undefined;
+          cancelAnimationFrame(scheduled);
+          commands.abort();
+          // Only the mixer knows how far it played before release.
+          if (scratching) {
+            void act(i, d, "end_scrub");
             return;
           }
-          halt();
-          // The moving overview used to round a drag to a whole beat
-          // before the mixer could resolve phase. Keep the drop exactly
-          // under the pointer. Paused cue placement and clicks still snap.
-          if (target !== undefined && (!scratching || overview))
-            void act(
-              i,
-              d,
-              "seek",
-              scratching && d.playing ? (raw ?? target) : target,
-            );
-          else if (scratching) void act(i, d, "end_scrub");
+          // A stalled WebView can deliver pointerup before any move.
+          // Never reinterpret that drag as a click on a distant marker.
+          if (!passive && releaseX != null && Math.abs(releaseX - start) >= 3)
+            return;
+          const target = click?.();
+          if (target !== undefined) void act(i, d, "seek", target);
         },
       };
       active.current = grip;

@@ -1,3 +1,5 @@
+import { readMeter } from "./meters-test";
+import { openLibraries } from "./tree-test";
 import { blank, send } from "./api";
 import type { harness } from "./trial";
 
@@ -29,6 +31,11 @@ export async function checkLinkedDrag(
     list()
       .map((row) => row.dataset.track)
       .join();
+  await wait(
+    () => document.querySelector(pane + '[data-source="xml"]'),
+    "linked library",
+  );
+  await openLibraries();
   const source = await wait(
     () => document.querySelector<HTMLElement>(tree),
     "linked playlist name",
@@ -55,7 +62,13 @@ export async function checkLinkedDrag(
     check(extras() === "3,6", "only local rows should have markers");
     notes.afterRefresh = marks();
     await shot("playlist-restart");
-    get(pane + '[aria-label="Options for Night shift"]').click();
+    source.dispatchEvent(
+      new MouseEvent("contextmenu", {
+        bubbles: true,
+        cancelable: true,
+        button: 2,
+      }),
+    );
     await click("duplicate-list");
     await click("save-list");
     const copy = await wait(
@@ -76,7 +89,13 @@ export async function checkLinkedDrag(
     notes.copy = copy.ids;
     for (const i of [2, 4]) {
       const size = list().length;
-      list()[i].querySelector<HTMLButtonElement>(".moreTrack")!.click();
+      list()[i].dispatchEvent(
+        new MouseEvent("contextmenu", {
+          bubbles: true,
+          cancelable: true,
+          button: 2,
+        }),
+      );
       await click("remove-addition");
       await wait(() => list().length === size - 1, "remove exact occurrence");
     }
@@ -111,14 +130,14 @@ export async function checkLinkedDrag(
   await wait(
     () =>
       Number(meter.getAttribute("aria-valuenow")) > 0 &&
-      /scaleY\(0\./.test(meter.querySelector("b")!.style.transform),
+      readMeter("b").fill > 0,
     "animated input meter",
   );
   notes.meter = {
     channel: playing.view.levels.pre_fader?.[1],
     post: playing.view.levels.b,
     master: playing.view.levels.master,
-    display: meter.querySelector("b")!.style.transform,
+    display: readMeter("b"),
   };
   await live(1, "fader", 1);
   await until(
@@ -151,7 +170,24 @@ export async function checkLinkedDrag(
         .length === 1,
     "second pane",
   );
+  const activeDrag = start(title());
+  const selected = get(tree);
+  const target = selected.closest(".playlistItem.chosen");
+  check(
+    target && activeDrag.over(selected),
+    "selected playlist accepts a track",
+  );
+  check(
+    getComputedStyle(target, "::before").borderLeftStyle === "solid",
+    "selected playlist has a visible drop outline",
+  );
+  selected.dispatchEvent(new DragEvent("dragleave", { bubbles: true }));
+  check(!target.classList.contains("dropping"), "drop highlight cleared");
+  activeDrag.drop(list()[2], 0.2);
+  await click("skip-duplicates");
+  check(list().length === 4, "skip added a duplicate");
   start(title()).drop(list()[2], 0.2);
+  await click("add-duplicates");
   await wait(
     () =>
       actual() === ["rb:1", "rb:2", id, "rb:2", id].join() &&
@@ -447,6 +483,7 @@ export async function checkDrag(
   );
   await mark("playlist-insert");
   headerDrag.drop(row(b), 0.2);
+  await click("add-duplicates");
   await rows([a, file.id, b, c, file.id]);
   check(!document.querySelector(".insertionLine"), "marker stayed after drop");
   start(listRows()[4]).drop(row(b), 0.75);
@@ -457,12 +494,14 @@ export async function checkDrag(
   input(search, "Glass Meridian");
   await wait(() => listRows().length === 2, "duplicate filter");
   start(get(deck(1) + ".tempo")).drop(listRows()[1], 0.25);
+  await click("add-duplicates");
   await saved([file.id, b, a, file.id, c, a]);
   input(search, "");
   await rows([file.id, b, a, file.id, c, a]);
   get(first + '[data-id="sort-title"]').click();
   await wait(() => listRows()[0].dataset.track === b, "title sort");
   start(get(deck(3) + "h2")).drop(row(b), 0.75);
+  await click("add-duplicates");
   const final = [file.id, b, file.id, a, file.id, c, a];
   await rows(final);
   const end = await snap();
@@ -475,7 +514,13 @@ export async function checkDrag(
   );
   await mark("deck-art");
   notes.ordered = final;
-  listRows()[2].querySelector<HTMLButtonElement>(".moreTrack")!.click();
+  listRows()[2].dispatchEvent(
+    new MouseEvent("contextmenu", {
+      bubbles: true,
+      cancelable: true,
+      button: 2,
+    }),
+  );
   await click("remove-from-list");
   const remaining = [file.id, b, a, file.id, c, a];
   await rows(remaining);
@@ -483,7 +528,28 @@ export async function checkDrag(
   notes.sleeve = file.id;
   notes.wide = true;
   notes.moves = 6;
-  await live(0, "pause", 0);
+  const playing = (await snap()).view.board.decks[0];
+  start(row(b)).drop(head(1));
+  await wait(
+    () => document.querySelector('[data-id="replace-live-0"]'),
+    "confirm on live deck",
+  );
+  const unchanged = (await snap()).view.board.decks[0];
+  check(
+    unchanged.playing && unchanged.rev === playing.rev,
+    "drop stopped the live deck",
+  );
+  get(deck(1) + '[aria-label="Cancel load"]').click();
+  await wait(
+    () => !document.querySelector(".liveReplace"),
+    "cancel replacement",
+  );
+  start(row(b)).drop(head(1));
+  await click("mute-load-0");
+  await until("confirmed muted load", (s) => {
+    const d = s.view.board.decks[0];
+    return d.id === b && d.length && !d.playing && d.fader === 0;
+  });
   await live(2, "pause", 0);
   await send("qa_screen", { width: 1366, height: 768, scale: 1 });
   await sleep(270);

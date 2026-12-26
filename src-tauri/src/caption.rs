@@ -1,9 +1,12 @@
 //! Only the main webview can request operations on its own window.
-use tauri::WebviewWindow;
+use crate::{desk::Desk, tray::Answer};
+use std::sync::Arc;
+use tauri::{Manager, WebviewWindow};
 
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Action {
+    RoomTitle(String),
     Maximized,
     Minimized,
     Minimize,
@@ -12,12 +15,33 @@ pub enum Action {
     Menu,
     ContextMenu,
     Close,
+    /// Answers to the tray prompt. `true` stops asking when idle.
+    KeepInTray(bool),
+    Quit,
 }
 
 #[tauri::command]
 pub fn caption(window: WebviewWindow, action: Action) -> Result<bool, String> {
     use Action::*;
     let result = match action {
+        // The lab locates only its own windows by PID and rehearsal title.
+        RoomTitle(_)
+            if window
+                .title()
+                .is_ok_and(|title| title.ends_with(" | isolated rehearsal")) =>
+        {
+            return Ok(true);
+        }
+        RoomTitle(name) => {
+            let name: String = name.chars().filter(|c| !c.is_control()).take(40).collect();
+            let base = concat!("Selecta ", env!("CARGO_PKG_VERSION"));
+            let title = if name.is_empty() {
+                base.to_owned()
+            } else {
+                format!("{name} | {base}")
+            };
+            window.set_title(&title)
+        }
         Maximized => return window.is_maximized().map_err(|e| e.to_string()),
         Minimized => return window.is_minimized().map_err(|e| e.to_string()),
         Minimize => window.minimize(),
@@ -31,6 +55,14 @@ pub fn caption(window: WebviewWindow, action: Action) -> Result<bool, String> {
         Drag => window.start_dragging(),
         // Go through CloseRequested, including the clock guard and recording flush.
         Close => window.close(),
+        KeepInTray(_) | Quit => {
+            // The same CloseRequested path. It reads this answer once.
+            *window.state::<Arc<Desk>>().closing.lock() = Some(match action {
+                KeepInTray(silence) => Answer::Tray { silence },
+                _ => Answer::Quit,
+            });
+            window.close()
+        }
         Menu | ContextMenu => {
             #[cfg(windows)]
             system_menu(&window, matches!(action, ContextMenu))?;

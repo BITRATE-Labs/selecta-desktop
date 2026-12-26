@@ -81,6 +81,9 @@ impl Draft {
             );
         }
         let mut entries = Vec::with_capacity(selected.len());
+        // Preserve entrance order when two passages straddle the trim point.
+        let mut selected: Vec<_> = selected.into_iter().collect();
+        selected.sort_by_key(|(i, _)| passages.get(*i).map(|p| p.start));
         for (i, label) in selected {
             let p = passages
                 .get(i)
@@ -107,7 +110,6 @@ impl Draft {
             !entries.is_empty(),
             "Choose a passage inside the recording range"
         );
-        entries.sort_by_key(|e| e.start);
         let result = Tracklist {
             version: 1,
             sample_rate: RATE,
@@ -149,6 +151,40 @@ fn save(dir: &Path, list: &Tracklist, preview: &Value) -> Result<PathBuf> {
     bail!("Move some tracklists out of Exports before saving another")
 }
 
+fn save_package(
+    dir: &Path,
+    source: &Path,
+    frames: u64,
+    start: u64,
+    list: &Tracklist,
+    request: &Value,
+) -> Result<PathBuf> {
+    reviewed_json(list, &request["preview"])?;
+    let mut description = String::from("Track List:");
+    for (i, entry) in list.entries.iter().enumerate() {
+        description.push_str(&format!("\n{}. {}", i + 1, entry.label));
+    }
+    ensure!(
+        request["description"] == description,
+        "The description changed. Review it again"
+    );
+    let mut audio = excerpt::RecordingAudio::from_path(source, frames)?;
+    let staging = tempfile::Builder::new()
+        .prefix("SoundCloud-")
+        .tempdir_in(dir)?;
+    let text = staging.path().join("Description.txt");
+    let mut file = fs::File::create_new(&text)?;
+    file.write_all(description.as_bytes())?;
+    file.sync_all()?;
+    drop(file);
+    audio.write_master(
+        start.try_into()?,
+        (start + list.frames).try_into()?,
+        &staging.path().join("Master.wav"),
+    )?;
+    Ok(staging.keep())
+}
+
 impl Desk {
     pub(super) fn tracklist(&self, cmd: &str, v: &Value) -> Result<Value> {
         let history = {
@@ -173,12 +209,30 @@ impl Desk {
             return Ok(json!(result));
         }
         let draft: Draft = field(v, "draft")?;
+        let start = draft.start;
         let list = draft.project(
             history.info.frames,
             &history.entries,
             &self.data.lock().catalog,
         )?;
         match cmd {
+            "tracklist_package" => {
+                ensure!(
+                    history.info.wav,
+                    "This recording has no captured stereo master"
+                );
+                let source = self
+                    .take_dir(v["key"].as_str().context("Choose a recording")?)?
+                    .join("master.wav");
+                Ok(json!(save_package(
+                    &self.root.join("Exports"),
+                    &source,
+                    history.info.frames,
+                    start,
+                    &list,
+                    v
+                )?))
+            }
             "tracklist_preview" => Ok(serde_json::to_value(list)?),
             "tracklist_copy" => Ok(Value::String(reviewed_json(&list, &v["preview"])?)),
             "tracklist_save" => Ok(json!(save(
@@ -303,6 +357,40 @@ mod tests {
                 .project(MAX_FRAME + 1, &cases, &data)
                 .is_err()
         );
+    }
+    #[test]
+    fn soundcloud_package_uses_only_reviewed_labels_and_the_exact_range() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut wav = b"RIFF\x44\0\0\0WAVEfmt \x10\0\0\0\x03\0\x02\0".to_vec();
+        wav.extend(RATE.to_le_bytes());
+        wav.extend((RATE * 8).to_le_bytes());
+        wav.extend(b"\x08\0\x20\0data\x20\0\0\0");
+        for sample in [2f32, -2., 0.5, -0.5, 1., -1., 0., 0.] {
+            wav.extend(sample.to_le_bytes());
+        }
+        let source = dir.path().join("master.wav");
+        fs::write(&source, &wav)?;
+        let list = draft(1, 3, &[(0, "ID"), (1, "Artist - Tune VIP")]).project(
+            4,
+            &[passage(1, 2, 4), passage(2, 0, 3)],
+            &Catalog::default(),
+        )?;
+        let reviewed =
+            json!({"preview":list,"description":"Track List:\n1. Artist - Tune VIP\n2. ID"});
+        let save = |v: &Value| save_package(dir.path(), &source, 4, 1, &list, v);
+        assert!(save(&json!({"preview":list,"description":"Private draft"})).is_err());
+        assert!(save(&json!({"preview":null,"description":reviewed["description"]})).is_err());
+        assert_eq!(fs::read_dir(dir.path())?.count(), 1);
+        let path = save(&reviewed)?;
+        assert_eq!(
+            fs::read_to_string(path.join("Description.txt"))?,
+            reviewed["description"]
+        );
+        assert_eq!(fs::read_dir(&path)?.count(), 2);
+        assert!(fs::read(path.join("Master.wav"))?.ends_with(&wav[52..68]));
+        assert_ne!(path, save(&reviewed)?);
+        assert_eq!(fs::read(source)?, wav);
+        Ok(())
     }
     #[test]
     fn save_requires_matching_preview_and_keeps_both_files() -> Result<()> {

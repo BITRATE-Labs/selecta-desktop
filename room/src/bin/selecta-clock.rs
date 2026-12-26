@@ -6,6 +6,17 @@ use std::{
     time::Duration,
 };
 fn main() -> Result<()> {
+    selecta_room::logs::start_clock();
+    selecta_room::tag_clock();
+    let result = run();
+    let clock = selecta_room::clock_tag();
+    selecta_room::logs::line(&match &result {
+        Ok(()) => format!("{clock}: clock closed"),
+        Err(e) => format!("{clock}: clock stopped. {e:#}"),
+    });
+    result
+}
+fn run() -> Result<()> {
     let address = std::env::args()
         .nth(1)
         .unwrap_or_else(|| "127.0.0.1".into());
@@ -30,6 +41,11 @@ fn main() -> Result<()> {
         )?
     }
     .with_playout(playout);
+    let room = if detached && let Ok(raw) = std::env::var("SELECTA_ROOM_OUTPUT") {
+        room.with_output(serde_json::from_str(&raw)?)
+    } else {
+        room
+    };
     println!(
         "{}",
         if detached {

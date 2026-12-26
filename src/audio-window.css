@@ -1,7 +1,6 @@
 .audioWindow {
   position: absolute;
   inset-block: 0;
-  min-width: 1px;
   cursor: grab;
   touch-action: none;
   pointer-events: auto;
@@ -28,10 +27,10 @@
   pointer-events: auto;
 }
 .audioWindow [data-grip="left"] {
-  right: calc(100% - min(6px, 25%));
+  left: 0;
 }
 .audioWindow [data-grip="right"] {
-  left: calc(100% - min(6px, 25%));
+  right: 0;
 }
 .audioWindow [data-grip]::after {
   content: "";

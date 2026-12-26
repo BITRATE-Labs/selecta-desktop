@@ -1,0 +1,315 @@
+dialog:has(> .settingsPage) {
+  width: 100vw;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: #131820;
+  overflow: hidden;
+}
+dialog[open]:has(> .settingsPage) {
+  display: flex;
+  flex-direction: column;
+}
+dialog:has(> .settingsPage) > .popHead {
+  padding: 12px 20px;
+  margin: 0;
+  border-bottom: 1px solid var(--line);
+  background: #10141a;
+}
+dialog:has(> .settingsPage) .popHead button:first-child {
+  font-size: 1.4rem;
+  color: var(--accent);
+}
+.settingsStatus,
+.settingsActions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.settingsStatus {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  gap: 22px;
+}
+.settingsStatus strong {
+  color: var(--red);
+}
+.settingsPage {
+  display: grid;
+  grid-template-columns: clamp(220px, 24vw, 320px) 1fr;
+  flex: 1;
+  min-height: 0;
+}
+.settingsPage nav {
+  background: #191f28;
+  border-right: 1px solid var(--line);
+  padding: 28px 12px;
+  overflow: auto;
+}
+.settingsPage nav h2 {
+  margin: 0 12px 20px;
+  font-size: 2rem;
+}
+.settingsPage nav button {
+  display: flex;
+  width: 100%;
+  justify-content: start;
+  gap: 12px;
+  padding: 12px;
+  text-align: left;
+  white-space: normal;
+  font-size: 1.4rem;
+  font-weight: 500;
+  margin-bottom: 3px;
+}
+.settingsPage nav button[aria-current] {
+  background: #203638;
+  color: var(--accent);
+  box-shadow: inset 3px 0 var(--accent);
+}
+.settingsBody {
+  min-width: 0;
+  overflow: auto;
+  padding: 30px max(28px, calc((100% - 680px) / 2)) 60px;
+  font-size: 1.45rem;
+}
+.settingsBody h2 {
+  font-size: 2.4rem;
+  margin-bottom: 24px;
+}
+.settingsBody h3 {
+  font-size: 1.55rem;
+  margin: 20px 0 8px;
+  color: var(--ink);
+}
+.settingsBody .obsHead h3 {
+  margin: 0;
+}
+.settingsBody p,
+.settingsBody li {
+  color: var(--muted);
+  line-height: 1.55;
+}
+.settingsBody p {
+  margin: 5px 0 16px;
+}
+.settingsBody .folderPath {
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.settingsBody label:not(.check) {
+  flex-direction: row;
+  justify-content: space-between;
+  align-items: center;
+  margin: 0;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 1.45rem;
+  color: var(--ink);
+}
+.settingsBody label select {
+  width: auto;
+  max-width: 58%;
+}
+.labGroup + .labGroup {
+  margin-top: 32px;
+}
+.labOption {
+  border-top: 1px solid var(--line);
+}
+.settingsBody .labOption > .labRow:not(.check) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px 12px;
+  width: 100%;
+  padding: 14px 0;
+  border: none;
+  font-weight: 600;
+}
+.labRow:has(input:enabled) {
+  cursor: pointer;
+}
+.labRow:has(input:enabled):hover {
+  background: var(--panel);
+}
+.labRow > :is(input, small) {
+  grid-column: 2;
+  grid-row: 1;
+}
+.labRow .labNote {
+  grid-column: 1;
+  padding-left: 23px;
+  color: var(--muted);
+  font-weight: 400;
+  line-height: 1.5;
+}
+.labOption > label > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.labOption > p {
+  padding-left: 23px;
+}
+.labOption > label > small {
+  color: var(--muted);
+}
+.settingsBody input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--accent);
+}
+.settingsBody fieldset {
+  border: 0;
+  padding: 0;
+  min-width: 0;
+}
+.settingsBody details {
+  margin: 20px 0;
+  border-block: 1px solid var(--line);
+  padding: 12px 0;
+}
+.settingsBody summary {
+  color: var(--accent);
+  cursor: pointer;
+  padding: 4px 0;
+}
+.settingsBody details[open] summary {
+  margin-bottom: 12px;
+}
+.settingsActions {
+  margin: 16px 0;
+}
+.settingsBody .obsOutput {
+  margin-top: 22px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.settingsBody .obsHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.settingsNotice {
+  padding: 10px 22px;
+  background: #362918;
+  color: var(--amber);
+}
+.settingsBody [role="alert"],
+.settingsBody .bad {
+  color: var(--red);
+}
+@media (max-width: 720px) {
+  .settingsPage {
+    grid-template-columns: 170px 1fr;
+  }
+  .settingsPage nav {
+    padding: 18px 5px;
+  }
+  .settingsPage nav button {
+    padding: 9px 6px;
+    gap: 5px;
+  }
+  .settingsBody {
+    padding: 20px 14px;
+  }
+  .settingsStatus {
+    gap: 6px;
+  }
+  .settingsBody label:not(.check) {
+    flex-wrap: wrap;
+  }
+  .settingsBody label select {
+    max-width: 100%;
+  }
+}
+.agentActive.bare {
+  color: var(--amber);
+}
+.settingsPage nav .settingsFind {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  margin: 0 0 14px;
+  font-size: 1.3rem;
+}
+.settingsBody label.check {
+  padding: 4px 0;
+}
+.settingsBody .pickupSettings small {
+  display: block;
+  color: var(--muted);
+  font-size: 1.3rem;
+  margin: 6px 0 10px;
+}
+.settingRow > .obsOutput {
+  margin-top: 0;
+  border-top: 0;
+}
+.settingRow:has(> .obsOutput) {
+  margin-bottom: 8px;
+}
+@media (max-height: 620px) {
+  .settingsPage nav {
+    padding-block: 14px;
+  }
+  .settingsPage nav h2 {
+    display: none;
+  }
+  .settingsPage nav button {
+    padding-block: 7px;
+  }
+}
+.settingRow {
+  scroll-margin: 24px;
+  border-radius: 4px;
+}
+.found {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
+}
+.settingLine {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+}
+.settingLine > span:first-child {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.settingLine small,
+.settingsResults small {
+  color: var(--muted);
+  font-size: 1.2rem;
+}
+.settingLine button {
+  flex: none;
+}
+.settingsResults {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.settingsResults > li > button {
+  display: block;
+  width: 100%;
+  padding: 12px 0;
+  text-align: left;
+  font-size: 1.45rem;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+}
+.settingsResults label small {
+  margin-left: auto;
+  margin-right: 12px;
+}

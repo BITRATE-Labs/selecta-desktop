@@ -21,12 +21,23 @@
 .instruments .bankModes:not(.extra) {
   grid-template-columns: repeat(4, minmax(0, 1fr)) 19px 18px 20px;
 }
-/* One label set at every window size. The full names are in the hints. */
+/* Keep all four modes text-only, including narrow pad banks. */
 .instruments .bankModes:not(.extra) button span:first-child {
   display: none;
 }
 .instruments .bankModes:not(.extra) button span + span {
   display: inline-flex;
+}
+.bankModes .samplerMode {
+  container: sampler-mode / inline-size;
+}
+@container sampler-mode (min-width: 4em) {
+  .instruments .bankModes:not(.extra) .samplerMode span:first-child {
+    display: inline-flex;
+  }
+  .instruments .bankModes:not(.extra) .samplerMode span + span {
+    display: none;
+  }
 }
 .bankKeys .customHit:before,
 .targetPads .customHit:before {
@@ -187,7 +198,6 @@ dialog:has(.sampleEditor) .popHead {
 .cutMatches small,
 .cutFrom,
 .cutLocations small,
-.cutUnit,
 .cutPanel header span,
 .cutNotice,
 .cutEmpty p {

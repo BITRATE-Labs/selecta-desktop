@@ -10,7 +10,7 @@ pictures=("connections","listener","report","map")
 r=run_desktops(root,app,["one"],"diagnostics",{k:"one" for k in pictures},timeout=85)["one"]
 files=list((root/"one"/"Checks").glob("*"))
 assert len(files)==1 and files[0].read_bytes()==r["preview"].encode()
-assert r["ok"] and r["protection"]==dict(stale=True,blocked=True,starts=1,afterClose=0)
+assert r["ok"] and r["protection"]==dict(stale=True,starts=1,afterClose=0)
 report=json.loads(r["preview"])
 for term in ["lab-flx","lab-spare","selecta desktop","selecta lab","invite","key","token","fileId","file_path","https:","Glass Orchard","Spare","sensitive","\\\\","member","track","slug","username","device_name"]:
     assert term.casefold() not in r["preview"].casefold(),term

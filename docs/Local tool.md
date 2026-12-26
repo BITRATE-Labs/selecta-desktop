@@ -1,6 +1,66 @@
 # Use your set history
 
-Run **SelectaTool.exe** beside **Selecta.exe**. It reads the local library and recordings. It has no live transport commands or network listener. A local agent can use the same commands you run in PowerShell.
+Run **SelectaTool.exe** beside **Selecta.exe**. It reads the local library and recordings. It has no network listener. Its only live commands are in `mcp`, the [agent MCP server](Agent-control.md#mcp-server), which goes through Agent control. A local agent can use the same commands you run in PowerShell.
+
+## Take a playlist to another computer
+
+Right-click a playlist and choose **Export playlist**. Leave **Include audio files** and **Include analysis** on for an offline set. Turn off audio if both computers have the same recordings. Turn off both for just the ordered track list and its metadata. Provider links stay as links. Check the export summary for missing files before you leave.
+
+On the other computer, drop the .selecta file onto Playlists or use **Import playlist**. Check the counts and choose **Import privately**. Selecta copies bundled recordings into its local data folder and keeps existing edits. A repeated track appears in the same positions but uses one audio file. To reconnect missing tracks, add the exact recordings to your music library and import the package again to apply any included analysis.
+
+A package is a ZIP archive containing playlist.json and any selected local recordings. Anyone with the package can read it. Transfer it privately.
+
+## Import one playlist in the desktop app
+
+Click **Import playlist** beside **Playlists**, or drop one Rekordbox XML, M3U or M3U8 file onto the playlist sidebar. For an XML export with several playlists, choose one by its folder and name. Check the local and reference counts, then click **Import privately**. The new playlist opens in file order, including repeated entries.
+
+Selecta matches local paths against music already in your library. If entries are unresolved, add their music folder or correct the paths, then reopen the file. No partial playlist is saved. M3U files must use UTF-8. Relative paths start in the playlist file's folder. Files over 64 MiB are unsupported.
+
+SoundCloud and Beatport track IDs stay as references. No music is downloaded. This copies the playlist only. It leaves the linked library and cue settings alone. Importing the same private list again opens the existing copy. Different contents under the same name get a numbered copy.
+
+## Link a provider reference to a recording
+
+Double-click a SoundCloud or Beatport reference, drag it onto a deck, or right-click and choose **Link local audio**. If the same reference appears more than once, check the playlist and row number. **Choose local file** replaces just that row in the selected editable playlist. Sharing settings stay unchanged. Your other playlists and live decks stay unchanged. Load the linked track when you are ready.
+
+For Beatport links, choose **Sign in to Beatport** right in the track dialog. Once signed in, choose **Download track** if available for your account. You can also link a local copy without signing in.
+
+**Search SoundCloud** opens a search for the artist and title in your browser. Verify the mix and use the artist’s download option if available. A streaming subscription does not supply a local audio file.
+
+## Add files and provider references to a private playlist
+
+Use the installed **SelectaTool.exe** beside the desktop app. Check that its help lists **ingest**. A tool in a build or portable folder targets that folder's own library. The desktop account connection, Vault and Agent control are unnecessary. This operation never contacts a provider, uploads audio or shares a playlist.
+
+Supply UTF-8 JSON on stdin. Each item is either an absolute audio path or a provider name and a decimal track ID string. Provider titles and artists are optional. Selecta shows references as unavailable until you supply audio separately. Adding a reference does not link it to a similar title.
+
+~~~powershell
+$tool = Join-Path $env:LOCALAPPDATA 'Programs\Selecta\SelectaTool.exe'
+$OutputEncoding = [Text.UTF8Encoding]::new($false)
+$request = @{
+  name = 'Example private playlist'
+  items = @(
+    @{ path = 'D:\Music\My track.wav' }
+    @{ provider = 'soundcloud'; id = '123456789'; title = 'Example' }
+    @{ provider = 'beatport'; id = '12345678' }
+  )
+} | ConvertTo-Json -Depth 5 -Compress
+$plan = $request | & $tool playlist ingest | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0 -or !$plan.ready -or $plan.profile -ne 'installed') {
+  $plan.issues
+  throw 'Check the library and every input before applying.'
+}
+$plan.rows
+$plan.after
+~~~
+
+Check the order and close Selecta before applying. A changed collection or different input requires a new preview.
+
+~~~powershell
+$saved = $request | & $tool playlist --apply $plan.preview ingest | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0 -or !$saved.verified) { throw 'Check the playlist before retrying.' }
+(& $tool playlists | ConvertFrom-Json).native | Where-Object key -EQ $saved.key
+~~~
+
+A batch accepts 1 to 1,000 items. Selecta creates a private playlist or appends to a uniquely named private personal playlist. It refuses public lists, synced lists and the play queue. Existing positions stay intact. Repeat files match by content and references match by provider and ID. Retrying with a fresh preview skips duplicates. A missing file or ambiguous edit blocks the batch. The returned positions count from 1. Applying saves through the desktop collection writer and reads the saved order back before reporting success.
 
 ## Which part of the double was on the master?
 

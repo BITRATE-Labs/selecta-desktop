@@ -1,0 +1,11 @@
+[
+  { "cross": 0, "assign": -1, "gain": 1 },
+  { "cross": 0, "assign": 1, "gain": 1 },
+  { "cross": 1, "assign": -1, "gain": 0 },
+  { "cross": -1, "assign": 1, "gain": 0 },
+  { "cross": 1, "assign": 1, "gain": 1 },
+  { "cross": -1, "assign": -1, "gain": 1 },
+  { "cross": 1, "assign": 0, "gain": 1 },
+  { "cross": 0.5, "assign": -1, "gain": 0.5 },
+  { "cross": -0.75, "assign": 1, "gain": 0.25 }
+]

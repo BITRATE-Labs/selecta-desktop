@@ -1,7 +1,11 @@
 //! Optional local stage page for an OBS Browser Source. Read-only: the built
 //! page, layouts from <profile>/Stage, deck state as Server-Sent Events,
 //! waveforms and covers. No control, no paths, no library listing.
-use super::*;
+use super::{
+    visuals_status::{Page, field_of, page_id},
+    *,
+};
+mod window;
 use std::{
     io::{Read, Write},
     net::{TcpListener, TcpStream},
@@ -17,28 +21,65 @@ use std::{
 /// Built page files by path, as the Tauri asset resolver returns them.
 pub(crate) type Assets = Arc<dyn Fn(&str) -> Option<(Vec<u8>, String)> + Send + Sync>;
 const CLIENTS: usize = 4;
+const CONNECTIONS: usize = 24;
 const TICK: Duration = Duration::from_millis(33);
 const POLL: Duration = Duration::from_millis(25);
 const LAYOUTS: [(&str, &str); 2] = [
     ("simple", include_str!("../../../src/stage-simple.json")),
     ("orbit", include_str!("../../../src/stage-orbit.json")),
 ];
+/// FNV-1a of earlier shipped defaults (carriage returns removed). A file
+/// still byte-identical to one of these was never edited, so it is replaced.
+const OLD_DEFAULTS: [u64; 2] = [0x6be1153db0e05985, 0x2bd5bb805862f796];
+fn fnv(bytes: &[u8]) -> u64 {
+    bytes
+        .iter()
+        .filter(|&&b| b != b'\r')
+        .fold(0xcbf29ce484222325, |h, &b| {
+            (h ^ u64::from(b)).wrapping_mul(0x100000001b3)
+        })
+}
 const CSP: &str = "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'";
 
 /// What the page reads: the desk in the app, a fixture in tests.
 pub(super) trait Source: Send + Sync + 'static {
+    fn shows(&self) -> Option<Arc<Value>> {
+        None
+    }
     /// Refresh in place. Leave `prev` as it is when the engine is busy.
     fn state(&self, prev: &mut Value);
     fn wave(&self, id: Id) -> Option<Vec<u8>>;
     fn cover(&self, id: Id) -> Option<Vec<u8>>;
+    /// Master spectrum, 30 third-octave bands in dB. Only read when a page
+    /// asks for it: the engine tap has one reader at a time. `heard` is where
+    /// this reader stopped, so the short sound rows follow on from it.
+    fn spectrum(&self, _heard: &mut usize) -> Option<(Vec<f32>, spectrum::Sound)> {
+        None
+    }
+    /// The one switch on the finished picture. On unless turned off.
+    fn limit_flashing(&self) -> bool {
+        true
+    }
+    /// Which logo shader scenes wear.
+    fn logo(&self) -> Arc<Value> {
+        Arc::default()
+    }
 }
 
 struct Shared {
     stop: AtomicBool,
-    clients: AtomicUsize,
+    /// Every open page, except the app's own previews.
+    pages: Mutex<Vec<Page>>,
+    opened: AtomicU64,
+    /// When OBS last asked for one page too many.
+    refused: Mutex<Option<Instant>>,
+    /// Clips being sent now, except to the app's own previews.
+    clips: AtomicUsize,
+    connections: AtomicUsize,
     token: String,
     folder: PathBuf,
     assets: Assets,
+    window: window::Feed,
 }
 pub(super) struct Link {
     addr: String,
@@ -54,9 +95,9 @@ impl Drop for Link {
     }
 }
 
-/// The request path and any Range header, if the request line and Host
-/// header are acceptable.
-fn read_path(stream: &mut TcpStream) -> Result<Option<(String, Option<String>)>> {
+/// The request path, any Range header and whether one of the app's own
+/// previews asks, if the request line and Host header are acceptable.
+fn read_path(stream: &mut TcpStream) -> Result<Option<(String, Option<String>, bool)>> {
     let mut buf = [0; 8192];
     let until = Instant::now() + Duration::from_millis(450);
     let mut used = 0;
@@ -89,9 +130,10 @@ fn read_path(stream: &mut TcpStream) -> Result<Option<(String, Option<String>)>>
                 })
             };
             let valid_host = field("host").is_some_and(|v| v == host);
+            let ours = field("referer").is_some_and(|v| v.contains("monitor=1"));
             return Ok(path
                 .filter(|_| valid_host)
-                .map(|p| (p.to_owned(), field("range"))));
+                .map(|p| (p.to_owned(), field("range"), ours)));
         }
     }
     Ok(None)
@@ -99,6 +141,9 @@ fn read_path(stream: &mut TcpStream) -> Result<Option<(String, Option<String>)>>
 fn reply(stream: &mut TcpStream, status: &str, mime: &str, body: &[u8]) -> Result<()> {
     let csp = if mime.starts_with("text/html") {
         format!("Content-Security-Policy: {CSP}\r\n")
+    } else if mime == "image/svg+xml" {
+        // Opened as a page of its own, a picture may still not do anything.
+        "Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; sandbox\r\n".into()
     } else {
         String::new()
     };
@@ -124,30 +169,36 @@ fn image_type(bytes: &[u8]) -> Option<&'static str> {
         None
     }
 }
-fn layout_name(s: &str) -> bool {
+pub(super) fn layout_name(s: &str) -> bool {
     (1..=40).contains(&s.len())
         && s.bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
-fn image_name(s: &str) -> bool {
+pub(super) fn image_name(s: &str) -> bool {
     s.rsplit_once('.').is_some_and(|(stem, ext)| {
         layout_name(stem) && matches!(ext, "png" | "jpg" | "jpeg" | "webp")
     })
 }
-fn asset_name(s: &str) -> bool {
+/// Your logo may also be an SVG.
+pub(super) fn logo_name(s: &str) -> bool {
+    image_name(s) || s.strip_suffix(".svg").is_some_and(layout_name)
+}
+pub(super) fn asset_name(s: &str) -> bool {
     !s.is_empty()
         && !s.starts_with('.')
         && s.bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
 }
 
-fn serve<S: Source>(mut stream: TcpStream, shared: &Shared, source: &Weak<S>) -> Result<()> {
+fn serve<S: Source>(mut stream: TcpStream, shared: &Arc<Shared>, source: &Weak<S>) -> Result<()> {
     stream.set_read_timeout(Some(Duration::from_millis(400)))?;
     stream.set_write_timeout(Some(Duration::from_millis(500)))?;
-    let Some((path, range)) = read_path(&mut stream)? else {
+    let Some((path, range, ours)) = read_path(&mut stream)? else {
         return missing(&mut stream);
     };
-    let path = path.split(['?', '#']).next().unwrap_or_default();
+    let path = path.split('#').next().unwrap_or_default();
+    let (path, query) = path.split_once('?').unwrap_or((path, ""));
+    let spectrum = query.split('&').any(|q| q == "spectrum=1");
     let Some(rest) = path
         .strip_prefix('/')
         .and_then(|p| p.strip_prefix(shared.token.as_str()))
@@ -158,6 +209,7 @@ fn serve<S: Source>(mut stream: TcpStream, shared: &Shared, source: &Weak<S>) ->
     let (head, tail) = rest.split_once('/').unwrap_or((rest, ""));
     let id = || serde_json::from_value::<Id>(Value::String(tail.into())).ok();
     match (head, tail) {
+        ("window.jpg", "") => window::serve(&mut stream, shared, source),
         ("" | "stage.html", "") => match (shared.assets)("stage.html") {
             Some((body, _)) => reply(&mut stream, "200 OK", "text/html; charset=utf-8", &body),
             None => missing(&mut stream),
@@ -170,22 +222,76 @@ fn serve<S: Source>(mut stream: TcpStream, shared: &Shared, source: &Weak<S>) ->
             }
             _ => missing(&mut stream),
         },
-        ("state", "") => events(stream, shared, source),
+        ("state", "") => {
+            if query.split('&').any(|q| q == "monitor=1") {
+                return events(stream, shared, source, spectrum);
+            }
+            let serial = shared.opened.fetch_add(1, Ordering::Relaxed);
+            let full = {
+                let mut pages = shared.pages.lock();
+                let full = pages.len() >= CLIENTS;
+                if !full {
+                    pages.push(Page::open(serial, query));
+                }
+                full
+            };
+            if full {
+                if field_of(query, "host") == Some("obs") {
+                    *shared.refused.lock() = Some(Instant::now());
+                }
+                return reply(&mut stream, "503 Service Unavailable", "text/plain", b"");
+            }
+            let result = events(stream, shared, source, spectrum);
+            shared.pages.lock().retain(|p| p.serial != serial);
+            result
+        }
+        // A page says what it is drawing. It can change nothing else.
+        ("seen", "") => {
+            let known = page_id(query).is_some_and(|id| {
+                let mut pages = shared.pages.lock();
+                let mut mine = pages.iter_mut().filter(|p| p.id == id).peekable();
+                mine.peek().is_some() && mine.all(|p| p.report(query).is_some())
+            });
+            if known {
+                reply(&mut stream, "204 No Content", "text/plain", b"")
+            } else {
+                missing(&mut stream)
+            }
+        }
+        ("chrome-logo.bin", "") => match fs::read(shared.folder.join("chrome-logo.bin")) {
+            Ok(body) if body.len() <= 4_000_000 && body.len() % 96 == 0 => {
+                reply(&mut stream, "200 OK", "application/octet-stream", &body)
+            }
+            _ => missing(&mut stream),
+        },
         ("layout", name) if layout_name(name) => {
             match fs::read(shared.folder.join(format!("{name}.json"))) {
                 Ok(body) => reply(&mut stream, "200 OK", "application/json", &body),
                 Err(_) => missing(&mut stream),
             }
         }
-        ("image", name) if image_name(name) => {
-            let body = fs::read(shared.folder.join(name)).unwrap_or_default();
+        ("image", name) if logo_name(name) => {
+            let body = match fs::read(shared.folder.join("media").join(name)) {
+                Ok(body) => body,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    fs::read(shared.folder.join(name)).unwrap_or_default()
+                }
+                Err(_) => return missing(&mut stream),
+            };
             match image_type(&body) {
                 Some(mime) => reply(&mut stream, "200 OK", mime, &body),
+                None if name.ends_with(".svg") && !body.is_empty() => {
+                    reply(&mut stream, "200 OK", "image/svg+xml", &body)
+                }
                 None => missing(&mut stream),
             }
         }
         ("media", name) if asset_name(name) => {
-            media(&mut stream, &shared.folder.join("media").join(name), range)
+            let one = usize::from(!ours);
+            shared.clips.fetch_add(one, Ordering::AcqRel);
+            let sent = media(&mut stream, &shared.folder.join("media").join(name), range);
+            shared.clips.fetch_sub(one, Ordering::AcqRel);
+            sent
         }
         ("wave", _) => match id().and_then(|id| source.upgrade()?.wave(id)) {
             Some(body) => reply(&mut stream, "200 OK", "application/octet-stream", &body),
@@ -210,7 +316,9 @@ fn media(stream: &mut TcpStream, path: &Path, range: Option<String>) -> Result<(
     let mime = match path.extension().and_then(|e| e.to_str()) {
         Some(e) if e.eq_ignore_ascii_case("webm") => "video/webm",
         Some(e) if e.eq_ignore_ascii_case("mp4") || e.eq_ignore_ascii_case("m4v") => "video/mp4",
-        _ => "application/octet-stream",
+        Some("png") => "image/png",
+        Some("webp") => "image/webp",
+        _ => return missing(stream),
     };
     // Only "bytes=a-", "bytes=a-b" and "bytes=-n", as browsers send them.
     let span = range.and_then(|r| {
@@ -247,22 +355,53 @@ fn media(stream: &mut TcpStream, path: &Path, range: Option<String>) -> Result<(
     )?;
     use std::io::Seek;
     file.seek(std::io::SeekFrom::Start(from))?;
+    // A video decoder stops reading when its forward buffer fills. Each
+    // transfer has a dedicated, capped worker, separate from live events.
+    stream.set_write_timeout(Some(Duration::from_secs(90)))?;
     std::io::copy(&mut file.take(len), stream)?;
     Ok(())
 }
 /// About 30 state events a second until the page leaves or output stops.
-fn events<S: Source>(mut stream: TcpStream, shared: &Shared, source: &Weak<S>) -> Result<()> {
+fn events<S: Source>(
+    mut stream: TcpStream,
+    shared: &Shared,
+    source: &Weak<S>,
+    spectrum: bool,
+) -> Result<()> {
     stream.set_nodelay(true)?;
     stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\nretry: 1000\n\n")?;
     let mut state = Value::Null;
+    let mut sent: Option<Arc<Value>> = None;
+    let mut heard = 0;
     while !shared.stop.load(Ordering::Acquire) {
         let began = Instant::now();
         let Some(desk) = source.upgrade() else { break };
         desk.state(&mut state);
+        // A busy tap keeps the last bands, like the rest of the state.
+        // Sound rows are new each time, so a skipped reading sends none.
+        if let Some(object) = state.as_object_mut() {
+            object.remove("sound");
+            object.insert("limit_flashing".into(), json!(desk.limit_flashing()));
+            object.insert("logo".into(), (*desk.logo()).clone());
+            if spectrum && let Some((bands, sound)) = desk.spectrum(&mut heard) {
+                object.insert("spectrum".into(), json!(bands));
+                object.insert("sound".into(), json!(sound));
+            }
+        }
+        let shows = desk.shows();
         drop(desk);
         if !state.is_null() {
+            if let Some(shows) = shows
+                && sent.as_ref().is_none_or(|old| !Arc::ptr_eq(old, &shows))
+            {
+                state["shows"] = (*shows).clone();
+                sent = Some(shows);
+            }
             let mut line = b"data: ".to_vec();
             serde_json::to_writer(&mut line, &state)?;
+            if let Some(object) = state.as_object_mut() {
+                object.remove("shows");
+            }
             line.extend_from_slice(b"\n\n");
             stream.write_all(&line)?;
         }
@@ -272,15 +411,43 @@ fn events<S: Source>(mut stream: TcpStream, shared: &Shared, source: &Weak<S>) -
 }
 
 impl Link {
-    fn clients(&self) -> usize {
-        self.shared.clients.load(Ordering::Acquire)
+    #[cfg(test)]
+    pub(super) fn addr(&self) -> &str {
+        &self.addr
     }
-    fn start<S: Source>(root: &Path, source: Weak<S>, assets: Assets) -> Result<Self> {
+    fn clients(&self) -> usize {
+        self.shared.pages.lock().len()
+    }
+    /// The open pages, and whether OBS was refused one in the last seconds.
+    /// A refused page asks again about every two.
+    pub(super) fn pages(&self) -> (Vec<Page>, bool) {
+        let refused = self.shared.refused.lock();
+        let mut pages = self.shared.pages.lock().clone();
+        // Browsers open six connections to one address. Each page holds one
+        // and so does each large clip, so then no report can get through.
+        let clips = self.shared.clips.load(Ordering::Acquire);
+        let mute = clips + pages.iter().filter(|p| p.obs).count() >= 6;
+        pages.iter_mut().for_each(|p| p.mute = mute);
+        (
+            pages,
+            refused.is_some_and(|t| t.elapsed() < Duration::from_secs(5)),
+        )
+    }
+    fn start<S: Source>(
+        root: &Path,
+        source: Weak<S>,
+        assets: Assets,
+        window: window::Feed,
+    ) -> Result<Self> {
         let folder = root.join("Stage");
         fs::create_dir_all(folder.join("media"))?;
         for (name, body) in LAYOUTS {
             let file = folder.join(format!("{name}.json"));
-            if !file.exists() {
+            let stale = match fs::read(&file) {
+                Ok(old) => OLD_DEFAULTS.contains(&fnv(&old)),
+                Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+            };
+            if stale {
                 fs::write(file, body)?;
             }
         }
@@ -305,16 +472,22 @@ impl Link {
         let url = format!("http://{addr}/{token}/");
         let shared = Arc::new(Shared {
             stop: AtomicBool::new(false),
-            clients: AtomicUsize::new(0),
+            pages: Mutex::default(),
+            opened: AtomicU64::new(0),
+            refused: Mutex::default(),
+            clips: AtomicUsize::new(0),
+            connections: AtomicUsize::new(0),
             token,
             folder,
             assets,
+            window,
         });
         let worker = shared.clone();
         let task = thread::Builder::new()
             .name("stage-listen".into())
             .spawn(move || {
                 while !worker.stop.load(Ordering::Acquire) && source.strong_count() > 0 {
+                    worker.window.expire();
                     let Ok((mut stream, peer)) = socket.accept() else {
                         thread::sleep(POLL);
                         continue;
@@ -322,8 +495,8 @@ impl Link {
                     if !peer.ip().is_loopback() || stream.set_nonblocking(false).is_err() {
                         continue;
                     }
-                    if worker.clients.fetch_add(1, Ordering::AcqRel) >= CLIENTS {
-                        worker.clients.fetch_sub(1, Ordering::AcqRel);
+                    if worker.connections.fetch_add(1, Ordering::AcqRel) >= CONNECTIONS {
+                        worker.connections.fetch_sub(1, Ordering::AcqRel);
                         let _ = reply(&mut stream, "503 Service Unavailable", "text/plain", b"");
                         continue;
                     }
@@ -333,10 +506,10 @@ impl Link {
                             .name("stage-client".into())
                             .spawn(move || {
                                 let _ = serve(stream, &shared, &source);
-                                shared.clients.fetch_sub(1, Ordering::AcqRel);
+                                shared.connections.fetch_sub(1, Ordering::AcqRel);
                             });
                     if spawned.is_err() {
-                        worker.clients.fetch_sub(1, Ordering::AcqRel);
+                        worker.connections.fetch_sub(1, Ordering::AcqRel);
                     }
                 }
             })?;
@@ -348,19 +521,27 @@ impl Link {
     }
 }
 
-/// Title, artist and key a room shares for each of its decks.
-type RoomTitles = Vec<Option<(String, String, String)>>;
-/// Title, artist, key and privacy for one deck.
+/// A running Stage with a made-up desk. Keep the desk for as long.
+#[cfg(test)]
+pub(super) fn for_test(root: &Path) -> (Arc<dyn std::any::Any>, Link) {
+    let desk = Arc::new(tests::Fake(visuals::Store::open(root)));
+    let weak = Arc::downgrade(&desk);
+    let link = Link::start(root, weak, tests::assets(), Default::default()).unwrap();
+    (desk, link)
+}
+type RoomTitles = Vec<Option<Song>>;
+/// Track metadata and the original room selection for one deck.
 #[derive(Clone, Default)]
 struct Song {
     id: Id,
     title: String,
     artist: String,
     key: String,
+    loaded_by: String,
     private: bool,
 }
 /// The page's view of every deck. Arrays follow the deck count.
-fn state_json(motion: &Value, board: &Board, levels: &[f32], songs: &[Song]) -> Value {
+fn state_json(motion: &Value, board: &Board, levels: &[f32], master: f32, songs: &[Song]) -> Value {
     let decks: Vec<Value> = board
         .decks
         .iter()
@@ -387,11 +568,31 @@ fn state_json(motion: &Value, board: &Board, levels: &[f32], songs: &[Song]) -> 
             v["title"] = json!(song.title);
             v["artist"] = json!(song.artist);
             v["key"] = json!(song.key);
+            v["shift"] = json!(d.semitones());
             v["private"] = json!(song.private);
+            v["loaded_by"] = json!(if song.private { "" } else { &song.loaded_by });
+            // Show inputs: drop mark (frames), phrase lineup, the channel's
+            // fader, EQ (1 = flat, 0 = kill), stems mask and crossfader side.
+            v["drop"] = json!(if ready { d.marks.drop } else { 0. });
+            v["bar_offset"] = json!(d.marks.bar_offset);
+            v["phrase_offset"] = json!(d.marks.phrase_offset);
+            v["fader"] = json!(d.fader);
+            v["eq"] = json!([d.low, d.mid, d.high]);
+            v["parts"] = json!(d.parts);
+            v["assign"] = json!(d.assign);
+            // A tempo from a tag says nothing about where the beats are.
+            v["has_grid"] = json!(d.has_grid != Some(false));
             v
         })
         .collect();
-    let mut state = json!({"at": motion["at"], "count": decks.len(), "decks": decks});
+    let mut state = json!({
+        "at": motion["at"],
+        "count": decks.len(),
+        "decks": decks,
+        "cross": board.cross,
+        "master": master,
+        "fx": board.beat_fx.on,
+    });
     for key in ["review", "seeks"] {
         if !motion[key].is_null() {
             state[key] = motion[key].clone();
@@ -412,15 +613,21 @@ impl Desk {
                     (live.mix.board, live.mix.levels)
                 };
                 let mut room = vec![None; board.decks.len()];
-                if let Some(status) = s.status.try_lock()
-                    && let Some(g) = &status.group
-                {
+                let status = s.status.try_lock()?;
+                if let Some(g) = &status.group {
                     for (i, d) in g.decks.iter().enumerate() {
                         if let Some(row) = d
                             && row.card.id == board.decks[i].id
                         {
                             let c = &row.card;
-                            room[i] = Some((c.title.clone(), c.artist.clone(), c.key.clone()));
+                            room[i] = Some(Song {
+                                id: c.id,
+                                title: c.title.clone(),
+                                artist: c.artist.clone(),
+                                key: c.key.clone(),
+                                loaded_by: row.loaded_by.clone(),
+                                ..Song::default()
+                            });
                         }
                     }
                 }
@@ -436,17 +643,28 @@ impl Desk {
             }
         }
     }
-    pub(crate) fn stage(self: &Arc<Self>, v: &Value, assets: Assets) -> Result<Value> {
+    pub(crate) fn stage(
+        self: &Arc<Self>,
+        v: &Value,
+        assets: Assets,
+        app: tauri::AppHandle,
+    ) -> Result<Value> {
         ensure!(
             crate::flags::on(crate::flags::Flag::Stage),
             "The stage output is not available in this build"
         );
+        self.agent.check_action(v)?;
         let mut slot = self.stage.lock();
         if let Some(enable) = v.get("enable").and_then(Value::as_bool) {
             if !enable {
                 slot.take();
             } else if slot.is_none() {
-                *slot = Some(Link::start(&self.root, Arc::downgrade(self), assets)?);
+                *slot = Some(Link::start(
+                    &self.root,
+                    Arc::downgrade(self),
+                    assets,
+                    window::Feed::new(app),
+                )?);
             }
         }
         Ok(match &*slot {
@@ -456,11 +674,14 @@ impl Desk {
     }
 }
 impl Source for Desk {
+    fn shows(&self) -> Option<Arc<Value>> {
+        self.visuals.shows()
+    }
     fn state(&self, prev: &mut Value) {
         let Some(motion) = self.motion().and_then(|m| serde_json::to_value(m).ok()) else {
             return;
         };
-        let Some((board, levels, room)) = self.stage_board() else {
+        let Some((board, levels, mut room)) = self.stage_board() else {
             return;
         };
         // Keep the last titles for an unchanged deck when a lock is busy.
@@ -471,6 +692,7 @@ impl Source for Desk {
                 title: p["title"].as_str().unwrap_or_default().into(),
                 artist: p["artist"].as_str().unwrap_or_default().into(),
                 key: p["key"].as_str().unwrap_or_default().into(),
+                loaded_by: String::new(),
                 private: p["private"] != false,
             })
         };
@@ -489,22 +711,18 @@ impl Source for Desk {
                     Some(data) => data.catalog.protected(d.id),
                     None => old(i, d).is_none_or(|s| s.private),
                 };
+                let shared = room.get_mut(i).and_then(Option::take);
                 if let Some(e) = mine {
                     Song {
                         id: d.id,
                         title: e.title.clone(),
                         artist: e.artist.clone(),
                         key: e.key.clone(),
+                        loaded_by: shared.map(|s| s.loaded_by).unwrap_or_default(),
                         private,
                     }
-                } else if let Some(Some((title, artist, key))) = room.get(i) {
-                    Song {
-                        id: d.id,
-                        title: title.clone(),
-                        artist: artist.clone(),
-                        key: key.clone(),
-                        private,
-                    }
+                } else if let Some(song) = shared {
+                    Song { private, ..song }
                 } else {
                     old(i, d).unwrap_or(Song {
                         id: d.id,
@@ -515,7 +733,12 @@ impl Source for Desk {
             })
             .collect();
         drop((entries, data));
-        *prev = state_json(&motion, &board, &levels.channels(), &songs);
+        let camelot = self
+            .pads
+            .try_lock()
+            .map_or(prev["camelot"] != false, |p| !p.classic);
+        *prev = state_json(&motion, &board, &levels.channels(), levels.master, &songs);
+        prev["camelot"] = json!(camelot);
     }
     fn wave(&self, id: Id) -> Option<Vec<u8>> {
         self.waveform(id).ok()
@@ -524,13 +747,39 @@ impl Source for Desk {
         let row = self.lib.lookup(id).ok()?;
         embedded_cover(&row.path).map(Vec::from)
     }
+    /// The headphone analyser takes priority. The renderer can use deck
+    /// waveform data until the master tap is available again.
+    fn spectrum(&self, heard: &mut usize) -> Option<(Vec<f32>, spectrum::Sound)> {
+        let mut block = spectrum::buffer();
+        let mut read =
+            |tap: &mut spectrum::Tap| tap.read_master_if_available(&mut block).then(|| tap.head());
+        let route = self.route.try_lock()?.clone();
+        let head = match route {
+            crate::audio::Source::Live(l) => read(&mut l.try_lock()?.spectrum),
+            crate::audio::Source::Review(r) => read(&mut r.try_lock()?.spectrum),
+        }?;
+        let sound = spectrum::listen(&block, head, std::mem::replace(heard, head));
+        Some((spectrum::measure(&block).bands.to_vec(), sound))
+    }
+    fn limit_flashing(&self) -> bool {
+        self.visuals.limit_flashing()
+    }
+    fn logo(&self) -> Arc<Value> {
+        self.visuals.logo()
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    struct Fake;
+    pub(super) struct Fake(pub visuals::Store);
     impl Source for Fake {
+        fn shows(&self) -> Option<Arc<Value>> {
+            self.0.shows()
+        }
+        fn logo(&self) -> Arc<Value> {
+            self.0.logo()
+        }
         fn state(&self, prev: &mut Value) {
             let mut board = Board::default();
             board.decks[0].id = Id([7; 32]);
@@ -543,7 +792,7 @@ mod tests {
                 title: "Shown".into(),
                 ..Song::default()
             }];
-            *prev = state_json(&motion, &board, &[0.5, 0., 0., 0.], &songs);
+            *prev = state_json(&motion, &board, &[0.5, 0., 0., 0.], 0.5, &songs);
         }
         fn wave(&self, _: Id) -> Option<Vec<u8>> {
             Some(vec![1, 2, 3, 4])
@@ -551,8 +800,13 @@ mod tests {
         fn cover(&self, _: Id) -> Option<Vec<u8>> {
             None
         }
+        fn spectrum(&self, heard: &mut usize) -> Option<(Vec<f32>, spectrum::Sound)> {
+            let last = std::mem::replace(heard, *heard + 1024);
+            let sound = spectrum::listen(&spectrum::buffer(), *heard, last);
+            Some((vec![-20.; 30], sound))
+        }
     }
-    fn assets() -> Assets {
+    pub(super) fn assets() -> Assets {
         Arc::new(|path: &str| match path {
             "stage.html" => Some((b"<canvas>".to_vec(), "text/html".into())),
             "assets/stage.js" => Some((b"1".to_vec(), "text/javascript".into())),
@@ -590,12 +844,67 @@ mod tests {
         out
     }
     #[test]
+    fn window_requires_a_taken_orbit_laptop_and_a_valid_token() {
+        let dir = tempfile::tempdir().unwrap();
+        let fake = Arc::new(Fake(visuals::Store::open(dir.path())));
+        let link = Link::start(
+            dir.path(),
+            Arc::downgrade(&fake),
+            assets(),
+            Default::default(),
+        )
+        .unwrap();
+        let base = url::Url::parse(&link.addr).unwrap().path().to_owned();
+        let path = format!("{base}window.jpg?laptop=window");
+        let take = |venue: &str, id: &str, content: &str| {
+            let size = if venue == "orbit" {
+                [1920, 1080]
+            } else {
+                [1280, 720]
+            };
+            fake.0
+                .command(
+                    dir.path(),
+                    &json!({
+                        "action":"take", "venue":venue, "fadeMs":0,
+                        "layout":{"size":size, "zones":[{"id":id, "content":content}]}
+                    }),
+                )
+                .unwrap();
+        };
+        assert!(get(&link, &path, None).contains("404"));
+        take("simple", "laptop", "window");
+        assert!(get(&link, &path, None).contains("404"));
+        take("orbit", "booth", "window");
+        assert!(get(&link, &path, None).contains("404"));
+        take("orbit", "laptop", "window");
+        assert!(get(&link, "/window.jpg", None).contains("404"));
+        assert!(get(&link, &path, Some("evil.example")).contains("404"));
+        assert!(get(&link, &path, None).contains("503"));
+        take("orbit", "laptop", "blank");
+        assert!(get(&link, &path, None).contains("404"));
+    }
+    #[test]
     fn serves_only_the_token_path_and_refuses_strangers() {
         let dir = tempfile::tempdir().unwrap();
-        let fake = Arc::new(Fake);
-        let link = Link::start(dir.path(), Arc::downgrade(&fake), assets()).unwrap();
+        let fake = Arc::new(Fake(visuals::Store::open(dir.path())));
+        let link = Link::start(
+            dir.path(),
+            Arc::downgrade(&fake),
+            assets(),
+            Default::default(),
+        )
+        .unwrap();
         let base = url::Url::parse(&link.addr).unwrap().path().to_owned();
         assert_eq!(base.len(), 34);
+        let mesh = dir.path().join("Stage/chrome-logo.bin");
+        let logo = format!("{base}chrome-logo.bin");
+        assert!(get(&link, &logo, None).contains("404"));
+        fs::write(&mesh, [0; 95]).unwrap();
+        assert!(get(&link, &logo, None).contains("404"));
+        fs::write(&mesh, [0; 96]).unwrap();
+        assert!(get(&link, &logo, None).contains("200 OK"));
+        assert!(get(&link, "/chrome-logo.bin", None).contains("404"));
         assert!(get(&link, &base, None).contains("200 OK"));
         assert!(get(&link, &format!("{base}?layout=orbit&test=1"), None).contains("<canvas>"));
         assert!(get(&link, &format!("{base}assets/stage.js"), None).contains("200 OK"));
@@ -627,13 +936,39 @@ mod tests {
         assert!(get(&link, &format!("{base}image/..%2fstage-local.json"), None).contains("404"));
         // Defaults are written once and never overwritten.
         let simple = get(&link, &format!("{base}layout/simple"), None);
-        assert!(simple.contains("200 OK") && simple.contains("\"loudest2\""));
+        assert!(simple.contains("200 OK") && simple.contains("\"show\""));
         fs::write(dir.path().join("Stage/orbit.json"), "{\"mine\":1}").unwrap();
+        // An untouched earlier default is replaced by the current one.
+        let old = "{\n  \"name\": \"x\"\n}\n";
+        assert_ne!(fnv(old.as_bytes()), fnv(b"{}"));
+        assert_eq!(
+            fnv(old.as_bytes()),
+            fnv(old.replace('\n', "\r\n").as_bytes())
+        );
         drop(link);
-        let link = Link::start(dir.path(), Arc::downgrade(&fake), assets()).unwrap();
+        let link = Link::start(
+            dir.path(),
+            Arc::downgrade(&fake),
+            assets(),
+            Default::default(),
+        )
+        .unwrap();
         assert!(get(&link, &format!("{base}layout/orbit"), None).ends_with("{\"mine\":1}"));
         assert_eq!(url::Url::parse(&link.addr).unwrap().path(), base);
         // Clips: whole file, byte ranges, nothing outside Stage/media.
+        fs::write(dir.path().join("Stage/card.webp"), b"RIFF1111WEBP").unwrap();
+        assert!(get(&link, &format!("{base}image/card.webp"), None).ends_with("RIFF1111WEBP"));
+        fs::write(dir.path().join("Stage/media/mark.svg"), b"<svg/>").unwrap();
+        let mark = get(&link, &format!("{base}image/mark.svg"), None);
+        assert!(mark.contains("image/svg+xml") && mark.contains("default-src 'none'"));
+        assert!(get(&link, &format!("{base}image/other.svg"), None).contains("404"));
+        fs::write(dir.path().join("Stage/media/card.webp"), b"RIFF0000WEBP").unwrap();
+        for route in ["media", "image"] {
+            let response = get(&link, &format!("{base}{route}/card.webp"), None);
+            assert!(response.contains("image/webp") && response.ends_with("RIFF0000WEBP"));
+        }
+        fs::write(dir.path().join("Stage/media/private.json"), b"{}").unwrap();
+        assert!(get(&link, &format!("{base}media/private.json"), None).contains("404"));
         fs::write(dir.path().join("Stage/media/loop.webm"), b"0123456789").unwrap();
         let whole = get(&link, &format!("{base}media/loop.webm"), None);
         assert!(
@@ -649,6 +984,24 @@ mod tests {
         assert!(get_range(&link, &format!("{base}media/loop.webm"), "bytes=-3").ends_with("789"));
         assert!(get_range(&link, &format!("{base}media/loop.webm"), "bytes=7-").ends_with("789"));
         assert!(get_range(&link, &format!("{base}media/loop.webm"), "bytes=20-30").contains("416"));
+        // A WebView pauses reads once it has buffered enough of a local loop.
+        let bytes = 12 * 1024 * 1024;
+        fs::write(dir.path().join("Stage/media/long.webm"), vec![1u8; bytes]).unwrap();
+        let addr = format!(
+            "127.0.0.1:{}",
+            url::Url::parse(&link.addr).unwrap().port().unwrap()
+        );
+        let mut reader = TcpStream::connect(&addr).unwrap();
+        write!(
+            reader,
+            "GET {base}media/long.webm HTTP/1.1\r\nHost: {addr}\r\nRange: bytes=0-\r\n\r\n"
+        )
+        .unwrap();
+        thread::sleep(Duration::from_millis(1200));
+        let mut response = Vec::new();
+        reader.read_to_end(&mut response).unwrap();
+        let body = response.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+        assert_eq!(response.len() - body, bytes);
         for bad in [
             "..%2fsimple.json",
             "../simple.json",
@@ -669,8 +1022,14 @@ mod tests {
     #[test]
     fn state_events_are_json_with_one_entry_per_deck() {
         let dir = tempfile::tempdir().unwrap();
-        let fake = Arc::new(Fake);
-        let link = Link::start(dir.path(), Arc::downgrade(&fake), assets()).unwrap();
+        let fake = Arc::new(Fake(visuals::Store::open(dir.path())));
+        let link = Link::start(
+            dir.path(),
+            Arc::downgrade(&fake),
+            assets(),
+            Default::default(),
+        )
+        .unwrap();
         let url = url::Url::parse(&link.addr).unwrap();
         let addr = format!("127.0.0.1:{}", url.port().unwrap());
         let mut socket = TcpStream::connect(&addr).unwrap();
@@ -679,7 +1038,7 @@ mod tests {
             .unwrap();
         write!(
             socket,
-            "GET {}state HTTP/1.1\r\nHost: {addr}\r\n\r\n",
+            "GET {}state?spectrum=1 HTTP/1.1\r\nHost: {addr}\r\n\r\n",
             url.path()
         )
         .unwrap();
@@ -691,12 +1050,16 @@ mod tests {
             seen.push_str(std::str::from_utf8(&buf[..n]).unwrap());
         }
         assert!(seen.starts_with("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream"));
-        let events: Vec<Value> = seen
+        // The last one may not have arrived whole.
+        let (whole, _) = seen.rsplit_once("\n\n").unwrap();
+        let events: Vec<Value> = whole
             .split("\n\n")
             .filter_map(|e| e.strip_prefix("data: "))
             .map(|e| serde_json::from_str(e).unwrap())
             .collect();
         assert!(events.len() >= 2);
+        assert_eq!(events[0]["shows"], json!({}));
+        assert!(events[1].get("shows").is_none());
         for e in events {
             assert_eq!(e["count"], DECKS);
             assert_eq!(e["decks"].as_array().unwrap().len(), DECKS);
@@ -705,8 +1068,46 @@ mod tests {
             assert_eq!(e["decks"][0]["beat"], 24000.);
             assert_eq!(e["decks"][0]["level"], 0.5);
             assert_eq!(e["decks"][1]["title"], "");
+            assert_eq!(e["decks"][0]["fader"], 1.);
+            assert_eq!(e["decks"][0]["eq"], json!([1., 1., 1.]));
+            assert_eq!(e["master"], 0.5);
+            assert_eq!(e["spectrum"].as_array().unwrap().len(), 30);
+            assert_eq!(e["sound"]["hops"][0].as_array().unwrap().len(), 8);
+            assert_eq!(e["limit_flashing"], true);
+            assert_eq!(e["logo"], json!({"src":null,"use":"selecta"}));
         }
-        // A fifth simultaneous reader is turned away; the four keep going.
+        let layout: Value = serde_json::from_str(LAYOUTS[0].1).unwrap();
+        let take = fake
+            .0
+            .command(
+                dir.path(),
+                &json!({"action":"take","venue":"simple","fadeMs":300,"layout":layout}),
+            )
+            .unwrap();
+        let mut monitor = TcpStream::connect(&addr).unwrap();
+        write!(
+            monitor,
+            "GET {}state?monitor=1 HTTP/1.1\r\nHost: {addr}\r\n\r\n",
+            url.path()
+        )
+        .unwrap();
+        monitor
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        use std::io::BufRead;
+        for stream in [&mut socket, &mut monitor] {
+            let message = std::io::BufReader::new(stream)
+                .lines()
+                .map_while(Result::ok)
+                .take(100)
+                .find_map(|line| {
+                    let event: Value = serde_json::from_str(line.strip_prefix("data: ")?).ok()?;
+                    event.get("shows").cloned()
+                });
+            assert_eq!(message, Some(json!({"simple":take})));
+        }
+        assert_eq!(link.clients(), 1);
+        // A fifth simultaneous external reader is turned away.
         let mut held: Vec<TcpStream> = (0..3)
             .map(|_| {
                 let mut s = TcpStream::connect(&addr).unwrap();
@@ -722,20 +1123,89 @@ mod tests {
             })
             .collect();
         assert_eq!(link.clients(), CLIENTS);
-        let mut late = TcpStream::connect(&addr).unwrap();
-        late.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
-        let mut answer = String::new();
-        let _ = late.read_to_string(&mut answer);
+        let answer = get(&link, &format!("{}state", url.path()), None);
         assert!(answer.contains("503"), "{answer}");
+        // Only a page in OBS that is turned away counts as trouble.
+        assert!(!link.pages().1);
+        let answer = get(&link, &format!("{}state?host=obs", url.path()), None);
+        assert!(answer.contains("503") && link.pages().1, "{answer}");
+        // Five clips and one page use every connection a browser has.
+        let page = format!("{}state?page=00000000000000aa&host=obs", url.path());
+        let clip = |referer: &str| {
+            let mut s = TcpStream::connect(&addr).unwrap();
+            write!(
+                s,
+                "GET {}media/long.webm HTTP/1.1\r\nHost: {addr}\r\n{referer}\r\n",
+                url.path()
+            )
+            .unwrap();
+            s.read_exact(&mut [0; 100]).unwrap();
+            s
+        };
+        let long = dir.path().join("Stage/media/long.webm");
+        fs::File::create(long).unwrap().set_len(50_000_000).unwrap();
+        held.pop();
+        let from = Instant::now();
+        while link.clients() == CLIENTS && from.elapsed() < Duration::from_secs(3) {
+            thread::sleep(Duration::from_millis(20));
+        }
+        let mut open = TcpStream::connect(&addr).unwrap();
+        write!(open, "GET {page} HTTP/1.1\r\nHost: {addr}\r\n\r\n").unwrap();
+        open.read_exact(&mut [0; 20]).unwrap();
+        let mute = || link.pages().0.iter().any(|p| p.mute);
+        let mut clips: Vec<_> = (0..4).map(|_| clip("")).collect();
+        clips.push(clip("Referer: http://x/?live=orbit&monitor=1\r\n"));
+        assert!(!mute());
+        clips.push(clip(""));
+        assert!(mute());
+        drop(clips);
+        let from = Instant::now();
+        while mute() && from.elapsed() < Duration::from_secs(3) {
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(!mute());
+        held.push(open);
+        // A report needs an open page, the token and known words.
+        let good = "page=0123456789abcdef&picture=scene&take=1&paints=9";
+        let answer = get(&link, &format!("{}seen?{good}", url.path()), None);
+        assert!(answer.contains("404"), "{answer}");
+        fs::write(dir.path().join("Stage/media/show.webm"), b"video").unwrap();
+        assert!(get(&link, &format!("{}media/show.webm", url.path()), None).ends_with("video"));
         held.push(socket);
         drop(held);
         drop(link);
     }
     #[test]
+    fn loader_is_visible_only_for_the_matching_public_track() {
+        let mut board = Board::default();
+        let id = Id([7; 32]);
+        board.decks[0].id = id;
+        board.decks[1].id = id;
+        board.decks[2].id = Id([8; 32]);
+        let motion = json!({"decks": vec![json!({}); board.decks.len()]});
+        let song = Song {
+            id,
+            loaded_by: "Ada".into(),
+            ..Song::default()
+        };
+        let mut hidden = song.clone();
+        hidden.private = true;
+        let songs = [song.clone(), hidden, song];
+        board.decks[0].key_shift = -2;
+        board.decks[1].has_grid = Some(false);
+        let state = state_json(&motion, &board, &board_levels(), 0., &songs);
+        assert_eq!(state["decks"][0]["has_grid"], true);
+        assert_eq!(state["decks"][1]["has_grid"], false);
+        assert_eq!(state["decks"][0]["loaded_by"], "Ada");
+        assert_eq!(state["decks"][0]["shift"], -2);
+        assert_eq!(state["decks"][1]["loaded_by"], "");
+        assert_eq!(state["decks"][2]["loaded_by"], "");
+    }
+    #[test]
     fn state_arrays_follow_the_board() {
         let board = Board::default();
         let motion = json!({"at": 1, "review": true, "decks": vec![json!({}); board.decks.len()]});
-        let s = state_json(&motion, &board, &board_levels(), &[]);
+        let s = state_json(&motion, &board, &board_levels(), 0., &[]);
         assert_eq!(s["count"], board.decks.len());
         assert_eq!(s["decks"].as_array().unwrap().len(), board.decks.len());
         assert_eq!(s["review"], true);
@@ -743,6 +1213,7 @@ mod tests {
         // An empty deck never reports a tempo or a beat length.
         assert_eq!(s["decks"][2]["bpm"], 0.);
         assert_eq!(s["decks"][2]["beat"], 0.);
+        assert_eq!(s["decks"][2]["loaded_by"], "");
     }
     fn board_levels() -> Vec<f32> {
         Levels::default().channels().to_vec()

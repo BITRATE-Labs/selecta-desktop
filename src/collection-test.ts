@@ -1,5 +1,6 @@
 // Real WebView controls, the live Rust engine and an isolated local library.
-import { HZ, sides, letter, cssSide, type Song } from "./api";
+import { openLibraries } from "./tree-test";
+import { HZ, defaultSides as sides, letter, cssSide, type Song } from "./api";
 import type { harness } from "./trial";
 import { displayKey } from "./music";
 function check(x: unknown, why: string): asserts x {
@@ -84,15 +85,18 @@ export async function collection(
       "noise",
     ];
     check(
-      find<HTMLSelectElement>(selector).value === "filter",
-      "Filter default",
+      find<HTMLButtonElement>(selector).value === "off",
+      "Color FX starts bypassed",
     );
     check(
-      findAll<HTMLOptionElement>(selector + " option")
+      findAll<HTMLButtonElement>("[data-color-choice]")
         .map((o) => o.value)
         .join() === choices.join(),
       "FX list",
     );
+    find(selector).click();
+    find('[data-color-choice="filter"]').click();
+    await until("select filter", (s) => s.view.board.fx === "filter");
     const control = (i: number) =>
       find('[data-signal="' + i + '.color"] [role="slider"]');
     async function turn(i: number, key: string, value: number) {
@@ -131,7 +135,7 @@ export async function collection(
     }
     notes.rows = rows;
     await until("all tracks ready", (s) =>
-      s.view.board.decks.every((d) => d.length),
+      s.view.board.decks.slice(0, 4).every((d) => d.length),
     );
     await click("viewPrefs");
     await click("options-Mixer");
@@ -274,7 +278,11 @@ export async function collection(
     await live(0, "fader", 1);
     const stages = [];
     for (const [j, fx] of choices.entries()) {
-      choose(selector, fx);
+      find(selector).click();
+      const option = find('[data-color-choice="' + fx + '"]');
+      check(option.closest(":popover-open"), "Color FX picker opened");
+      option.click();
+      check(!option.closest(":popover-open"), "Color FX picker closed");
       await until("FX " + fx, (s) => s.view.board.fx === fx);
       await turn(0, j % 2 ? "Home" : "End", j % 2 ? -1 : 1);
       if (fx === "dub_echo") {
@@ -309,7 +317,7 @@ export async function collection(
     await click("open-" + saved.name);
     await until("review", (s) => s.review);
     check(
-      find<HTMLSelectElement>(selector).disabled &&
+      find<HTMLButtonElement>(selector).disabled &&
         control(0).getAttribute("aria-disabled") === "true",
       "FX controls in review",
     );
@@ -325,16 +333,18 @@ export async function collection(
         find(".deck." + cssSide(i) + " .deckNo").textContent === letter(i),
         "numbering",
       );
-      const c = findAll(".playRing.hold")[i].getBoundingClientRect(),
+      const c = findAll(".transport .smartSnapButton")[
+          i
+        ].getBoundingClientRect(),
         p = findAll(".playRing.play")[i].getBoundingClientRect();
       check(
-        c.bottom <= p.top && Math.abs(c.left - p.left) < 1,
-        "cue above play",
+        c.height > 0 && c.bottom <= p.top && Math.abs(c.left - p.left) < 1,
+        "Smart Snap above Play",
       );
       await loadRow(i, data.demos[i], first);
     }
     const ready = await until("all decks", (s) =>
-      s.view.board.decks.every((d) => d.length),
+      s.view.board.decks.slice(0, 4).every((d) => d.length),
     );
     check(
       findAll(".timingLine time").every((t) => !t.textContent?.includes(".")),
@@ -445,7 +455,7 @@ export async function collection(
       "show mixer values",
     );
     await click("pref-values");
-    await click("options-Library");
+    await click("all-settings");
     const notation = 'select[aria-label="Key notation"]';
     check(
       find<HTMLSelectElement>(notation).value === "wheel",
@@ -461,7 +471,7 @@ export async function collection(
     await sleep(200);
     check(find(".deck.b .trackInfo b").textContent === "Dm", "musical key");
     choose(notation, "wheel");
-    await click("doneView");
+    await click("settings-back");
     check(find(".deck.b .trackInfo b").textContent === "7A", "Camelot deck");
     await tag("FourBanks");
     await mode("loop");
@@ -509,6 +519,16 @@ export async function collection(
       () => find(first + ".song.loaded.a .plays").textContent === "1",
       "first DJ play",
     );
+    await wait(
+      () => document.querySelector(first + ".song.loaded.a.played"),
+      "played title",
+    );
+    await click("menu-Library");
+    await click("reset-play-history");
+    await wait(
+      () => !document.querySelector(first + ".song.played"),
+      "fresh history",
+    );
     await live(0, "fader", 0);
     await sleep(150);
     await live(0, "fader", 1);
@@ -516,6 +536,10 @@ export async function collection(
     check(
       find(first + ".song.loaded.a .plays").textContent === "1",
       "fader reopened twice",
+    );
+    check(
+      !find(first + ".song.loaded.a").classList.contains("played"),
+      "old start returned after clearing history",
     );
     await click("play0");
     notes.assignment = (await lib()).catalog?.jumps;
@@ -580,9 +604,11 @@ export async function collection(
     right(first + ".song.missing");
     await wait(() => document.querySelector(".trackOptions .bad"), "reason");
     check(!document.querySelector("[data-load]"), "missing file offered");
-    find(".libraryMenu").dispatchEvent(new Event("cancel"));
-    await sleep(150);
-    find(first + '[data-id="sort-plays"]').click();
+    check(!find(".libraryMenu").matches(":modal"), "menu blocks deck controls");
+    const sortPlays = find(first + '[data-id="sort-plays"]');
+    sortPlays.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    sortPlays.click();
+    await wait(() => !document.querySelector(".libraryMenu"), "outside press");
     await sleep(160);
     check(find(first + ".song").dataset.track === song.id, "play count sort");
     right(first + ".songHead");
@@ -598,6 +624,7 @@ export async function collection(
     );
     await click("panes-one");
     await loaded(song.id);
+    await openLibraries();
     const listButton = first + '.playlistItem [data-source^="xml:"]';
     right(listButton);
     await click("duplicate-list");
@@ -613,15 +640,20 @@ export async function collection(
       () => document.querySelector('[data-id="playlist-name"]'),
       "playlist edit",
     );
-    input(find('[data-id="playlist-name"]'), "New doubles");
-    await click("save-list");
-    await wait(
-      async () =>
-        (await lib()).catalog?.playlists.some(
-          (l) => l.name === "New doubles" && l.ids[0] === song.id,
-        ),
-      "new playlist",
+    const newName = find<HTMLInputElement>('[data-id="playlist-name"]');
+    check(
+      document.activeElement === newName &&
+        newName.value.length > 0 &&
+        newName.selectionStart === 0 &&
+        newName.selectionEnd === newName.value.length,
+      "new playlist name should be ready to replace",
     );
+    input(newName, "New doubles");
+    await click("save-list");
+    await wait(async () => {
+      const top = (await lib()).catalog?.playlists[0];
+      return top?.name === "New doubles" && top.ids[0] === song.id;
+    }, "new playlist");
     await click("play0");
     await wait(
       () => find(first + row(song) + " .plays").textContent === "43",
@@ -631,6 +663,7 @@ export async function collection(
     await until("paused", (s) => !s.view.board.decks[0].playing);
     await tag("PlayCounts");
     await seek(6 * HZ);
+    await click("edit0");
     await click("points0");
     input(find('input[aria-label="Cue name"]'), "My cut");
     choose('select[aria-label="Save as"]', "0");
@@ -655,6 +688,7 @@ export async function collection(
     check(!after.changed, "stale profile after refresh");
     check(
       after.catalog?.playlists.length === 2 &&
+        after.catalog.playlists[0].name === "New doubles" &&
         after.catalog.local[song.id].hidden.includes("hot-1"),
       "local data lost",
     );
@@ -673,6 +707,7 @@ export async function collection(
       "separate metadata",
     );
     await loaded(song.id);
+    await click("edit0");
     await click("points0");
     await wait(
       () => find(".cueList").textContent?.includes("New point"),
@@ -696,6 +731,7 @@ export async function collection(
     find(".deck.a .bankKeys button:nth-child(2) span").textContent === "+",
     "hidden pad",
   );
+  await click("edit0");
   await click("points0");
   await click("go-hot-0");
   await until(
@@ -703,6 +739,7 @@ export async function collection(
     (s) => s.view.board.decks[0].pos === (refresh ? 4 : 2) * HZ,
   );
   if (refresh) {
+    await click("edit0");
     await click("points0");
     await click("visibility-hot-1");
     await wait(() => !document.querySelector(".mutedCue"), "restored");

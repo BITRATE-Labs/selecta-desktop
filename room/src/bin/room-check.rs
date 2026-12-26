@@ -47,6 +47,10 @@ struct Capture {
     // Freeze a comparison in constant time per chunk. A long cross-check
     // cannot hold up a client's next audio callback while it hashes the mix.
     portions: Vec<(u64, Arc<Vec<Stereo>>)>,
+    /// Frames the device rightly hears otherwise: `FADE` after a silence or
+    /// a change of mix, and a late join's settled mix until its exact one.
+    apart: Vec<(u64, u64)>,
+    exact: Option<u64>,
     first: Option<(u64, u128)>,
     first_cue: Option<(u64, u128)>,
     private: bool,
@@ -99,7 +103,9 @@ impl Desk {
             let mut block = vec![Output::default(); size];
             let start = Instant::now();
             let mut count = 0;
-            let mut starts = [0; 4];
+            let mut starts = [0; selecta_engine::DECKS];
+            // Where the last block with sound ended, unless a silence followed.
+            let mut heard = None;
             while !sync.load(Ordering::Acquire) {
                 let mut live = l.lock();
                 let at = live.mix.frame;
@@ -109,10 +115,25 @@ impl Desk {
                 let board = live.mix.board;
                 let end = live.mix.frame;
                 let late = live.mix.late;
+                let exact = live.exact;
                 drop(live);
+                if end == at {
+                    heard = None;
+                }
                 if end > at {
                     let mut result = out.lock();
                     result.late = late;
+                    if heard != Some(at) || result.exact != exact {
+                        result.apart.push((at, at + FADE));
+                    }
+                    heard = Some(end);
+                    result.exact = exact;
+                    if exact.is_none() {
+                        match result.apart.last_mut() {
+                            Some((_, to)) if *to >= at => *to = end.max(*to),
+                            _ => result.apart.push((at, end)),
+                        }
+                    }
                     if result.first.is_none()
                         && let Some(i) = block.iter().position(|s| s.master != [0.; 2])
                     {
@@ -232,8 +253,57 @@ impl Desk {
         })
     }
 }
+const LONG_SET_MS: u64 = 25_000;
 fn pause(n: u64) {
     thread::sleep(Duration::from_millis(n))
+}
+/// The device fades in over 5 ms, after the recorder (`Ramp`).
+const FADE: u64 = 240;
+struct Same {
+    frames: u64,
+    audible: u64,
+    digest: String,
+}
+/// Every frame both devices played must match bit for bit.
+fn same(a: &Capture, r: &Capture) -> Result<Same> {
+    let mut frames = 0;
+    let mut audible = 0;
+    let mut digest = Sha256::new();
+    let apart = |c: &Capture, n: u64| {
+        let i = c.apart.partition_point(|(from, _)| *from <= n);
+        // A fade can begin inside the one before.
+        c.apart[i.saturating_sub(2)..i]
+            .iter()
+            .any(|(_, to)| n < *to)
+    };
+    for (start, data) in &a.portions {
+        for (t, voice) in &r.portions {
+            let lo = (*start).max(*t);
+            let hi = (start + data.len() as u64).min(t + voice.len() as u64);
+            for n in lo..hi {
+                if apart(a, n) || apart(r, n) {
+                    continue;
+                }
+                let x = data[(n - start) as usize];
+                let y = voice[(n - t) as usize];
+                ensure!(
+                    x.map(f32::to_bits) == y.map(f32::to_bits),
+                    "MIX DIFFERENCE at frame {n}: {x:?} vs {y:?}"
+                );
+                frames += 1;
+                if x != [0.; 2] {
+                    audible += 1
+                }
+                digest.update(x[0].to_le_bytes());
+                digest.update(x[1].to_le_bytes());
+            }
+        }
+    }
+    Ok(Same {
+        frames,
+        audible,
+        digest: hex::encode(digest.finalize()),
+    })
 }
 fn compare(reference: &Desk, others: &[&Desk]) -> Result<serde_json::Value> {
     let mut answer = Vec::new();
@@ -241,38 +311,20 @@ fn compare(reference: &Desk, others: &[&Desk]) -> Result<serde_json::Value> {
     for o in others {
         let st = o.room.status.lock().clone();
         let a = o.audio.lock().clone();
-        let mut common = 0;
-        let mut active = 0;
-        let mut digest = Sha256::new();
-        for (start, data) in &a.portions {
-            for (t, voice) in &r.portions {
-                let lo = (*start).max(*t);
-                let hi = (start + data.len() as u64).min(t + voice.len() as u64);
-                for n in lo..hi {
-                    let x = data[(n - start) as usize];
-                    let y = voice[(n - t) as usize];
-                    ensure!(
-                        x.map(f32::to_bits) == y.map(f32::to_bits),
-                        "MIX DIFFERENCE at frame {n} on {:?} {x:?} vs {y:?}",
-                        st.role
-                    );
-                    common += 1;
-                    if x != [0.; 2] {
-                        active += 1
-                    }
-                    digest.update(x[0].to_le_bytes());
-                    digest.update(x[1].to_le_bytes());
-                }
-            }
-        }
+        ensure!(
+            a.exact.is_some() && r.exact.is_some(),
+            "{:?} never had the room's exact mix",
+            st.role
+        );
+        let same = same(&a, &r).with_context(|| format!("On {:?}", st.role))?;
         let v = o.metrics();
         ensure!(
-            active > 10000 && a.late == 0 && v.misses == 0,
+            same.audible > 10000 && a.late == 0 && v.misses == 0,
             "No signal or missed event"
         );
         answer.push(json!({
-            "who":st.role,"frames":common,"audible_frames":active,
-            "sha256":hex::encode(digest.finalize()),"holds":v.gaps,"hold_frames":v.held,
+            "who":st.role,"frames":same.frames,"audible_frames":same.audible,
+            "sha256":same.digest,"apart":a.apart,"holds":v.gaps,"hold_frames":v.held,
             "waits":v.waits,"during_play":v.during_play,"late":a.late,"unprepared":v.misses,
             "chunks":a.portions.len(),"reconnects":st.reconnects,
             "received":v.received,"sent":v.sent,"attacks":a.attacks
@@ -332,7 +384,7 @@ fn main() -> Result<()> {
         .transpose()?
         .unwrap_or(0);
     ensure!(
-        extra_play_ms <= 48000,
+        extra_play_ms <= 36000,
         "The demo edit ends after the stress window"
     );
     let mut observers = Vec::new();
@@ -351,6 +403,7 @@ fn main() -> Result<()> {
     a.load(0, &songs[0])?;
     a.ready(0)?;
     let press = epoch.elapsed().as_micros();
+    let started = Instant::now();
     a.room.submit(a.room.change(0, Op::Play, 0.), None, true)?;
     b.wait("play", |s| s.board().decks[0].playing)?;
     b.load(1, &songs[1])?;
@@ -388,14 +441,16 @@ fn main() -> Result<()> {
     e.act(3, Op::Fader, 0.4)?;
     e.act(3, Op::Play, 0.)?;
     a.wait("four playing", |s| {
-        s.board().decks.iter().all(|d| d.playing)
+        s.board().decks[..4].iter().all(|d| d.playing)
     })?;
     b.act(1, Op::Low, 0.)?;
     a.act(0, Op::Pitch, 2.)?;
     a.act(0, Op::Lock, 1.)?;
     a.act(0, Op::Loop, 1.)?;
     let newcomer = Desk::open(&invite, 5, None, epoch)?;
-    newcomer.wait("late mix", |s| s.board().decks.iter().all(|d| d.playing))?;
+    newcomer.wait("late mix", |s| {
+        s.board().decks[..4].iter().all(|d| d.playing)
+    })?;
     let refused = d.room.status.lock().blocked;
     a.room.offer_to(0, ids[0], 1, Some(newcomer.who()))?;
     d.wait("offered", |s| s.board().decks[0].offered)?;
@@ -430,6 +485,10 @@ fn main() -> Result<()> {
     b.wait("handoff", |s| {
         s.board().decks[0].owner == Some(newcomer.who())
     })?;
+    // Past `rejoin::SETTLE`, with key lock at another tempo and Auto gain on:
+    // a mix that starts again from a board no longer matches.
+    ensure!(b.board().output.rider, "Auto gain is off");
+    pause((LONG_SET_MS + 200).saturating_sub(started.elapsed().as_millis() as u64));
     d.room.interrupt();
     b.act(1, Op::BeatJump, 1.)?;
     d.wait("restored", |s| {
@@ -438,7 +497,9 @@ fn main() -> Result<()> {
     })?;
     pause(900 + extra_play_ms);
     ensure!(
-        b.board().decks.iter().all(|d| d.starts == 1 && d.playing),
+        b.board().decks[..4]
+            .iter()
+            .all(|d| d.starts == 1 && d.playing),
         "Duplicate play or unexpected stop"
     );
     let mut peers = vec![&a, &c, &d, &e, &newcomer];
@@ -470,7 +531,11 @@ fn main() -> Result<()> {
         b.board().decks[1].pos > pos && b.board().decks[0].playing,
         "Stopped on founder departure"
     );
-    let mut remaining = vec![&c, &d, &e, &newcomer];
+    // This one replays the whole set behind its settled mix.
+    let late = Desk::open(&invite, 100, None, epoch)?;
+    late.wait("exact mix", |s| s.room.live.lock().exact.is_some())?;
+    pause(900);
+    let mut remaining = vec![&c, &d, &e, &newcomer, &late];
     remaining.extend(observers.iter());
     let after = compare(&b, &remaining)?;
     let comparison = b.metrics();
@@ -487,7 +552,7 @@ fn main() -> Result<()> {
     println!(
         "{}",
         serde_json::to_string_pretty(
-            &json!({"buffer_frames":playout().frames(),"participants":6+extra,"extra_play_ms":extra_play_ms,"source_files_per_dj":[1,1,1,0,1,0],
+            &json!({"buffer_frames":playout().frames(),"participants":7+extra,"extra_play_ms":extra_play_ms,"source_files_per_dj":[1,1,1,0,1,0],
                 "first_audible_frame":onset,"callback_spread_us":skew,"press_us":timings,
                 "private_cue":true,"blocked_early":blocked,"seek":middle,"first_ready":progress,
                 "before_departure":early,"after_departure":after,"ok":valid,
@@ -500,4 +565,42 @@ fn main() -> Result<()> {
         "A client stalled during playback. Check the clock waits in the report"
     );
     Ok(())
+}
+
+#[cfg(test)]
+#[path = "room-check/studio.rs"]
+mod studio;
+
+// What the comparison skips must not hide a real difference.
+#[cfg(test)]
+#[test]
+fn the_comparison_catches_a_shifted_sample_and_a_tenth_of_a_decibel() {
+    let sound = |n: u64| [(n as f32 * 0.05).sin() * 0.5; 2];
+    let capture = |f: &dyn Fn(u64) -> Stereo| Capture {
+        portions: vec![(1000, Arc::new((1000..49_000).map(f).collect()))],
+        apart: vec![(1000, 1000 + FADE), (20_000, 20_000 + FADE)],
+        exact: Some(1000),
+        ..Default::default()
+    };
+    let room = capture(&sound);
+    // The fades alone pass, and nothing else is skipped.
+    let faded = |n: u64| match n {
+        1000..1240 | 20_000..20_240 => [0.; 2],
+        _ => sound(n),
+    };
+    assert_eq!(same(&capture(&faded), &room).unwrap().frames, 48_000 - 480);
+    let quieter = 10f32.powf(-0.1 / 20.);
+    let from = |start: u64, change: &dyn Fn(u64) -> Stereo| {
+        same(
+            &capture(&|n| if n < start { sound(n) } else { change(n) }),
+            &room,
+        )
+    };
+    for start in [1000, 1240, 48_990] {
+        assert!(from(start, &|n| sound(n + 1)).is_err(), "shift at {start}");
+        assert!(from(start, &|n| sound(n).map(|x| x * quieter)).is_err());
+    }
+    // One sample, one bit.
+    let bit = |n| sound(n).map(|x| f32::from_bits(x.to_bits() ^ u32::from(n == 1240)));
+    assert!(same(&capture(&bit), &room).is_err());
 }

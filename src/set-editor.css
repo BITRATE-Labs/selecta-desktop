@@ -1,0 +1,70 @@
+dialog:has(.setEditor) {
+  width: min(850px, 94vw);
+  padding: 20px 24px;
+  max-height: 94vh;
+  overflow: auto;
+}
+.setEditor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  font-size: 1.3rem;
+}
+.setEditor p {
+  margin: 0;
+  color: #b5c4d5;
+}
+.setEditor summary {
+  cursor: pointer;
+  color: #b5c4d5;
+  width: fit-content;
+}
+.setToolbar,
+.setParams,
+.setParams label,
+.setDoubles label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.setToolbar strong {
+  margin-right: auto;
+}
+.setParams {
+  gap: 16px;
+  justify-content: space-between;
+}
+.setEditor details .setParams {
+  margin-top: 10px;
+}
+.setParams input {
+  width: 7rem;
+}
+.setDoubles {
+  overflow: auto;
+  max-height: 24vh;
+  border-block: 1px solid #354050;
+}
+.setDoubles > div {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 12px;
+  align-items: center;
+  padding: 6px 0;
+}
+.setDoubles label {
+  flex-wrap: nowrap;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.setDoubles small,
+.setDoubles button {
+  font-variant-numeric: tabular-nums;
+}
+.setActions {
+  justify-content: flex-end;
+}
+.setActions button:first-child {
+  margin-right: auto;
+}

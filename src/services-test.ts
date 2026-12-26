@@ -303,6 +303,13 @@ export async function servicesTest(
     "room image",
   );
   check(url > 0, "missing portrait");
+  await wait(
+    () =>
+      document.querySelector<HTMLImageElement>(
+        'header [data-id="room"] [data-hint="Practice DJ"] img',
+      )?.naturalWidth,
+    "shared portrait in the title bar",
+  );
   notes.room = {
     app: dj.build.app,
     network: dj.build.network,

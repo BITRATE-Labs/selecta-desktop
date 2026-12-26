@@ -1,0 +1,313 @@
+//! The audience mic: when it may open, what going on air does to a recording,
+//! and what this computer remembers. The device itself is `audio::microphone`.
+use super::*;
+use crate::audio::SavedMic;
+use std::path::Path;
+
+const FILE: &str = "microphone.json";
+
+pub(super) fn saved(root: &Path) -> SavedMic {
+    fs::read(root.join(FILE))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+
+impl Desk {
+    fn remember_mic(&self) {
+        let path = self.root.join(FILE);
+        let temp = path.with_extension("tmp");
+        let result = serde_json::to_vec(&self.audio.saved_mic())
+            .map_err(anyhow::Error::from)
+            .and_then(|b| Ok(fs::write(&temp, b)?))
+            .and_then(|()| Ok(fs::rename(&temp, &path)?));
+        if let Err(e) = result {
+            self.warn(format!("Could not remember your microphone. {e}"));
+        }
+    }
+    /// Solo only: the mic is mixed before the auto gain that every computer in
+    /// a room has to agree on.
+    fn mic_allowed<'a>(&self, mode: &'a Mode) -> Result<&'a Session> {
+        let s = mode.session()?;
+        ensure!(
+            s.status.lock().role == Actor::Solo,
+            "Audience mic works in Solo for now"
+        );
+        Ok(s)
+    }
+    /// Pick a Windows microphone. It opens muted beside the running output.
+    pub(super) fn choose_mic(&self, name: &str) -> Result<()> {
+        self.mic_allowed(&self.mode.lock())?;
+        // Opening takes a moment. Nothing else waits for it.
+        self.audio.choose_mic(name)?;
+        if let Err(e) = self.mic_allowed(&self.mode.lock()) {
+            self.audio.close_mic();
+            return Err(e);
+        }
+        self.remember_mic();
+        self.end_mic_effect()
+    }
+    /// The Beat FX cannot stay on a mic that is gone.
+    pub(super) fn end_mic_effect(&self) -> Result<()> {
+        if !self.audio.mic_enabled()
+            && let Ok(s) = self.mode.lock().session()
+            && s.planned().beat_fx.target == MIC
+        {
+            s.request(Change::new(0, Op::BeatOn, 0.))?;
+            s.request(Change::new(0, Op::BeatTarget, DECKS as f64))?;
+        }
+        Ok(())
+    }
+    /// `mic` (1 on, 2 talkover) or `miccue` up. Opens the chosen microphone
+    /// first when it is closed, so it can wait on a device: never call this on
+    /// the controller's thread. `press` is the ticket from `Audio::press`.
+    pub(super) fn mic_live(&self, name: &str, value: f64, press: u64) -> Result<()> {
+        let cue = name == "miccue";
+        let check = |mode: &Mode| {
+            // A replay can't contain a live input. Selecta's own recording is
+            // split instead.
+            let own = self
+                .mic_allowed(mode)?
+                .live
+                .lock()
+                .recorder
+                .as_ref()
+                .is_some_and(|r| r.replay && !r.automatic);
+            ensure!(!own, FINISH_RECORDING);
+            Ok(())
+        };
+        check(&self.mode.lock())?;
+        self.audio.open_mic()?;
+        let mut saving = takes::Saving(self, None);
+        {
+            let mode = self.mode.lock();
+            if let Err(e) = check(&mode) {
+                if self.mic_allowed(&mode).is_err() {
+                    self.audio.close_mic();
+                }
+                return Err(e);
+            }
+            // Turned off again while it opened.
+            if !self.audio.latest(cue, press) {
+                return Ok(());
+            }
+            self.audio.local_control(name, 0, value)?;
+            let mut live = mode.session()?.live.lock();
+            // One waiting for the first play would hold a replay too. The
+            // window arms the right kind next.
+            if live.armed.as_ref().is_some_and(|r| r.replay) {
+                live.armed = None;
+            }
+            if live.recorder.as_ref().is_some_and(|r| r.replay) {
+                saving.1 = takes::detach(&mut live);
+            }
+        }
+        if !cue && self.audio.mic_mode(value as u8) {
+            self.remember_mic();
+        }
+        Ok(())
+    }
+    pub(crate) fn mic_on_air(&self) -> bool {
+        self.audio.local.lock().mic > 0
+    }
+    /// The switch was already up when the controller connected.
+    pub(crate) fn mic_switch_waits(&self) {
+        if self.audio.mic_enabled() && self.audio.local.lock().mic == 0 {
+            self.warn("Flip the mic switch off and on to use your microphone.".into());
+        }
+    }
+    /// A controller's mic switch. Off acts at once. On may wait for a device
+    /// or finish a recording, so it leaves the controller's thread.
+    pub(super) fn mic_switch(&self, value: f64) -> Result<()> {
+        if value <= 0. {
+            return self.audio.local_control("mic", 0, 0.);
+        }
+        let Some(me) = self.me.get().cloned() else {
+            return Ok(());
+        };
+        // Taken here, so an Off that follows wins however the threads run.
+        let press = self.audio.press(false);
+        std::thread::Builder::new()
+            .name("mic-switch".into())
+            .spawn(move || {
+                if let Some(desk) = me.upgrade()
+                    && let Err(e) = desk.mic_live("mic", value, press)
+                {
+                    desk.warn(e.to_string());
+                }
+            })?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    struct Lab {
+        dir: tempfile::TempDir,
+        desk: Arc<Desk>,
+    }
+    fn lab() -> Lab {
+        let dir = tempfile::tempdir().unwrap();
+        let desk = open(dir.path());
+        Lab { dir, desk }
+    }
+    fn open(dir: &Path) -> Arc<Desk> {
+        Desk::new(dir.join("Data"), dir.to_owned(), "microphone".into()).unwrap()
+    }
+    impl Lab {
+        fn send(&self, v: Value) -> Result<Value, String> {
+            self.desk.dispatch(v).map_err(|e| e.to_string())
+        }
+        fn choose(&self, name: &str) -> Result<Value, String> {
+            self.send(json!({"cmd": "audio", "choice":
+                {"main": "", "phones": "", "pair": 0, "microphone": name}}))
+        }
+        fn local(&self, name: &str, value: f64) -> Result<Value, String> {
+            self.send(json!({"cmd": "local_audio", "name": name, "side": 0, "value": value}))
+        }
+        fn mic(&self) -> (bool, u8, bool) {
+            let l = *self.desk.audio.local.lock();
+            (self.desk.audio.status.lock().mic_open, l.mic, l.mic_cue)
+        }
+        fn record(&self, key: &str, automatic: bool) -> PathBuf {
+            takes::tests::record(&self.desk, key, automatic).unwrap()
+        }
+        fn recording(&self) -> bool {
+            let mode = self.desk.mode.lock();
+            mode.session().unwrap().live.lock().recorder.is_some()
+        }
+        fn until(&self, what: &str, done: impl Fn(&Self) -> bool) {
+            let end = std::time::Instant::now() + Duration::from_secs(10);
+            while !done(self) {
+                assert!(std::time::Instant::now() < end, "{what}");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+    }
+    const TEST: &str = "Test microphone";
+
+    #[test]
+    fn choosing_a_mic_is_remembered_and_opens_nothing_after_a_restart() {
+        let mut lab = lab();
+        assert!(
+            lab.choose("Gone microphone")
+                .unwrap_err()
+                .contains("Reconnect")
+        );
+        assert_eq!(lab.desk.audio.status.lock().choice.microphone, "");
+        lab.choose(TEST).unwrap();
+        // Open for the meter, and heard nowhere.
+        assert_eq!(lab.mic(), (true, 0, false));
+        lab.local("mic", 1.).unwrap();
+        lab.local("mic", 0.).unwrap();
+        let dir = lab.dir;
+        drop(lab.desk);
+        lab = Lab {
+            desk: open(dir.path()),
+            dir,
+        };
+        assert_eq!(lab.desk.audio.status.lock().choice.microphone, TEST);
+        assert_eq!(lab.mic(), (false, 0, false));
+        // The way it last went on air.
+        let view = lab.desk.snapshot(false);
+        assert_eq!(view["audio"]["mic_mode"], 1);
+        assert_eq!(view["audio"]["mic_open"], false);
+        // One press opens it and goes on air.
+        lab.local("mic", 2.).unwrap();
+        assert_eq!(lab.mic(), (true, 2, false));
+        lab.choose("").unwrap();
+        assert_eq!(lab.mic(), (false, 0, false));
+        assert_eq!(saved(&lab.desk.root).device, "");
+    }
+
+    #[test]
+    fn a_recording_splits_when_the_mic_is_heard_not_when_it_is_chosen() {
+        let lab = lab();
+        let folder = lab.record("take-1000-aaaa", true);
+        lab.choose(TEST).unwrap();
+        assert!(lab.recording() && !folder.join("take.json").exists());
+        lab.local("miccue", 1.).unwrap();
+        assert_eq!(
+            lab.desk.audio.mic_view(),
+            json!({"on_air": false, "in_headphones": true})
+        );
+        assert!(!lab.recording() && folder.join("take.json").is_file());
+        lab.local("miccue", 0.).unwrap();
+        // One the DJ started is theirs to finish. Off never asks.
+        lab.record("take-1001-aaaa", false);
+        for name in ["mic", "miccue"] {
+            let e = lab.local(name, 1.).unwrap_err();
+            assert!(e.starts_with("Finish your recording first"), "{e}");
+        }
+        lab.local("mic", 0.).unwrap();
+        assert!(lab.recording());
+        assert_eq!(lab.mic(), (true, 0, false));
+    }
+
+    #[test]
+    fn joining_a_room_closes_an_off_mic_and_asks_about_a_live_one() {
+        let lab = lab();
+        lab.choose(TEST).unwrap();
+        for name in ["mic", "miccue"] {
+            lab.local(name, 1.).unwrap();
+            let e = lab.send(json!({"cmd": "host"})).unwrap_err();
+            assert!(e.starts_with("Turn off your microphone and line inputs first"));
+            assert!(lab.mic().0, "a refused join closed the mic");
+            // What "Turn off and continue" sends.
+            lab.local(name, 0.).unwrap();
+        }
+        lab.send(json!({"cmd": "host"})).unwrap();
+        assert_eq!(lab.mic(), (false, 0, false));
+        // Still chosen, and not for a room.
+        assert_eq!(lab.desk.audio.status.lock().choice.microphone, TEST);
+        let e = lab.local("mic", 1.).unwrap_err();
+        assert!(e.contains("Audience mic works in Solo for now"), "{e}");
+        assert!(lab.choose("").unwrap_err().contains("Solo"));
+        lab.desk.mic_switch(1.).unwrap();
+        lab.until("the switch's refusal", |l| {
+            l.desk.snapshot(false)["warning"]
+                .as_str()
+                .is_some_and(|w| w.contains("Solo"))
+        });
+        assert_eq!(lab.mic(), (false, 0, false));
+    }
+
+    #[test]
+    fn a_driver_mic_names_the_step_that_frees_it() {
+        let lab = lab();
+        let audio = &lab.desk.audio;
+        let device = audio.inspect(audio.drivers().unwrap().remove(0)).unwrap();
+        lab.send(
+            json!({"cmd": "audio", "choice": {"main": "", "phones": "", "pair": 0,
+            "asio": {"device": device, "frames": device.preferred, "master": 0,
+                "phones": null, "booth": null, "channels": [null, null, null, null], "mic": 0}}}),
+        )
+        .unwrap();
+        for on in [0., 1.] {
+            lab.local("mic", on).unwrap();
+            let e = lab.send(json!({"cmd": "host"})).unwrap_err();
+            assert_eq!(e, "Disconnect line and mic inputs in Audio first");
+        }
+    }
+
+    #[test]
+    fn a_controller_switch_opens_the_chosen_mic_and_off_always_wins() {
+        let lab = lab();
+        lab.choose(TEST).unwrap();
+        lab.desk.audio.close_mic();
+        assert_eq!(lab.mic(), (false, 0, false));
+        lab.desk.mic_switch(2.).unwrap();
+        lab.until("on air", |l| l.mic() == (true, 2, false));
+        // Off again before the device is ready.
+        for _ in 0..20 {
+            lab.desk.audio.close_mic();
+            lab.desk.mic_switch(1.).unwrap();
+            lab.desk.mic_switch(0.).unwrap();
+        }
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(lab.mic().1, 0);
+    }
+}

@@ -19,10 +19,9 @@
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(74px, 1.16fr) repeat(
-      2,
-      minmax(0, 1fr)
-    );
+  grid-template-columns:
+    repeat(var(--deck-rows, 2), minmax(0, 1fr)) minmax(74px, 1.16fr)
+    repeat(var(--deck-rows, 2), minmax(0, 1fr));
   gap: 1px;
   background: #06080c;
 }
@@ -195,12 +194,11 @@
   border-radius: 2px;
   box-shadow: 0 0 2px #0a0d11;
 }
-.rotor:hover > i,
-.rotor:focus-visible > i {
+.rotor:not([aria-disabled="true"]):is(:hover, :focus-visible) > i {
   border-color: var(--color);
 }
-.rotor[aria-disabled="true"] {
-  cursor: default;
+:is(.rail, .dial)[data-disabled] {
+  opacity: 0.55;
 }
 .dialTitle {
   display: flex;
@@ -372,8 +370,7 @@
   top: 1px;
   bottom: 1px;
 }
-.rail:hover .cap,
-.rail:focus-within .cap {
+.rail:not([data-disabled]):is(:hover, :focus-within) .cap {
   border-color: var(--color);
 }
 .rail input[type="range"] {
@@ -397,6 +394,11 @@
   writing-mode: horizontal-tb;
   direction: ltr;
   cursor: ew-resize;
+}
+.rotor[aria-disabled="true"],
+.rail input[type="range"]:disabled {
+  cursor: default;
+  touch-action: auto;
 }
 .channelGain output,
 .cross output {
@@ -496,44 +498,12 @@
   height: 5px;
   mask: url("./meter-x.svg") left center / 4px 100% repeat-x;
 }
-.vu i {
+/* Drawn, never moved with a style. See fit-canvas.ts. */
+.vu canvas {
   position: absolute;
   inset: 0;
-  display: flex;
-  flex-direction: column-reverse;
-}
-.vu.horizontal i {
-  flex-direction: row;
-}
-.vu b {
-  position: absolute;
-  inset: 0;
-  background: #323a40;
-  transform-origin: top;
-  /* No will-change here: a layer of its own snaps to device pixels apart
-     from the bands it covers and leaves a one-pixel strip of colour at
-     fractional widths and display scales. */
-}
-.vu.horizontal b {
-  transform-origin: right;
-}
-.vu .peakMark {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  will-change: transform;
-}
-.vu .peakMark::before {
-  content: "";
-  position: absolute;
-  background: currentColor;
-  inset: 0 0 auto;
-  height: 4px;
-}
-.vu.horizontal .peakMark::before {
-  inset: 0 0 0 auto;
-  height: auto;
-  width: 4px;
+  width: 100%;
+  height: 100%;
 }
 .monitor {
   background: #12171f;
@@ -545,6 +515,7 @@
   letter-spacing: 1px;
 }
 .master {
+  cursor: pointer;
   flex: 1;
   min-height: 50px;
 }
@@ -558,27 +529,23 @@
 .masterScale .vu {
   width: 17px;
 }
-/* Upward boost shares the gain reduction strip, filling from the bottom. */
+/* Each half spans 12 dB. Both fills start at unity. */
 .masterScale .lift {
   display: flex;
+  flex-direction: column-reverse;
   position: relative;
 }
 .masterScale .lift .reduction {
   pointer-events: none;
-}
-.monitor .masterScale .reduction.boost {
-  position: absolute;
-  inset: 0;
-  width: auto;
-  background: none;
+  flex: 1;
 }
 .reduction.boost i {
-  background: #77afff;
+  background: var(--accent);
   transform-origin: center bottom;
 }
 .master > output.boosting,
 .master > output b {
-  color: #77afff;
+  color: var(--accent);
 }
 .master > output.boosting {
   font-weight: 700;
@@ -622,11 +589,13 @@
   }
 }
 .master > output {
+  /* Peak, boost and reduction use different font sizes. Their line box
+     must stay the same height so the meter never moves with the music. */
   contain: size layout;
-  height: 1lh;
+  flex: 0 0 1.4rem;
   width: 100%;
   text-align: center;
-  font: 1.1rem var(--mono);
+  font: 1.1rem/1.4rem var(--mono);
   color: #c8d4e0;
 }
 .headphones {
@@ -652,24 +621,6 @@
   gap: clamp(5px, 2.4cqw, 12px);
   padding: 1px 9px;
   flex: none;
-}
-.fxSelector {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  color: #c3cfdd;
-  font-size: 1.05rem;
-  font-weight: 700;
-}
-.fxSelector select {
-  height: clamp(19px, 7cqh, 25px);
-  min-height: 0;
-  width: clamp(81px, 22cqw, 98px);
-  color: #eef5fa;
-  background: #10141a;
-  font-size: 1.1rem;
-  font-weight: 600;
-  padding: 0 3px;
 }
 .cross .rail {
   height: 95%;
@@ -807,7 +758,7 @@ main.values .cross .rail output {
 }
 
 .pairLegend.right {
-  grid-column: 4 / 6;
+  grid-column: -3 / -1;
 }
 .pairLegend span {
   display: grid;
@@ -844,6 +795,116 @@ main:not(.values) .mixer:not([data-labels="full"]) .rotary .dial .dialTitle {
   --rail-offset: 6px;
   gap: 2px;
 }
-.channel .rotor:is(:hover, :focus-visible) > i {
+
+main:is([data-decks="6"], [data-decks="8"]) .channel {
+  --edge: 2px;
+}
+main:is([data-decks="6"], [data-decks="8"]) .channel .chHeading .pfl span {
+  display: none;
+}
+main:is([data-decks="6"], [data-decks="8"]) .channel .chHeading .pfl {
+  padding-inline: 1px;
+}
+main:is([data-decks="6"], [data-decks="8"]) .channel .chHeading {
+  gap: 1px;
+}
+main:is([data-decks="6"], [data-decks="8"]) .channel .dial {
+  gap: 1px;
+}
+main:is([data-decks="6"], [data-decks="8"]) .channel .dialTitle {
+  min-width: 0;
+  overflow: hidden;
+}
+.faderEnds {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-self: center;
+  width: min(100%, 68px);
+  width: min(round(down, 100%, 2px), 68px);
+  gap: 2px;
+  flex: none;
+}
+.faderEnds button {
+  box-sizing: border-box;
+  width: 100%;
+  margin: 0;
+  display: grid;
+  place-items: center;
+  min-width: 0;
+  padding: 0;
+  min-height: 0;
+  height: clamp(18px, 4.6cqh, 25px);
+  color: #c6d2df;
+  background: #212934;
+  border: 1px solid #36404d;
+  box-shadow: none;
+}
+.faderEnds svg {
+  max-width: 100%;
+}
+.faderEnds button:enabled:is(:hover, :focus-visible) {
   border-color: var(--color);
+  color: white;
+}
+
+/* A shared H/M/L legend is ambiguous once any channel controls parts. */
+.mixerColumns:has(.partEQ) .sharedBand {
+  visibility: hidden;
+}
+.channel .rail > span:has(.partFace) {
+  container: partLabel / inline-size;
+}
+.channel .dialTitle:has(.partFace) {
+  container: partLabel / inline-size;
+  flex: 0 1 80px;
+  min-width: 0;
+}
+.partFace {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--part);
+}
+.partFace em {
+  font-style: normal;
+}
+.partFace svg {
+  flex: none;
+}
+@container partLabel (max-width: 57px) {
+  .partFace em {
+    display: none;
+  }
+}
+.mixerColumns:has(.partEQ) .channel .eq.linear .rail:has(.partFace) > span,
+.mixer[data-labels="shared"]
+  .mixerColumns:has(.partEQ)
+  .eq.linear
+  .rail
+  > span {
+  visibility: visible;
+}
+main:not(.values)
+  .mixer[data-labels="shared"]
+  .mixerColumns:has(.partEQ)
+  .rotary
+  .dial:is([data-signal$=".high"], [data-signal$=".mid"], [data-signal$=".low"])
+  .dialTitle,
+main:not(.values) .mixer .partEQ .rotary .dial:has(.partFace) .dialTitle {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  width: 16px;
+}
+main:not(.values)
+  .mixer
+  .mixerColumns:has(.partEQ)
+  .rotary
+  .dialTitle:has(.partFace)
+  span {
+  top: 0;
+  display: flex;
+}
+main:not(.values) .mixer .dialTitle:has(.partFace) output {
+  display: none;
 }

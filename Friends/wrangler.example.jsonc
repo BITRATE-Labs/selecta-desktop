@@ -1,0 +1,29 @@
+{
+  "name": "selecta-friends",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-01-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [
+    { "pattern": "friends.selecta.basicbit.net", "custom_domain": true }
+  ],
+  "d1_databases": [
+    {
+      "binding": "FRIENDS",
+      "database_name": "selecta-friends",
+      "database_id": "REPLACE_WITH_D1_ID"
+    }
+  ],
+  "ratelimits": [
+    {
+      "name": "LIMIT",
+      "namespace_id": "78134",
+      "simple": { "limit": 60, "period": 60 }
+    }
+  ],
+  "vars": {
+    "CLERK_ORIGIN": "https://REPLACE_WITH_CLERK_FRONTEND_API_HOST",
+    "CLERK_CLIENT_ID": "REPLACE_WITH_PUBLIC_CLIENT_ID",
+    "VERIFICATION_URI": "https://REPLACE_WITH_CLERK_VERIFICATION_URL"
+  }
+}

@@ -1,0 +1,104 @@
+.phraseDiamond {
+  display: inline-block;
+  box-sizing: border-box;
+  width: 8px;
+  height: 8px;
+  flex: none;
+  transform: rotate(45deg);
+  background: #0a2130;
+  border: 1.6px solid #64ffcd;
+}
+.cueTabs,
+.gridDraft {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.cueTabs {
+  gap: 4px;
+  border-bottom: 1px solid #344353;
+}
+.cueTabs button.bare {
+  border-radius: 0;
+  box-shadow: none;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  gap: 8px;
+  color: #b6c9de;
+}
+.cueTabs button.bare[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: #1e303d;
+  color: var(--ink);
+}
+.gridDraft {
+  background: #0e2026;
+  color: #d8f3ed;
+  padding: 0.3em 0.5em 0.3em 1em;
+  border-radius: 4px;
+}
+.gridDraft strong,
+.gridDraft small {
+  color: #84ead1;
+}
+.gridDraft button {
+  margin-left: auto;
+}
+.gridDraft[data-difference] {
+  background: #282319;
+  box-shadow: inset 3px 0 #ecb858;
+}
+.gridDraft[data-difference] :is(strong, small) {
+  color: #ffcf7d;
+}
+.cueListenRoute {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.3em 1em;
+  color: #b9ccde;
+  font-size: 0.92em;
+  padding-bottom: 0.42em;
+}
+.cueListenRoute :is(span, label) {
+  display: flex;
+  gap: 0.42em;
+  align-items: center;
+}
+.phraseEntries .cueListen {
+  min-width: 6.2em;
+}
+.phraseEntries .cueKeep {
+  min-width: 7.8em;
+}
+.phraseEntries .cueListen[aria-pressed="true"] {
+  color: #64ffcd;
+  background: #0e2b2c;
+}
+.phraseEntries .editorEntry[data-bass="true"] {
+  border-top: 0;
+  padding-top: 0;
+}
+.phraseEntries .editorEntry[data-bass="true"] .editorShow {
+  position: relative;
+}
+.phraseEntries .editorEntry[data-bass="true"] .editorShow::before {
+  content: "";
+  position: absolute;
+  border-left: 1px solid #4d867f;
+  left: 12px;
+  height: calc(var(--control) - 8px);
+  bottom: calc(50% + 7px);
+  pointer-events: none;
+}
+.phraseEntries .phraseDiamond[data-confirmed="true"] {
+  background: #64ffcd;
+}
+@media (max-width: 800px) {
+  .gridDraft {
+    gap: 6px;
+    font-size: 0.94em;
+  }
+}

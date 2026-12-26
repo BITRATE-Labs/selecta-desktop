@@ -6,10 +6,18 @@ fn patch() -> Patch {
         master: 1,
         phones: Some(3),
         booth: Some(0),
-        channels: [Some(0), Some(1), None, None],
+        channels: [Some(0), Some(1), None, None, None, None, None, None],
         mic: Some(8),
     }
 }
+#[test]
+fn saved_four_channel_patches_keep_new_channels_disconnected() {
+    let mut data = serde_json::to_value(patch()).unwrap();
+    data["channels"].as_array_mut().unwrap().truncate(4);
+    let saved: Patch = serde_json::from_value(data).unwrap();
+    assert_eq!(saved.channels, patch().channels);
+}
+
 fn routing() -> (Route, Arc<Mutex<Live>>, Arc<Mutex<LocalControls>>) {
     let mut live = Live::default();
     live.mix.phones.cue[1] = true;
@@ -45,7 +53,7 @@ fn asio_rejects_duplicate_or_changed_ports_and_any_invalid_indices() {
         p.channels[2] = bad;
         assert!(p.check(&inventory).is_err());
     }
-    p.channels = [None; 4];
+    p.channels = [None; DECKS];
     p.mic = None;
     p.check(&inventory).unwrap();
     assert_eq!(p.count_in(), 0);
@@ -69,7 +77,11 @@ fn asio_driver_callbacks_keep_the_master_booth_and_cue_on_their_selected_pairs()
     for ch in &mut buffers.output {
         ch.fill(0.999)
     }
-    pump.run(&mut buffers);
+    // Past the microphone's 10 ms fade.
+    let settle = 1 + 480usize.div_ceil(p.frames);
+    for _ in 0..settle {
+        pump.run(&mut buffers);
+    }
     for (v, want) in buffers.output.iter().zip([
         5. / 32.,
         5.5 / 32.,
@@ -88,7 +100,9 @@ fn asio_driver_callbacks_keep_the_master_booth_and_cue_on_their_selected_pairs()
     }
     live.lock().mix.board.master = 0.;
     local.lock().mic = 0;
-    pump.run(&mut buffers);
+    for _ in 0..settle {
+        pump.run(&mut buffers);
+    }
     for (v, want) in
         buffers
             .output
@@ -120,7 +134,7 @@ fn asio_both_directions_share_a_clock_even_across_partial_callbacks() {
                 live.lock().mix.frame,
                 (processed * 48000 / rate as usize) as u64
             );
-            if processed > 20 {
+            if processed * 48000 / rate as usize > 600 {
                 assert!((buffers.output[2][frames - 1] - 0.25).abs() < 1e-5);
                 assert!((buffers.output[6][frames - 1] - 3. / 32.).abs() < 1e-5);
             }

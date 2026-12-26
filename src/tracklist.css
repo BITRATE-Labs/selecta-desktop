@@ -182,3 +182,37 @@ dialog:has(.tracklist) {
     grid-template-columns: 1fr;
   }
 }
+.tlFormats {
+  display: flex;
+  gap: 6px;
+}
+.tlFormats button[aria-pressed="true"] {
+  color: var(--accent);
+  background: #102e32;
+  border-color: #337c7d;
+}
+.tlCredit {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr) auto;
+  gap: 8px;
+  align-items: center;
+  overflow-wrap: anywhere;
+}
+.tlCredit input {
+  min-width: 0;
+}
+.tlDescription {
+  padding: 14px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+@media (max-width: 600px) {
+  .tlCredit {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .tlCredit strong {
+    grid-column: 1/-1;
+  }
+}

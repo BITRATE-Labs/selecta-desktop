@@ -57,8 +57,17 @@ assert not out.exists(), "Use a fresh trial"
 if scenario == "flx10-plus":
     # This virtual ASIO test compares exact gains on all eight channels.
     # Keep the master neutral and carry this choice into the restart test.
+    # Missing fields count as an older profile and get the current headroom,
+    # clip and Auto gain, which change every level on the bus.
     with (root / "decks.json").open("x", encoding="utf-8") as settings:
-        json.dump({"output": {"compressor": False, "makeup": 0}}, settings)
+        neutral = {
+            "compressor": False,
+            "makeup": 0,
+            "headroom": 0,
+            "clip": False,
+            "rider": False,
+        }
+        json.dump({"output": neutral}, settings)
 
 
 def hashes():

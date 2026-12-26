@@ -1,0 +1,100 @@
+.firstRun {
+  display: grid;
+  gap: 8px;
+  line-height: 1.4;
+}
+.firstRun p {
+  margin: 0 0 6px;
+  color: var(--muted);
+}
+.setupLiveLoad {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-block: 8px;
+}
+.setupLiveLoad .liveLoadToggle {
+  flex: none;
+  gap: 8px;
+}
+/* One question needs less room than the B2B pane it borrows from. */
+dialog:has(.welcome + .setupNote) {
+  width: min(96rem, 95vw);
+  height: min(46rem, 92vh);
+}
+.setupNote {
+  margin: 0;
+  color: var(--muted);
+  text-align: center;
+}
+.firstRun .check,
+.firstRun .setupRow {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 14px;
+  background: #121922;
+  border: 1px solid #364350;
+  border-radius: 6px;
+  cursor: pointer;
+  text-align: left;
+  white-space: normal;
+  height: auto;
+}
+.firstRun .check:has(:checked) {
+  border-color: #337971;
+  background: #132829;
+}
+.firstRun :is(.check, .setupRow):hover {
+  border-color: var(--accent);
+}
+.firstRun small {
+  display: block;
+  font-size: 1.25rem;
+  color: #afbfce;
+  overflow-wrap: anywhere;
+  font-weight: 400;
+}
+.firstRun .setupRow {
+  justify-content: space-between;
+}
+.firstRun .setupRow > span:last-child {
+  color: var(--accent);
+  white-space: nowrap;
+}
+.setupControls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-top: 12px;
+}
+.setupControls span {
+  margin-right: auto;
+  color: #afbfce;
+}
+@media (max-height: 700px) {
+  .firstRun .setupRow {
+    padding-block: 6px;
+  }
+}
+
+@media (max-height: 740px) {
+  dialog:has(.firstRun) {
+    padding-block: 14px;
+  }
+  dialog:has(.firstRun) .popHead {
+    margin-bottom: 8px;
+  }
+  dialog .firstRun {
+    gap: 5px;
+  }
+  dialog .firstRun label.check {
+    padding: 6px 12px;
+  }
+  .firstRun .setupControls {
+    padding-top: 4px;
+  }
+  .firstRun .pickupSettings {
+    gap: 3px;
+  }
+}

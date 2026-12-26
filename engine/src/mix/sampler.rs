@@ -226,6 +226,9 @@ pub(super) struct Kit {
     voices: [Option<Arc<Clip>>; 16],
 }
 impl Kit {
+    pub(super) fn take_samples(&mut self, from: &mut Self) {
+        self.prepared.extend(from.prepared.drain());
+    }
     pub(super) fn prepared(&self, s: &Sampler) -> bool {
         s.cuts
             .iter()

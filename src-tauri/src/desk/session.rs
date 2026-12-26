@@ -5,7 +5,48 @@ use std::{
     net::Ipv4Addr,
     process::{Command, Stdio},
 };
+// On Windows the unnamed temporary file is deleted when the final handle
+// closes. The clock inherits that handle as its unused stdin, so a crash or
+// desktop restart cannot orphan an invite or lose track of a running clock.
+fn clock_marker(root: &std::path::Path) -> Result<std::fs::File> {
+    let dir = root.join("RoomClocks");
+    fs::create_dir_all(&dir)?;
+    Ok(tempfile::tempfile_in(dir)?)
+}
+pub(super) fn previous_clock(root: &std::path::Path) -> bool {
+    match fs::read_dir(root.join("RoomClocks")) {
+        Ok(mut entries) => entries.next().is_some(),
+        Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+    }
+}
+#[cfg(all(test, windows))]
+#[test]
+fn startup_clock_marker_survives_desktop_handle() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    assert!(!previous_clock(dir.path()));
+    let marker = clock_marker(dir.path())?;
+    let child = marker.try_clone()?;
+    drop(marker);
+    assert!(previous_clock(dir.path()));
+    drop(child);
+    assert!(!previous_clock(dir.path()));
+    Ok(())
+}
 impl Desk {
+    pub(super) fn startup_idle(&self, s: &Session) -> Result<()> {
+        ensure!(
+            !self.audio.armed()
+                && self.native.pending.lock().iter().all(Option::is_none)
+                && s.planned().decks.iter().all(|d| !d.ready()),
+            "The decks or inputs changed"
+        );
+        let live = s.live.lock();
+        ensure!(
+            live.recorder.is_none() && live.mix.board.decks.iter().all(|d| !d.ready()),
+            "The session changed"
+        );
+        Ok(())
+    }
     // A separate clock lets the creator leave their decks without stopping the room.
     pub(super) fn launch_clock(&self, ip: Option<Ipv4Addr>, playout: Playout) -> Result<String> {
         ensure!(
@@ -27,7 +68,12 @@ impl Desk {
             ip.map(|ip| ip.to_string())
                 .unwrap_or_else(|| "--code".into()),
         )
-        .arg("--from-desktop");
+        .arg("--from-desktop")
+        .env(selecta_room::logs::CLOCK_ROOT, &self.root)
+        .env(
+            "SELECTA_ROOM_OUTPUT",
+            serde_json::to_string(&self.preferences.get().output)?,
+        );
         match playout {
             Playout::Internet | Playout::Standard => {}
             Playout::Short => {
@@ -38,7 +84,11 @@ impl Desk {
             }
         }
         let mut child = cmd
-            .stdin(Stdio::null())
+            .stdin(if cfg!(windows) && ip.is_none() {
+                Stdio::from(clock_marker(&self.root)?)
+            } else {
+                Stdio::null()
+            })
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
@@ -145,6 +195,25 @@ impl Desk {
     pub(super) fn room_request(&self, cmd: &str, v: &Value) -> Result<()> {
         let mode = self.mode.lock();
         let s = mode.session()?;
+        if let Some(invite) = v.get("startupInvite") {
+            self.startup_idle(s)?;
+            let status = s.status.lock();
+            ensure!(status.online && invite == &status.invite, "Room changed");
+            if let Some(policy) = v.get("startupPolicy") {
+                let settings = &status.group.as_ref().context("Room changed")?.settings;
+                ensure!(
+                    settings.listing.is_none()
+                        && settings.listed == "Listener code off"
+                        && policy["openControl"] == settings.open_control
+                        && settings
+                            .auto_approve
+                            .is_some_and(|a| policy["autoApprove"] == a)
+                        && policy["requests"] == settings.requests
+                        && policy["reactions"] == settings.reactions,
+                    "Room permissions changed"
+                );
+            }
+        }
         selecta_desk::session::request(s, cmd, v, |id| self.data.lock().catalog.automatic(id))
     }
     pub(super) fn clear_previews(&self) {
@@ -154,4 +223,79 @@ impl Desk {
             selecta_desk::session::clear_previews(s, enabled);
         }
     }
+}
+// The clock is its own program. What it knows about a room must reach the
+// same log as the app, and must still do so after the app has gone.
+#[cfg(all(test, windows))]
+#[test]
+fn the_separate_clock_writes_joins_and_drops_to_the_app_log() -> Result<()> {
+    use std::time::{Duration, Instant};
+    let built = Command::new(env!("CARGO"))
+        .args(["build", "--offline", "-p", "selecta-room"])
+        .args(["--bin", "selecta-clock"])
+        .status()?;
+    ensure!(built.success(), "Could not build the clock");
+    let (root, desk) = super::agent::tests::desk("clock-log");
+    let bin = std::env::current_exe()?;
+    let clock = bin
+        .ancestors()
+        .map(|p| p.join("selecta-clock.exe"))
+        .find(|p| p.is_file())
+        .context("Target folder")?;
+    fs::copy(clock, root.path().join("SelectaClock.exe"))?;
+    desk.dispatch(json!({"cmd":"room","name":"Hidden Name","profile":null}))?;
+    let log = root.path().join("Data/Logs/selecta.log");
+    let wait = |line: &str| -> Result<String> {
+        let start = Instant::now();
+        loop {
+            let text = fs::read_to_string(&log).unwrap_or_default();
+            if text.contains(line) {
+                return Ok(text);
+            }
+            ensure!(start.elapsed().as_secs() < 30, "No {line:?} in {text}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    wait(": Dj(1) joined as Owner")?;
+    wait(": Dj(1) live after ")?;
+    let invite = desk.mode.lock().session()?.status.lock().invite.clone();
+    // Every notice with a name is marked, so the window leaves it to the clock.
+    let guest = Session::room(desk.lib.clone(), &invite, "Bea", Default::default())?;
+    wait(": Dj(2) live after ")?;
+    {
+        let mode = desk.mode.lock();
+        mode.session()?.manage(selecta_room::stage::Manage::Grant {
+            target: Actor::Dj(2),
+        })?;
+    }
+    wait(": Dj(2) is now a moderator.")?;
+    let start = Instant::now();
+    loop {
+        let status = desk.mode.lock().session()?.status.lock().clone();
+        if status.message == "Bea is now a moderator." {
+            assert_eq!(status.named, status.notice);
+            break;
+        }
+        ensure!(start.elapsed().as_secs() < 10, "{}", status.message);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    drop(guest);
+    desk.mode.lock().session()?.interrupt();
+    wait(": Dj(1) dropped")?;
+    wait(": Dj(1) rejoined")?;
+    // Nothing of the app is left. The clock closes an empty room itself.
+    drop(desk);
+    let text = wait(": clock closed")?;
+    println!("{text}");
+    let secret = invite.rsplit('/').next().unwrap();
+    let clock = |x: &&str| x.contains("clock started") || x.contains(": Dj(");
+    let tag = |x: &str| x.split(' ').nth(3).unwrap().to_owned();
+    let tags: std::collections::HashSet<_> = text.lines().filter(clock).map(tag).collect();
+    assert!(
+        tags.len() == 1 && tags.iter().all(|t| t.ends_with(".1:")),
+        "{tags:?}"
+    );
+    assert!(!text.contains("Hidden Name") && !text.contains("Bea") && !text.contains(secret));
+    assert!(!text.contains("127.0.0.1"));
+    Ok(())
 }

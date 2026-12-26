@@ -286,6 +286,10 @@ fn worker(pipe: &Shared, desk: Weak<Desk>, root: &Path, lab: bool) -> Result<()>
                 &mut meters.b,
                 &mut meters.c,
                 &mut meters.d,
+                &mut meters.e,
+                &mut meters.f,
+                &mut meters.g,
+                &mut meters.h,
                 &mut meters.phones,
                 &mut meters.master,
             ] {

@@ -32,6 +32,15 @@ impl Membership {
 
 impl Clock {
     pub(super) fn deny(&self, cookie: Cookie, admission: Cookie, listener: bool) -> Option<Exit> {
+        if self.turn.timing.hosted
+            && !self
+                .participants
+                .values()
+                .any(|p| p.person.access != Access::Listener)
+            && (listener || self.owner_claim != Some(cookie))
+        {
+            return Some(Exit::Expired);
+        }
         if self.members.blocked.contains(&cookie) {
             Some(Exit::Removed)
         } else if !listener
@@ -74,7 +83,17 @@ impl Clock {
             self.update("Vote ended. No one was removed.");
         }
     }
+    /// Tell everyone something about one person, and log it by role.
+    pub(super) fn about(&mut self, who: Actor, text: &str) {
+        self.named(who, &self.name(who), text)
+    }
+    fn named(&mut self, who: Actor, name: &str, text: &str) {
+        crate::log(format!("room: {}", text.replace("{}", &format!("{who:?}"))));
+        self.roster_changed = true;
+        self.broadcast(&Msg::Update(text.replace("{}", name)), false)
+    }
     pub(super) fn update(&mut self, text: &str) {
+        crate::log(format!("room: {text}"));
         self.roster_changed = true;
         self.broadcast(&Msg::Update(text.to_owned()), false)
     }
@@ -106,7 +125,13 @@ impl Clock {
             .get(&who)
             .is_some_and(|p| p.person.live && p.person.connected)
     }
+    pub(super) fn clear_owner_permissions(&mut self) {
+        self.listener_name = None;
+        self.settings.auto_approve = Some(false);
+        self.settings.deck_grants = Some(Vec::new());
+    }
     fn owner(&mut self, who: Actor) {
+        self.clear_owner_permissions();
         for (&id, p) in &mut self.participants {
             if id == who {
                 p.person.access = Access::Owner
@@ -117,9 +142,12 @@ impl Clock {
         if self.members.poll.as_ref().is_some_and(|v| v.target == who) {
             self.members.poll = None;
         }
-        self.update(&format!("{} now owns this room.", self.name(who)));
+        self.about(who, "{} now owns this room.");
     }
     pub(super) fn successor(&mut self, departed: Actor, access: Access) {
+        if access == Access::Owner {
+            self.clear_owner_permissions();
+        }
         if self
             .members
             .poll
@@ -146,6 +174,27 @@ impl Clock {
         let access = self.access(who);
         ensure!(self.live(who), "Reconnect to the room first");
         match action {
+            Manage::CloseRoom { generation } => {
+                let timing = &self.turn.timing;
+                ensure!(
+                    matches!(who, Actor::Dj(_))
+                        && access != Access::Listener
+                        && (access == Access::Owner
+                            || (!timing.hosted && timing.leader == Some(who))),
+                    "Only the room owner or current leader can close the room"
+                );
+                ensure!(
+                    timing.generation == generation && timing.proposal.is_none(),
+                    "Leadership changed. Check the room and try again."
+                );
+                if let Some(door) = self.registration.take() {
+                    door.list(None);
+                }
+                // All supported clients treat Expired as terminal. Reuse the
+                // handoff drain so ordered exit messages reach listeners too.
+                self.broadcast(&Msg::Ended(Exit::Expired), false);
+                self.turn.finished = true;
+            }
             Manage::Grant { target } | Manage::Revoke { target } | Manage::Transfer { target } => {
                 ensure!(
                     access == Access::Owner,
@@ -174,15 +223,14 @@ impl Clock {
                 } else {
                     Access::Member
                 };
-                self.update(&format!(
-                    "{} {}",
-                    self.name(target),
+                self.about(
+                    target,
                     if grant {
-                        "is now a moderator."
+                        "{} is now a moderator."
                     } else {
-                        "is no longer a moderator."
-                    }
-                ));
+                        "{} is no longer a moderator."
+                    },
+                );
             }
             Manage::Remove { target, expected } => {
                 ensure!(
@@ -242,7 +290,7 @@ impl Clock {
                 for id in [who, target] {
                     self.participants.get_mut(&id).unwrap().vote_after = self.now + COOLDOWN;
                 }
-                self.update(&format!("Vote started · Remove {}?", self.name(target)));
+                self.about(target, "Vote started · Remove {}?");
             }
             Manage::Vote { poll, yes } => {
                 let vote = self
@@ -283,6 +331,127 @@ impl Clock {
                     }
                     None => None,
                 };
+                self.listener_name = None;
+                self.roster_changed = true;
+            }
+            Manage::ListenerCode { name } => {
+                ensure!(
+                    access == Access::Owner,
+                    "Only the owner can share a listener code"
+                );
+                ensure!(self.settings.listing.is_none(), "Unlist the room first");
+                let door = self
+                    .registration
+                    .as_ref()
+                    .context("This room has no listener code")?;
+                self.listener_name = match name {
+                    Some(name) => {
+                        let name = label(&name, 40);
+                        ensure!(!name.is_empty(), "Name the room first");
+                        Some(name)
+                    }
+                    None => None,
+                };
+                door.status.lock().clear();
+                self.roster_changed = true;
+            }
+            Manage::AutoApprove { enabled } => {
+                ensure!(
+                    access == Access::Owner,
+                    "Only the owner can automatically accept DJs"
+                );
+                ensure!(
+                    !enabled || self.settings.requests,
+                    "Turn on requests to play first"
+                );
+                self.settings.auto_approve = Some(enabled);
+                self.roster_changed = true;
+            }
+            Manage::DeckCues {
+                side,
+                id,
+                rev,
+                points,
+            } => {
+                let d = self.board.decks.get(side).context("Unknown deck")?;
+                ensure!(
+                    access != Access::Listener
+                        && self.cue_maps[side].0 == Some(who)
+                        && d.id == id
+                        && d.rev == rev,
+                    "This deck selection changed"
+                );
+                let key = self.tracks[side].context("No selection")?;
+                let frames = self.cache[&key]
+                    .spec
+                    .as_ref()
+                    .context("Waiting for audio")?
+                    .frames;
+                ensure!(
+                    points.saved.len() <= 128
+                        && points.auto.len() <= 128
+                        && points.saved.iter().all(|&(at, slot, end)| at < frames
+                            && slot.is_none_or(|s| s < 8)
+                            && end.is_none_or(|e| e <= frames && e > at))
+                        && points.auto.iter().all(|&(at, kind, bass)| at < frames
+                            && bass.is_none_or(|b| kind == CueKind::Drop && b > at && b < frames)),
+                    "Invalid cue positions"
+                );
+                if let Some(at) = points.primary_drop {
+                    ensure!(
+                        points.phrases.as_ref().is_some_and(|rows| {
+                            selecta_engine::phrases::primary_drop(rows, Some(at)) == Some(at)
+                        }),
+                        "Unknown primary drop"
+                    );
+                }
+                if let Some(rows) = &points.phrases {
+                    ensure!(
+                        self.participants[&who].person.build.network.minor >= PHRASE_MINOR
+                            && points.auto.is_empty()
+                            && rows.len() <= 1024
+                            && rows.is_sorted_by_key(|p| p.at),
+                        "Invalid phrase snapshot"
+                    );
+                    for marker in rows {
+                        marker.validate(frames as u64)?;
+                    }
+                }
+                self.cue_maps[side].1 = Some(points);
+                self.load_changed = true;
+            }
+            Manage::DeckAccess { target, enabled } => {
+                ensure!(
+                    access == Access::Owner,
+                    "Only the owner can change deck access"
+                );
+                ensure!(
+                    target != who
+                        && self.live(target)
+                        && !self.participants[&target].person.name.is_empty(),
+                    "Choose a connected person with a name"
+                );
+                if self.access(target) == Access::Listener {
+                    ensure!(enabled, "This listener is not a DJ");
+                    self.asks.retain(|a| *a != target);
+                    self.accept_listener(target);
+                }
+                let ids = self.settings.deck_grants.get_or_insert_default();
+                ids.retain(|a| *a != target);
+                if enabled && !self.settings.open_control {
+                    ids.push(target);
+                }
+                self.roster_changed = true;
+            }
+            Manage::OpenControl { enabled } => {
+                ensure!(
+                    access == Access::Owner,
+                    "Only the owner can change deck access"
+                );
+                if self.settings.open_control != enabled {
+                    self.settings.deck_grants = Some(Vec::new());
+                }
+                self.settings.open_control = enabled;
                 self.roster_changed = true;
             }
             Manage::Settings {
@@ -297,6 +466,7 @@ impl Clock {
                 self.settings.reactions = reactions;
                 if !requests {
                     self.asks.clear();
+                    self.settings.auto_approve = Some(false);
                 }
                 self.roster_changed = true;
             }
@@ -322,8 +492,12 @@ impl Clock {
                     self.asks.len() < MAX_ASKS,
                     "The host has several requests already. Try again later"
                 );
-                self.asks.push(who);
-                self.update(&format!("{} asks to play.", self.name(who)));
+                if self.settings.auto_approve == Some(true) {
+                    self.accept_listener(who);
+                } else {
+                    self.asks.push(who);
+                    self.about(who, "{} asks to play.");
+                }
             }
             Manage::Answer { target, accept } => {
                 ensure!(
@@ -333,8 +507,7 @@ impl Clock {
                 ensure!(self.asks.contains(&target), "That request has ended");
                 self.asks.retain(|a| *a != target);
                 if accept {
-                    self.participants.get_mut(&target).unwrap().person.access = Access::Member;
-                    self.update(&format!("{} joined the DJs.", self.name(target)));
+                    self.accept_listener(target);
                 } else {
                     self.cooldown.insert(target, self.now + COOLDOWN);
                     self.notice(target, "The host can’t take requests right now");
@@ -343,6 +516,10 @@ impl Clock {
             }
         }
         Ok(())
+    }
+    fn accept_listener(&mut self, target: Actor) {
+        self.participants.get_mut(&target).unwrap().person.access = Access::Member;
+        self.about(target, "{} joined the DJs.");
     }
     fn remove(&mut self, target: Actor, by_vote: bool) -> Result<()> {
         ensure!(
@@ -367,7 +544,7 @@ impl Clock {
         }
         if listener {
             // A listener never had the code. Keep it.
-            self.update(&format!("{name} was removed."));
+            self.named(target, &name, "{} was removed.");
             return Ok(());
         }
         // Removing someone retires every copy of the old invitation.
@@ -388,14 +565,15 @@ impl Clock {
                 }
             }
         }
-        self.update(&format!(
-            "{name} {}. The invite has changed.",
+        self.named(
+            target,
+            &name,
             if by_vote {
-                "was voted out"
+                "{} was voted out. The invite has changed."
             } else {
-                "was removed"
-            }
-        ));
+                "{} was removed. The invite has changed."
+            },
+        );
         Ok(())
     }
 }

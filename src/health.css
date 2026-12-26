@@ -1,0 +1,301 @@
+/* The meter keeps one place and one width in the footer. Its warning may move
+   no control and cover none, so it stands on the meter, over the library.
+   Without a library the deck controls are there: it then takes the footer's
+   empty middle, left of the meter. */
+.health {
+  position: relative;
+  flex: none;
+  display: flex;
+  align-items: center;
+}
+.health:not(:has(button)),
+footer:not(.browsing) > .health {
+  display: contents;
+}
+.loadMeter.bare {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.loadMeter > svg {
+  color: var(--muted);
+}
+.loadMeter > canvas {
+  width: 4.4rem;
+  height: 7px;
+  border-radius: 2px;
+}
+@media (max-width: 1400px) {
+  .loadMeter > span {
+    display: none;
+  }
+}
+:root:is([data-text="large"], [data-text="largest"]) .loadMeter {
+  > span {
+    display: none;
+  }
+  > canvas {
+    width: 44px;
+  }
+}
+@media (max-width: 1120px) {
+  .loadMeter.bare {
+    gap: 3px;
+    padding-inline: 0;
+    > canvas {
+      width: 26px;
+    }
+  }
+}
+@media (max-width: 1240px) {
+  :root:is([data-text="large"], [data-text="largest"]) .loadMeter.bare {
+    gap: 3px;
+    padding-inline: 2px;
+    > canvas {
+      width: 28px;
+    }
+  }
+  /* Its sign and hint stay. Otherwise the deck pair would be cut off. */
+  :root:is([data-text="large"], [data-text="largest"])
+    footer.browsing
+    > .audioDetail:not(.bad) {
+    font-size: 0;
+  }
+}
+.healthNote:empty {
+  display: none;
+}
+.healthNote button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  min-height: 21px;
+  padding: 1px 7px;
+  border: 1px solid currentColor;
+  border-radius: 3px;
+  background: #191e26;
+  color: var(--amber);
+  font-size: 1.15rem;
+  font-weight: 650;
+  white-space: nowrap;
+}
+.healthNote button.serious {
+  background: var(--red);
+  border-color: var(--red);
+  color: #14181e;
+}
+.healthNote svg {
+  flex: none;
+}
+.healthNote span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.healthNote small {
+  color: inherit;
+  font-size: inherit;
+}
+footer.browsing .healthNote {
+  position: absolute;
+  z-index: 6;
+  right: 0;
+  bottom: calc(100% + 6px);
+  > button {
+    box-shadow: 0 2px 8px #0008;
+  }
+  /* The stem that ties it to the meter. */
+  &::after {
+    content: "";
+    position: absolute;
+    right: 2.4rem;
+    top: calc(100% - 1px);
+    border: 6px solid transparent;
+    border-block: 7px solid var(--amber);
+    border-bottom: 0;
+  }
+  &:has(.serious)::after {
+    border-top-color: var(--red);
+  }
+}
+.health:not(:has(.loadMeter)) .healthNote::after {
+  display: none;
+}
+/* The stream warning has the lower line. This one stands above it. */
+footer.browsing > .streamAlert ~ .health .healthNote {
+  bottom: calc(100% + 34px);
+  &::after {
+    display: none;
+  }
+}
+/* The slider is the one thing here that reads the same when shorter. */
+footer > .speakerLevel {
+  flex-shrink: 100;
+}
+/* "Audience mic" and "On air" are as wide, so the meter stays. */
+footer > button[data-id]:is([data-id="enable-mic"], [data-id="mute-mic"]) {
+  min-width: 10.4rem;
+  padding-inline: 5px;
+}
+@media (max-width: 1120px) {
+  footer > button[data-id]:is([data-id="enable-mic"], [data-id="mute-mic"]) {
+    min-width: 9.2rem;
+    padding-inline: 1px;
+  }
+  footer > button[data-id][data-id="mic-options"] {
+    margin-left: -6px;
+    padding-inline: 1px;
+  }
+}
+/* The last playlist can be scrolled clear of the line. Always there: a :has()
+   on main would restyle the window with every button. */
+.sourceList {
+  padding-bottom: 34px;
+}
+/* The sentence gives up its end before any control gives up room. */
+footer:not(.browsing) .healthNote {
+  flex-shrink: 100000000;
+  min-width: 28px;
+  margin-right: -6px;
+}
+@media (max-width: 1240px) {
+  :root:is([data-text="large"], [data-text="largest"])
+    footer:not(.browsing)
+    .healthNote {
+    /* No room at all: the sign takes the place of the meter's own. */
+    z-index: 1;
+    min-width: 20px;
+    margin-right: -26px;
+    > button {
+      padding-inline: 1px;
+      overflow: hidden;
+    }
+  }
+}
+.healthPanel {
+  display: grid;
+  gap: 1.6rem;
+  min-width: min(50rem, 80vw);
+  font-size: 1.44rem;
+}
+.healthPanel h3 {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  margin: 0;
+  font-size: 1.6rem;
+}
+.healthPanel h3 small {
+  margin-left: auto;
+  font-weight: 400;
+}
+.healthPanel dl {
+  display: grid;
+  grid-template-columns: 13rem 1fr;
+  gap: 0.6rem 1rem;
+  margin: 1rem 0 0;
+}
+.healthPanel dt {
+  color: var(--muted);
+}
+.healthPanel dd {
+  margin: 0;
+}
+.healthPanel .healthDo {
+  color: var(--ink);
+  font-weight: 650;
+}
+.healthPanel section + section {
+  border-top: 1px solid var(--line);
+  padding-top: 1.6rem;
+}
+/* The size it will have, so the panel does not jump when it is read. */
+.healthNow {
+  min-height: 33.5rem;
+  font-variant-numeric: tabular-nums;
+}
+.healthWell {
+  margin: 0 0 1.2rem;
+  color: var(--green);
+  font-size: 1.6rem;
+  font-weight: 650;
+}
+.healthNow h3 > span {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 1.3rem;
+  font-weight: 400;
+}
+.healthNow h3 b {
+  margin-left: 1.4rem;
+  font-size: 1.6rem;
+}
+.healthNow h3 b:not(.trouble) {
+  color: var(--ink);
+}
+.healthNow figure {
+  position: relative;
+  margin: 0.8rem 0 0;
+}
+.healthNow figure > small {
+  position: absolute;
+  top: 0.4rem;
+  left: 0.7rem;
+}
+.healthNow figure svg {
+  display: block;
+  width: 100%;
+  height: 6.4rem;
+  border-top: 1px dashed var(--red);
+  border-bottom: 1px solid var(--line);
+  background: #10151c;
+}
+.healthNow polyline {
+  fill: none;
+  stroke: #9fb2c6;
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+}
+.healthNow figcaption {
+  display: flex;
+  justify-content: space-between;
+}
+.healthNow table {
+  width: 100%;
+  margin-top: 1.6rem;
+  padding-top: 1.2rem;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 1.3rem;
+  text-align: left;
+  border-spacing: 0;
+}
+.healthNow :is(td, th) {
+  padding: 0.2rem 0;
+}
+.healthNow caption {
+  caption-side: bottom;
+  padding-top: 0.6rem;
+  text-align: left;
+}
+.healthNow th {
+  font-weight: 400;
+}
+.healthNow tr > :first-child {
+  width: 14rem;
+}
+.healthEnd {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.8rem;
+}
+.healthPast {
+  display: grid;
+  gap: 0.4rem;
+}
+.healthPast ul {
+  margin: 0;
+  padding-left: 1.8rem;
+  color: var(--amber);
+}

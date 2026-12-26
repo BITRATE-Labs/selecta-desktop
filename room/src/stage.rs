@@ -5,17 +5,22 @@ use bridge::{Bridge, Epoch};
 pub use bridge::{Lead, Leadership, Proposal, Step};
 mod client;
 mod clock;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod computers;
 mod edge;
 mod guest;
 pub mod listen;
 mod media;
 mod pointers;
+mod sharing;
+pub(super) use sharing::LibraryMail;
 mod rejoin;
 pub use pointers::{Pointer, Visible};
 mod roles;
-pub use edge::{HOST, PublicRoom, public_rooms};
+pub use edge::{HOST, PublicRoom, lookup_listener, public_rooms};
 pub use roles::{Access, Ballot, Exit, Manage, Reacted, Reaction, Settings};
 mod socket;
+mod studio;
 mod timing;
 use super::*;
 use crate::link::{private, random};
@@ -27,6 +32,7 @@ use std::{
     collections::{BTreeMap, HashMap, HashSet, VecDeque},
     net::SocketAddrV4,
 };
+pub use studio::StudioReport;
 
 type Key = u64;
 type Cookie = [u8; 16];
@@ -110,11 +116,90 @@ impl Card {
         self.drop = self.drop.min(MAX_FRAMES);
     }
 }
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct PendingPosition {
+    pub who: Actor,
+    pub at: f64,
+    pub automatic: bool,
+    pub ready: bool,
+}
+// Only performance positions cross the wire. Library notes, IDs and paths stay local.
+use selecta_engine::phrases::{Kind as PhraseKind, Origin, PhraseMarker};
+use selecta_engine::rhythm::Kind as CueKind;
+const PHRASE_MINOR: u16 = 14;
+const FOUR_PART_MINOR: u16 = 15;
+const OWN_COPY_MINOR: u16 = 16;
+fn has_split_bass(board: &Board) -> bool {
+    board.beat_fx.parts > 7 || board.decks.iter().any(|d| d.parts > 7)
+}
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GridOrigin {
+    Rekordbox,
+    Provider,
+    Rebased,
+    Selecta,
+    Manual,
+    Linked,
+}
+#[derive(Default, Clone, Debug, Serialize, Deserialize)]
+pub struct DeckCues {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grid_origin: Option<GridOrigin>,
+    pub saved: Vec<(usize, Option<u8>, Option<usize>)>,
+    pub auto: Vec<(usize, CueKind, Option<usize>)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phrases: Option<Vec<PhraseMarker>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub primary_drop: Option<u64>,
+}
+impl DeckCues {
+    // Only call on the outgoing copy for an older peer or incoming leader.
+    fn downgrade(&mut self) {
+        let Some(mut rows) = self.phrases.take() else {
+            return;
+        };
+        self.primary_drop = None;
+        if rows.len() > 128 {
+            rows.sort_by_key(|p| match (p.origin, p.kind) {
+                (Origin::Manual, _) => 0,
+                (_, PhraseKind::Drop) => 1,
+                (Origin::Estimated, _) => 3,
+                _ => 2,
+            });
+            rows.truncate(128);
+            rows.sort_by_key(|p| p.at);
+        }
+        self.auto = rows
+            .into_iter()
+            .map(|p| {
+                let kind = match p.kind {
+                    PhraseKind::Intro => CueKind::Intro,
+                    PhraseKind::Drop => CueKind::Drop,
+                    PhraseKind::Break => CueKind::Break,
+                    _ => CueKind::Change,
+                };
+                (p.at as usize, kind, p.bass_at.map(|at| at as usize))
+            })
+            .collect();
+    }
+}
 #[derive(Default, Clone, Debug, Serialize, Deserialize)]
 pub struct Loading {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cue_rev: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cue_source: Option<Actor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deck_cues: Option<DeckCues>,
     #[serde(flatten)]
     pub card: Card,
+    /// Display name at selection time. Older clocks leave it unknown.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub loaded_by: String,
     pub focus: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_seek: Option<PendingPosition>,
     pub waiting: bool,
     pub incomplete: bool,
     pub failed: bool,
@@ -123,6 +208,9 @@ pub struct Loading {
     pub pages: usize,
     pub source: Actor,
     pub available: [usize; 2],
+    /// Half-open source frame ranges held by the clock and all active DJs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub available_ranges: Vec<[usize; 2]>,
 }
 #[derive(Default, Clone, Debug, Serialize, Deserialize)]
 pub struct Transfer {
@@ -181,12 +269,7 @@ pub struct View {
     pub network: Network,
     pub samples: Vec<RoomPad>,
     pub people: Vec<Person>,
-    #[serde(
-        default,
-        skip_deserializing,
-        serialize_with = "pointers::recent",
-        skip_serializing_if = "Vec::is_empty"
-    )]
+    #[serde(default, skip_deserializing, skip_serializing_if = "Vec::is_empty")]
     pub pointers: Vec<Visible>,
     pub ballot: Option<Ballot>,
     #[serde(default)]
@@ -217,6 +300,15 @@ pub struct View {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub interruption: Option<Interruption>,
     pub misses: u64,
+    /// Time the room's clock has been out of reach, in all. No move of this
+    /// desk could show on the board meanwhile, so a controller's own wait for
+    /// the board does not count it.
+    #[serde(default, skip_deserializing)]
+    pub stalled_ms: u64,
+    /// How far this computer's mix was behind the room at worst in the last
+    /// second or so. Above a moment, it mixes slower than the room plays.
+    #[serde(default, skip_deserializing)]
+    pub behind_ms: u64,
     pub buffer_ms: f64,
     pub correction: f64,
     pub prefetch: bool,
@@ -232,11 +324,15 @@ pub enum Reason {
     Hover,
 }
 pub(super) enum Local {
+    Library(Actor, String),
+    LibraryRequest(Actor, usize, Id, u64),
+    LibraryApproval(Actor, usize, Id),
     Pointer(Pointer),
     React(Reaction),
     // Local rehearsal only. Never serialized onto either socket.
     DelayReceiver(std::time::Duration),
     Change(Box<Change>, bool),
+    BufferHints(usize, Id, u64, [Option<usize>; 8]),
     Prime(Option<Id>, Reason),
     Assign(usize, Option<Key>, Option<(SampleCut, Arc<Clip>, String)>),
     Manage(Manage),
@@ -248,6 +344,10 @@ struct Spec {
     id: Id,
     frames: usize,
     peaks: Vec<[u8; 4]>,
+    /// `Clip::fingerprint` of the supplier's decode, once it is known. Older
+    /// peers ignore it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    audio: Option<Id>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct Move {
@@ -256,6 +356,24 @@ struct Move {
 }
 #[derive(Debug, Serialize, Deserialize)]
 enum Msg {
+    // The first actor is the destination upstream and the authenticated sender downstream.
+    Library(Actor, String),
+    LibraryRequest(Actor, usize, Id, u64),
+    LibraryApproval {
+        ticket: u64,
+        requester: Actor,
+        side: usize,
+        card: Box<Card>,
+        marks: Box<Marks>,
+        has_grid: bool,
+    },
+    Studio(StudioReport),
+    BufferHints {
+        side: usize,
+        id: Id,
+        rev: u64,
+        positions: [Option<usize>; 8],
+    },
     Pointer(Pointer),
     Pointers(Vec<(Actor, Pointer)>),
     Welcome(Actor, Vec<Key>, Playout),
@@ -313,6 +431,9 @@ enum Msg {
     Forget(Key),
     Pull(Key, usize),
     Have(Key, usize, Id),
+    /// The supplier's `Spec::audio`, sent on to everyone else. The same hash
+    /// back means "I have this whole track". Only between 2.16 peers.
+    Decoded(Key, Id),
     Failed(Key, String),
     Commit(Box<Move>),
     // A late joiner warms the same DSP from the active edits' event history.
@@ -461,6 +582,12 @@ fn promoted(ticket: &str) -> Result<(Route, Option<Cookie>)> {
     route.admission = code;
     Ok((route, Some(c)))
 }
+/// Public directory lookup only. Neither the DJ code nor the listener key
+/// belongs in a spectator link.
+pub fn public_id(invite: &str) -> Option<String> {
+    edge::route(invite).ok().map(|route| route.relay_room())
+}
+
 /// Rehearsal only: the listener invitation for a loopback room.
 #[doc(hidden)]
 pub fn local_listener(invite: &str) -> Result<String> {
@@ -544,6 +671,29 @@ impl Session {
         self.stage_action(Local::Lead(action))
     }
     pub fn manage(&self, action: Manage) -> Result<()> {
+        if matches!(action, Manage::CloseRoom { .. }) {
+            ensure!(
+                self.status
+                    .lock()
+                    .group
+                    .as_ref()
+                    .is_some_and(|g| g.settings.close_room),
+                "This room clock does not support closing the room"
+            );
+        }
+        if matches!(
+            action,
+            Manage::AutoApprove { .. } | Manage::ListenerCode { .. }
+        ) {
+            ensure!(
+                self.status
+                    .lock()
+                    .group
+                    .as_ref()
+                    .is_some_and(|g| g.settings.auto_approve.is_some()),
+                "This room clock does not support that setting"
+            );
+        }
         self.stage_action(Local::Manage(action))
     }
     pub fn offer_to(&self, side: usize, id: Id, rev: u64, target: Option<Actor>) -> Result<()> {

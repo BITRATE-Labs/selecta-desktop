@@ -23,14 +23,46 @@ function panel(board?: Board) {
     ),
   };
 }
+// Counts and buffer readings that move on every snapshot of a room. They still
+// show, at the same pace as a playing deck.
+function membership(room: Snapshot["room"]) {
+  const group = room?.group;
+  return (
+    room && {
+      ...room,
+      rtt_ms: 0,
+      group: group && {
+        ...group,
+        received: 0,
+        sent: 0,
+        buffer_ms: 0,
+        correction: 0,
+        people: group.people.map((p) => ({ ...p, rtt_ms: 0 })),
+        decks: group.decks.map(
+          (d) =>
+            d && {
+              ...d,
+              available: 0,
+              available_ranges: 0,
+              focus: 0,
+              prepared: 0,
+            },
+        ),
+      },
+    }
+  );
+}
 export class DeskRefresh {
   private signature = "";
   private last = -Infinity;
   private focus: unknown;
   update(x: Snapshot, now: number, focus: unknown) {
+    // An open mic never reads the same twice. MicMeter draws it by itself.
+    const audio = { ...x.audio, mic_peak: 0 };
     const { record, view } = x;
     const timeDependent =
       !!record ||
+      !!x.room?.group ||
       view.board.decks.some((d) => d.playing || d.holding || d.jog?.frames) ||
       !!view.board.sampler?.mask ||
       x.audition != null;
@@ -40,6 +72,7 @@ export class DeskRefresh {
     const next = x.review
       ? JSON.stringify({
           ...x,
+          audio,
           token: 0,
           view: undefined,
           review: [
@@ -51,7 +84,9 @@ export class DeskRefresh {
         })
       : JSON.stringify({
           ...x,
+          audio,
           token: 0,
+          room: membership(x.room),
           // A cue row only shows Listen or Stop. The sampler uses the position.
           audition: x.cue_preview != null ? true : x.audition,
           wait: null,

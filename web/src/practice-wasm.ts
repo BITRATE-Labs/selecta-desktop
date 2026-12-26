@@ -29,6 +29,7 @@ type Exports = {
     al: number,
   ): number;
   desk_request(p: number, n: number): number;
+  midi(p: number, n: number): number;
   desk_waveform(p: number, n: number): number;
   desk_part_window(p: number, n: number): number;
   desk_motion(): number;
@@ -148,6 +149,10 @@ export class PracticeDesk {
   request(json: Uint8Array): Answer {
     return this.answer(this.call(json, (p, n) => this.x.desk_request(p, n)));
   }
+  /** Only called on a separate, page-owned instance. */
+  midi(json: Uint8Array): Answer {
+    return this.answer(this.call(json, (p, n) => this.x.midi(p, n)));
+  }
   /** Waveform bins of an edit, by its hex ID bytes. */
   waveform(id: Uint8Array): Answer {
     return this.answer(this.call(id, (p, n) => this.x.desk_waveform(p, n)));
@@ -160,12 +165,12 @@ export class PracticeDesk {
   motion(): Answer {
     return this.answer(this.x.desk_motion());
   }
-  /** Interleaved stereo at 48 kHz, valid until the next call. `now` is
+  /** Speakers, cue and clean master blocks (each interleaved stereo), valid until the next call. `now` is
    * the audio clock in milliseconds; a room steps on it. */
   render(frames: number, now: number): Float32Array {
     // Rendering can grow the memory, which detaches the old buffer.
     const p = this.x.desk_render(frames, now);
-    return new Float32Array(this.x.memory.buffer, p, frames * 2);
+    return new Float32Array(this.x.memory.buffer, p, frames * 6);
   }
   /** One frame from a room socket. */
   netReceive(conn: number, lane: number, data: Uint8Array, now: number) {

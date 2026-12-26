@@ -1,4 +1,3 @@
-import { on } from "./flags";
 import { useState } from "react";
 import { PurchaseFolder, type usePurchases } from "./beatport-purchases";
 import { Icon } from "./icons";
@@ -93,6 +92,86 @@ export function AccountSync({
     </div>
   );
 }
+export function BeatportSignIn({
+  account,
+  work,
+  busy,
+  update,
+  connected,
+  warn,
+  inline = false,
+}: {
+  account: Activity["account"];
+  work: Work;
+  busy: boolean;
+  update: () => Promise<void>;
+  connected?: () => Promise<void>;
+  warn: (error: string) => void;
+  inline?: boolean;
+}) {
+  const [remember, keep] = useState(false);
+  function connect() {
+    work(async () => {
+      await callBP("signin", { remember });
+      await update();
+      await connected?.();
+    });
+  }
+
+  if (!account.configured)
+    return <p>Sign-in is off. You can still link a local file.</p>;
+  return (
+    <div className="bpSignIn">
+      {account.signing ? (
+        <>
+          <p role="status">
+            Finish in {account.window ? "the Beatport window" : "your browser"}.
+          </p>
+          <button
+            onClick={() =>
+              void callBP("cancel_signin")
+                .then(update)
+                .catch((e) => warn(String(e)))
+            }
+          >
+            Cancel sign-in
+          </button>
+        </>
+      ) : (
+        <>
+          <button
+            className="primary"
+            data-id={inline ? "bp-sign-here" : "bp-connect"}
+            data-agent-secret
+            disabled={busy}
+            onClick={connect}
+          >
+            <Icon name="outbound" size={16} />
+            Sign in to Beatport
+          </button>
+          <p>
+            {account.lab
+              ? "Use the offline test library."
+              : account.window
+                ? "Opens Beatport's sign-in page. Selecta doesn't read or save your password."
+                : "Continue in your browser, then return to Selecta."}
+          </p>
+          {account.canRemember && (
+            <label className="check">
+              <input
+                type="checkbox"
+                disabled={busy}
+                checked={remember}
+                onChange={(e) => keep(e.target.checked)}
+              />
+              Stay signed in on this computer
+            </label>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
 export function BeatportPreferences({
   purchaseStatus,
   activity,
@@ -114,17 +193,9 @@ export function BeatportPreferences({
   warn: (error: string) => void;
   busy: boolean;
 }) {
-  const [remember, keep] = useState(false),
-    [feedback, report] = useState(""),
+  const [feedback, report] = useState(""),
     [checked, note] = useState("");
   const { account, folder, task } = activity;
-  function connect() {
-    work(async () => {
-      await callBP("signin", { remember });
-      await update();
-      await connected();
-    });
-  }
   return (
     <section className="bpPreferences">
       <div>
@@ -188,58 +259,15 @@ export function BeatportPreferences({
                 "Disconnecting stops downloads. Music and saved playlists stay on this computer."}
             </small>
           </>
-        ) : account.signing ? (
-          <>
-            <p>
-              {account.native
-                ? "Finish signing in with your Beatport account in the Windows prompt."
-                : "Finish signing in on Beatport’s website."}
-            </p>
-            <button
-              onClick={() => {
-                void callBP("cancel_signin")
-                  .then(update)
-                  .catch((e) => warn(String(e)));
-              }}
-            >
-              Cancel sign-in
-            </button>
-          </>
         ) : (
-          <>
-            <p>
-              {account.lab
-                ? "Practice with the offline Beatport test library."
-                : !account.configured
-                  ? on("beatport_signin")
-                    ? "Sign-in is off in this test profile. You can still match local files."
-                    : "Beatport sign-in isn’t in this release yet. You can still match local files."
-                  : account.native
-                    ? "Use your Beatport account to browse playlists and find tracks. Enter your details in the Windows prompt. Your password isn’t saved."
-                    : "Sign in on Beatport’s website to browse your playlists and find tracks."}
-            </p>
-            {account.canRemember && account.configured && (
-              <label className="check">
-                <input
-                  type="checkbox"
-                  checked={remember}
-                  onChange={(e) => keep(e.target.checked)}
-                />
-                Stay signed in on this computer
-              </label>
-            )}
-            {account.configured && (
-              <button
-                className="primary"
-                data-id="bp-connect"
-                disabled={busy}
-                onClick={connect}
-              >
-                {!account.native && <Icon name="outbound" />}
-                Sign in to Beatport
-              </button>
-            )}
-          </>
+          <BeatportSignIn
+            account={account}
+            work={work}
+            busy={busy}
+            update={update}
+            connected={connected}
+            warn={warn}
+          />
         )}
         <hr />
         <PurchaseFolder
@@ -513,5 +541,53 @@ export function Downloads({
         </>
       )}
     </section>
+  );
+}
+
+export function BeatportAcquire({
+  id,
+  activity,
+  busy,
+  work,
+  download,
+  ready,
+  warn,
+}: {
+  id: string;
+  activity: Activity;
+  busy: boolean;
+  work: Work;
+  download: (ids: string[]) => void;
+  ready: () => Promise<void>;
+  warn: (message: string) => void;
+}) {
+  return activity.account.signed ? (
+    <button
+      className="primary"
+      data-id="bp-download"
+      disabled={
+        busy ||
+        activity.task.cancelling ||
+        activity.task.current === id ||
+        activity.waiting.includes(id)
+      }
+      onClick={() => download([id])}
+    >
+      <Icon name="update" />
+      {activity.task.current === id
+        ? "Downloading…"
+        : activity.waiting.includes(id)
+          ? "Queued"
+          : "Download track"}
+    </button>
+  ) : (
+    <BeatportSignIn
+      inline
+      account={activity.account}
+      busy={busy}
+      work={work}
+      update={ready}
+      warn={warn}
+    />
   );
 }

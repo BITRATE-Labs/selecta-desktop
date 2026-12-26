@@ -1,0 +1,88 @@
+dialog:has(> .sharingPanel) {
+  width: min(80rem, 96vw);
+  padding: 18px 22px;
+}
+.sharingPanel {
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.sharingPanel p {
+  margin: 7px 0;
+}
+.sharingScroll {
+  max-height: 43vh;
+  overflow: auto;
+  border: 1px solid var(--line);
+  background: #11161e;
+}
+.sharingPanel table {
+  border-spacing: 0;
+  width: 100%;
+  text-align: center;
+}
+.sharingPanel :is(th, td) {
+  padding: 6px 8px;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--line);
+}
+.sharingPanel th:first-child {
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  min-width: 16rem;
+}
+.sharingPanel thead th,
+.sharingPanel th[colspan] {
+  color: var(--muted);
+  background: #222c38;
+  font-size: 1.2rem;
+}
+.sharingPanel thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+.sharingPanel th[colspan] {
+  color: var(--accent);
+}
+.sharingPanel tbody tr:hover {
+  background: #1d2530;
+}
+.sharingPanel th small {
+  display: block;
+  font-weight: 400;
+}
+.sharingPanel table select {
+  font-size: 1.2rem;
+  font-weight: 400;
+  padding: 3px;
+  min-width: 9rem;
+}
+.sharingPanel th select {
+  margin-top: 4px;
+  width: auto;
+  min-width: 13rem;
+}
+.sharingPanel input {
+  vertical-align: middle;
+}
+.sharingPanel .inherited input {
+  accent-color: #9baabc;
+}
+.sharingPanel .assigned td select {
+  color: var(--accent);
+}
+.sharingPanel .sharingNotice {
+  color: var(--amber);
+}
+.sharingPanel [role="alert"] {
+  color: var(--red);
+  overflow-wrap: anywhere;
+}
+.sharingActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 14px;
+}

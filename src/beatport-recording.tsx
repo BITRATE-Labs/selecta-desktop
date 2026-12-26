@@ -12,7 +12,7 @@ import {
   type SourceTrack,
   type Activity,
 } from "./beatport";
-import type { Work } from "./beatport-account";
+import { BeatportAcquire, type Work } from "./beatport-account";
 import { FilePreview } from "./beatport-preview";
 import {
   reviewWarning,
@@ -56,7 +56,7 @@ export function Recording({
   camelot,
   download,
   ready,
-  settings,
+  warn,
 }: {
   track: SourceTrack;
   optionsFor: ReturnType<typeof localOptions>;
@@ -71,7 +71,7 @@ export function Recording({
   camelot: boolean;
   download: (ids: string[]) => void;
   ready: () => Promise<void>;
-  settings: () => void;
+  warn: (error: string) => void;
 }) {
   const id = track.id,
     local = lib.beatport?.byId.get(id);
@@ -310,6 +310,20 @@ export function Recording({
                 : local?.unavailable}
             </p>
           )}
+          {!editing &&
+            local?.beatport?.state !== "separate" &&
+            local?.beatport?.state !== "offline" && (
+              <div className="bpAcquire">
+                <strong>
+                  {possible
+                    ? "Check the local matches below"
+                    : "No local file linked"}
+                </strong>
+                <BeatportAcquire
+                  {...{ id, activity, busy, work, download, ready, warn }}
+                />
+              </div>
+            )}
           <h4>
             {editing
               ? "Replace the linked file"
@@ -394,36 +408,7 @@ export function Recording({
                 >
                   Unlink offline file
                 </button>
-              ) : activity.account.signed ? (
-                <button
-                  className="primary"
-                  data-id="bp-download"
-                  disabled={
-                    busy ||
-                    activity.task.cancelling ||
-                    activity.task.current === id ||
-                    activity.waiting.includes(id)
-                  }
-                  onClick={() => download([id])}
-                >
-                  <Icon name="update" />
-                  {activity.task.current === id
-                    ? "Downloading…"
-                    : activity.waiting.includes(id)
-                      ? "Queued"
-                      : "Download track"}
-                </button>
-              ) : (
-                <button
-                  data-id="bp-sign-here"
-                  disabled={busy}
-                  onClick={settings}
-                >
-                  {activity.account.configured
-                    ? "Sign in to download"
-                    : "Find downloaded music"}
-                </button>
-              )}
+              ) : null}
               <button
                 className="bare"
                 data-id="bp-purchases"

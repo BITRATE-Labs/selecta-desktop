@@ -1,4 +1,6 @@
 /* One Windows caption, with an uninterrupted drag area between the commands. */
+/* Widths of the title bar are in rem (10 px at normal text), so larger text
+   gives way just as a narrower window does. */
 main header {
   padding-inline: 0;
   container: title / inline-size;
@@ -50,8 +52,15 @@ header .windowTools button:active {
   filter: brightness(0.82);
   transform: none;
 }
+header .brand button {
+  width: 54px;
+  grid-template-rows: minmax(0, 1fr);
+  overflow: clip;
+}
 header .brand .logo {
-  scale: 0.85;
+  width: 100%;
+  height: min(100%, 46px);
+  overflow: visible;
 }
 header .captionSpace {
   align-self: stretch;
@@ -110,15 +119,12 @@ header .windowTools {
   width: 12px;
   height: 12px;
 }
-@container title (max-width: 1375px) {
+@container title (max-width: 137.5rem) {
   header nav span {
     display: none;
   }
 }
-@container title (max-width: 1210px) {
-  header .brand strong {
-    display: none;
-  }
+@container title (max-width: 121rem) {
   header .windowTools button {
     width: 39px;
   }
@@ -126,7 +132,7 @@ header .windowTools {
     padding-inline: 6px;
   }
 }
-@container title (max-width: 1080px) {
+@container title (max-width: 108rem) {
   header nav button.bare {
     min-width: 28px;
     padding-inline: 4px;
@@ -147,9 +153,19 @@ header .windowTools {
   }
 }
 /* Reaction bubbles stay inside the drag area and never take the pointer. */
+header .roomCaption {
+  max-width: clamp(64px, 9vw, 170px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 700;
+  padding-right: 8px;
+}
 header .reactions {
-  position: absolute;
-  inset: 0;
+  position: fixed;
+  z-index: 12;
+  inset: 0 0 auto;
+  height: 155px;
   overflow: hidden;
   pointer-events: none;
   contain: strict;
@@ -157,7 +173,7 @@ header .reactions {
 header .reactions > span {
   position: absolute;
   bottom: 4px;
-  font-size: 1.6rem;
+  font-size: 2.6rem;
   line-height: 1;
   opacity: 0;
   will-change: transform, opacity;
@@ -166,4 +182,330 @@ header .playRequest {
   display: flex;
   align-items: center;
   color: var(--ink);
+}
+
+.presetPicker {
+  position: relative;
+  display: flex;
+  align-items: center;
+  color: var(--ink);
+  margin-right: 4px;
+}
+.presetPicker svg {
+  position: absolute;
+  left: 6px;
+  pointer-events: none;
+}
+.presetPicker select {
+  height: 28px;
+  padding: 0 3px 0 26px;
+  font-size: 1.15rem;
+}
+@container title (max-width: 137.5rem) {
+  .presetPicker select {
+    width: 44px;
+    min-width: 0;
+    padding: 0 0 0 24px;
+    color: transparent;
+  }
+  .presetPicker option {
+    color: var(--ink);
+  }
+  .presetPicker::after {
+    content: "";
+    position: absolute;
+    right: 8px;
+    width: 5px;
+    height: 5px;
+    border: solid currentColor;
+    border-width: 0 1px 1px 0;
+    transform: translateY(-1px) rotate(45deg);
+    pointer-events: none;
+  }
+}
+
+/* Reserve the transport and window controls first. Only the menu slot shrinks. */
+main header > nav,
+main header > button:not(.roomLeader) {
+  flex-shrink: 0;
+}
+main header > .menuSlot {
+  position: relative;
+  min-width: 4.8rem;
+  flex: 0 1 auto;
+}
+.menuSlot > .menuBar {
+  width: max-content;
+}
+.menuSlot.compact > .menuBar {
+  visibility: hidden;
+  pointer-events: none;
+}
+.menuSlot.compact.expanded > .menuBar {
+  visibility: visible;
+  pointer-events: auto;
+  position: relative;
+  z-index: 3;
+  translate: 0 calc(100% + 5px);
+  background: #1e232d;
+  box-shadow:
+    0 1px 0 #424b59,
+    0 5px 18px #0008;
+}
+.menuSlot .menuTrigger {
+  position: absolute;
+  top: 50%;
+  translate: 0 -50%;
+  left: 0;
+}
+@container title (max-width: 148rem) {
+  header .brand strong {
+    flex-direction: column;
+    justify-content: center;
+    align-items: flex-start;
+    line-height: 1.1;
+  }
+  header .brand small {
+    margin: 1px 0 0;
+    font-size: 11px;
+    letter-spacing: 0;
+  }
+  header .menuBar > div > button {
+    padding-inline: 5px;
+  }
+  header .roomLeader {
+    max-width: 82px;
+  }
+  header nav button.bare {
+    padding-inline: 4px;
+  }
+}
+@container title (max-width: 108rem) {
+  header .roomLeader {
+    display: none;
+  }
+  header .vjStopWindow {
+    max-width: 9rem;
+    white-space: normal;
+    line-height: 1.05;
+  }
+}
+
+/* Keep the brand stable. Collapse profile details inside the free drag area. */
+main header .brand > strong {
+  display: flex;
+}
+main header .captionSpace {
+  display: flex;
+  align-items: center;
+  min-width: 56px;
+  flex-basis: 0;
+  container: identity / inline-size;
+}
+.profileDrag {
+  flex: 1;
+  height: 100%;
+  min-width: 6px;
+}
+header button.profileButton {
+  gap: 6px;
+  padding: 3px 6px;
+  min-width: 36px;
+  max-width: 58%;
+  border-radius: 16px;
+}
+.profileButton .djAvatar,
+.profileButton .djAvatar img {
+  width: 24px;
+  height: 24px;
+  flex-basis: 24px;
+  font-size: 11px;
+}
+header .roomFaces {
+  display: flex;
+  align-items: center;
+}
+.roomFaces > span + span {
+  margin-left: -5px;
+}
+.roomFaces > span:hover {
+  z-index: 1;
+}
+.roomFaces .djAvatar,
+.roomFaces .djAvatar img {
+  flex-basis: 24px;
+  width: 24px;
+  height: 24px;
+  overflow: hidden;
+  font-size: 10px;
+  box-shadow: 0 0 0 2px #171e27;
+}
+@container title (max-width: 148rem) {
+  .roomFaces > span:nth-child(n + 3):not([data-speaking]),
+  .roomFaces:has(> span:nth-child(n + 3)[data-speaking]) > span:nth-child(2),
+  .roomFaces > span:nth-child(n + 3)[data-speaking] ~ span {
+    display: none;
+  }
+}
+@container title (max-width: 108rem) {
+  .roomFaces > span + span:not([data-speaking]),
+  .roomFaces:has(> span + span[data-speaking]) > span:first-child,
+  .roomFaces > span + span[data-speaking] ~ span {
+    display: none;
+  }
+}
+.profileName,
+.profileRoom {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.profileName {
+  max-width: 13rem;
+}
+header .roomCaption {
+  margin-left: 6px;
+  padding-left: 10px;
+  border-left: 1px solid #485364;
+  font-size: 0.95em;
+  font-weight: 500;
+  color: var(--muted);
+}
+@container identity (max-width: 225px) {
+  header .roomCaption {
+    display: none;
+  }
+  header button.profileButton {
+    max-width: 90%;
+  }
+}
+@container identity (max-width: 105px) {
+  .profileName {
+    display: none;
+  }
+}
+@container title (max-width:121rem) {
+  main header .brand > strong {
+    font-size: 1.12rem;
+    padding-right: 2px;
+  }
+}
+.profileMenu {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  width: 264px;
+  background: #191f27;
+  color: var(--ink);
+  padding: 10px;
+  border: 1px solid #445363;
+  border-radius: 8px;
+  box-shadow: 0 8px 28px #0008;
+}
+.profileMenu form {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.profileMenu label {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  flex: 1;
+}
+.profileMenu input {
+  width: 100%;
+  min-width: 0;
+}
+.profileMenu > button.bare {
+  display: flex;
+  width: 100%;
+  justify-content: flex-start;
+}
+.profileRoom {
+  color: var(--muted);
+  padding: 6px;
+}
+
+/* Trouble, for the visuals and this computer's health. */
+.trouble {
+  color: var(--amber);
+}
+.trouble.serious {
+  color: var(--red);
+}
+/* The word keeps its width, so no button moves when it changes. */
+.visualsWord {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 8em;
+  font-size: 0.88em;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.visualsWord em {
+  font-style: normal;
+}
+.visualsWord svg {
+  flex: none;
+}
+.visualsMark {
+  width: 11px;
+  height: 11px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+}
+.visualsMark path,
+.visualsMark .full {
+  fill: currentColor;
+}
+.visualsWord:is(.in-obs, .on-air) {
+  color: var(--green);
+}
+header button[data-id="visuals"][data-state="off"] > svg {
+  opacity: 0.55;
+}
+/* Tighter windows put the word under the label, then under the icon. */
+@container title (max-width: 165rem) {
+  header nav button.bare[data-id="visuals"]:not([data-state="off"]) {
+    display: grid;
+    grid-template-columns: auto auto;
+    justify-content: center;
+    align-items: center;
+    gap: 0 5px;
+    line-height: 1.1;
+    text-align: left;
+  }
+  header button[data-id="visuals"] > svg {
+    grid-row: 1 / span 2;
+  }
+  .visualsWord {
+    grid-area: 2 / 2;
+    gap: 3px;
+    font-size: 10.5px;
+  }
+}
+@container title (max-width: 137.5rem) {
+  header nav button.bare[data-id="visuals"]:not([data-state="off"]) {
+    gap: 0 4px;
+  }
+  header button[data-id="visuals"] > svg {
+    grid-row: 1;
+    justify-self: end;
+  }
+  .visualsWord {
+    display: contents;
+  }
+  .visualsWord svg {
+    grid-area: 1 / 2;
+  }
+  .visualsWord em {
+    grid-area: 2 / 1 / auto / span 2;
+    min-width: 6.2em;
+    font-size: 10px;
+    text-align: center;
+  }
 }

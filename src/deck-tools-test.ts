@@ -1,3 +1,4 @@
+import { readMeter } from "./meters-test";
 import { bpm, HZ, send } from "./api";
 import type { harness } from "./trial";
 import { metrics } from "./display-test";
@@ -72,7 +73,9 @@ export async function deckTools(
   await click("demo");
   for (const i of [2, 3] as const) await h.loadRow(i, demo.demos[i]);
   await until("all four edits", (s) =>
-    s.view.board.decks.every((d, i) => d.length && d.id === demo.demos[i]),
+    s.view.board.decks
+      .slice(0, 4)
+      .every((d, i) => d.length && d.id === demo.demos[i]),
   );
   for (let i = 0; i < 4; i++) {
     const tabs = Array.from(
@@ -91,11 +94,15 @@ export async function deckTools(
     );
   }
   const resetParts = (side: number) =>
-    document.querySelector('[data-id="restore-parts-' + side + '"]');
+    document.querySelector('[data-id="restore-parts-' + side + '"]:enabled');
+  const drumsX = () =>
+    document.querySelector('[data-id="part-0-1"]')!.getBoundingClientRect().x;
+  const initialX = drumsX();
   check(!resetParts(0) && !resetParts(1), "unnecessary stem reset");
   await click("part-0-1");
   await until("drums off", (s) => s.view.board.decks[0].parts === 6);
   await wait(() => !!resetParts(0), "show restore after first mute");
+  check(drumsX() === initialX, "restore must not move the stem buttons");
   await click("part-0-4");
   await until("two parts muted", (s) => s.view.board.decks[0].parts === 2);
   check(!resetParts(1), "unrelated deck must not show restore");
@@ -443,11 +450,9 @@ export async function deckTools(
   );
   await wait(
     () =>
-      Array.from(
-        document.querySelectorAll<HTMLElement>(".spectrumBars b"),
-      ).some(
-        (i) => Number(i.style.transform.match(/scaleY\((.+)\)/)?.[1]) > 0.05,
-      ),
+      (document
+        .querySelector<SVGPathElement>(".spectrumCurve path[stroke]")
+        ?.getBBox().y ?? 100) < 95,
     "live spectrum",
   );
   for (const [control, value] of Object.entries({
@@ -501,6 +506,11 @@ export async function deckTools(
     "lost saved graphic EQ",
   );
   await click("bus-phones");
+  check(
+    id("bus-phones").textContent?.includes("Speakers") &&
+      find(".outputPanel > p").textContent?.includes("master"),
+    "local EQ must identify speakers and explain master isolation",
+  );
   await click("eq-mode-8");
   await wait(
     () => document.querySelector('[data-id="eq-gain"]'),
@@ -569,7 +579,7 @@ export async function deckTools(
   const closed = await until("closed faders, live inputs", (s) => {
     const v = s.view.levels;
     return (
-      s.view.board.decks.every((d) => d.fader === 0) &&
+      s.view.board.decks.slice(0, 4).every((d) => d.fader === 0) &&
       v.pre_fader?.slice(0, 3).every((x) => x > 0.01) &&
       v.pre_fader[3] === 0 &&
       [v.a, v.b, v.c, v.d, v.master].every((x) => x === 0)
@@ -577,11 +587,7 @@ export async function deckTools(
   });
   await sleep(700);
   const bars = await wait(() => {
-    const mask = Array.from(
-      "abcd",
-      (side) => find(".channel." + side + " .vu b").style.transform,
-    );
-    const values = mask.map((s) => Number(s.match(/scaleY\((.+)\)/)?.[1]));
+    const values = Array.from("abcd", (side) => 1 - readMeter(side).fill);
     return values.slice(0, 3).every((n) => n >= 0 && n < 0.98) &&
       values[3] === 1
       ? values
@@ -637,10 +643,12 @@ export async function deckTools(
   await click("doneView");
   check(!document.querySelector(".markPads"), "jump shortcuts still present");
   const final = await snap();
-  notes.starts = final.view.board.decks.map((d) => d.starts);
+  notes.starts = final.view.board.decks.slice(0, 4).map((d) => d.starts);
   check(
     !final.late &&
-      final.view.board.decks.every((d, i) => d.starts === Number(i !== 3)),
+      final.view.board.decks
+        .slice(0, 4)
+        .every((d, i) => d.starts === Number(i < 3)),
     "unexpected transport change",
   );
   await live(0, "fader", 0.7);
@@ -669,8 +677,15 @@ export async function deckTools(
     "flag interrupted recording",
   );
   await photo("flag");
-  await click("menu-Session");
-  await click("performance-mode");
+  check(
+    id("toolbar-performance").getAttribute("aria-pressed") === "true",
+    "toolbar reflects recording settings",
+  );
+  await click("toolbar-practice");
+  check(
+    id("toolbar-practice").getAttribute("aria-pressed") === "true",
+    "practice mode selected",
+  );
   await wait(
     () => !!document.querySelector('[data-id="clip-live"]'),
     "practice mode restores clip",
@@ -687,6 +702,10 @@ export async function deckTools(
         Number(id("cut-grid").dataset[k]),
       ]),
     );
+  check(
+    id("clip-flag-" + flag) && document.querySelector(".cutOverview .clipMark"),
+    "missing clip flag",
+  );
   const initial = clipRange();
   if (id("cut-snap").ariaPressed === "true") await click("cut-snap");
   await click("cut-plus");

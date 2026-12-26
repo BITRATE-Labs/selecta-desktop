@@ -1,6 +1,8 @@
 // Stage layouts: the shipped defaults parse, and every mistake is reported
 // in words instead of drawing a blank frame.
 import assert from "node:assert/strict";
+import console from "node:console";
+import { URL } from "node:url";
 import { readFileSync } from "node:fs";
 import { parseLayout } from "../src/stage-layout.ts";
 
@@ -9,10 +11,9 @@ const read = (name) =>
     readFileSync(new URL(`../src/stage-${name}.json`, import.meta.url)),
   );
 const simple = parseLayout(read("simple"));
-assert.equal(simple.zones.length, 5);
 assert.deepEqual(
-  simple.zones.map((z) => z.deck),
-  ["loudest", "loudest2", "loudest", "loudest", "loudest"],
+  simple.zones.map((z) => [z.content, z.style, z.w, z.h]),
+  [["show", "simple", 1280, 720]],
 );
 const orbit = parseLayout(read("orbit"));
 assert.deepEqual([orbit.w, orbit.h], [1920, 1080]);
@@ -24,12 +25,12 @@ assert.deepEqual(
   [294, 904, 904, 294, 90],
 );
 assert.deepEqual(
-  [1, 2, 3, 4].map((n) => at("tv-" + n).scroll),
-  ["down", "down", "down", "down"],
+  [1, 2, 3, 4].map((n) => at("tv-" + n).style),
+  ["pillar", "pillar", "pillar", "pillar"],
 );
 assert.deepEqual(
   [1, 2, 3, 4].map((n) => at("deck-" + n).deck),
-  [0, 1, 2, 3],
+  [2, 0, 1, 3], // Physical players C, A, B, D from the booth.
 );
 assert.deepEqual(
   ["ring-a", "ring-b"].map((id) => [at(id).part, at(id).parts]),
@@ -38,7 +39,9 @@ assert.deepEqual(
     [1, 2],
   ],
 );
-assert.equal(at("laptop").content, "clip");
+assert.equal(front.style, "front");
+assert.equal(at("laptop").content, "mirror");
+assert.equal(at("laptop").split, "dj|vj");
 // Spec rects are [x0, y0, x1, y1): no tile reaches the reserved DMX strip
 // at x 1712 and no two tiles overlap.
 const tiles = orbit.zones.filter((z) => z.id !== "dmx");
@@ -84,6 +87,15 @@ fails(zone({ flip: "x" }), "flip");
 fails(zone({ rotate: "90" }), "rotate");
 fails(zone({ content: "image", src: "../x.png" }), "src");
 fails(zone({ content: "clip", src: "../x.webm" }), "src");
+const clean = parseLayout(zone({ content: "clip", src: "loop.webm" })).zones[0];
+assert.deepEqual(
+  [clean.effects, clean.intensity, clean.flashes],
+  ["off", 0.65, false],
+);
+fails(zone({ effects: "strobe" }), "effects");
+for (const intensity of [-0.1, 1.1, NaN, "1"])
+  fails(zone({ intensity }), "intensity");
+fails(zone({ flashes: "false" }), "flashes");
 fails(zone({ content: "ring", part: 2, parts: 2 }), "part");
 fails(zone({ scroll: "up" }), "scroll");
 fails(
@@ -108,3 +120,74 @@ fails(
   "content",
 );
 console.log("Stage layouts parse and report every mistake.");
+
+const cards = read("orbit");
+for (const z of cards.zones)
+  if (z.content === "deck" || z.content === "mirror") z.display = "track";
+assert.equal(
+  parseLayout(cards).zones.filter((z) => z.display === "track").length,
+  5,
+);
+assert.equal(
+  orbit.zones.some((z) => z.display === "track"),
+  false,
+);
+fails({ ...cards, zones: [{ ...cards.zones[0], display: "bad" }] }, "display");
+
+const logo = {
+  id: "logo",
+  rect: [8, 8, 160, 80],
+  content: "image",
+  src: "logo.png",
+  mask: "cutout.png",
+  blend: "screen",
+  opacity: 0.75,
+  stack: ["bloom", "zoom", "radial"],
+};
+const layers = { ...read("simple"), zones: [...read("simple").zones, logo] };
+const overlay = parseLayout(layers).zones[1];
+assert.deepEqual(overlay.stack, logo.stack);
+assert.equal(overlay.mask, logo.mask);
+assert.equal(
+  parseLayout(
+    zone({ content: "clip", src: "fill.webm", mask: "mask-rings.webm" }),
+  ).zones[0].mask,
+  "mask-rings.webm",
+);
+fails(zone({ content: "clip", src: "fill.webm", mask: "../bad.webm" }), "mask");
+assert.equal(overlay.opacity, 0.75);
+assert.equal(overlay.opacityBand, "off");
+assert.equal(overlay.opacityDepth, 0.75);
+assert.equal(overlay.maskFeather, 0);
+assert.equal(overlay.maskBias, 0);
+const linked = parseLayout(
+  zone({
+    content: "clip",
+    src: "fill.webm",
+    mask: "mask-rings.webm",
+    maskFeather: 0.4,
+    maskBias: -0.25,
+    opacityBand: "mid",
+    opacityDepth: 0.6,
+    stack: ["spiral", "bloom"],
+  }),
+).zones[0];
+assert.equal(linked.opacityBand, "mid");
+assert.equal(linked.opacityDepth, 0.6);
+assert.equal(linked.maskFeather, 0.4);
+assert.equal(linked.maskBias, -0.25);
+assert.deepEqual(linked.stack, ["spiral", "bloom"]);
+for (const [field, value] of [
+  ["opacityBand", "loudest"],
+  ["opacityDepth", -0.01],
+  ["opacityDepth", 1.01],
+  ["mask", "../out.png"],
+  ["maskFeather", -0.1],
+  ["maskFeather", 1.1],
+  ["maskBias", -1.1],
+  ["maskBias", "0.2"],
+  ["opacity", 1.1],
+  ["stack", ["fake"]],
+  ["blend", "unknown"],
+])
+  fails({ ...layers, zones: [{ ...logo, [field]: value }] }, field);

@@ -134,7 +134,7 @@ const report = {
     "https://downloads.support.alphatheta.com/software_info/dj-controllers/DDJ-FLX10/DDJ-FLX10_MIDI_Message_List_E1.pdf",
   deviceTested: false,
   assumptions: [
-    "The hex status column governs when text and status disagree.",
+    "The hex status column governs when text and status disagree. The jog key format is also sent on channels 1 to 4, the text reading of its row, and left out of the counts.",
     "M11 uses 9n on four deck channels. M16 is limited to decks 3 and 4.",
     "F13 and F14 use selector note numbers with a legal nonzero velocity.",
   ],

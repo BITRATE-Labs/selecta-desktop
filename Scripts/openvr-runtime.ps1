@@ -12,7 +12,7 @@ if (Test-Path -LiteralPath $target) {
 $tmp = Join-Path $folder "openvr-$([guid]::NewGuid()).part"
 try {
     $url = "https://raw.githubusercontent.com/ValveSoftware/openvr/v$version/bin/win64/openvr_api.dll"
-    curl.exe --fail --silent --show-error --location --proto '=https' --retry 2 --output $tmp $url
+    curl.exe --fail --silent --show-error --location --proto '=https' --retry 6 --output $tmp $url
     if ($LASTEXITCODE -or (Get-FileHash -LiteralPath $tmp).Hash -ne $hash) {throw 'OpenVR download failed validation'}
     [IO.File]::Move($tmp, $target)
 } finally {

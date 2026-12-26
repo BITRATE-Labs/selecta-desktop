@@ -1,3 +1,4 @@
+import { hintAddsInfo } from "./hint-rules";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
@@ -86,7 +87,26 @@ export function DeckHints() {
       active = button;
       timer = window.setTimeout(
         () => {
-          if (button.isConnected && active === button && !blocked(button))
+          if (!button.isConnected || active !== button || blocked(button))
+            return;
+          // Check rendered text only after dwell. Collapsed labels can leave an
+          // icon as the only visible cue even when textContent is nonempty.
+          const detail = button.hasAttribute("data-key-hint")
+            ? ""
+            : (button.getAttribute("aria-description") ?? "");
+          const clipped = (el: HTMLElement) =>
+            el.scrollWidth > el.clientWidth + 1 && el.clientWidth > 0;
+          if (
+            hintAddsInfo(
+              button.dataset.hint ?? button.textContent ?? "",
+              button.innerText,
+              detail,
+              clipped(button),
+            ) ||
+            Array.from(
+              button.querySelectorAll<HTMLElement>("span,strong,b,small"),
+            ).some(clipped)
+          )
             show(button);
         },
         keyboard ? 300 : 800,

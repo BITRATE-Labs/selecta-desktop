@@ -1,13 +1,15 @@
+import { useVisibleSides } from "./deck-count";
 import { on } from "./flags";
 import { useRef, useState } from "react";
 import {
   act,
   blank,
   clock,
+  cssSide,
   external,
   issue,
   letter,
-  sides,
+  mayUse,
   type Side,
   type Deck,
   type StemProgress,
@@ -21,12 +23,33 @@ const sources = [
   { bit: 2, name: "Vocal", icon: "vocal" },
   { bit: 4, name: "Instruments", icon: "song" },
 ] as const;
+const studioSources = [
+  sources[0],
+  sources[1],
+  { bit: 8, name: "Bass", icon: "bass" },
+  { bit: 16, name: "Other", icon: "song" },
+] as const;
+function supportsBass(s: Snapshot) {
+  const group = s.room?.group;
+  return (
+    !group ||
+    (group.network.minor >= 15 &&
+      group.people.every((p) => !p.connected || p.build.network.minor >= 15))
+  );
+}
+function studioHere(d: Deck) {
+  const page = Math.floor(d.pos / stemFrames);
+  return !!d.detail && page >= d.detail.from && page < d.detail.until;
+}
+function activePart(mask: number, bit: number) {
+  return !!((mask & 4 ? mask | 24 : mask) & bit);
+}
 export function partNames(mask: number) {
   return mask === 7
     ? "All parts"
     : mask === 0
       ? "None"
-      : sources
+      : (mask > 7 ? studioSources : sources)
           .filter((p) => mask & p.bit)
           .map((p) => p.name)
           .join(" + ");
@@ -35,6 +58,10 @@ export function partNames(mask: number) {
 export function SendParts({ s }: { s: Snapshot }) {
   const b = s.view.board;
   const mask = b.beat_fx?.parts ?? 7;
+  const buttons =
+    mask > 7 || (supportsBass(s) && b.decks.some(studioHere))
+      ? studioSources
+      : sources;
   return (
     <div className="sendParts">
       <div>
@@ -42,12 +69,12 @@ export function SendParts({ s }: { s: Snapshot }) {
         <small>Shift + click to solo</small>
       </div>
       <div className="partStrip">
-        {sources.map(({ name, bit, icon }) => (
+        {buttons.map(({ name, bit, icon }) => (
           <button
             key={bit}
             type="button"
             data-id={"sendpart-" + bit}
-            aria-pressed={!!(mask & bit)}
+            aria-pressed={activePart(mask, bit)}
             onClick={(e) =>
               act(
                 0,
@@ -98,10 +125,19 @@ export function StemCoverage({
       className="stemRanges"
       role="img"
       aria-label={
-        spans.map((r) => "Studio " + range(r.from, r.until)).join(", ") ||
-        "No prepared sections yet"
+        spans
+          .map((r) => "Prepared locally " + range(r.from, r.until))
+          .join(", ") || "No prepared sections yet"
       }
     >
+      {compact &&
+        p.vocals?.map(([a, b]) => (
+          <span
+            className="vocalSection"
+            key={a}
+            style={geometry(a / 12, b / 12)}
+          />
+        ))}
       {spans.map(({ from, until }) => (
         <i key={from} style={geometry(from, until)} />
       ))}
@@ -116,9 +152,13 @@ export function StemCoverage({
 function Quality({ s, i }: { s: Snapshot; i: Side }) {
   const d = s.view.board.decks[i],
     state = s.stems?.decks[i];
-  if (!d.length || s.review || !on("stems")) return null;
-  if (!s.stems)
-    return <small>Rooms use the same instant split for everyone.</small>;
+  if (!d.length || s.review) return null;
+  if (!on("stems"))
+    return "__TAURI_INTERNALS__" in window ? null : (
+      <small>Instant separation · Studio requires the desktop app.</small>
+    );
+  if (!s.stems) return <small>Studio unavailable. Using Instant.</small>;
+  const shared = !!s.room && s.room.role !== "solo";
   const p = state?.id === d.id && state.rev === d.rev ? state : null;
   const spans = p?.ready ?? [];
   const done =
@@ -129,6 +169,11 @@ function Quality({ s, i }: { s: Snapshot; i: Side }) {
   const position = Math.floor(d.pos / stemFrames);
   const detail =
     d.detail && d.detail.from <= position && position < d.detail.until;
+  const waitingForRoom =
+    shared &&
+    p?.enabled &&
+    !detail &&
+    spans.some(({ from, until }) => from <= position && position < until);
   const send = (action: string) =>
     issue("stems", { action, side: i, id: d.id, rev: d.rev });
 
@@ -140,26 +185,6 @@ function Quality({ s, i }: { s: Snapshot; i: Side }) {
       data-id={"stem-quality-" + i}
       aria-label="Stem quality"
     >
-      <div>
-        <label>Separation</label>
-        <button
-          type="button"
-          data-id={"stem-quick-" + i}
-          aria-pressed={!p?.enabled || (!working && !spans.length)}
-          onClick={() => send("quick")}
-        >
-          Instant
-        </button>
-        <button
-          type="button"
-          data-id={"stem-studio-" + i}
-          disabled={!s.stems.available && !spans.length}
-          aria-pressed={!!(p?.enabled && (working || spans.length))}
-          onClick={() => send(working || spans.length ? "studio" : "prepare")}
-        >
-          Studio
-        </button>
-      </div>
       {(!done || p?.error) && (
         <div>
           <small>
@@ -183,25 +208,33 @@ function Quality({ s, i }: { s: Snapshot; i: Side }) {
           )}
         </div>
       )}
-      {(working || spans.length > 0) && (
+      {(shared || working || spans.length > 0) && (
         <>
           <StemCoverage d={d} p={p} />
           <small className="stemReady">
             <strong>{detail ? "Studio" : "Instant"} here</strong>
-            {p?.waiting
-              ? "Waiting for free memory"
-              : working && p?.active != null
-                ? "Preparing " + range(p.active, p.active + 1)
-                : done
-                  ? "Full track ready"
-                  : working
-                    ? "Queued"
-                    : ""}
+            {p?.waiting_audio
+              ? "Waiting for audio"
+              : p?.waiting
+                ? "Waiting for free memory"
+                : working && p?.active != null
+                  ? "Preparing " + range(p.active, p.active + 1)
+                  : done
+                    ? shared
+                      ? "Full track ready locally"
+                      : "Full track ready"
+                    : working
+                      ? "Queued"
+                      : ""}
           </small>
           {!done && spans.length > 0 && (
             <small>
-              Ready {spans.map((r) => range(r.from, r.until)).join(", ")}
+              {shared ? "Ready locally" : "Ready"}{" "}
+              {spans.map((r) => range(r.from, r.until)).join(", ")}
             </small>
+          )}
+          {waitingForRoom && (
+            <small>Waiting for the room to match this section.</small>
           )}
         </>
       )}
@@ -222,15 +255,20 @@ export function TrackParts({
   const b = s.view.board;
   const d = b.decks[i];
   const linked = (i ^ 2) as Side;
-  const [j, setTarget] = useState<Side>(linked);
+  const sides = useVisibleSides();
+  const [selected, setTarget] = useState<Side>(linked);
+  const j = sides.includes(selected) ? selected : ((i ^ 1) as Side);
   const other = b.decks[j];
   const pair = b.decks[linked];
-  const dual = s.pads.dual[i & 1];
+  const dual = i < 4 && s.pads.dual[i & 1];
   const bits = d.parts ?? 7;
+  const studio = studioHere(d) && supportsBass(s);
+  const buttons = studio || bits > 7 ? studioSources : sources;
+  const solo = (bit: number) => act(i, d, "parts", bits === bit ? 7 : bit);
   const direct = external(s.audio, i);
   const blocked = readOnly || direct;
   const busy = other.playing || other.jog?.touch || other.jog?.reverse;
-  const owned = other.owner && other.owner !== s.room?.role;
+  const owned = other.owner && !mayUse(other, s);
   const leader = b.decks.some((x, k) => k !== j && x.sync && x.leader === j);
   const noMove =
     busy ||
@@ -266,43 +304,56 @@ export function TrackParts({
         role="group"
         aria-label={"Deck " + letter(i) + " parts"}
       >
-        {sources.map(({ name, bit, icon }) => (
+        {buttons.map(({ name, bit, icon }) => (
           <button
             type="button"
             disabled={blocked}
             key={bit}
             aria-label={name + " on deck " + letter(i)}
-            data-midi={"abcd"[i] + "." + icon.replace("song", "inst")}
+            data-midi={
+              bit > 4
+                ? undefined
+                : "abcdefgh"[i] + "." + icon.replace("song", "inst")
+            }
             data-id={"part-" + i + "-" + bit}
-            data-hint={name}
+            data-hint={
+              name +
+              (bits === bit
+                ? " · Shift + click to restore all"
+                : " · Shift + click to solo")
+            }
             data-stem={bit}
-            aria-pressed={!!(bits & bit)}
-            onClick={() => act(i, d, "toggle_part", bit)}
+            aria-pressed={activePart(bits, bit)}
+            onClick={(e) =>
+              e.shiftKey ? solo(bit) : act(i, d, "toggle_part", bit)
+            }
           >
             <Icon name={icon} size={16} />
             <span>{bit === 4 ? "Inst" : name}</span>
           </button>
         ))}
-        {bits !== 7 && d.length > 0 && !direct && (
-          <button
-            type="button"
-            className="restoreParts"
-            data-id={"restore-parts-" + i}
-            aria-label={"Restore all parts on deck " + letter(i)}
-            data-hint="Restore all parts"
-            disabled={blocked}
-            onClick={() => act(i, d, "parts", 7)}
-          >
-            <Icon name="reset" size={15} />
-          </button>
-        )}
+        <button
+          type="button"
+          className="restoreParts"
+          data-id={"restore-parts-" + i}
+          aria-label={"Restore all parts on deck " + letter(i)}
+          data-hint="Restore all parts"
+          disabled={blocked || bits === 7 || !d.length}
+          onClick={() => act(i, d, "parts", 7)}
+        >
+          <Icon name="reset" size={15} />
+        </button>
         <button
           className={
             "partKey gridEdit bare" +
             (bits !== 7 || d.part_eq || dual ? " lit" : "")
           }
           data-id={"parts-" + i}
-          aria-label={"Track parts and dual control " + letter(i)}
+          aria-label={
+            (i < 4 && sides.includes(linked)
+              ? "Track parts and dual control "
+              : "Track parts ") + letter(i)
+          }
           data-hint="Move a part or link decks"
           aria-description={title}
           popoverTarget={name}
@@ -310,7 +361,13 @@ export function TrackParts({
             const r = e.currentTarget.getBoundingClientRect();
             if (ref.current) {
               ref.current.style.left =
-                Math.min(innerWidth - 342, Math.max(8, r.right - 208)) + "px";
+                Math.max(
+                  8,
+                  Math.min(
+                    innerWidth - (buttons === studioSources ? 418 : 342),
+                    r.right - 208,
+                  ),
+                ) + "px";
               ref.current.style.top =
                 Math.max(8, Math.min(innerHeight - 465, r.bottom + 6)) + "px";
             }
@@ -339,8 +396,39 @@ export function TrackParts({
             <Icon name="close" />
           </button>
         </div>
-        <fieldset disabled={blocked}>
+        {/* Every desktop prepares its own copy, even on another DJ's deck. */}
+        <fieldset disabled={direct || !!s.checking?.[i]}>
           <Quality i={i} s={s} />
+          {bits > 7 && !studio && (
+            <small>
+              Instant groups bass with Other. Separate bass returns in Studio
+              sections.
+            </small>
+          )}
+        </fieldset>
+        <fieldset disabled={blocked}>
+          <div className="partStrip" role="group" aria-label="Solo a part">
+            {buttons.map(({ name, bit }) => (
+              <button
+                key={bit}
+                type="button"
+                data-id={"solo-part-" + i + "-" + bit}
+                disabled={!d.length}
+                aria-label={bits === bit ? "Restore all parts" : "Solo " + name}
+                aria-pressed={bits === bit}
+                data-hint={
+                  bits === bit
+                    ? "Restore all parts"
+                    : "Play only " + name.toLowerCase()
+                }
+                onClick={() => solo(bit)}
+              >
+                {bits === bit
+                  ? "Restore all"
+                  : "Solo " + (bit === 4 ? "Inst" : name)}
+              </button>
+            ))}
+          </div>
           <div className="partEqRow">
             <button
               data-id={"part-eq-" + i}
@@ -357,29 +445,37 @@ export function TrackParts({
             </span>
           </div>
           <div className="partRoute">
-            <label className="partDestination">
-              Move a part to
-              <select
+            <div className="partDestination">
+              <span>Move a part to</span>
+              <div
+                className="partDecks"
+                role="radiogroup"
                 aria-label="Destination deck"
                 data-id={"move-target-" + i}
-                value={j}
-                onChange={(e) => setTarget(+e.target.value as Side)}
               >
                 {sides
                   .filter((k) => k !== i)
                   .map((k) => (
-                    <option key={k} value={k}>
-                      Deck {letter(k)}
-                    </option>
+                    <label className={cssSide(k)} key={k}>
+                      <input
+                        type="radio"
+                        name={"move-target-" + i}
+                        value={k}
+                        checked={j === k}
+                        aria-label={"Deck " + letter(k)}
+                        onChange={() => setTarget(k)}
+                      />
+                      <span>{letter(k)}</span>
+                    </label>
                   ))}
-              </select>
-            </label>
+              </div>
+            </div>
             <div className="partStrip movePart">
-              {sources.map(({ name, bit }) => (
+              {buttons.map(({ name, bit }) => (
                 <button
                   key={bit}
                   data-id={"move-" + i + "-" + bit}
-                  disabled={!!noMove || !(bits & bit)}
+                  disabled={!!noMove || !activePart(bits, bit)}
                   onClick={() => move(bit)}
                 >
                   {bit === 4 ? "Inst" : name}
@@ -405,24 +501,26 @@ export function TrackParts({
             </small>
           </div>
         </fieldset>
-        <button
-          className="dualKey"
-          data-id={"dual-" + i}
-          aria-pressed={dual}
-          disabled={
-            !!s.review ||
-            (!dual &&
-              (blocked ||
-                (!!pair.owner && pair.owner !== s.room?.role) ||
-                !pair.length ||
-                external(s.audio, linked)))
-          }
-          onClick={() => issue("dual", { side: i })}
-        >
-          <Icon name="link" size={15} />
-          Dual control · {(i & 1) + 1} + {(i & 1) + 3}
-          <strong>{dual ? "On" : "Off"}</strong>
-        </button>
+        {i < 4 && sides.includes(linked) && (
+          <button
+            className="dualKey"
+            data-id={"dual-" + i}
+            aria-pressed={dual}
+            disabled={
+              !!s.review ||
+              (!dual &&
+                (blocked ||
+                  (!!pair.owner && !mayUse(pair, s)) ||
+                  !pair.length ||
+                  external(s.audio, linked)))
+            }
+            onClick={() => issue("dual", { side: i })}
+          >
+            <Icon name="link" size={15} />
+            Dual control · {(i & 1) + 1} + {(i & 1) + 3}
+            <strong>{dual ? "On" : "Off"}</strong>
+          </button>
+        )}
         <small>
           {direct
             ? "Switch back to a computer input to use parts."

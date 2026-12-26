@@ -1,4 +1,5 @@
-//! Map the documented data fields to the desktop's straight-grid model.
+//! Map the documented data fields to the desktop's straight-grid model. A
+//! changing tempo still places loops saved in beats.
 use super::*;
 
 #[derive(Default)]
@@ -26,6 +27,39 @@ fn period_rate(fields: &Fields) -> Option<f64> {
     bpm(60.0 / number(fields, "Bpm")?)
 }
 
+/// Runs of equal beats as (start, seconds per beat). The text is a version
+/// followed by `[start:beats,period]`. An unchanged period is left out.
+fn runs(text: &str) -> Vec<(f64, f64)> {
+    let mut period = None;
+    text.split('[')
+        .skip(1)
+        .filter_map(|run| {
+            let (start, rest) = run.split(']').next()?.split_once(':')?;
+            if let Some(value) = rest.split(',').nth(1) {
+                period = value.parse().ok().filter(|p| bpm(60.0 / p).is_some());
+            }
+            Some((start.parse().ok().filter(|n: &f64| n.is_finite())?, period?))
+        })
+        .collect()
+}
+
+/// Move by a number of beats across any tempo changes.
+fn advance(mut at: f64, mut beats: f64, runs: &[(f64, f64)]) -> Option<f64> {
+    let mut i = runs.partition_point(|r| r.0 <= at).saturating_sub(1);
+    loop {
+        let period = runs.get(i)?.1;
+        let end = at + beats * period;
+        match runs.get(i + 1) {
+            Some(next) if next.0 < end => {
+                beats -= (next.0 - at) / period;
+                at = next.0;
+                i += 1;
+            }
+            _ => return Some(end),
+        }
+    }
+}
+
 fn position(point: &Fields) -> Option<f64> {
     // A zero position may be elided. An explicit malformed position is invalid.
     if point.contains_key("Pos") {
@@ -35,7 +69,7 @@ fn position(point: &Fields) -> Option<f64> {
     }
 }
 
-fn cue(point: &Fields, rate: Option<f64>, seconds: Option<f64>) -> Option<Cue> {
+fn cue(point: &Fields, runs: &[(f64, f64)], seconds: Option<f64>) -> Option<Cue> {
     let at = position(point)?;
     if at < 0.0 || seconds.is_some_and(|n| at >= n) {
         return None;
@@ -46,13 +80,12 @@ fn cue(point: &Fields, rate: Option<f64>, seconds: Option<f64>) -> Option<Cue> {
         _ => return None,
     };
     let end = if kind == "loop" {
-        // Explicit duration wins. Only derive Size on a known straight grid.
-        let length = if point.contains_key("Seconds") {
-            number(point, "Seconds")?
+        // Explicit duration wins. Size counts beats.
+        let stop = if point.contains_key("Seconds") {
+            at + number(point, "Seconds")?
         } else {
-            number(point, "Size")? * 60.0 / rate?
+            advance(at, number(point, "Size")?, runs)?
         };
-        let stop = at + length;
         if !(at..=86400.0).contains(&stop) || seconds.is_some_and(|n| stop > n) {
             return None;
         }
@@ -66,7 +99,7 @@ fn cue(point: &Fields, rate: Option<f64>, seconds: Option<f64>) -> Option<Cue> {
     }
     // Slot is the saved-loop bank. Only Num denotes a hot cue pad.
     let number = get(point, "Num").parse::<u32>().ok().filter(|n| *n > 0);
-    let slot = number.filter(|n| *n <= 8).map(|n| (n - 1) as usize);
+    let slot = number.filter(|n| *n <= 16).map(|n| (n - 1) as usize);
     let key = match number {
         Some(n) => format!("vdj-hot-{n}"),
         None => format!("vdj-{kind}-{at}-{}", end.unwrap_or_default()),
@@ -78,6 +111,7 @@ fn cue(point: &Fields, rate: Option<f64>, seconds: Option<f64>) -> Option<Cue> {
         end,
         slot,
         kind: kind.into(),
+        art: None,
     })
 }
 
@@ -131,6 +165,11 @@ impl Raw {
         if let Ok(count) = get(&self.infos, "PlayCount").parse::<u32>() {
             fields.insert("PlayCount".into(), count.to_string());
         }
+        for (src, dest) in [("FirstSeen", "DateAdded"), ("LastPlay", "LastPlayed")] {
+            if let Some(day) = get(&self.infos, src).parse().ok().and_then(local_day) {
+                fields.insert(dest.into(), day);
+            }
+        }
         let seconds = number(&self.infos, "SongLength").filter(|n| *n > 0.0);
         if let Some(n) = seconds {
             fields.insert("TotalTime".into(), n.to_string());
@@ -169,8 +208,30 @@ impl Raw {
                 }
             }
         }
-        let base = period_rate(&self.tags).or_else(|| period_rate(&self.scan));
-        for p in self.points.iter().filter(|p| get(p, "Type") == "beatgrid") {
+        // The screen shows the scanned tempo. Tags can hold an older one.
+        let base = period_rate(&self.scan).or_else(|| period_rate(&self.tags));
+        // Current versions keep the first beat in Scan and leave an older
+        // beatgrid mark behind. Rigid is the best steady tempo of a song
+        // that varies.
+        if let Some(rate) = number(&self.scan, "Rigid")
+            .and_then(|p| bpm(60.0 / p))
+            .or(base)
+            && let Some(phase) = number(&self.scan, "Phase")
+            && (0.0..=86400.).contains(&phase)
+            && seconds.is_none_or(|duration| phase < duration)
+        {
+            row.tempos.push(Fields::from([
+                ("Inizio".into(), phase.to_string()),
+                ("Battito".into(), "1".into()),
+                ("Bpm".into(), rate.to_string()),
+            ]));
+        }
+        let scanned = !row.tempos.is_empty();
+        for p in self
+            .points
+            .iter()
+            .filter(|p| !scanned && get(p, "Type") == "beatgrid")
+        {
             let Some(mut start) = position(p) else {
                 continue;
             };
@@ -192,30 +253,25 @@ impl Raw {
             }
             row.tempos.push(anchor);
         }
-        // Current databases can carry the steady-grid downbeat in Scan.
-        // An explicit beatgrid POI takes precedence over the scan.
-        if row.tempos.is_empty()
-            && !self.scan.contains_key("BeatGrid")
-            && let Some(rate) = base
-            && let Some(phase) = number(&self.scan, "Phase")
-            && (0.0..=86400.).contains(&phase)
-            && seconds.is_none_or(|duration| phase < duration)
-        {
-            row.tempos.push(Fields::from([
-                ("Inizio".into(), phase.to_string()),
-                ("Battito".into(), "1".into()),
-                ("Bpm".into(), rate.to_string()),
-            ]));
-        }
         let rate = row.tempos.first().and_then(|p| number(p, "Bpm")).or(base);
         if let Some(rate) = rate {
             fields.insert("AverageBpm".into(), rate.to_string());
         }
-        let straight =
-            rate.filter(|_| row.tempos.len() <= 1 && !self.scan.contains_key("BeatGrid"));
+        let mut tempo = runs(get(&self.scan, "BeatGrid"));
+        if tempo.is_empty() {
+            tempo = row
+                .tempos
+                .iter()
+                .filter_map(|t| Some((number(t, "Inizio")?, 60.0 / number(t, "Bpm")?)))
+                .collect();
+        }
+        if tempo.is_empty() {
+            tempo.extend(rate.map(|r| (0.0, 60.0 / r)));
+        }
+        tempo.sort_by(|a, b| a.0.total_cmp(&b.0));
         let mut used = HashSet::new();
         for p in &self.points {
-            if let Some(mark) = cue(p, straight, seconds)
+            if let Some(mark) = cue(p, &tempo, seconds)
                 && used.insert(mark.key.clone())
             {
                 row.cues.push(mark);

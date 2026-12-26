@@ -1,5 +1,11 @@
-import { useRef, useEffect } from "react";
-import { initial, type Layout, type Update, type View } from "./layout";
+import { useContext, useRef, useEffect } from "react";
+import {
+  DisplayPreset,
+  presetDefaults,
+  type Layout,
+  type Update,
+  type View,
+} from "./layout";
 
 // Stored sizes are at the default text size.
 const scale = () =>
@@ -25,6 +31,7 @@ export function LibraryDivider({
   upper?: boolean;
 }) {
   const drag = useRef<Drag | null>(null);
+  const preset = useContext(DisplayPreset);
   const stack = mode === "stack" && layout.detail;
   const key = stack ? "waveHeight" : "height";
   const min = stack ? 84 : 266,
@@ -109,7 +116,7 @@ export function LibraryDivider({
         e.preventDefault();
         e.stopPropagation();
       }}
-      onDoubleClick={() => set(initial[mode][key])}
+      onDoubleClick={() => set(presetDefaults(preset, mode)[key])}
     >
       <i />
     </div>

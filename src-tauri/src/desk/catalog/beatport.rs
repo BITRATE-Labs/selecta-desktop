@@ -225,13 +225,14 @@ impl Desk {
         // Do all file checks before taking the library write lock. The
         // existing path wins if an identical copy is already in use.
         let mut checked = Vec::with_capacity(entries.len());
+        let mut copies = vec![];
         for (mut entry, provider) in entries {
             if choice.is_none()
                 && let Ok(old) = self.lib.lookup(entry.id)
                 && old.path != entry.path
                 && scan(&old.path).is_ok_and(|file| file.id == entry.id)
             {
-                entry.path = old.path;
+                copies.push((entry.id, std::mem::replace(&mut entry.path, old.path)));
             }
             let stamp = exchange::stamp(&entry.path)?;
             checked.push((entry, provider, stamp));
@@ -278,6 +279,9 @@ impl Desk {
                         }
                         cat.beatport.stamps.insert(id, stamp);
                     }
+                    for (_, other) in copies.iter().filter(|(copy, _)| *copy == id) {
+                        cat.also_at(id, other, &entry.path);
+                    }
                     let previous = library.get(&id).cloned();
                     if previous.is_none() {
                         cat.private_tracks.insert(id.to_string());
@@ -292,10 +296,7 @@ impl Desk {
                 }
             }
             refresh = cat.linked.is_some();
-            if let Err(error) = self
-                .collection_bytes(&mut data)
-                .and_then(|raw| self.store_collection(raw))
-            {
+            if let Err(error) = self.store_collection(&mut data) {
                 data.catalog.beatport = old;
                 data.catalog.private_tracks = locked;
                 data.catalog.linked_only = linked;

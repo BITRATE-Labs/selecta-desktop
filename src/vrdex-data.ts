@@ -258,6 +258,8 @@ export function showVrdexPictures(): boolean {
 export function storeVrdexProfile(profile: VrdexProfile | null) {
   if (!profile) {
     localStorage.removeItem(profileKey);
+    if (typeof window !== "undefined")
+      window.dispatchEvent(new Event("selecta-profile"));
     return;
   }
   if (!isVrdexSlug(profile.slug) || !validId(profile.id))
@@ -266,8 +268,12 @@ export function storeVrdexProfile(profile: VrdexProfile | null) {
     profileKey,
     JSON.stringify({ slug: profile.slug, id: profile.id }),
   );
+  if (typeof window !== "undefined")
+    window.dispatchEvent(new Event("selecta-profile"));
 }
 export function storeVrdexPictures(enabled: boolean) {
   if (enabled) localStorage.setItem(pictureKey, "true");
   else localStorage.removeItem(pictureKey);
+  if (typeof window !== "undefined")
+    window.dispatchEvent(new Event("selecta-profile"));
 }

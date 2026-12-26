@@ -1,0 +1,127 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { coverCache, embeddedCover } from "../src/cover.ts";
+import { music, page } from "../src/commands.ts";
+
+const be = (n: number) => [
+  n >>> 24,
+  (n >>> 16) & 255,
+  (n >>> 8) & 255,
+  n & 255,
+];
+const jpg = [255, 216, 255, 5];
+const expected = "data:image/jpeg;base64,/9j/BQ==";
+function picture(type: number, bytes = jpg) {
+  const frame = Buffer.from([0, 0, type, 0, ...bytes]);
+  return Buffer.concat([
+    Buffer.from("APIC"),
+    Buffer.from([...be(frame.length), 0, 0]),
+    frame,
+  ]);
+}
+function tag(version: number, ...frames: Buffer[]) {
+  const body = Buffer.concat(frames);
+  return Buffer.concat([
+    Buffer.from("ID3"),
+    Buffer.from([version, 0, 0, ...be(body.length)]),
+    body,
+  ]);
+}
+
+test("browser cover request prefers the front over fallback and rejects non-image payloads", async () => {
+  music.cover = async (id) =>
+    id === "abc"
+      ? embeddedCover(
+          new Blob([tag(3, picture(0, [255, 216, 255]), picture(3))]),
+        )
+      : null;
+  assert.equal(await page.cover({ req: { id: "abc" } }), expected);
+  assert.equal(
+    await embeddedCover(new Blob([tag(4, picture(3, [60, 115, 118, 103]))])),
+    null,
+  );
+  assert.equal(
+    await embeddedCover(new Blob([tag(4, picture(3)).subarray(0, -1)])),
+    null,
+  );
+});
+test("FLAC picture block and WAV ID3 after audio", async () => {
+  const pic = Buffer.from([
+    ...be(3),
+    ...be(0),
+    ...be(0),
+    ...be(1),
+    ...be(1),
+    ...be(24),
+    ...be(0),
+    ...be(jpg.length),
+    ...jpg,
+  ]);
+  assert.equal(
+    await embeddedCover(
+      new Blob(["fLaC", Buffer.from([134, 0, 0, pic.length]), pic]),
+    ),
+    expected,
+  );
+  const body = tag(4, picture(3));
+  const audio = new Uint8Array(5_000_000);
+  const le = (n: number) => Buffer.from(be(n).reverse());
+  assert.equal(
+    await embeddedCover(
+      new Blob([
+        "RIFF",
+        le(20 + audio.length + body.length),
+        "WAVEdata",
+        le(audio.length),
+        audio,
+        "id3 ",
+        le(body.length),
+        body,
+      ]),
+    ),
+    expected,
+  );
+});
+test("oversized tags do not trigger full reads, misses are bounded and concurrent requests coalesce", async () => {
+  let bytes = 0;
+  class Sample extends Blob {
+    override slice(start = 0, end = this.size) {
+      bytes += end - start;
+      return super.slice(start, end);
+    }
+    override async arrayBuffer(): Promise<ArrayBuffer> {
+      throw Error("whole file read");
+    }
+  }
+  const file = new Sample([
+    "ID3",
+    Buffer.from([4, 0, 0, 127, 127, 127, 127]),
+    new Uint8Array(6_000_000),
+  ]);
+  let reads = 0;
+  const read = coverCache(async () => {
+    reads++;
+    return file;
+  });
+  assert.deepEqual(await Promise.all([read("a"), read("a")]), [null, null]);
+  assert.equal(reads, 1);
+  assert.ok(bytes > 0 && bytes <= 65536);
+  for (let i = 0; i < 100; i++) await read(String(i));
+  await read("a");
+  assert.equal(reads, 102);
+});
+
+test("a denied file can reconnect and retagged files invalidate the cover", async () => {
+  let calls = 0;
+  const read = coverCache(async () => {
+    calls++;
+    if (calls === 1) throw new Error("permission denied");
+    return new Blob([calls === 2 ? tag(3, picture(3)) : "no picture"]);
+  });
+  assert.equal(await read("deck"), null);
+  assert.equal(await read("deck"), expected);
+  assert.equal(await read("deck"), expected);
+  read.forget("deck");
+  assert.equal(await read("deck"), null);
+  assert.equal(calls, 3);
+});

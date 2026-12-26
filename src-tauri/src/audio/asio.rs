@@ -2,7 +2,10 @@
 //! Inspect reads the inventory. Applying a patch rechecks that exact layout
 //! before requesting any input buffers or sending a single output sample.
 use super::*;
+mod preflight;
 use maolan_asio::{Driver, StreamConfig, stream::event};
+pub(super) use preflight::check_driver;
+pub(crate) use preflight::probe_entry;
 use std::sync::atomic::AtomicU64;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -25,10 +28,24 @@ pub struct Patch {
     pub master: usize,
     pub phones: Option<usize>,
     pub booth: Option<usize>,
+    #[serde(deserialize_with = "read_channels")]
     pub channels: [Option<usize>; DECKS],
     /// A mono ASIO input channel, copied to both sides of the microphone.
     pub mic: Option<usize>,
 }
+// Older saved patches only identified the first four mixer channels.
+fn read_channels<'de, D: serde::Deserializer<'de>>(
+    input: D,
+) -> std::result::Result<[Option<usize>; DECKS], D::Error> {
+    let mut channels = Vec::<Option<usize>>::deserialize(input)?;
+    if channels.len() == 4 {
+        channels.resize(DECKS, None);
+    }
+    channels
+        .try_into()
+        .map_err(|_| serde::de::Error::custom("Invalid mixer channel count"))
+}
+
 impl Patch {
     pub fn armed(&self) -> bool {
         self.mic.is_some() || self.channels.iter().any(Option::is_some)
@@ -198,12 +215,22 @@ fn health(events: u32, silence: Duration) -> Result<()> {
     );
     Ok(())
 }
+fn stream_config(patch: &Patch) -> StreamConfig {
+    StreamConfig {
+        sample_rate: patch.device.rate as f64,
+        buffer_size: patch.frames,
+        num_inputs: patch.count_in(),
+        num_outputs: patch.device.outputs.len(),
+    }
+}
+
 pub(super) fn run(
     req: &Request,
     source: &Route,
     shared: &Arc<Mutex<Status>>,
     controls: &Arc<Mutex<LocalControls>>,
     rx: &Receiver<Request>,
+    backup: &Backup,
 ) -> Result<Option<Request>> {
     let patch = req.choice.asio.as_ref().context("No ASIO selection")?;
     let name = &patch.device.driver;
@@ -212,21 +239,19 @@ pub(super) fn run(
     let mut driver = Driver::open(&driver_info(name)?, &guard)
         .map_err(|e| anyhow::anyhow!("Could not open {name}. {e}"))?;
     patch.check(&inventory(&driver, name)?)?;
-    let spec = StreamConfig {
-        sample_rate: patch.device.rate as f64,
-        buffer_size: patch.frames,
-        num_inputs: patch.count_in(),
-        num_outputs: patch.device.outputs.len(),
-    };
+    let spec = stream_config(patch);
     let gate = Arc::new(AtomicBool::new(true));
     let open = gate.clone();
     let heartbeat = Arc::new(AtomicU64::new(0));
     let counter = heartbeat.clone();
     let mut pump = duplex::Pump::new(source.clone(), patch.clone(), controls.clone());
-    let mut observe = shared.lock().pulse.observer();
-    let frames = spec.buffer_size;
+    pump.desktop = shared.lock().desktop.clone();
+    pump.mic_peak = shared.lock().mic_peak.clone();
+    pump.handoff = Some(backup.clone());
+    let mut observe = shared.lock().pulse.observer(patch.device.rate);
+
     let mut stream = driver.stream(&spec, move |mut ctx| {
-        observe(frames);
+        let asked = Instant::now();
         join_audio_task();
         if open.load(Ordering::Acquire) {
             pump.run(&mut ctx);
@@ -235,6 +260,7 @@ pub(super) fn run(
                 ctx.output(i).fill(0.);
             }
         }
+        observe(ctx.frames(), asked);
         counter.fetch_add(1, Ordering::Release);
     })?;
     stream.start()?;
@@ -259,6 +285,10 @@ pub(super) fn run(
             break Err(e);
         }
         match rx.recv_timeout(Duration::from_millis(28)) {
+            // A Windows microphone is not this driver's. Keep playing.
+            Ok(next) if next.mic.is_some() => {
+                next.answer(Err(anyhow::anyhow!("Choose the driver's mic input")));
+            }
             Ok(next) => break Ok(Some(next)),
             Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break Ok(None),
             Err(crossbeam_channel::RecvTimeoutError::Timeout) => (),

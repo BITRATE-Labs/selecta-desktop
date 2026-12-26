@@ -1,3 +1,8 @@
+import { useLocked } from "./physical";
+import { useVisibleSides } from "./deck-count";
+import { useDeckPresentation } from "./deck-presentation";
+import { monitoringCue } from "./api";
+import { mixerOrder } from "./deck-order";
 import {
   type Snapshot,
   external,
@@ -11,26 +16,33 @@ import {
   hotkey,
   fxNames,
   effects,
-  type ColorFx,
   mayUse,
   listening,
 } from "./api";
-import { useState } from "react";
-import { OutputPanel, Reduction, outputId, type Bus } from "./output";
+
+import { Reduction, riderStatus, type Bus } from "./output";
 import { BeatFx } from "./controller";
-import { type Layout } from "./layout";
+import { DisplayPreset, type Layout } from "./layout";
+import { useContext } from "react";
 import { Icon } from "./icons";
 import { ChannelMeter, Dial, Fader, Meter } from "./widgets";
 
-const describe: Record<ColorFx, string> = {
-  off: "All Color knobs bypassed",
-  filter: "Left keeps lows · right keeps highs",
-  space: "Left dark room · right bright room",
-  dub_echo: "Left dark dotted echo · right bright half-beat echo",
-  crush: "Left reduces bits · right reduces sample rate",
-  pitch: "Left shifts down · right shifts up",
-  noise: "Left dark noise · right bright noise",
-};
+import { ColorPicker, colorHint } from "./color-picker";
+const partFaces = [
+  null,
+  <b className="partFace" data-stem="2" aria-hidden="true">
+    <Icon name="vocal" size={14} />
+    <em>Vocal</em>
+  </b>,
+  <b className="partFace" data-stem="4" aria-hidden="true">
+    <Icon name="song" size={14} />
+    <em>Inst</em>
+  </b>,
+  <b className="partFace" data-stem="1" aria-hidden="true">
+    <Icon name="drums" size={14} />
+    <em>Drums</em>
+  </b>,
+];
 export function CueButton({
   s,
   i,
@@ -51,7 +63,7 @@ export function CueButton({
       aria-pressed={on}
       disabled={!!s.review}
       onClick={() => cue(i)}
-      data-midi={"abcd"[i] + ".cue"}
+      data-midi={cssSide(i) + ".cue"}
       data-id={"cue" + i}
     >
       <Icon name="phones" size={15} />
@@ -75,6 +87,12 @@ function Channel({
     label = letter(i),
     v = meterLevel(s.view.levels, i);
   const muted = !!s.review || !mayUse(d, s);
+  const faderLocked = useLocked(cssSide(i) + ".fader");
+  const preset = useContext(DisplayPreset);
+  const presentation = useDeckPresentation(i);
+  const keyboard = presentation
+    ? presentation === "full"
+    : preset === "keyboard";
   const EQ = layout.knobs ? Dial : Fader;
   const fx = s.view.board.fx;
   const partEQ = d.part_eq && !external(s.audio, i);
@@ -96,6 +114,16 @@ function Channel({
               (n === 0 ? layout.gain : layout.eq) && (
                 <EQ
                   key={key}
+                  face={
+                    partEQ
+                      ? partFaces[n]
+                      : layout.knobLabels === "shared" &&
+                          !layout.values &&
+                          layout.deckCount > 2 &&
+                          layout.knobs
+                        ? [undefined, "H", "M", "L"][n]
+                        : undefined
+                  }
                   name={
                     (partEQ
                       ? ["Trim", "Vocal", "Instruments", "Drums"]
@@ -117,7 +145,7 @@ function Channel({
               max={1}
               zero={0}
               units="color"
-              hint={fxNames[fx] + " · " + describe[fx]}
+              hint={fxNames[fx] + " · " + colorHint(fx)}
               muted={muted}
               v={d.color}
               signal={i + ".color"}
@@ -137,13 +165,38 @@ function Channel({
         />
         {layout.vu && <ChannelMeter s={s} i={i} />}
       </div>
+      {keyboard && (
+        <div
+          className="faderEnds"
+          role="group"
+          aria-label={"Channel " + label + " volume shortcuts"}
+        >
+          {[0, 1].map((value) => (
+            <button
+              key={value}
+              disabled={muted || faderLocked}
+              data-id={"fader-" + (value ? "max" : "min") + i}
+              aria-label={
+                "Channel " +
+                label +
+                " volume " +
+                (value ? "maximum" : "minimum")
+              }
+              data-hint={"Channel " + label + " to " + (value ? "100%" : "0%")}
+              onClick={() => slide(i, d, "fader", value)}
+            >
+              <Icon name={value ? "speaker" : "speakerOff"} size={15} />
+            </button>
+          ))}
+        </div>
+      )}
       {layout.cross && (
         <div className="assign" role="group" aria-label={"Route " + label}>
           {[-1, 0, 1].map((route) => (
             <button
               key={route}
               data-midi={
-                "abcd"[i] +
+                cssSide(i) +
                 "." +
                 ["routeleft", "routethru", "routeright"][route + 1]
               }
@@ -168,6 +221,7 @@ function Channel({
 }
 
 export function Mixer({
+  selectBus,
   s,
   layout,
   cue,
@@ -179,15 +233,24 @@ export function Mixer({
   cue: (i: Side) => void;
   phone: (op: "blend" | "level" | "master", value?: number) => void;
   bass: () => void;
+  selectBus: (bus: Bus) => void;
 }) {
   const { board: b, levels, phones: h } = s.view;
-  const [bus, selectBus] = useState<Bus>("master");
-  const reduction = (levels.limiting ?? 0) + (levels.compression ?? 0);
+  const cueActive = monitoringCue(s);
+
   const bypass = b.output?.limiter === false;
-  // Upward lift in dB, 0 to 12. Hidden with the processing off, like the
-  // reduction readout. It keeps to the room reduction leaves on the 24 dB
-  // strip, so the two fills never cross.
-  const boost = bypass || !b.output?.upward ? 0 : (levels.boost ?? 0);
+  const ride = !bypass && b.output?.rider ? (levels.rider ?? 0) : 0;
+  const reduction =
+    (levels.limiting ?? 0) + (levels.compression ?? 0) + Math.max(0, ride);
+  // Boost is a peak over the display interval. Reserve current slow gain
+  // before combining them, so readings from different instants don't add up.
+  const slow = Math.max(0, -ride);
+  const available = b.output?.rider
+    ? Math.max(0, b.output.rider_max - slow)
+    : 12;
+  const boost =
+    slow +
+    (!bypass && b.output?.upward ? Math.min(available, levels.boost ?? 0) : 0);
   const lifting = boost >= 0.05;
   const reducing = reduction >= 0.05 && !bypass;
   const boostText = "+" + boost.toFixed(1) + " dB";
@@ -203,28 +266,39 @@ export function Mixer({
             ? bypass
               ? "Master limiter off · Open sound controls"
               : "Master EQ, compressor and limiter"
-            : "Headphone EQ"
+            : "Speaker and headphone EQ"
         }
-        aria-label={main ? "Master EQ, compressor and limiter" : "Headphone EQ"}
-        popoverTarget={outputId}
+        aria-label={
+          main
+            ? "Master EQ, compressor and limiter"
+            : "Speaker and headphone EQ"
+        }
+        aria-haspopup="dialog"
         onClick={() => selectBus(value)}
       >
-        {main ? "Master" : "Phones"}
+        {main
+          ? "Master"
+          : s.audio.separate
+            ? "Phones"
+            : cueActive
+              ? "Cue"
+              : "Spk"}
         {main && bypass && <strong aria-label="Limiter off">!</strong>}
         {main && s.record?.[2] && <i aria-label="Recording master" />}
         <Icon name="settings" size={12} />
       </button>
     );
   };
+  const crossLocked = useLocked("mix.cross");
   const disabled = !!s.review || !!listening(s);
   const inUse = b.decks.findIndex(
-    (d) => d.playing && d.color !== 0 && d.owner && d.owner !== s.room?.role,
+    (d) => d.playing && d.color !== 0 && d.owner && !mayUse(d, s),
   );
-  const order: Side[] = layout.alphabetical
-    ? [0, 1, 2, 3]
-    : layout.mirror
-      ? [3, 1, 0, 2]
-      : [2, 0, 1, 3];
+  const order = mixerOrder(
+    useVisibleSides(),
+    layout.mirror,
+    layout.alphabetical,
+  );
   return (
     <section
       className={
@@ -236,18 +310,28 @@ export function Mixer({
       aria-label="Mixer"
       data-section="mixer"
       data-fx={b.fx}
-      data-labels={layout.values ? "full" : layout.knobLabels}
+      data-labels={
+        layout.values || (order.length === 2 && layout.knobLabels === "shared")
+          ? "full"
+          : layout.knobLabels
+      }
     >
       <div className="mixerColumns">
         {layout.mixer &&
           order
-            .slice(0, 2)
+            .slice(0, order.length / 2)
             .map((i) => (
               <Channel key={i} s={s} layout={layout} i={i} cue={cue} />
             ))}
-        <OutputPanel s={s} tab={bus} select={selectBus} />
+
         <section className="monitor">
-          <div className="master">
+          <div
+            className="master"
+            onClick={(event) => {
+              if ((event.target as Element).closest("button, .rotor")) return;
+              selectBus("master");
+            }}
+          >
             {outputLabel("master")}
             <Dial
               signal="master"
@@ -267,7 +351,11 @@ export function Mixer({
                   (reduction >= 0.05
                     ? "−" + reduction.toFixed(1) + " dB"
                     : "0 dB") +
-                  (lifting ? " · Upward boost · " + boostText : "")
+                  (lifting ? " · Boost · " + boostText : "") +
+                  (!bypass && b.output?.rider
+                    ? " · Auto gain · " +
+                      riderStatus(levels, b.output.rider_max)
+                    : "")
                 }
               >
                 <Reduction value={reduction} />
@@ -276,16 +364,13 @@ export function Mixer({
                   role="meter"
                   aria-label="Master upward boost"
                   aria-valuemin={0}
-                  aria-valuemax={24}
-                  aria-valuenow={boost}
+                  aria-valuemax={12}
+                  aria-valuenow={Math.min(12, boost)}
                   aria-valuetext={lifting ? boostText : "0 dB"}
                 >
                   <i
                     style={{
-                      transform:
-                        "scaleY(" +
-                        Math.max(0, Math.min(boost, 24 - reduction)) / 24 +
-                        ")",
+                      transform: "scaleY(" + Math.min(boost, 12) / 12 + ")",
                     }}
                   />
                 </div>
@@ -360,9 +445,21 @@ export function Mixer({
               {outputLabel("phones")}
               <Meter
                 horizontal
-                bus={s.audio.separate && !s.review ? "phones" : undefined}
-                v={s.audio.separate ? levels.phones : 0}
-                label="Headphone level"
+                bus={
+                  s.audio.running && !s.review
+                    ? cueActive
+                      ? "phones"
+                      : "master"
+                    : undefined
+                }
+                v={
+                  !s.audio.running
+                    ? 0
+                    : cueActive
+                      ? levels.phones
+                      : levels.master
+                }
+                label={cueActive ? "Cue level" : "Master feed to speakers"}
               />
               <Dial
                 name="Mix"
@@ -397,11 +494,12 @@ export function Mixer({
         </section>
         {layout.mixer &&
           order
-            .slice(2)
+            .slice(order.length / 2)
             .map((i) => (
               <Channel key={i} s={s} layout={layout} i={i} cue={cue} />
             ))}
         {layout.mixer &&
+          order.length > 2 &&
           layout.knobLabels === "shared" &&
           !layout.values &&
           (layout.gain || layout.eq || layout.color) &&
@@ -410,9 +508,9 @@ export function Mixer({
               {layout.gain && <span>Trim</span>}
               {layout.eq && (
                 <>
-                  <span>H</span>
-                  <span>M</span>
-                  <span>L</span>
+                  <span className="sharedBand">H</span>
+                  <span className="sharedBand">M</span>
+                  <span className="sharedBand">L</span>
                 </>
               )}
               {layout.color && <span>FX</span>}
@@ -422,37 +520,18 @@ export function Mixer({
       {(layout.cross || layout.color || layout.beatFx) && layout.mixer && (
         <div className="cross">
           {layout.color ? (
-            <label
-              className="fxSelector"
-              data-hint={
+            <ColorPicker
+              value={b.fx}
+              disabled={disabled || inUse >= 0}
+              hint={
                 inUse >= 0 && !disabled
                   ? "Deck " + letter(inUse) + " is using Color FX"
-                  : "Color FX · " + describe[b.fx]
+                  : "Color FX · " + colorHint(b.fx)
               }
-            >
-              <span>FX</span>
-              <select
-                aria-label="Color FX"
-                data-midi={"mix.fx" + (b.fx === "dub_echo" ? "dub" : b.fx)}
-                data-id="color-fx"
-                disabled={disabled || inUse >= 0}
-                value={b.fx}
-                onChange={(e) =>
-                  act(
-                    0,
-                    b.decks[0],
-                    "select_fx",
-                    effects.indexOf(e.target.value as ColorFx),
-                  )
-                }
-              >
-                {effects.map((key) => (
-                  <option value={key} key={key}>
-                    {fxNames[key]}
-                  </option>
-                ))}
-              </select>
-            </label>
+              onPick={(fx) =>
+                act(0, b.decks[0], "select_fx", effects.indexOf(fx))
+              }
+            />
           ) : layout.cross ? (
             <span className="smallLabel">Crossfader</span>
           ) : null}
@@ -474,7 +553,7 @@ export function Mixer({
                 type="button"
                 className="bare"
                 aria-label="Center crossfader"
-                disabled={disabled}
+                disabled={disabled || crossLocked}
                 data-midi="mix.center"
                 data-id="centerCross"
                 onClick={() => slide(0, b.decks[0], "cross", 0)}

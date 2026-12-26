@@ -1,0 +1,25 @@
+/* An agent touched this control: one outline, faded out. */
+.agentFlashes {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 40;
+}
+.agentFlashes i {
+  position: fixed;
+  border: 2px solid var(--flash, var(--accent));
+  border-radius: 3px;
+  box-shadow: 0 0 10px var(--flash, var(--accent));
+  animation: agentFlash 0.9s ease-out forwards;
+}
+.agentFlashes i.round {
+  border-radius: 50%;
+}
+@keyframes agentFlash {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}

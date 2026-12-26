@@ -86,7 +86,11 @@ impl Runner {
     pub fn active(&self) -> bool {
         self.active.is_some()
     }
-    pub fn cancel(&mut self, external: [bool; 4], mut send: impl FnMut([u8; 3]) -> Result<()>) {
+    pub fn cancel(
+        &mut self,
+        external: [bool; selecta_engine::DECKS],
+        mut send: impl FnMut([u8; 3]) -> Result<()>,
+    ) {
         if self.active.take().is_some() {
             self.report.state = State::Interrupted;
             for packet in RESET {
@@ -150,7 +154,7 @@ mod tests {
         assert!(run.tick(now, |_| anyhow::bail!("disconnected")).is_err());
         assert_eq!(run.report.samples, 0);
         let mut clear = Vec::new();
-        run.cancel([false, true, false, false], |p| {
+        run.cancel(std::array::from_fn(|i| i == 1), |p| {
             clear.push(p);
             Ok(())
         });

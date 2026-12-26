@@ -1,0 +1,359 @@
+/* Green means your friends hear you. Red stays with the audience mic. */
+:root {
+  --talk: #4fe08a;
+}
+[data-voice] {
+  display: flex;
+  border-radius: 50%;
+  flex: none;
+}
+[data-voice] .djAvatar {
+  transition: box-shadow 0.08s linear;
+}
+[data-voice][data-speaking] .djAvatar {
+  box-shadow:
+    0 0 0 2px #101820,
+    0 0 0 4px var(--talk);
+}
+.roomFaces [data-speaking] {
+  z-index: 2;
+}
+.roomFaces [data-speaking] .djAvatar {
+  box-shadow: 0 0 0 2px var(--talk);
+}
+/* Four faces, fewer in a narrow window. A hidden friend who speaks takes the
+   last place until they stop. */
+.roomFaces > span:nth-child(n + 5):not([data-speaking]),
+.roomFaces:has(> span:nth-child(n + 5)[data-speaking]) > span:nth-child(4),
+.roomFaces > span:nth-child(n + 5)[data-speaking] ~ span {
+  display: none;
+}
+.voiceBar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+.voiceBar button,
+header .voiceJoin {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  height: 26px;
+  padding: 0 8px;
+  white-space: nowrap;
+}
+.voiceTalk {
+  touch-action: none;
+  user-select: none;
+}
+.voiceTalk span {
+  /* Both words share one place, so the title bar never shifts. */
+  min-width: 5.4em;
+  text-align: center;
+}
+.voiceTalk .voiceLive,
+.voiceTalk[data-speaking] .voiceIdle {
+  display: none;
+}
+.voiceTalk[data-speaking] .voiceLive {
+  display: inline;
+}
+.voiceTalk[data-speaking] {
+  background: #12693a;
+  border-color: var(--talk);
+  color: #fff;
+}
+.voiceMute {
+  min-width: 5em;
+  justify-content: center;
+}
+button.voiceOff {
+  color: var(--amber);
+  border-color: color-mix(in srgb, var(--amber) 60%, transparent);
+}
+.voiceBar .voiceMore {
+  padding: 0 5px;
+}
+.voiceMenu {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  width: 330px;
+  padding: 12px;
+  background: #191f27;
+  color: var(--ink);
+  border: 1px solid #445363;
+  border-radius: 8px;
+  box-shadow: 0 8px 28px #0008;
+}
+.voiceMenu:popover-open {
+  display: grid;
+  gap: 10px;
+}
+.voiceMenu p {
+  margin: 0;
+}
+.voiceRow {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.voiceSlider {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.voiceSlider input {
+  flex: 1;
+  min-width: 70px;
+}
+.voiceSlider output {
+  min-width: 3.4em;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.voicePanel {
+  display: grid;
+  gap: 10px;
+  border-top: 1px solid var(--rule);
+  padding: 12px 0;
+}
+.voicePanel h3,
+.voicePanel p {
+  margin: 0;
+}
+.voicePanel small {
+  color: var(--muted);
+}
+.voicePerson {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.voicePerson .djAvatar,
+.voicePerson .djAvatar img {
+  width: 40px;
+  height: 40px;
+  flex-basis: 40px;
+}
+.voicePerson > div {
+  display: grid;
+  flex: 1;
+  min-width: 90px;
+}
+.voicePerson b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.voicePerson small.amber {
+  color: var(--amber);
+}
+.voicePerson .voiceSlider {
+  flex: 0 1 190px;
+}
+.voiceSheet {
+  display: grid;
+  gap: 16px;
+  width: min(540px, calc(100vw - 90px));
+}
+.voiceSheet p {
+  margin: 0;
+}
+.voiceSheet small {
+  color: var(--muted);
+}
+.voiceSheet fieldset,
+.voiceSheet details[open] {
+  display: grid;
+  gap: 10px;
+}
+.voiceSheet fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 12px 0 0;
+  border: 0;
+  border-top: 1px solid var(--rule);
+}
+.voiceSheet legend {
+  float: left;
+  padding: 0;
+  font-weight: 650;
+}
+.voiceSheet summary {
+  width: max-content;
+  color: var(--muted);
+  cursor: pointer;
+}
+.voiceSheet details > :not(summary) {
+  margin-top: 8px;
+}
+.voiceSheet .voiceWays {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.voiceSheet .voiceWays button {
+  display: grid;
+  gap: 2px;
+  justify-content: start;
+  justify-items: start;
+  height: auto;
+  padding: 9px 12px;
+  text-align: left;
+}
+.voiceWays button[aria-checked="true"] {
+  border-color: var(--accent);
+  background: #153738;
+}
+.voiceSheet .voicePick {
+  display: grid;
+  gap: 4px;
+  flex: 1;
+  min-width: 220px;
+}
+.voicePick select {
+  width: 100%;
+  min-width: 0;
+}
+.voicePick + button {
+  align-self: flex-end;
+}
+dialog .voiceCheck input[type] {
+  flex: none;
+  width: 16px;
+  margin: 0;
+}
+.voiceSheet .voiceCheck {
+  flex: none;
+}
+.voiceSheet .voiceCheck,
+.voicePanel .voiceSlider,
+.voiceSheet .voiceSlider {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  margin: 0;
+}
+.voiceSheet .voiceSlider input {
+  flex: 0 1 220px;
+  margin-left: auto;
+}
+/* Join stays in reach, however short the window. */
+.voiceEnd p {
+  flex: 1 0 100%;
+}
+.voiceEnd {
+  position: sticky;
+  bottom: -26px;
+  justify-content: flex-end;
+  margin-bottom: -26px;
+  padding: 12px 0 22px;
+  border-top: 1px solid var(--rule);
+  background: #1a2029;
+}
+.voiceMeter {
+  position: relative;
+  height: 12px;
+  border-radius: 6px;
+  background: #0c1219;
+  overflow: hidden;
+}
+.voiceMeter i {
+  position: absolute;
+  inset: 0;
+  clip-path: inset(0 calc(100% - var(--level, 0%)) 0 0);
+  background: #5b7488;
+  transition: clip-path 0.05s linear;
+}
+.voiceMeter[data-open] i {
+  background: var(--talk);
+}
+.voiceMeter b {
+  display: none;
+}
+.voiceMeter.marked b {
+  display: block;
+  position: absolute;
+  inset: 0 auto 0 var(--mark, 0%);
+  width: 2px;
+  background: #fff;
+}
+/* Keep Talk or Mute, and the arrow. The rest is in its menu. */
+@container title (max-width: 148rem) {
+  .voiceBar > .voiceTalk ~ .voiceMute,
+  .voiceBar > .voiceTalk svg {
+    display: none;
+  }
+  .voiceBar > .voiceTalk span {
+    min-width: 4.4em;
+  }
+  .voiceBar button,
+  header .voiceJoin {
+    padding: 0 5px;
+  }
+}
+/* The icons on the right give up their words for the call. */
+@container title (max-width: 170rem) {
+  header:has(.voiceBar) nav span,
+  header:has(.voiceBar, .voiceJoin) .roomLeader span,
+  header:has(.captureButton.recording):has(.voiceJoin) nav span {
+    display: none;
+  }
+}
+@container title (max-width: 137.5rem) {
+  .voiceJoin span {
+    display: none;
+  }
+}
+/* A restart would stop the recording. Help has the update too. */
+@container title (max-width: 205rem) {
+  header:has(.captureButton.recording):has(.voiceBar, .voiceJoin)
+    .updateButton {
+    display: none;
+  }
+}
+/* A call, a recording and the state of the visuals together. */
+@container title (max-width: 205rem) {
+  header:has(.captureButton.recording):has(.voiceBar):has(.visualsWord)
+    nav
+    span {
+    display: none;
+  }
+}
+@container title (max-width: 175rem) {
+  header:has(.visualsWord) .voiceBar {
+    > .voiceTalk ~ .voiceMute,
+    > .voiceTalk svg {
+      display: none;
+    }
+    > .voiceTalk span {
+      min-width: 4.4em;
+    }
+  }
+}
+/* The sign keeps its shape and colour, and the hint has the words. */
+@container title (max-width: 108rem) {
+  header:has(.voiceBar) .visualsWord em {
+    display: none;
+  }
+  header:has(.voiceBar):has(.visualsWord) {
+    & nav button.bare[data-id] {
+      padding-inline: 2px;
+    }
+    & button:is([data-id="capture"], [data-id="record-flag"]) {
+      padding-inline: 5px;
+    }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-voice] .djAvatar,
+  .voiceMeter i {
+    transition: none;
+  }
+}

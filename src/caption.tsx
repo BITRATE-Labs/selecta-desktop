@@ -1,6 +1,12 @@
+import { Friends } from "./friends";
+import { version as appVersion } from "../package.json";
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState, type MouseEvent, type ReactNode } from "react";
-import { complain, send, type Snapshot } from "./api";
+import { Avatar } from "./room-people";
+import { getVrdexProfile, showVrdexPictures } from "./vrdex-data";
+import { savedName, saveName } from "./name-step";
+import { djName, nameLimit } from "./shell-rules";
+import { complain, send, type Room, type Snapshot } from "./api";
 import { Logo, Pop } from "./widgets";
 import { restartWarning, updateButton } from "./shell-rules";
 import type { UpdateState } from "./updates";
@@ -39,7 +45,7 @@ function UpdateButton({
   const g = room?.group;
   const warning = restartWarning(
     s.view.board.decks.some((d) => d.playing),
-    !!s.record,
+    !!s.record && !s.recordings?.automatic,
     !room
       ? "solo"
       : g?.timing.leader === room.role && g.people.length > 1
@@ -107,6 +113,24 @@ export function Caption({
   update?: UpdateState;
   openUpdates: () => void;
 }) {
+  const group = s.room?.group;
+  const title =
+    group && !group.ended
+      ? group.settings?.listing ||
+        group.people.find((p) => p.access === "owner")?.name ||
+        "B2B room"
+      : "";
+  useEffect(() => {
+    const old = document.title;
+    if (title) document.title = title + " | Selecta";
+    if ("__TAURI_INTERNALS__" in window && title)
+      void invoke("caption", { action: { roomTitle: title } }).catch(complain);
+    return () => {
+      document.title = old;
+      if ("__TAURI_INTERNALS__" in window && title)
+        void invoke("caption", { action: { roomTitle: "" } }).catch(complain);
+    };
+  }, [title]);
   const [maximized, setMaximized] = useState(false);
   useEffect(() => {
     let query = 0;
@@ -117,6 +141,20 @@ export function Caption({
       }, complain);
     };
     const altSpace = (e: KeyboardEvent) => {
+      // The desktop title bar has its own menu. Keep left Alt from
+      // activating the host menu, leaving AltGr and chord events alone.
+      if (
+        e.code === "AltLeft" &&
+        e.key === "Alt" &&
+        !e.ctrlKey &&
+        !e.shiftKey &&
+        !e.metaKey &&
+        !e.isComposing &&
+        "__TAURI_INTERNALS__" in window
+      ) {
+        e.preventDefault();
+        return;
+      }
       if (e.altKey && e.code === "Space" && !e.ctrlKey && !e.metaKey) {
         e.preventDefault();
         e.stopPropagation();
@@ -156,11 +194,11 @@ export function Caption({
             request("contextMenu");
           }}
         >
-          <Logo />
+          <Logo levels={s.view.levels} />
         </button>
         <strong data-drag>
           Selecta
-          {update && <small data-drag>{update.current.app}</small>}
+          <small data-drag>{appVersion}</small>
         </strong>
       </div>
       {children}
@@ -205,5 +243,131 @@ export function Caption({
         </button>
       </div>
     </header>
+  );
+}
+
+function identity() {
+  return {
+    name: savedName(),
+    profile: getVrdexProfile() ?? undefined,
+    pictures: showVrdexPictures(),
+  };
+}
+export function ProfileControl({
+  room,
+  openProfile,
+  openSettings,
+}: {
+  room?: Room;
+  openProfile: () => void;
+  openSettings: () => void;
+}) {
+  const [local, refresh] = useState(identity);
+  const [draft, edit] = useState(local.name);
+  useEffect(() => {
+    const update = () => refresh(identity());
+    window.addEventListener("selecta-profile", update);
+    window.addEventListener("storage", update);
+    return () => {
+      window.removeEventListener("selecta-profile", update);
+      window.removeEventListener("storage", update);
+    };
+  }, []);
+  const group = room?.group;
+  const me = group?.people.find((p) => p.role === room?.role);
+  const name = me?.name || local.name || "DJ";
+  const title =
+    group && !group.ended
+      ? group.settings?.listing ||
+        group.people.find((p) => p.access === "owner")?.name ||
+        "B2B room"
+      : "";
+  const close = () => document.getElementById("dj-profile")?.hidePopover();
+  return (
+    <div className="grow captionSpace">
+      <span className="profileDrag" data-drag />
+      <button
+        className="bare profileButton"
+        aria-label={"DJ profile, " + name}
+        data-hint="DJ profile and settings"
+        popoverTarget="dj-profile"
+        onClick={(e) => {
+          edit(local.name || me?.name || "");
+          const r = e.currentTarget.getBoundingClientRect();
+          const p = document.getElementById("dj-profile")!;
+          p.style.left =
+            Math.max(
+              6,
+              Math.min(window.innerWidth - 272, r.left + r.width / 2 - 132),
+            ) + "px";
+          p.style.top = r.bottom + 6 + "px";
+        }}
+      >
+        <Avatar
+          key={String(local.pictures)}
+          person={{ role: room?.role ?? "solo", name, profile: local.profile }}
+        />
+        <span className="profileName" data-hint-clip>
+          {name}
+        </span>
+      </button>
+      {title && title !== name && (
+        <span className="roomCaption" data-drag data-hint-clip>
+          {title}
+        </span>
+      )}
+      <span className="profileDrag" data-drag />
+      <div id="dj-profile" popover="auto" className="profileMenu">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            const next = djName(draft);
+            if (next) {
+              saveName(next);
+              close();
+            }
+          }}
+        >
+          <label>
+            {me ? "DJ name for your next room" : "DJ name"}
+            <input
+              maxLength={nameLimit}
+              value={draft}
+              onChange={(e) => edit(e.target.value)}
+            />
+          </label>
+          <button
+            type="submit"
+            disabled={!djName(draft) || djName(draft) === local.name}
+          >
+            Save
+          </button>
+        </form>
+        {title && <div className="profileRoom">Room · {title}</div>}
+        {import.meta.env.VITE_SELECTA_FRIENDS === "true" && (
+          <Friends room={room} name={local.name} closeMenu={close} />
+        )}
+        {"__TAURI_INTERNALS__" in window && (
+          <button
+            className="bare"
+            onClick={() => {
+              close();
+              openProfile();
+            }}
+          >
+            VRDex profile…
+          </button>
+        )}
+        <button
+          className="bare"
+          onClick={() => {
+            close();
+            openSettings();
+          }}
+        >
+          Settings…
+        </button>
+      </div>
+    </div>
   );
 }

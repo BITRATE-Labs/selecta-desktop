@@ -61,6 +61,12 @@ def main():
     parser.add_argument("root", type=Path)
     parser.add_argument("previous", type=Path)
     parser.add_argument("current", type=Path, nargs="?", default=Path(APP_PATH))
+    parser.add_argument(
+        "--skip",
+        nargs="*",
+        default=[],
+        help="cases whose first half the older app can't finish. 0.7.12 can't do collection, where Tests/libraries.py takes an older app instead, or flx10-plus",
+    )
     args = parser.parse_args()
     root = args.root.resolve()
     prior = args.previous / "Selecta.exe"
@@ -76,6 +82,9 @@ def main():
         ("flx10", "flx10", "flx10-resume"),
         ("flx10-plus", "flx10-plus", "flx10-restart"),
     ]:
+        if name in args.skip:
+            print("SKIP", name, flush=True)
+            continue
         profile = root / name
         profile.mkdir()
         before = run(prior, profile, first)

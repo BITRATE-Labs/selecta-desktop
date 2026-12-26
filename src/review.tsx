@@ -1,6 +1,7 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { firstAfter } from "./transport-view";
 import { useReplayScrub } from "./replay-scrub";
+import { fxDestination, laneCount } from "./deck-coverage";
 import {
   type Snapshot,
   type Side,
@@ -24,20 +25,15 @@ import {
 } from "./api";
 import { Icon } from "./icons";
 import { Pop } from "./widgets";
+import { SetEditor } from "./set-editor";
+import { initialSet, readSets, saveSet } from "./set-history";
+import { detectDoubles, mainSet } from "./set-analysis";
 import { Tracklist } from "./tracklist";
 import { ClipEditor } from "./clip-editor";
 import { beatNames, lengths } from "./controller";
 import { partNames } from "./track-parts";
 import { hits, padEffects, keyboardNotes } from "./music";
 import { type Layout } from "./layout";
-const destination = (n: number) =>
-  n === 4
-    ? "Master"
-    : n === 5
-      ? "Sampler"
-      : n === 6
-        ? "Mic"
-        : "Deck " + letter(n);
 const partGain = (op: string) =>
   op === "high"
     ? "Vocal"
@@ -75,9 +71,7 @@ function describeMove(e: Event, notes: Review["notes"], partEq = e.partEq) {
   const paired = e.change.partner && !["split", "copy_deck"].includes(k);
   const deck =
     prefix +
-    (paired
-      ? letter(side & 1) + " + " + letter((side & 1) + 2)
-      : letter(side)) +
+    (paired ? letter(side & ~2) + " + " + letter(side | 2) : letter(side)) +
     " ";
   const signed = (n: number) => (n > 0 ? "+" : "") + n;
   const slot = Math.abs(value) - 1;
@@ -92,15 +86,26 @@ function describeMove(e: Event, notes: Review["notes"], partEq = e.partEq) {
     case "fx_parts":
       return prefix + "Deck FX · " + partNames(value);
     case "split":
-      return deck + "moved " + partNames(value) + " → " + letter(side ^ 2);
+      return (
+        deck +
+        "moved " +
+        partNames(value) +
+        " → " +
+        letter(e.change.destination ?? side ^ 2)
+      );
     case "copy_deck":
-      return deck + "copied → " + letter(side ^ 1) + " · paused";
+      return (
+        deck +
+        "copied → " +
+        letter(e.change.destination ?? side ^ 1) +
+        " · paused"
+      );
     case "beat_on":
       return prefix + "Beat FX " + (value ? "on" : "off");
     case "beat_select":
       return prefix + "Beat FX · " + beatNames[value];
     case "beat_target":
-      return prefix + "Beat FX → " + destination(value);
+      return prefix + "Beat FX → " + fxDestination(value, sides.length);
     case "beat_time":
       return prefix + "Beat FX · " + lengths[value] + " beat";
     case "beat_depth":
@@ -195,12 +200,53 @@ export function Timeline({
     { sound, displayed, row, last } = r.inspect;
   const [filter, choose] = useState("all");
   const [busy, set] = useState(false);
+  const [editingSet, editSet] = useState(false);
+  const [range, saveRange] = useState(() => {
+    try {
+      return initialSet(meta, readSets());
+    } catch {
+      return initialSet(meta, []);
+    }
+  });
   const [sharing, share] = useState(false);
   const [clipAt, cut] = useState<number>();
   const label = (e: Event, partEq = e.partEq) =>
     describeMove(e, meta.notes, partEq);
   const total = meta.info.frames;
-  const { line, slider, time } = useReplayScrub(r, total);
+  const { line, slider, time, chart } = useReplayScrub(r, total);
+  const [trim, setTrim] = useState<{ start: number; end: number }>();
+  const visible = trim ?? range;
+  const trimmed = range.start !== 0 || range.end !== total;
+  useEffect(() => {
+    if (!total) return;
+    void issue("review_range", {
+      key: r.key,
+      start: range.start,
+      end: range.end,
+      focus:
+        trimmed &&
+        (meta.favorite == null ||
+          meta.favorite < range.start ||
+          meta.favorite >= range.end),
+    });
+  }, [r.key, range.start, range.end, total, trimmed, meta.favorite]);
+  function applyTrim() {
+    if (!trim) return;
+    const next = { ...range, ...trim };
+    try {
+      saveSet(
+        meta.name,
+        next,
+        detectDoubles(meta.passages, next, next.minimum),
+        localStorage,
+        meta.passages,
+      );
+      saveRange(next);
+      setTrim(undefined);
+    } catch (e) {
+      complain(e);
+    }
+  }
   const [edit, pick] = useState("");
   const [points, mark] = useState(meta.moments);
   const [draft, writing] = useState<{ at: number; note: string } | null>(null);
@@ -215,6 +261,17 @@ export function Timeline({
   const title = (id: string) => name(id) + " · " + id.slice(0, 8);
   const [side, select] = useState<Side>(() =>
     meta.passages.some((p) => p.side === 1) ? 1 : (meta.passages[0]?.side ?? 0),
+  );
+  const lanes = useMemo(
+    () =>
+      sides.slice(
+        0,
+        laneCount(
+          4,
+          meta.passages.map((p) => p.side),
+        ),
+      ),
+    [meta.passages],
   );
   const { clicks, edits, audible } = useMemo(() => {
     const clicks = meta.passages.filter((p) => p.side === side);
@@ -288,7 +345,7 @@ export function Timeline({
     <section className="timeline">
       <div className="reviewLine">
         <div>
-          <h2>{timeLabel(meta.name)}</h2>
+          <h2>{timeLabel(meta.name, meta.info.started)}</h2>
           <small>
             Offline review
             {meta.info.actor !== "solo" && (
@@ -320,7 +377,7 @@ export function Timeline({
           <strong>
             <span ref={time} data-id="replay-clock" /> / {clock(total, true)}
           </strong>
-          <small className="scrubHint">Release to seek</small>
+          <small className="scrubHint">Hold 1s to preview</small>
           <small>
             {displayed
               ? "Controls shown at " + clock(displayed.at, true)
@@ -333,6 +390,23 @@ export function Timeline({
         </button>
         <button data-id="notes" onClick={() => editNote(r.cursor)}>
           <Icon name="note" size={15} /> Notes
+        </button>
+        <button
+          disabled={!total}
+          aria-pressed={!!trim}
+          className={trim ? "on" : ""}
+          onClick={() =>
+            setTrim(trim ? undefined : { start: range.start, end: range.end })
+          }
+        >
+          Trim
+        </button>
+        <button
+          data-id="edit-set"
+          disabled={!total}
+          onClick={() => editSet(true)}
+        >
+          Edit set
         </button>
         <button
           data-id="tracklist"
@@ -362,8 +436,23 @@ export function Timeline({
           close={() => cut(undefined)}
         />
       )}
+      {editingSet && (
+        <SetEditor
+          meta={meta}
+          songs={songs}
+          initial={{ ...range, ...trim }}
+          close={() => editSet(false)}
+          saved={(next, tracklist) => {
+            setTrim(undefined);
+            saveRange(next);
+            editSet(false);
+            share(tracklist);
+          }}
+        />
+      )}
       {sharing && (
         <Tracklist
+          range={range.start || range.end !== total ? range : undefined}
           key={meta.name}
           meta={meta}
           songs={songs}
@@ -480,9 +569,71 @@ export function Timeline({
           Measurements are available below.
         </p>
       )}
+      {(trim || trimmed) && (
+        <div className="reviewTrim">
+          <strong>Set · {clock(visible.end - visible.start, true)}</strong>
+          <button onClick={() => goto(visible.start)}>
+            In {clock(visible.start, true)}
+          </button>
+          {trim && (
+            <button
+              disabled={r.cursor >= trim.end}
+              onClick={() =>
+                setTrim({
+                  ...trim,
+                  start: slider.current?.valueAsNumber ?? r.cursor,
+                })
+              }
+            >
+              Set start here
+            </button>
+          )}
+          <button
+            onClick={() =>
+              goto(Math.max(visible.start, visible.end - 5 * 48000))
+            }
+            data-hint="Jump to the last five seconds"
+          >
+            Out {clock(visible.end, true)}
+          </button>
+          {trim && (
+            <>
+              <button
+                disabled={r.cursor <= trim.start}
+                onClick={() =>
+                  setTrim({
+                    ...trim,
+                    end: slider.current?.valueAsNumber ?? r.cursor,
+                  })
+                }
+              >
+                Set end here
+              </button>
+              <button
+                disabled={!meta.passages.length}
+                data-hint="Keep the longest stretch of mixing. A minute without a deck on master separates sets."
+                onClick={() => setTrim(mainSet(meta.passages, total))}
+              >
+                Main set
+              </button>
+              <button onClick={() => setTrim({ start: 0, end: total })}>
+                Full recording
+              </button>
+              <button onClick={() => setTrim(undefined)}>Cancel</button>
+              <button
+                className="primary"
+                disabled={trim.start >= trim.end}
+                onClick={applyTrim}
+              >
+                Save trim
+              </button>
+            </>
+          )}
+        </div>
+      )}
       <div className="scrub">
         <div className="laneLabels">
-          {sides.map((i) => (
+          {lanes.map((i) => (
             <b className={cssSide(i)} key={i}>
               {letter(i)}
             </b>
@@ -490,10 +641,8 @@ export function Timeline({
         </div>
         <div
           className="lanes"
-          onClick={(e) => {
-            const box = e.currentTarget.getBoundingClientRect();
-            goto(Math.floor(((e.clientX - box.x) * total) / box.width));
-          }}
+          style={{ height: lanes.length * 10 }}
+          ref={chart}
         >
           {meta.passages.map((p, i) => (
             <span
@@ -508,9 +657,33 @@ export function Timeline({
                 clock(p.end, true)
               }
               className={cssSide(p.side)}
-              style={{ left: pct(p.start), width: pct(p.end - p.start) }}
+              style={{
+                left: pct(p.start),
+                width: pct(p.end - p.start),
+                top: 1 + p.side * 10,
+              }}
             />
           ))}
+          {visible.start > 0 && (
+            <div
+              className="outsideSet"
+              style={{
+                left: 0,
+                width: pct(visible.start),
+                borderRightWidth: 2,
+              }}
+            />
+          )}
+          {visible.end < total && (
+            <div
+              className="outsideSet"
+              style={{
+                right: 0,
+                width: pct(total - visible.end),
+                borderLeftWidth: 2,
+              }}
+            />
+          )}
           {points.map((m) => (
             <button
               key={m.at}
@@ -562,7 +735,7 @@ export function Timeline({
       </div>
       <div className="passages">
         <div className="joined">
-          {sides.map((i) => (
+          {lanes.map((i) => (
             <button
               data-id={"entries" + i}
               key={i}
@@ -625,7 +798,7 @@ export function Timeline({
                   " · " +
                     beatNames[sound.beat_fx.effect] +
                     " → " +
-                    destination(sound.beat_fx.target)}
+                    fxDestination(sound.beat_fx.target, sides.length)}
                 {(sound.beat_fx?.parts ?? 7) !== 7 &&
                   " · Deck FX on " + partNames(sound.beat_fx!.parts!)}
                 {!!row.levels.sampler && " · Sampler " + db(row.levels.sampler)}

@@ -9,7 +9,7 @@
   const stringify = JSON.stringify;
   const key = __INVOKE_KEY__;
   Object.defineProperty(window, "selectaImportFiles", {
-    value(files, ticket) {
+    value(files, ticket, playlist = false) {
       const { transformCallback, unregisterCallback } = window.__TAURI_INTERNALS__;
       return new Promise((resolve, reject) => {
         const callback = transformCallback(result => {
@@ -25,7 +25,7 @@
             cmd: "request",
             callback,
             error,
-            payload: { req: { cmd: "drop_files", ticket } },
+            payload: { req: { cmd: "drop_files", ticket, playlist } },
             __TAURI_INVOKE_KEY__: key,
           }), files);
         } catch {

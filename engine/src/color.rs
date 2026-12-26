@@ -9,8 +9,8 @@ use std::f32::consts::{FRAC_1_SQRT_2, PI};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ColorFx {
-    Off,
     #[default]
+    Off,
     Filter,
     Space,
     DubEcho,
