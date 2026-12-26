@@ -22,7 +22,7 @@ pub(super) struct Manifest {
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Row {
+pub(in crate::desk) struct Row {
     pub id: String,
     pub title: String,
     pub artist: String,
@@ -35,13 +35,51 @@ pub(super) struct Row {
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Analysis {
+pub(in crate::desk) struct Analysis {
     pub marks: Marks,
     pub has_grid: bool,
     pub tagged: bool,
     pub notes: shared::Notes,
 }
 impl Analysis {
+    /// Drop or shorten what doesn't fit the decoded file. A linked library
+    /// can hold an outro loop that ends just past it. The audio is still good.
+    pub(super) fn fit(&mut self, frames: usize) {
+        let len = frames as u64;
+        let inside = |at: f64| (0.0..frames as f64).contains(&at);
+        let marks = &mut self.marks;
+        if !inside(marks.grid) {
+            (marks.grid, self.has_grid) = (0., false);
+        }
+        for at in [&mut marks.cue, &mut marks.drop] {
+            if !inside(*at) {
+                *at = 0.;
+            }
+        }
+        if marks.validate(frames).is_err() {
+            *marks = Marks::default();
+            (self.has_grid, self.tagged) = (false, false);
+        }
+        let notes = &mut self.notes;
+        notes.cues.retain_mut(|cue| {
+            cue.end = cue.end.map(|end| end.min(len));
+            cue.at < len
+                && cue.end.is_none_or(|end| end > cue.at)
+                && cue.slot.is_none_or(|slot| slot < 16)
+        });
+        notes.cues.truncate(4096);
+        if let Some(edits) = &mut notes.phrases {
+            edits.retain(|edit| edit.validate(len).is_ok());
+            edits.truncate(4096);
+        }
+        notes.primary_drop = notes.primary_drop.filter(|at| *at < len);
+        let edits = notes.phrases.as_deref().unwrap_or_default();
+        notes.phrase_anchor = notes.phrase_anchor.filter(|at| {
+            edits
+                .iter()
+                .any(|edit| edit.replacement.is_some_and(|p| p.at == *at))
+        });
+    }
     pub(super) fn validate(&self, frames: usize) -> Result<()> {
         self.marks.validate(frames)?;
         let len = frames as u64;
@@ -249,9 +287,13 @@ pub(super) fn extract(path: &Path, expected: &Manifest, target: &Path) -> Result
     Ok(entries)
 }
 
-pub(super) fn apply_analysis(entry: &mut Entry, row: &Row) -> Result<()> {
-    ensure!(entry.id.to_string() == row.id, "Different audio recording");
+pub(in crate::desk) fn apply_analysis(entry: &mut Entry, row: &Row) -> Result<()> {
     let frames = verified_frames_while(entry, &|| true)?;
+    apply_verified(entry, row, frames)
+}
+/// `frames` is the length of the decoded, verified file.
+pub(super) fn apply_verified(entry: &mut Entry, row: &Row, frames: usize) -> Result<()> {
+    ensure!(entry.id.to_string() == row.id, "Different audio recording");
     if let Some(a) = &row.analysis {
         a.validate(frames)?;
         entry.marks = a.marks;
@@ -266,11 +308,12 @@ pub(super) fn apply_analysis(entry: &mut Entry, row: &Row) -> Result<()> {
     Ok(())
 }
 
-fn analysis_for(c: &Catalog, entry: &Entry) -> Analysis {
+/// `linked` holds cues of a linked row that isn't in the library yet.
+pub(super) fn analysis_for(c: &Catalog, entry: &Entry, linked: &[Cue]) -> Analysis {
     let mut notes = c.local.get(&entry.id).cloned().unwrap_or_default();
     // Portable cues contain the effective points, without source file paths
     // or hidden points from a linked application.
-    for cue in c.imported(entry.id) {
+    for cue in c.imported(entry.id).chain(linked) {
         if !notes.hidden.contains(&cue.key)
             && !notes
                 .cues
@@ -405,7 +448,7 @@ impl Desk {
                         key: track.key.clone(),
                         bpm: (track.tagged || track.has_grid).then_some(track.marks.bpm),
                         audio: None,
-                        analysis: analysis.then(|| analysis_for(c, track)),
+                        analysis: analysis.then(|| analysis_for(c, track, &[])),
                     }
                 } else {
                     let lookup = |field: &str| {

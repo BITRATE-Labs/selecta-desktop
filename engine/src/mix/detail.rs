@@ -279,6 +279,8 @@ pub struct WaveRegion {
     pub gain: [f32; 3],
 }
 impl WaveRegion {
+    /// Four bytes per bin as in `Clip::peaks`, and after all of those two
+    /// bytes per bin as in `Clip::swings`.
     pub fn measure(&self, c: &Clip) -> Result<Vec<u8>> {
         ensure!(
             self.id == c.id
@@ -325,9 +327,11 @@ impl WaveRegion {
                 s
             })
             .collect::<Vec<_>>();
-        Ok(Clip::bands(&data, stride, &|| true)?
+        let mut out = Clip::bands(&data, stride, &|| true)?
             .as_flattened()
-            .to_vec())
+            .to_vec();
+        out.extend(Clip::swings(&data, stride).as_flattened());
+        Ok(out)
     }
 }
 
@@ -359,7 +363,19 @@ mod tests {
         q.mask = 16;
         assert_ne!(q.measure(&c).unwrap(), bass);
         q.gain = [1., 1., 0.];
-        assert!(q.measure(&c).unwrap().iter().all(|&x| x == 0));
+        let silent = q.measure(&c).unwrap();
+        assert_eq!(silent.len(), 6 * q.count);
+        assert!(silent[..4 * q.count].iter().all(|&x| x == 0));
+        assert!(silent[4 * q.count..].iter().all(|&x| x == 128));
+        // Every part together has the swings of the track itself.
+        q.mask = 7;
+        q.gain = [1.; 3];
+        let whole = q.measure(&c).unwrap();
+        assert_eq!(whole[4 * q.count..], *c.swings[..q.count].as_flattened());
+        // A part has its own, on the same scale: 0.5 of sound and 0.03 of vocal.
+        q.mask = 2;
+        let part = q.measure(&c).unwrap()[4 * q.count];
+        assert_eq!((whole[4 * q.count], part), (218, 150));
     }
     #[test]
     fn vocal_strips_merge_across_ready_regions_and_skip_leakage() {
@@ -414,9 +430,10 @@ mod tests {
             count: 32,
             gain: [1.; 3],
         };
-        assert!(q.measure(&c).unwrap().iter().all(|v| *v == 0));
+        assert!(q.measure(&c).unwrap()[..128].iter().all(|v| *v == 0));
         q.mask = 1;
-        assert!(q.measure(&c).unwrap().chunks(4).all(|v| v[0] == 128));
+        let drums = q.measure(&c).unwrap();
+        assert!(drums[..128].chunks(4).all(|v| v[0] == 128));
     }
     #[test]
     fn room_input_requires_all_context_and_pads_only_track_edges() {

@@ -31,7 +31,7 @@ await build({
  await ctx.audioWorklet.addModule("/source.js");
  const node=new AudioWorkletNode(ctx,"source",{numberOfInputs:0,numberOfOutputs:3,outputChannelCount:[2,2,2]});
  node.connect(ctx.destination);
- installRecorder(ctx,node);
+ installRecorder(ctx,node,async()=>{});
  createRoot(document.querySelector("#root")).render(<window.selectaRecorder/>);
 `,
     loader: "tsx",

@@ -10,7 +10,7 @@ import {
 } from "./sample-grid";
 import "./clip-editor.css";
 
-type Recording = Sound & { focus: number };
+type Recording = Sound & { focus: number; started?: number | null };
 type Output = { path: string; frames: number; attenuation: number };
 type Props = { name?: string; at?: number; s: Snapshot; close: () => void };
 const stop = (id: string) => send("clip_stop", { id }).catch(() => {});
@@ -84,8 +84,7 @@ export function ClipEditor({ name, at, s, close }: Props) {
   const previewAllowed =
     !!s.review ||
     s.audio.separate ||
-    (!s.record &&
-      (!s.room || s.room.role === "solo") &&
+    ((!s.room || s.room.role === "solo") &&
       !s.view.board.decks.some((d) => d.playing));
   function changed() {
     if (playing && source) {
@@ -140,7 +139,7 @@ export function ClipEditor({ name, at, s, close }: Props) {
       work("");
     }
   }
-  const when = source ? timeLabel(source.title) : "";
+  const when = source ? timeLabel(source.title, source.started) : "";
   return (
     <Pop title="Clip recording" close={busy ? () => {} : close}>
       <div

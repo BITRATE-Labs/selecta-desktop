@@ -14,6 +14,31 @@ export function readTable(markdown: string) {
   return rows;
 }
 
+/** Every command the desktop answers, from the sources of `desk.rs` and `main.rs`. */
+export function desktopCommands(desk: string, main: string) {
+  const names = new Set<string>();
+  // Desk::command's match arms: `"a" | "b" if guard =>`, over several lines.
+  const body = desk.slice(
+    desk.indexOf("match cmd {"),
+    desk.indexOf('_ => return Err(anyhow!("Unknown operation"))'),
+  );
+  for (const m of body.matchAll(
+    /^\s+\|?\s*("[a-z_]+"(?:\s*\|\s*"[a-z_]+")*)\s*(?:\||if\b|=>)/gm,
+  ))
+    for (const n of m[1].matchAll(/"([a-z_]+)"/g)) names.add(n[1]);
+  // A guard such as `if self.qa == "friend"` is not a command.
+  names.delete("friend");
+  // main.rs: direct Tauri commands and the requests it answers itself.
+  const handler = /generate_handler!\[([^\]]+)\]/.exec(main)![1];
+  for (const n of handler.split(","))
+    names.add(n.trim().replace("caption::", ""));
+  names.delete("request");
+  for (const m of main.matchAll(/req\["cmd"\] == "([a-z_]+)"/g))
+    names.add(m[1]);
+  for (const m of main.matchAll(/Some\("(qa_[a-z_]+)"\)/g)) names.add(m[1]);
+  return names;
+}
+
 /** `| \`menu item\` | \`command\` |` rows: what each menu item leads to. */
 export function readMenu(markdown: string) {
   const items = new Map<string, string>();

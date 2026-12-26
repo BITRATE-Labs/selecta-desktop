@@ -96,10 +96,17 @@ impl Store {
         release.verify(&dest).ok()?;
         Some((release, dest))
     }
-    pub fn next(&self, installed: &Version) -> Option<PathBuf> {
-        let active = self
-            .inspect(ACTIVE, installed)
-            .or_else(|| self.inspect(PRIOR, installed));
+    fn active(&self, installed: &Version) -> Option<(Release, PathBuf)> {
+        self.inspect(ACTIVE, installed)
+            .or_else(|| self.inspect(PRIOR, installed))
+    }
+    /// The version to open. The tray never spends a waiting update's one boot
+    /// attempt, because it has no window to prove. The next window does.
+    pub fn next(&self, installed: &Version, tray: bool) -> Option<PathBuf> {
+        let active = self.active(installed);
+        if tray {
+            return active.map(|v| v.1);
+        }
         let floor = active
             .as_ref()
             .map_or_else(|| installed.clone(), |v| v.0.version());
@@ -157,23 +164,48 @@ pub(crate) fn launch(dir: &Path) -> Result<Launch> {
     let store = Store::new(base, key);
     if base != dir {
         store.installed(dir, &Build::default())?;
-    } else if let Some(next) = store.next(&Version::parse(selecta_room::version::APP)?)
-        && spawn_with_invite(&next, crate::invite::argument()?).is_ok()
+    } else if let Some(next) = store.next(
+        &Version::parse(selecta_room::version::APP)?,
+        crate::tray::requested(&std::env::args_os().collect::<Vec<_>>()),
+    ) && spawn_with_invite(&next, crate::invite::argument()?, true).is_ok()
     {
         return Ok(Launch::Forwarded);
     }
     Ok(Launch::Local(selecta_room::version::data_dir(base)))
 }
 pub(super) fn spawn(dir: &Path) -> std::io::Result<()> {
-    spawn_with_invite(dir, None)
+    spawn_with_invite(dir, None, false)
 }
-fn spawn_with_invite(dir: &Path, code: Option<String>) -> std::io::Result<()> {
-    let mut command = std::process::Command::new(dir.join("Selecta.exe"));
+/// Open the window through the original launcher, which finds a waiting update.
+pub(crate) fn open_window(dir: &Path) -> std::io::Result<()> {
+    spawn(selecta_room::version::portable_base(dir))
+}
+/// Start this same version in the tray. A launcher from before tray mode
+/// drops `--tray` and would open a window with sound, so do not go through it.
+pub(crate) fn open_tray(dir: &Path) -> std::io::Result<()> {
+    start(command(dir).arg("--tray"), dir)
+}
+fn command(dir: &Path) -> std::process::Command {
+    std::process::Command::new(dir.join("Selecta.exe"))
+}
+/// `forward` passes `--agent-access` or `--tray` on to the staged version,
+/// which checks it.
+fn spawn_with_invite(dir: &Path, code: Option<String>, forward: bool) -> std::io::Result<()> {
+    let mut command = command(dir);
     if let Some(code) = code {
         command
             .arg("--invite")
             .arg(format!("selecta://join/{code}"));
+    } else if forward
+        && std::env::args_os()
+            .nth(1)
+            .is_some_and(|a| a == "--agent-access" || a == "--tray")
+    {
+        command.args(std::env::args_os().skip(1));
     }
+    start(&mut command, dir)
+}
+fn start(command: &mut std::process::Command, dir: &Path) -> std::io::Result<()> {
     command.current_dir(dir);
     #[cfg(windows)]
     {

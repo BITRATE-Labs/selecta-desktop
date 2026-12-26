@@ -120,6 +120,7 @@ test("Shift bypasses marker snapping and blank detail clicks stay inert", () => 
 
 test("deck and preview share cue overrides, art and delayed bass pips", () => {
   const art = { icon: "star", ink: "red" };
+  const imported = { icon: "mark", ink: "sky" };
   const edits = {
     cues: [{ at: 40, slot: 0, key: "mine" }],
     styles: { mine: art },
@@ -128,7 +129,7 @@ test("deck and preview share cue overrides, art and delayed bass pips", () => {
   const source = {
     cues: [
       { at: 10, key: "removed" },
-      { at: 20, key: "memory" },
+      { at: 20, key: "memory", art: imported },
       { at: 30, key: "old", slot: 0 },
     ],
   };
@@ -140,7 +141,11 @@ test("deck and preview share cue overrides, art and delayed bass pips", () => {
       [40, true],
     ],
   );
+  assert.equal(points[0].art, imported);
   assert.equal(points[1].art, art);
+  // The DJ's own look replaces the one that came with the cue.
+  edits.styles.memory = art;
+  assert.equal(wavePoints(edits, source)[0].art, art);
   assert.equal(lane.sections[1].bass_at, 22000);
 });
 

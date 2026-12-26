@@ -574,6 +574,12 @@ pub(crate) struct Processors {
     phones: Limiter,
 }
 impl Processors {
+    pub(super) fn measure_from(&mut self, frame: u64) {
+        self.heard.program = Program {
+            samples: (frame % u64::from(WINDOW)) as u32,
+            ..Program::default()
+        };
+    }
     // Never retain the private cue filter or its preceding stereo samples in the timeline.
     pub(super) fn checkpoint(self) -> Self {
         Self {

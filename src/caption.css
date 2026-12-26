@@ -1,4 +1,6 @@
 /* One Windows caption, with an uninterrupted drag area between the commands. */
+/* Widths of the title bar are in rem (10 px at normal text), so larger text
+   gives way just as a narrower window does. */
 main header {
   padding-inline: 0;
   container: title / inline-size;
@@ -117,12 +119,12 @@ header .windowTools {
   width: 12px;
   height: 12px;
 }
-@container title (max-width: 1375px) {
+@container title (max-width: 137.5rem) {
   header nav span {
     display: none;
   }
 }
-@container title (max-width: 1210px) {
+@container title (max-width: 121rem) {
   header .windowTools button {
     width: 39px;
   }
@@ -130,7 +132,7 @@ header .windowTools {
     padding-inline: 6px;
   }
 }
-@container title (max-width: 1080px) {
+@container title (max-width: 108rem) {
   header nav button.bare {
     min-width: 28px;
     padding-inline: 4px;
@@ -199,7 +201,7 @@ header .playRequest {
   padding: 0 3px 0 26px;
   font-size: 1.15rem;
 }
-@container title (max-width: 1375px) {
+@container title (max-width: 137.5rem) {
   .presetPicker select {
     width: 44px;
     min-width: 0;
@@ -256,7 +258,7 @@ main header > .menuSlot {
   translate: 0 -50%;
   left: 0;
 }
-@container title (max-width: 1480px) {
+@container title (max-width: 148rem) {
   header .brand strong {
     flex-direction: column;
     justify-content: center;
@@ -278,7 +280,7 @@ main header > .menuSlot {
     padding-inline: 4px;
   }
 }
-@container title (max-width: 1080px) {
+@container title (max-width: 108rem) {
   header .roomLeader {
     display: none;
   }
@@ -331,19 +333,24 @@ header .roomFaces {
 }
 .roomFaces .djAvatar,
 .roomFaces .djAvatar img {
+  flex-basis: 24px;
   width: 24px;
   height: 24px;
   overflow: hidden;
   font-size: 10px;
   box-shadow: 0 0 0 2px #171e27;
 }
-@container title (max-width: 1480px) {
-  .roomFaces > span:nth-child(n + 3) {
+@container title (max-width: 148rem) {
+  .roomFaces > span:nth-child(n + 3):not([data-speaking]),
+  .roomFaces:has(> span:nth-child(n + 3)[data-speaking]) > span:nth-child(2),
+  .roomFaces > span:nth-child(n + 3)[data-speaking] ~ span {
     display: none;
   }
 }
-@container title (max-width: 1080px) {
-  .roomFaces > span + span {
+@container title (max-width: 108rem) {
+  .roomFaces > span + span:not([data-speaking]),
+  .roomFaces:has(> span + span[data-speaking]) > span:first-child,
+  .roomFaces > span + span[data-speaking] ~ span {
     display: none;
   }
 }
@@ -377,7 +384,7 @@ header .roomCaption {
     display: none;
   }
 }
-@container title (max-width:1210px) {
+@container title (max-width:121rem) {
   main header .brand > strong {
     font-size: 1.12rem;
     padding-right: 2px;
@@ -419,4 +426,86 @@ header .roomCaption {
 .profileRoom {
   color: var(--muted);
   padding: 6px;
+}
+
+/* Trouble, for the visuals and this computer's health. */
+.trouble {
+  color: var(--amber);
+}
+.trouble.serious {
+  color: var(--red);
+}
+/* The word keeps its width, so no button moves when it changes. */
+.visualsWord {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 8em;
+  font-size: 0.88em;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.visualsWord em {
+  font-style: normal;
+}
+.visualsWord svg {
+  flex: none;
+}
+.visualsMark {
+  width: 11px;
+  height: 11px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+}
+.visualsMark path,
+.visualsMark .full {
+  fill: currentColor;
+}
+.visualsWord:is(.in-obs, .on-air) {
+  color: var(--green);
+}
+header button[data-id="visuals"][data-state="off"] > svg {
+  opacity: 0.55;
+}
+/* Tighter windows put the word under the label, then under the icon. */
+@container title (max-width: 165rem) {
+  header nav button.bare[data-id="visuals"]:not([data-state="off"]) {
+    display: grid;
+    grid-template-columns: auto auto;
+    justify-content: center;
+    align-items: center;
+    gap: 0 5px;
+    line-height: 1.1;
+    text-align: left;
+  }
+  header button[data-id="visuals"] > svg {
+    grid-row: 1 / span 2;
+  }
+  .visualsWord {
+    grid-area: 2 / 2;
+    gap: 3px;
+    font-size: 10.5px;
+  }
+}
+@container title (max-width: 137.5rem) {
+  header nav button.bare[data-id="visuals"]:not([data-state="off"]) {
+    gap: 0 4px;
+  }
+  header button[data-id="visuals"] > svg {
+    grid-row: 1;
+    justify-self: end;
+  }
+  .visualsWord {
+    display: contents;
+  }
+  .visualsWord svg {
+    grid-area: 1 / 2;
+  }
+  .visualsWord em {
+    grid-area: 2 / 1 / auto / span 2;
+    min-width: 6.2em;
+    font-size: 10px;
+    text-align: center;
+  }
 }

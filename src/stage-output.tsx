@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { send } from "./api";
 import { Icon } from "./icons";
+import { pagesOpen } from "./visuals-text";
 
 type Stage = { enabled: boolean; url?: string; clients?: number };
 const browserSize = "Custom frame rate 30";
@@ -65,9 +66,7 @@ export function StageOutput() {
             {!stage.enabled
               ? "Off"
               : stage.clients
-                ? "Showing in " +
-                  stage.clients +
-                  (stage.clients === 1 ? " source" : " sources")
+                ? pagesOpen(stage.clients)
                 : "Waiting for OBS"}
           </span>
         </div>
@@ -159,6 +158,7 @@ export function StageOutput() {
       {address && stage.enabled && (
         <input
           aria-label="Stage address"
+          data-agent-secret
           value={address}
           readOnly
           onFocus={(e) => e.target.select()}

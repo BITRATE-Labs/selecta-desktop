@@ -78,6 +78,23 @@ pub(crate) fn open_in_browser(url: &Url) -> Result<()> {
                 )),
         "Unknown browser destination"
     );
+    browse(url)
+}
+
+/// A link the person chose on Beatport's sign-in page.
+pub(crate) fn open_link(url: &Url) -> Result<()> {
+    validate(
+        &{
+            let mut page = url.clone();
+            page.set_fragment(None);
+            page
+        },
+        None,
+    )?;
+    browse(url)
+}
+
+fn browse(url: &Url) -> Result<()> {
     #[cfg(windows)]
     {
         use windows_sys::{
@@ -199,9 +216,6 @@ fn oauth_form(endpoint: &str, body: &[u8]) -> Result<(u32, Vec<u8>)> {
         anyhow::bail!("Windows sign-in is unavailable")
     }
 }
-
-#[cfg(windows)]
-pub(crate) use windows::BeatportLogin;
 
 #[cfg(windows)]
 mod windows {
@@ -353,59 +367,6 @@ mod windows {
                 );
                 Ok((request, status))
             }
-        }
-    }
-
-    // Only the fresh login and its authorization use the same private
-    // WinHTTP session. Windows manages its cookies. Nothing reads a browser,
-    // exports a cookie or sends a bearer with the sign-in requests.
-    pub(crate) struct BeatportLogin(Connection);
-    impl BeatportLogin {
-        pub(crate) fn open() -> Result<Self> {
-            Connection::open("api.beatport.com", false).map(Self)
-        }
-        pub(crate) fn login(&self, body: &[u8]) -> Result<u32> {
-            let (_, status) = self
-                .0
-                .start("/v4/auth/login/", Some(body), None, false, false)?;
-            Ok(status)
-        }
-        pub(crate) fn authorize(&self, client: &str) -> Result<(u32, Zeroizing<String>)> {
-            let query = url::form_urlencoded::Serializer::new(String::new())
-                .append_pair("client_id", client)
-                .append_pair("response_type", "code")
-                .finish();
-            let (request, status) = self.0.start(
-                &format!("/v4/auth/o/authorize/?{query}"),
-                None,
-                None,
-                false,
-                false,
-            )?;
-            if !matches!(status, 302 | 303) {
-                return Ok((status, Zeroizing::default()));
-            }
-            let mut output = Zeroizing::new(vec![0u16; 8193]);
-            let mut bytes = std::mem::size_of_val(&output[..]) as u32;
-            // SAFETY: request is live, and WinHTTP receives the exact buffer
-            // capacity in bytes. It excludes the terminator from bytes read.
-            let ok = unsafe {
-                WinHttpQueryHeaders(
-                    request.0,
-                    WINHTTP_QUERY_LOCATION,
-                    null(),
-                    output.as_mut_ptr().cast(),
-                    &raw mut bytes,
-                    null_mut(),
-                )
-            };
-            ensure!(
-                ok != 0 && bytes.is_multiple_of(2) && bytes as usize / 2 < output.len(),
-                "Beatport didn’t finish sign-in. Please try again."
-            );
-            let text = String::from_utf16(&output[..bytes as usize / 2])
-                .context("Beatport returned an invalid response.")?;
-            Ok((status, Zeroizing::new(text)))
         }
     }
 

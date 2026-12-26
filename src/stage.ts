@@ -7,12 +7,18 @@
 import { WindowFrames } from "./stage-window";
 import { analyse, music } from "./stage-music";
 import { LiveProgram, clockFor, prepareScene, type Show } from "./stage-live";
+import { displayKey } from "./music";
 import { anchor, now, position, type Anchor } from "./transport-view";
 import { parseLayout, type Layout, type Zone } from "./stage-layout";
 import { drawScene, problem, standby, type DeckView } from "./stage-draw";
 import simple from "./stage-simple.json";
 import orbit from "./stage-orbit.json";
 import { frameGate, liveSize, rates } from "./stage-delivery";
+import { hear, logoFault, saveUp, standingIn, wearLogo } from "./shader/stage";
+import { FlashLimiter } from "./shader/limiter";
+import type { Sound } from "./shader/signals";
+import type { Wear } from "./shader/mark";
+import { coverTint } from "./shader/tint";
 import { monitorSize, PreviewPerformance } from "./stage-resolution";
 
 type Deck = {
@@ -33,12 +39,17 @@ type Deck = {
   drop?: number;
   cue: number;
   key: string;
+  shift?: number;
   title: string;
   loaded_by?: string;
   artist?: string;
   playing: boolean;
   private: boolean;
   level: number;
+  fader?: number;
+  eq?: number[];
+  parts?: number;
+  has_grid?: boolean;
 };
 type Packet = {
   shows?: Partial<Record<"simple" | "orbit", Show | null>>;
@@ -46,8 +57,12 @@ type Packet = {
   review?: boolean;
   seeks?: number;
   spectrum?: number[];
+  sound?: Sound;
+  limit_flashing?: boolean;
+  logo?: { src: string | null; use: Wear };
   master?: number;
   cross?: number;
+  camelot?: boolean;
   count: number;
   decks: Deck[];
 };
@@ -94,9 +109,12 @@ function receive(p: Packet, at: number) {
     p.review === packet.review &&
     p.seeks === packet.seeks;
   heardAt = at;
+  if (p.sound) hear(p.sound, at);
+  if (p.logo) wearLogo(p.logo.src, p.logo.use);
   if (!visibleMonitor) program.mix();
   if (live && p.shows) {
     const show = p.shows[venue];
+    taken = !!show;
     if (!show) program.clear();
     else
       void program.take(show).catch(() => {
@@ -142,6 +160,64 @@ function receive(p: Packet, at: number) {
   frame = anchor(frame, p as unknown as Anchor, at);
 }
 
+// --- What this page says about itself, for the title bar in Selecta: that it
+// is in OBS, on program and still drawing. Never sent by Selecta's previews.
+type ObsStudio = {
+  getStatus?: (
+    f: (s: { streaming?: boolean; recording?: boolean }) => void,
+  ) => void;
+};
+const obs = (window as { obsstudio?: ObsStudio }).obsstudio;
+const page = crypto.randomUUID().replaceAll("-", "");
+const seen: Partial<
+  Record<"visible" | "active" | "streaming" | "recording", boolean>
+> = {};
+let connected = false;
+let taken: boolean | undefined;
+let paints = 0;
+let told = -Infinity;
+let asked = 0;
+function pictured(t: number) {
+  if (failure) return "error";
+  if (test) return "test";
+  if (!packet || t - heardAt > 1500) return "nodata";
+  if (live && !program.current) return taken === false ? "nothing" : "loading";
+  return live || layout ? "scene" : "loading";
+}
+// OBS slows the timers of a hidden page, so both the event stream and the
+// painter call this. Neither can speak for the other when it stops.
+function tell(t: number, at = 1000) {
+  if (embedded || demo || !connected || t - told < at) return;
+  told = t;
+  // OBS that stopped answering no longer says that it streams.
+  if (asked && t - asked > 2000) seen.streaming = seen.recording = undefined;
+  const said = new URLSearchParams({
+    page,
+    picture: pictured(t),
+    take: String(program.revision),
+    paints: String(paints),
+  });
+  for (const key of ["visible", "active", "streaming", "recording"] as const)
+    if (seen[key] !== undefined) said.set(key, seen[key] ? "1" : "0");
+  paints = 0;
+  void fetch("seen?" + said).catch(() => {});
+  if (obs?.getStatus) asked ||= t;
+  obs?.getStatus?.((s) => {
+    asked = 0;
+    seen.streaming = !!s.streaming;
+    seen.recording = !!s.recording;
+  });
+}
+if (obs)
+  for (const key of ["visible", "active"] as const)
+    window.addEventListener(
+      key === "active" ? "obsSourceActiveChanged" : "obsSourceVisibleChanged",
+      (e) => {
+        seen[key] = !!(e as CustomEvent<Record<string, boolean>>).detail?.[key];
+        tell(now(), 0);
+      },
+    );
+
 // --- Live: one EventSource, reopened if the browser gives up on it.
 function connect() {
   const meter =
@@ -149,17 +225,25 @@ function connect() {
     layout?.zones.some(
       (z) =>
         z.effects !== "off" ||
-        ["show", "spectrum", "wash", "mirror"].includes(z.content),
+        ["show", "shader", "spectrum", "wash", "mirror"].includes(z.content),
     );
   const events = new EventSource(
-    embedded
-      ? "state?spectrum=1&monitor=1"
-      : live || meter
-        ? "state?spectrum=1"
-        : "state",
+    "state?" +
+      (embedded || live || meter ? "spectrum=1&" : "") +
+      (embedded
+        ? "monitor=1"
+        : `page=${page}&host=${obs ? "obs" : "browser"}` +
+          (live ? "&live=" + venue : "")),
   );
-  events.onmessage = (e) => receive(JSON.parse(e.data) as Packet, now());
+  events.onopen = () => {
+    connected = true;
+  };
+  events.onmessage = (e) => {
+    receive(JSON.parse(e.data) as Packet, now());
+    tell(now());
+  };
   events.onerror = () => {
+    connected = false;
     if (live) clearLiveOutput();
     port?.postMessage({ music: clockFor(music, false) });
     heardAt = -Infinity;
@@ -240,6 +324,18 @@ function picture(
   return map.get(key) ?? undefined;
 }
 
+const tints = new Map<string, number[] | undefined>();
+/** Two colours of a cover, once it has arrived. */
+function tintsFor(id: string) {
+  const cover = covers.get(id);
+  if (cover && !tints.has(id)) {
+    const small = new OffscreenCanvas(16, 16).getContext("2d")!;
+    small.drawImage(cover, 0, 0, 16, 16);
+    bounded(tints, id, coverTint(small.getImageData(0, 0, 16, 16).data));
+  }
+  return tints.get(id);
+}
+
 // One hidden, muted, looping <video> per distinct clip. Always muted: the
 // stream's audio is the DJ mix.
 const clips = new Map<string, { v: HTMLVideoElement; failed: boolean }>();
@@ -290,7 +386,7 @@ function view(p: Packet, i: number, t: number, project = true): DeckView {
     phraseOffset: d.phrase_offset ?? 0,
     drop: d.drop ?? 0,
     cue: d.cue,
-    key: d.key,
+    key: displayKey(d.key, p.camelot !== false, d.shift),
     title: d.title,
     artist: d.artist,
     loadedBy: d.loaded_by,
@@ -299,6 +395,13 @@ function view(p: Packet, i: number, t: number, project = true): DeckView {
     heard: heard.has(d.id),
     glow: glow[i] ?? 0,
     level: level[i] ?? 0,
+    raw: d.level,
+    speed: d.speed,
+    fader: d.fader,
+    low: d.eq?.[0],
+    parts: d.parts,
+    hasGrid: d.has_grid,
+    tints: d.private ? undefined : tintsFor(d.id),
     bins: d.id && d.length ? binsFor(d.id) : undefined,
     cover:
       d.id && d.length ? picture(covers, d.id, "cover/" + d.id) : undefined,
@@ -323,13 +426,39 @@ function clearLiveOutput() {
   ctx.fillStyle = "#000";
   ctx.fillRect(0, 0, canvas.width, canvas.height);
 }
+// The switch in Visuals reaches every page with the deck state. Rehearsals
+// have no app behind them, so they take it from the address instead.
+const limiter = new FlashLimiter();
+let limiting = false;
+function limitFlashing(t: number) {
+  const on = demo
+    ? query.get("limit") !== "0"
+    : packet?.limit_flashing !== false;
+  if (!on) {
+    if (limiting) limiter.reset();
+    limiting = false;
+    return;
+  }
+  limiter.limit(ctx, t, saveUp(t));
+  limiting = true;
+}
 function paint() {
   if (!visibleMonitor) return;
   if (!frozen) animation = requestAnimationFrame(paint);
   const t = frozen ? heardAt : now();
   if (embedded && !previewDue(t)) return;
+  if (drawPicture(t)) limitFlashing(t);
+  paints++;
+  tell(t);
+}
+/** Draws the layout. True when it is a picture of the music. */
+function drawPicture(t: number): boolean {
   const stats = preview?.tick(t);
-  if (stats && monitor) port?.postMessage(stats);
+  if (stats && monitor)
+    port?.postMessage({
+      ...stats,
+      ...{ standIn: standingIn(), logoFault: logoFault() },
+    });
   if (live && t - heardAt > 1500) {
     // A stalled stream may resume without resending the layout. Blank it
     // while it is stale and dispose media on actual EventSource loss.
@@ -337,7 +466,7 @@ function paint() {
     ctx.resetTransform();
     ctx.fillStyle = "#000";
     ctx.fillRect(0, 0, canvas.width, canvas.height);
-    return;
+    return false;
   }
   const active = program.current;
   const scene = active?.layout ?? layout;
@@ -367,18 +496,16 @@ function paint() {
   if (!scene && (live || monitor)) {
     ctx.fillStyle = "#000";
     ctx.fillRect(0, 0, w, h);
-    return;
+    return false;
   }
-  if (failure || !scene)
-    return problem(
-      ctx,
-      w,
-      h,
-      "Stage layout “" + name + "”",
-      failure || "Loading…",
-    );
-  if (!live && !monitor && !test && (!packet || t - heardAt > 1500))
-    return standby(ctx, w, h, t, builtIn);
+  if (failure || !scene) {
+    problem(ctx, w, h, "Stage layout “" + name + "”", failure || "Loading…");
+    return false;
+  }
+  if (!live && !monitor && !test && (!packet || t - heardAt > 1500)) {
+    standby(ctx, w, h, t, builtIn);
+    return false;
+  }
   const p = packet;
   if (p && !monitor) rank(p, t);
   const views = new Map<number, DeckView>();
@@ -425,13 +552,14 @@ function paint() {
       ctx.drawImage(blend, 0, 0, w, h);
       ctx.globalAlpha = 1;
     } else drawScene(ctx, scene, { ...state, ...active });
-    return;
+    return true;
   }
   drawScene(ctx, scene, {
     ...state,
     image: (src) => picture(images, src, "image/" + src),
     clip,
   });
+  return true;
 }
 
 const blend = document.createElement("canvas");

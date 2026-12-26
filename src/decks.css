@@ -109,6 +109,12 @@
   left: 0;
   background: #04081438;
 }
+/* Rekordbox shows the played part at 40% of its brightness. */
+.overview .past {
+  width: 100%;
+  background: #0009;
+  transform: scaleX(0);
+}
 .needle {
   width: 2px;
   background: #fff;
@@ -230,7 +236,8 @@ footer .zoom button {
   pointer-events: none;
 }
 @container deck (max-width: 395px) {
-  .deckCover {
+  .deckCover,
+  .trackInfo .comment {
     display: none;
   }
 }
@@ -315,6 +322,12 @@ footer .zoom button {
 .trackInfo .originalBpm {
   flex: none;
   font-variant-numeric: tabular-nums;
+}
+/* Shares the artist row, so the deck keeps its height. */
+.trackInfo .comment {
+  flex: 1 1 0;
+  min-width: 4em;
+  color: var(--muted);
 }
 .trackInfo b {
   color: var(--color);
@@ -411,6 +424,52 @@ footer .zoom button {
 }
 .trackStatus.running {
   color: var(--green);
+}
+.deck .deckSilence {
+  flex: none;
+  min-height: 0;
+  height: 1.6em;
+  padding: 0 7px;
+  gap: 0.3em;
+  font-size: 1.05rem;
+  font-weight: 650;
+  line-height: 1;
+  color: #ffcf7d;
+  background: none;
+  border: 1px solid #ffcf7d66;
+  border-radius: 3px;
+}
+.deck .deckSilence.alone {
+  color: #171009;
+  background: #ffcf7d;
+  border-color: transparent;
+}
+/* A controller can still fix it, so the warning must not fade. */
+.deck .deckSilence:disabled {
+  opacity: 1;
+}
+.deckSilence i {
+  font-style: normal;
+}
+/* When nobody hears anything, that matters more than the countdown.
+   While another deck plays, the DJ still needs it to line this one up. */
+@container deck (max-width:600px) {
+  .deckSilence:not(.alone) i,
+  .timingLine:has(.deckSilence.alone):has(.ownership) .trackStatus,
+  .timingLine:has(.deckSilence.alone)
+    :is(.distance, .phase, time + .remaining) {
+    display: none;
+  }
+}
+@container deck (max-width:445px) {
+  .timingLine:has(.deckSilence.alone) .markPads {
+    display: none;
+  }
+}
+@container deck (max-width:305px) {
+  .timingLine:has(.deckSilence) .trackStatus {
+    display: none;
+  }
 }
 .distance {
   gap: 4px;

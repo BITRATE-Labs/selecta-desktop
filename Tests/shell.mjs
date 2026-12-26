@@ -33,11 +33,11 @@ assert.equal(
 );
 assert.equal(
   restartWarning(false, true, "member"),
-  "Restarting now ends the recording and leaves the room.",
+  "Restarting now saves the recording you started and leaves the room.",
 );
 assert.equal(
   restartWarning(true, true, "member"),
-  "Restarting now stops playback, ends the recording and leaves the room.",
+  "Restarting now stops playback, saves the recording you started and leaves the room.",
 );
 
 assert.equal(djName("  DJ   Shadow \n"), "DJ Shadow");

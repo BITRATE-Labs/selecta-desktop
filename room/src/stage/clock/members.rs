@@ -83,7 +83,17 @@ impl Clock {
             self.update("Vote ended. No one was removed.");
         }
     }
+    /// Tell everyone something about one person, and log it by role.
+    pub(super) fn about(&mut self, who: Actor, text: &str) {
+        self.named(who, &self.name(who), text)
+    }
+    fn named(&mut self, who: Actor, name: &str, text: &str) {
+        crate::log(format!("room: {}", text.replace("{}", &format!("{who:?}"))));
+        self.roster_changed = true;
+        self.broadcast(&Msg::Update(text.replace("{}", name)), false)
+    }
     pub(super) fn update(&mut self, text: &str) {
+        crate::log(format!("room: {text}"));
         self.roster_changed = true;
         self.broadcast(&Msg::Update(text.to_owned()), false)
     }
@@ -132,7 +142,7 @@ impl Clock {
         if self.members.poll.as_ref().is_some_and(|v| v.target == who) {
             self.members.poll = None;
         }
-        self.update(&format!("{} now owns this room.", self.name(who)));
+        self.about(who, "{} now owns this room.");
     }
     pub(super) fn successor(&mut self, departed: Actor, access: Access) {
         if access == Access::Owner {
@@ -213,15 +223,14 @@ impl Clock {
                 } else {
                     Access::Member
                 };
-                self.update(&format!(
-                    "{} {}",
-                    self.name(target),
+                self.about(
+                    target,
                     if grant {
-                        "is now a moderator."
+                        "{} is now a moderator."
                     } else {
-                        "is no longer a moderator."
-                    }
-                ));
+                        "{} is no longer a moderator."
+                    },
+                );
             }
             Manage::Remove { target, expected } => {
                 ensure!(
@@ -281,7 +290,7 @@ impl Clock {
                 for id in [who, target] {
                     self.participants.get_mut(&id).unwrap().vote_after = self.now + COOLDOWN;
                 }
-                self.update(&format!("Vote started · Remove {}?", self.name(target)));
+                self.about(target, "Vote started · Remove {}?");
             }
             Manage::Vote { poll, yes } => {
                 let vote = self
@@ -487,7 +496,7 @@ impl Clock {
                     self.accept_listener(who);
                 } else {
                     self.asks.push(who);
-                    self.update(&format!("{} asks to play.", self.name(who)));
+                    self.about(who, "{} asks to play.");
                 }
             }
             Manage::Answer { target, accept } => {
@@ -510,7 +519,7 @@ impl Clock {
     }
     fn accept_listener(&mut self, target: Actor) {
         self.participants.get_mut(&target).unwrap().person.access = Access::Member;
-        self.update(&format!("{} joined the DJs.", self.name(target)));
+        self.about(target, "{} joined the DJs.");
     }
     fn remove(&mut self, target: Actor, by_vote: bool) -> Result<()> {
         ensure!(
@@ -535,7 +544,7 @@ impl Clock {
         }
         if listener {
             // A listener never had the code. Keep it.
-            self.update(&format!("{name} was removed."));
+            self.named(target, &name, "{} was removed.");
             return Ok(());
         }
         // Removing someone retires every copy of the old invitation.
@@ -556,14 +565,15 @@ impl Clock {
                 }
             }
         }
-        self.update(&format!(
-            "{name} {}. The invite has changed.",
+        self.named(
+            target,
+            &name,
             if by_vote {
-                "was voted out"
+                "{} was voted out. The invite has changed."
             } else {
-                "was removed"
-            }
-        ));
+                "{} was removed. The invite has changed."
+            },
+        );
         Ok(())
     }
 }

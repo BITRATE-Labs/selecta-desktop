@@ -18,7 +18,7 @@ import {
 } from "./wave-markers";
 import { useAnatomy } from "./use-anatomy";
 import { invoke } from "@tauri-apps/api/core";
-import type { Bands } from "./wave-painter";
+import { keepSwings, type Bands } from "./wave-painter";
 import { current, listen } from "./motion";
 import { atScreen, now } from "./transport-view";
 import {
@@ -56,10 +56,15 @@ export function binsFor(id: string) {
   let rows = cache.get(id);
   if (!rows) {
     rows = invoke<ArrayBuffer>("waveform", { id })
-      .then((raw) => {
+      .then(async (raw) => {
         if (!raw.byteLength || raw.byteLength % 4 !== 0)
           throw Error("This waveform could not be read.");
         const bins = new Uint8Array(raw);
+        // The browser version has none. Every look also draws without them.
+        const swings = await invoke<ArrayBuffer>("wave_swings", { id }).catch(
+          () => undefined,
+        );
+        if (swings) keepSwings(bins, new Uint8Array(swings));
         for (const observe of waveformObservers) observe(id, bins);
         return bins;
       })
@@ -186,13 +191,14 @@ export function Wave({
     observer.observe(node.current!);
     return () => observer.disconnect();
   }, []);
-  const { frequency, ruler, fitQuiet } = view;
+  const { waveColor, ruler, fitQuiet } = view;
   const text = useTextScale();
   const scale = window.devicePixelRatio || 1;
   const fixed = drag !== undefined || preparing || !ready;
   const fallback = overview ? 0 : pos;
   const past = useRef<HTMLSpanElement>(null);
   const needle = useRef<HTMLSpanElement>(null);
+  const marks = useRef<HTMLCanvasElement>(null);
   const length = d.length,
     id = d.id,
     rev = d.rev;
@@ -206,16 +212,18 @@ export function Wave({
     const wave = { side: i, length, id, rev, pos, fixed };
     let last = -1;
     return listen((frame) => {
-      const p = atScreen(frame, wave, now());
-      if (p === last) return;
-      last = p;
-      const at = p / length;
-      line.style.transform = "translate3d(" + (at * bounds[0] - 1) + "px,0,0)";
-      shade.style.transform = "scaleX(" + at + ")";
+      const at = atScreen(frame, wave, now()) / length;
+      // Whole screen pixels only. A playing track crosses a few a second, and
+      // each move makes the window lay out its layers again.
+      const x = Math.round(at * bounds[0] * scale) / scale;
+      if (x === last) return;
+      last = x;
+      line.style.transform = "translate3d(" + (x - 1) + "px,0,0)";
+      shade.style.transform = "scaleX(" + x / bounds[0] + ")";
     });
-  }, [overview, length, id, rev, pos, fixed, i, bounds]);
+  }, [overview, length, id, rev, pos, fixed, i, bounds, scale]);
   useLayoutEffect(() => {
-    const s = new Screen(node.current!, overview);
+    const s = new Screen(node.current!, marks.current);
     screen.current = s;
     return () => {
       s.close();
@@ -251,7 +259,7 @@ export function Wave({
         points,
         mixTags,
         ruler,
-        frequency,
+        waveColor,
         fitQuiet,
         split: layer !== peaks,
         loopPin: d.jog?.pin,
@@ -287,7 +295,7 @@ export function Wave({
     points,
     mixTags,
     ruler,
-    frequency,
+    waveColor,
     fitQuiet,
     d.jog?.pin,
     d.loop_in,
@@ -495,6 +503,8 @@ export function Wave({
       }}
     >
       <div className="waveSurface" ref={node} />
+      {overview && ready && <span ref={past} className="past" />}
+      {overview && <canvas ref={marks} />}
       {ready ? (
         <>
           {!readonly && preparing && overview && (
@@ -574,11 +584,9 @@ export function Wave({
               <Icon name="jump" size={14} />
             </button>
           )}
-          <span
-            ref={past}
-            className="past"
-            style={{ width: overview ? "100%" : playhead * 100 + "%" }}
-          />
+          {!overview && (
+            <span className="past" style={{ width: playhead * 100 + "%" }} />
+          )}
           <span
             ref={needle}
             style={{ left: overview ? 0 : playhead * 100 + "%" }}

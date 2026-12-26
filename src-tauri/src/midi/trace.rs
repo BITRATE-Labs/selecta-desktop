@@ -38,6 +38,9 @@ impl Monitor {
     pub(super) fn active(&self) -> bool {
         self.since.is_some()
     }
+    pub(super) fn stop(&mut self) {
+        self.since = None;
+    }
     pub(super) fn read(&mut self, at: Instant, port: &str, msg: &[u8]) -> bool {
         let Some(start) = self.since else {
             return false;
@@ -78,7 +81,6 @@ impl Midi {
         let mut serial = self.serial.lock();
         match action {
             "listen" => {
-                desk.check_calibration()?;
                 ensure!(
                     !self.measuring() && !self.checking(),
                     "End the current controller check first"
@@ -89,7 +91,7 @@ impl Midi {
                     !inputs.is_empty(),
                     "Open MIDI Learn and choose Connect / rescan MIDI first."
                 );
-                self.reset_input(desk);
+                self.set_aside(desk);
                 let now = Instant::now();
                 *self.trace.lock() = Monitor {
                     since: Some(now),
@@ -99,17 +101,14 @@ impl Midi {
                 };
             }
             "stop" | "clear" => {
-                let active = {
-                    let mut t = self.trace.lock();
-                    let active = t.since.take().is_some();
-                    if action == "clear" {
-                        *t = Monitor::default()
-                    }
-                    active
-                };
+                let active = self.trace.lock().active();
                 if active {
-                    self.reset_input(desk)
-                } else {
+                    self.give_back(desk)
+                }
+                if action == "clear" {
+                    *self.trace.lock() = Monitor::default()
+                }
+                if !active {
                     return Ok(());
                 }
             }
@@ -120,6 +119,7 @@ impl Midi {
         Ok(())
     }
     pub fn diagnostic(&self) -> Value {
+        *self.asked.lock() = Instant::now();
         let active = self.ports.lock().len();
         let (mapped, native, learn) = {
             let state = self.state.lock();

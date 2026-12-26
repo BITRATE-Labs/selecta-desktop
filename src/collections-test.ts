@@ -1,3 +1,4 @@
+import { openLibraries } from "./tree-test";
 import { send } from "./api";
 import type { harness } from "./trial";
 import type { Provider } from "./music";
@@ -31,6 +32,7 @@ export async function checkCollections(
     (await button(dialog + 'button[aria-label="Close"]')).click();
   };
   const source = async (key: string) => {
+    await openLibraries('[data-source="' + key + '"]');
     (await button(pane + '[data-source="' + key + '"]')).click();
   };
   const rows = () =>
@@ -88,6 +90,19 @@ export async function checkCollections(
       "offline copy lost on disconnect",
     );
     notes.remaining = ["Rekordbox", "VirtualDJ", "iTunes"];
+    await shot("unlinked");
+    (await button('[data-id="serato-status"] summary')).click();
+    await button('[data-id="serato-folder"]');
+    await shot("elsewhere");
+    await click("serato-find");
+    notes.found = (await linked("serato")).link.lists.map((list) =>
+      [...(list.folder ?? []), list.name].join(" / "),
+    );
+    await tracksReady("serato");
+    document
+      .querySelector('[data-id="serato-status"]')
+      ?.scrollIntoView({ block: "center" });
+    await shot("found");
     return;
   }
 

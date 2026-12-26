@@ -120,12 +120,13 @@ export function BeatportSignIn({
 
   if (!account.configured)
     return <p>Sign-in is off. You can still link a local file.</p>;
-  const destination = account.native ? "the Windows prompt" : "your browser";
   return (
     <div className="bpSignIn">
       {account.signing ? (
         <>
-          <p role="status">Finish signing in using {destination}.</p>
+          <p role="status">
+            Finish in {account.window ? "the Beatport window" : "your browser"}.
+          </p>
           <button
             onClick={() =>
               void callBP("cancel_signin")
@@ -141,17 +142,18 @@ export function BeatportSignIn({
           <button
             className="primary"
             data-id={inline ? "bp-sign-here" : "bp-connect"}
+            data-agent-secret
             disabled={busy}
             onClick={connect}
           >
-            <Icon name={account.native ? "disc" : "outbound"} size={16} />
+            <Icon name="outbound" size={16} />
             Sign in to Beatport
           </button>
           <p>
             {account.lab
               ? "Use the offline test library."
-              : account.native
-                ? "Enter your details in the Windows prompt. Selecta does not save your password."
+              : account.window
+                ? "Opens Beatport's sign-in page. Selecta doesn't read or save your password."
                 : "Continue in your browser, then return to Selecta."}
           </p>
           {account.canRemember && (

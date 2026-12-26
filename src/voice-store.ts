@@ -1,0 +1,531 @@
+// Voice chat for the whole window: one call, its settings, keys and rings.
+// The screens in voice.tsx read it and never own a device.
+import { useSyncExternalStore } from "react";
+import { complain, send, type Person, type Role, type Snapshot } from "./api";
+import { on } from "./flags";
+import { canPickOutput, VoiceAudio, voiceDevices } from "./voice-audio";
+import { absent, VoiceCall, voiceMail, type Inbox } from "./voice-call";
+import { acceptableSignal, voiceRoster } from "./voice-policy";
+import {
+  loadVoice,
+  sameDevice,
+  saveVoice,
+  type VoiceSettings,
+} from "./voice-settings";
+import { eventCode, Presses, Talk } from "./voice-talk";
+
+const desktop = "__TAURI_INTERNALS__" in window;
+export const voiceSupported =
+  typeof RTCPeerConnection !== "undefined" &&
+  typeof AudioWorkletNode !== "undefined" &&
+  !!navigator.mediaDevices?.getUserMedia;
+// Addresses only. No sound passes through it. Rehearsals stay on this computer.
+const servers: RTCIceServer[] =
+  "labInput" in window ? [] : [{ urls: "stun:stun.cloudflare.com:3478" }];
+/** Opening a microphone starts with the DJ's own hand, never an agent's. */
+export const byHand = (e: { nativeEvent: Event }) =>
+  e.nativeEvent.isTrusted || "labInput" in window;
+
+export let settings = loadVoice();
+export let call: VoiceCall | undefined;
+let audio: VoiceAudio | undefined;
+export const talk = new Talk(settings);
+export let notice = "";
+/** Which screen is open. `join` asks for the first setup. */
+export let sheet: "" | "join" | "settings" = "";
+let room: Snapshot["room"];
+let revision = 0;
+const listeners = new Set<() => void>();
+const refresh = () => {
+  revision++;
+  for (const listener of listeners) listener();
+};
+const subscribe = (listener: () => void) => {
+  listeners.add(listener);
+  return () => void listeners.delete(listener);
+};
+export const useVoice = () => useSyncExternalStore(subscribe, () => revision);
+
+export const gateSettings = (s: VoiceSettings) => ({
+  threshold: s.automatic ? null : s.threshold,
+  hang: s.hang,
+  gain: s.gain,
+});
+export function openSheet(which: typeof sheet) {
+  sheet = which;
+  if (!which) {
+    audio?.hearBack(false);
+    if (!call) dropAudio();
+  }
+  refresh();
+}
+export function warn(text: string) {
+  notice = text;
+  refresh();
+}
+
+// --- Sound, shared by the setup sheet and the call -----------------------
+
+export function sound() {
+  if (audio) return audio;
+  audio = new VoiceAudio(gateSettings(settings));
+  audio.changed = refresh;
+  audio.moved = (lost) => {
+    if (lost) talk.release();
+    else talk.settle();
+    // It comes back muted. Unmute opens it again.
+    if (call && !audio?.mic && !settings.listen) setMuted(true, false);
+    refresh();
+  };
+  audio.allow = () =>
+    audio?.testing || !call
+      ? settings.mode === "voice"
+        ? "voice"
+        : "talk"
+      : talk.allow(
+          performance.now(),
+          desktop && performance.now() - keysAt > 500,
+        );
+  audio.setLevels(settings.volume, false);
+  return audio;
+}
+export const heardSound = () => audio;
+function dropAudio() {
+  audio?.close();
+  audio = undefined;
+}
+export const speakerMessage =
+  "Couldn’t open those headphones. Pick another output.";
+/** The main output, whether friends would play on it too, and the one where
+ * the DJ said that is fine: at home there may be no crowd. */
+let main = "";
+let accepted = "";
+export const crowdHears = () =>
+  canPickOutput() &&
+  !!settings.output &&
+  sameDevice(settings.output.label, main);
+const guard = () => audio?.bar(!!call && crowdHears() && accepted !== main);
+export function playToCrowd() {
+  accepted = main;
+  return openOutput();
+}
+export async function openOutput() {
+  try {
+    guard();
+    await sound().setOutput(settings.output);
+    if (notice === speakerMessage) warn("");
+    return true;
+  } catch {
+    warn(speakerMessage);
+    return false;
+  }
+}
+export async function openMic() {
+  const a = sound();
+  const opened = await a.openMic(settings.mic, settings.noise);
+  // "Just listen" was chosen while it opened.
+  if (settings.listen) a.closeMic();
+  if (opened && a.mic && a.mic.id !== settings.mic?.id) change({ mic: a.mic });
+  call?.useMic();
+  return opened;
+}
+/** Names stay hidden in a browser until a microphone was allowed once. */
+export async function showDevices() {
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  for (const track of stream.getTracks()) track.stop();
+}
+
+export function change(patch: Partial<VoiceSettings>) {
+  const before = settings;
+  settings = { ...settings, ...patch };
+  if (settings.speakers) settings.mode = "push";
+  saveVoice(settings);
+  talk.set(settings);
+  audio?.setGate(gateSettings(settings));
+  audio?.setLevels(settings.volume, talk.deaf);
+  if (
+    call &&
+    (before.key !== settings.key ||
+      before.anywhere !== settings.anywhere ||
+      before.mode !== settings.mode)
+  )
+    watchKey();
+  refresh();
+}
+
+// --- People --------------------------------------------------------------
+
+export const personKey = (p: Pick<Person, "name" | "profile">) =>
+  p.profile?.id ?? "name:" + p.name;
+export const levelOf = (p: Pick<Person, "name" | "profile">) =>
+  settings.people[personKey(p)] ?? { volume: 1, muted: false };
+export function setLevel(
+  p: Person,
+  patch: Partial<{ volume: number; muted: boolean }>,
+) {
+  change({
+    people: {
+      ...settings.people,
+      [personKey(p)]: { ...levelOf(p), ...patch },
+    },
+  });
+  call?.setLevel(p.role);
+}
+const personOf = (id: Role) => room?.group?.people.find((p) => p.role === id);
+
+// While you are not in voice, this shows who is. It sends nothing.
+const seen = new Map<Role, number>();
+export function inVoice(role: Role) {
+  return call
+    ? role === room?.role || !!call.links.get(role)
+    : (seen.get(role) ?? -Infinity) > performance.now() - absent;
+}
+export const voiceCount = () =>
+  room?.group?.people.filter((p) => inVoice(p.role)).length ?? 0;
+let peeking = false;
+async function peek() {
+  if (peeking || call || !voiceSupported || !voiceRoster(room)?.length) return;
+  peeking = true;
+  const before = voiceCount();
+  try {
+    const { signals }: Inbox = await voiceMail({});
+    for (const [id, s] of signals)
+      if (acceptableSignal(s, "") && s.kind === "hello")
+        seen.set(id, performance.now());
+  } catch {
+    /* The room is away. */
+  }
+  peeking = false;
+  if (voiceCount() !== before) refresh();
+}
+window.setInterval(() => void peek(), 2000);
+
+// --- Joining and leaving -------------------------------------------------
+
+/** Public rooms where the address line has been read. */
+const told = new Set<string>();
+export const isPublic = () => room?.group?.settings?.listed === "Listed";
+const roomKey = () => room?.public_id ?? room?.invite ?? "";
+let joining = false;
+/** Unmuted OBS sources that record this computer's sound. */
+export let captures: string[] = [];
+const listCaptures = () =>
+  desktop && on("stage")
+    ? send<string[]>("obs_control", { action: "captures" }).then(
+        (list) => list ?? [],
+        () => [],
+      )
+    : Promise.resolve([]);
+/** One press, once it has been set up. */
+export async function join(confirmed = false) {
+  if (call || joining || !room || !voiceRoster(room)) return;
+  joining = true;
+  notice = "";
+  captures = await listCaptures();
+  if (
+    !confirmed &&
+    (!settings.ready ||
+      (isPublic() && !told.has(roomKey())) ||
+      (captures.length && !told.has("obs")) ||
+      (crowdHears() && accepted !== main))
+  ) {
+    joining = false;
+    return openSheet("join");
+  }
+  if (captures.length) told.add("obs");
+  if (crowdHears()) accepted = main;
+  try {
+    const a = sound();
+    talk.release();
+    talk.deaf = false;
+    // Voice activity never starts by sending the room.
+    talk.muted = settings.mode === "voice" || settings.listen;
+    a.mute(talk.muted);
+    if (settings.listen) a.closeMic();
+    const [ready] = await Promise.all([
+      openOutput(),
+      settings.listen || a.track ? undefined : openMic(),
+    ]);
+    // Without a microphone you still listen. Unmute tries it again.
+    if (!a.track) talk.setMuted(true);
+    if (!ready || !room || !voiceRoster(room)) {
+      if (!sheet) dropAudio();
+      if (!ready && !confirmed) openSheet("join");
+      return;
+    }
+    if (isPublic()) told.add(roomKey());
+    seen.clear();
+    call = new VoiceCall(
+      room,
+      a,
+      {
+        refresh,
+        reconnecting: () => talk.settle(),
+        met: (_, here) => {
+          if (settings.sounds) audio?.blip(here ? "join" : "leave");
+        },
+        level: (id) => {
+          const p = personOf(id);
+          return p ? levelOf(p) : { volume: 1, muted: false };
+        },
+        finish: (reason) => {
+          call = undefined;
+          stopKey();
+          window.clearInterval(painter);
+          clearRings();
+          dropAudio();
+          sheet = "";
+          notice = reason;
+          refresh();
+          if (reason) complain(reason);
+        },
+      },
+      servers,
+    );
+    // Joining closes the setup, so its mic test ends here too. Until it does,
+    // friends hear nothing.
+    a.hearBack(false);
+    sheet = "";
+    call.setFlags(talk.muted, talk.deaf);
+    call.start();
+    // Main may have moved here while this opened.
+    guard();
+    watchKey();
+    if (desktop) void readKeys(call);
+    painter = window.setInterval(paint, 100);
+    change({ ready: true });
+  } finally {
+    joining = false;
+    refresh();
+  }
+}
+export const leave = () => call?.stop();
+window.addEventListener("pagehide", leave);
+
+// --- Talking -------------------------------------------------------------
+
+export async function setMuted(muted: boolean, tone = true) {
+  if (!call || !audio) return;
+  if (!muted && !audio.track) {
+    if (settings.listen) change({ listen: false });
+    if (!(await openMic()) || !call) return refresh();
+  }
+  talk.setMuted(muted);
+  apply();
+  if (tone && settings.sounds) audio.blip(muted ? "off" : "on");
+}
+/** Never opens a microphone, and closes one that is open. */
+export function justListen() {
+  change({ listen: true });
+  if (call) void setMuted(true, false);
+  audio?.closeMic();
+  call?.useMic();
+  refresh();
+}
+export function setDeaf(deaf: boolean) {
+  talk.setDeaf(deaf);
+  apply();
+}
+function apply() {
+  audio?.mute(talk.silent);
+  audio?.setLevels(settings.volume, talk.deaf);
+  audio?.renew();
+  call?.setFlags(talk.muted || !audio?.track, talk.deaf);
+  refresh();
+}
+/** Shown for a moment when Talk is pressed while muted. */
+export let blocked = false;
+let unblock = 0;
+export function press(from: string) {
+  if (!call) return;
+  if (!talk.down(from)) {
+    blocked = true;
+    window.clearTimeout(unblock);
+    unblock = window.setTimeout(() => {
+      blocked = false;
+      refresh();
+    }, 1500);
+    return refresh();
+  }
+  audio?.renew();
+  if (settings.style === "toggle" && settings.sounds)
+    audio?.blip(talk.allow(performance.now()) === "talk" ? "on" : "off");
+  refresh();
+}
+export function letGo(from: string) {
+  talk.up(from, performance.now());
+  audio?.renew();
+  refresh();
+}
+export const talking = () => !!call && !!audio?.report.open && !audio.testing;
+
+// The key. Selecta for Windows looks for it, also behind other windows. A
+// browser hears it only while this page has the focus.
+function watchKey() {
+  if (desktop)
+    void send("voice_key", {
+      key: settings.mode === "push" ? settings.key : null,
+      anywhere: settings.anywhere,
+    }).catch(complain);
+}
+function stopKey() {
+  if (desktop) void send("voice_key", { key: null }).catch(() => {});
+}
+/** [held, presses] of the key and the controller's button. */
+type Keys = { key: [boolean, number]; pad: [boolean, number]; mute: number };
+/** When they were last heard from. After half a second a key counts as let go
+ * until the next answer. */
+let keysAt = -Infinity;
+/** Apart from the snapshot, which can wait seconds for a slow drive. */
+async function readKeys(mine: VoiceCall) {
+  const key = new Presses();
+  const pad = new Presses();
+  let mutes: number | undefined;
+  while (call === mine) {
+    try {
+      const keys = await send<Keys>("voice_key");
+      if (call !== mine) return;
+      keysAt = performance.now();
+      key.read(
+        keys.key,
+        () => press("key"),
+        () => letGo("key"),
+      );
+      pad.read(
+        keys.pad,
+        () => press("pad"),
+        () => letGo("pad"),
+      );
+      // Only the button on the screen may open a microphone.
+      if (mutes !== undefined && mutes !== keys.mute && audio?.track)
+        void setMuted(!talk.muted);
+      mutes = keys.mute;
+    } catch {
+      /* Asked again. Until then the key counts as let go. */
+    }
+    await new Promise((done) => setTimeout(done, 30));
+  }
+}
+let aside = false;
+export function voiceSnapshot(s: Snapshot) {
+  // A controller tool covers Talk and Mute, so press on, press off ends.
+  if (aside !== !!s.controller_aside) {
+    aside = !aside;
+    if (aside) {
+      talk.settle();
+      audio?.renew();
+      refresh();
+    }
+  }
+  if (room !== s.room) {
+    room = s.room;
+    call?.sync(room);
+  }
+  const { choice } = s.audio;
+  // Empty while another output opens. That is not a move away from the crowd.
+  const next = choice.asio ? "" : choice.main || main;
+  if (next !== main) {
+    main = next;
+    accepted = "";
+    const silent = audio?.barred;
+    guard();
+    if (silent && !audio?.barred) void openOutput();
+    refresh();
+  }
+}
+/** The setup sheet is reading the next key instead. */
+let picking = false;
+export const pickKey = (on: boolean) => {
+  picking = on;
+};
+const isKey = (e: KeyboardEvent | MouseEvent) =>
+  !!call &&
+  !picking &&
+  settings.mode === "push" &&
+  eventCode(e as KeyboardEvent & MouseEvent) === settings.key;
+for (const [down, up] of [
+  ["keydown", "keyup"],
+  ["mousedown", "mouseup"],
+] as const) {
+  window.addEventListener(
+    down,
+    (e) => {
+      if (!isKey(e)) return;
+      // Not also Back, a menu or a scroll.
+      e.preventDefault();
+      if (!desktop && !(e as KeyboardEvent).repeat) press("key");
+    },
+    true,
+  );
+  window.addEventListener(
+    up,
+    (e) => {
+      if (!isKey(e)) return;
+      e.preventDefault();
+      if (!desktop) letGo("key");
+    },
+    true,
+  );
+}
+window.addEventListener("blur", () => {
+  letGo("button");
+  if (!desktop) letGo("key");
+});
+
+// --- Rings ---------------------------------------------------------------
+
+let painter = 0;
+let loud = false;
+export const tooLoud = "Too loud here for voice activity. Use push to talk.";
+/** What stands between you and your friends, in one line. */
+export const trouble = () =>
+  call?.state === "reconnecting"
+    ? "Reconnecting voice chat…"
+    : audio?.outputLost
+      ? "Headphones unplugged. Voice is silent."
+      : audio?.barred
+        ? "The crowd would hear your friends there. Voice is silent."
+        : call && audio?.micMessage
+          ? audio.micMessage
+          : loud
+            ? tooLoud
+            : notice;
+const heard = new Map<string, number>();
+const rings = (role: string) =>
+  document.querySelectorAll<HTMLElement>(
+    `[data-voice="${role}"]` +
+      (role === room?.role ? ",[data-voice-self]" : ""),
+  );
+/** Straight to the page ten times a second. The desk never re-renders. */
+function paint() {
+  if (!call || !room) return;
+  const now = performance.now();
+  const speaking = (role: string, on: boolean) => {
+    if (on) heard.set(role, now);
+    const lit = now - (heard.get(role) ?? -Infinity) < 250;
+    for (const el of rings(role))
+      if (el.hasAttribute("data-speaking") !== lit)
+        el.toggleAttribute("data-speaking", lit);
+  };
+  speaking(room.role, talking());
+  const noisy = !!audio?.report.loud && settings.mode === "voice";
+  if (noisy !== loud) {
+    loud = noisy;
+    refresh();
+  }
+  // From what arrives, so it also works for friends on an older Selecta.
+  for (const [id, link] of call.links)
+    speaking(id, (link.peer?.level() ?? 0) > 0.008);
+}
+function clearRings() {
+  heard.clear();
+  for (const el of document.querySelectorAll("[data-speaking]"))
+    el.removeAttribute("data-speaking");
+}
+
+/** The headphones the DJ already uses for cueing, if the browser has them. */
+export async function cueHeadphones(phones: string) {
+  return (await voiceDevices("audiooutput")).find((d) =>
+    sameDevice(d.label, phones),
+  );
+}

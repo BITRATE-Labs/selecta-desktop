@@ -1,6 +1,6 @@
 //! A browser joins as a session-only peer. No file paths or device grants.
 use super::*;
-use selecta_desk::sharing::Message;
+use selecta_desk::sharing::{Item, Message};
 
 #[derive(Default)]
 pub(super) struct BrowserCrates {
@@ -44,11 +44,7 @@ impl Peer {
                 more,
             } => {
                 ensure!(
-                    lists.len() <= 40
-                        && offset < 20000
-                        && lists
-                            .iter()
-                            .all(|i| i.key.len() == 64 && clean(&i.title, 120) && i.rights.browse),
+                    lists.len() <= 40 && offset < 20000 && lists.iter().all(Item::valid),
                     "Invalid shared playlist"
                 );
                 if offset == 0 {
@@ -66,7 +62,7 @@ impl Peer {
                     self.keys.insert(item.key.clone());
                 }
                 self.index += lists.len();
-                events.push(json!({"op":"index","owner":owner,"revision":revision,"offset":offset,"lists":lists}));
+                events.push(json!({"op":"index","owner":owner,"revision":revision,"offset":offset,"lists":lists,"more":more}));
                 if more && !lists.is_empty() {
                     return Ok(Some(Message::More {
                         revision,
@@ -213,7 +209,6 @@ impl BrowserCrates {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use selecta_desk::sharing::Item;
     fn index(revision: u64) -> Message {
         Message::Index {
             revision,
@@ -222,6 +217,7 @@ mod tests {
             lists: vec![Item {
                 key: "a".repeat(64),
                 title: "Set".into(),
+                folder: vec!["Rekordbox".into()],
                 rights: selecta_desk::sharing::Rights {
                     browse: true,
                     download: true,
@@ -237,6 +233,8 @@ mod tests {
         let mut events = vec![];
         peer.receive(Actor::Host, index(3), &mut events).unwrap();
         assert_eq!(events[0]["lists"][0]["download"], false);
+        assert_eq!(events[0]["more"], false);
+        assert_eq!(events[0]["lists"][0]["folder"], json!(["Rekordbox"]));
         peer.fetch(&key).unwrap();
         peer.receive(Actor::Host, index(4), &mut events).unwrap();
         assert!(

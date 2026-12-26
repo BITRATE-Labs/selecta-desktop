@@ -42,6 +42,7 @@ fn random_value() -> String {
 
 pub(crate) struct Attempt {
     provider: Provider,
+    redirect: Option<String>,
     pub state: String,
     pub verifier: Zeroizing<String>,
 }
@@ -49,8 +50,16 @@ impl Attempt {
     pub fn new(provider: Provider) -> Self {
         Self {
             provider,
+            redirect: Some(provider.redirect()),
             state: random_value(),
             verifier: Zeroizing::new(random_value()),
+        }
+    }
+    /// Names no return address, so the provider uses the one it has on file.
+    pub fn fixed(provider: Provider) -> Self {
+        Self {
+            redirect: None,
+            ..Self::new(provider)
         }
     }
     pub fn url(&self, client: &str) -> Result<Url> {
@@ -58,11 +67,13 @@ impl Attempt {
         let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(self.verifier.as_bytes()));
         u.query_pairs_mut()
             .append_pair("client_id", client)
-            .append_pair("redirect_uri", &self.provider.redirect())
             .append_pair("response_type", "code")
             .append_pair("state", &self.state)
             .append_pair("code_challenge", &challenge)
             .append_pair("code_challenge_method", "S256");
+        if let Some(address) = &self.redirect {
+            u.query_pairs_mut().append_pair("redirect_uri", address);
+        }
         Ok(u)
     }
 
@@ -188,9 +199,11 @@ impl Attempt {
         let mut form = url::form_urlencoded::Serializer::new(String::new());
         form.append_pair("client_id", client)
             .append_pair("grant_type", "authorization_code")
-            .append_pair("redirect_uri", &self.provider.redirect())
             .append_pair("code", code)
             .append_pair("code_verifier", &self.verifier);
+        if let Some(address) = &self.redirect {
+            form.append_pair("redirect_uri", address);
+        }
         if let (Provider::SoundCloud, Some(secret)) = (self.provider, secret) {
             form.append_pair("client_secret", secret);
         }

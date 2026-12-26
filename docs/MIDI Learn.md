@@ -1,6 +1,17 @@
 # Map the desk to your controller
 
-To try a spare fader, plug in both controllers. Leave the room, finish any recording, pause the decks and close live inputs. Choose **MIDI** in the top bar. You can move physical controls here without changing the mix.
+To try a spare fader, plug in both controllers. Choose **MIDI** in the top bar. You can move physical controls here without changing the mix.
+
+You can map with music playing, in a room, while recording and in a review. Nothing stops and Selecta asks nothing. **Check controls**, **Measure a turn** and **Help → Diagnostics → Listen** work the same way.
+
+* While one of these screens is open, your controller can’t move the mix. A strip on the screen shows each loaded deck with its time left, a play or pause button and its volume, by mouse or keyboard. It works with **Hardware only** too.
+* A live microphone can always be turned off, with the controller's own mic switch, a button you mapped to **Audience mic on / off** or **Mute microphone** on the strip. The switch and button can’t turn it on until you finish.
+* Opening the screen lets go of anything you hold on the controller, such as the top of a jog wheel or Cue.
+* In voice chat, **Press on, press off** ends when one of these screens opens. **Mute voice chat** is on the strip. A performance warning also shows there.
+* When you finish with music playing, your controller takes over without a jump. A fader or knob you moved meanwhile waits until you bring it to its place on screen. One you did not touch works at once. A button or wheel you are still holding does nothing until you let go.
+* A switch or selector you moved meanwhile, such as crossfader assign or line input, is not applied. Selecta tells you. Move it away and back to use it.
+* If nothing is playing, the pickup choice in **Settings → Controller** applies as usual.
+* If the screen stops responding, your controller is back after ten seconds.
 
 1. Pick the spare device under **Listen to**. Use the round arrow to rescan after plugging in a device.
 2. Click the dashed outline on the channel fader. Move the spare fader. Check the new device, channel and control number. If another input arrived first, choose **Try again**.

@@ -1,7 +1,8 @@
 // Build the listener wasm from the room crate, then the static site.
 // `--wasm-only` skips Vite (used by the audio check before a dev build).
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 const root = join(import.meta.dirname, "..");
 const target = process.env.CARGO_TARGET_DIR || join(root, "target");
@@ -28,15 +29,24 @@ run(
   // listener supplies seeded ChaCha bytes from crypto.getRandomValues.
   // SIMD (every current browser has it) keeps key lock on two decks well
   // inside the audio callback.
+  // Rust writes source paths into programs, dependencies' too. Leave out the
+  // folders of whoever builds. The last prefix that fits counts.
   {
-    RUSTFLAGS: '--cfg getrandom_backend="custom" -C target-feature=+simd128',
+    CARGO_ENCODED_RUSTFLAGS: [
+      "--cfg",
+      'getrandom_backend="custom"',
+      "-Ctarget-feature=+simd128",
+      `--remap-path-prefix=${homedir()}=~`,
+      `--remap-path-prefix=${root}=selecta`,
+    ].join("\x1f"),
   },
 );
+const built = join(target, "wasm32-unknown-unknown/release/selecta_web.wasm");
+for (const folder of [homedir(), root])
+  if (readFileSync(built).includes(folder))
+    throw Error("The listener contains a folder name of this computer");
 mkdirSync(join(import.meta.dirname, "public"), { recursive: true });
-copyFileSync(
-  join(target, "wasm32-unknown-unknown/release/selecta_web.wasm"),
-  join(import.meta.dirname, "public/listener.wasm"),
-);
+copyFileSync(built, join(import.meta.dirname, "public/listener.wasm"));
 const args = process.argv.slice(2);
 if (!args.includes("--wasm-only"))
   run(process.execPath, [

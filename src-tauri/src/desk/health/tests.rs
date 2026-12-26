@@ -1,0 +1,445 @@
+use super::*;
+use crate::desk::agent::tests::desk;
+
+/// A second of a quiet, healthy set.
+fn fine() -> Numbers {
+    Numbers {
+        playing: 2,
+        beat: audio::Beat {
+            device: 1,
+            running: true,
+            load: 0.3,
+            gap_ms: 11,
+            block: 480,
+            ..Default::default()
+        },
+        free_mb: Some(8000),
+        ..Default::default()
+    }
+}
+#[derive(Default)]
+struct Set {
+    m: Memories,
+    log: Vec<String>,
+    shown: Vec<Item>,
+}
+impl Set {
+    fn new() -> Self {
+        let mut s = Self::default();
+        s.run(60, |_| {});
+        assert!(s.shown.is_empty() && s.log.is_empty());
+        s
+    }
+    /// Seconds of play, each a healthy one with this change.
+    fn run(&mut self, seconds: u64, change: impl Fn(&mut Numbers)) -> Vec<Kind> {
+        self.each(seconds, |_, n| change(n))
+    }
+    fn each(&mut self, seconds: u64, change: impl Fn(u64, &mut Numbers)) -> Vec<Kind> {
+        for t in 0..seconds {
+            let mut n = fine();
+            change(t, &mut n);
+            let (shown, log) = self.m.judge(&n, self.m.second * 1000);
+            self.shown = shown;
+            self.log.extend(log);
+        }
+        self.shown.iter().map(|i| i.kind).collect()
+    }
+    fn raised(&self, kind: Kind) -> u32 {
+        self.m.states[kind as usize].count
+    }
+}
+
+#[test]
+fn one_bad_second_says_nothing_and_a_wavering_load_speaks_once() {
+    let mut s = Set::new();
+    assert!(s.run(1, |n| n.beat.load = 1.4).is_empty());
+    assert!(s.run(20, |_| {}).is_empty());
+    assert!(s.run(2, |n| n.beat.load = 0.9).is_empty());
+    assert!(s.run(20, |_| {}).is_empty() && s.log.is_empty());
+    let shown = s.each(120, |t, n| {
+        n.beat.load = if t % 2 == 0 { 0.68 } else { 0.72 }
+    });
+    assert_eq!((shown, s.raised(SoundClose)), (vec![SoundClose], 1));
+    // Twenty quiet seconds, not nineteen.
+    assert_eq!(s.run(19, |_| {}), [SoundClose]);
+    assert!(s.run(1, |_| {}).is_empty());
+    assert_eq!(s.log.len(), 3, "{:?}", s.log);
+    assert_eq!(s.m.earlier()[0]["count"], 1);
+}
+
+#[test]
+fn late_blocks_a_silent_device_and_driver_overloads_are_dropouts() {
+    let late: [fn(u64, &mut Numbers); 3] = [
+        |_, n| n.beat.load = 1.1,
+        |_, n| n.beat.gap_ms = 400,
+        |t, n| n.beat.overloads = t + 1,
+    ];
+    for change in late {
+        let mut s = Set::new();
+        assert!(s.each(1, change).is_empty());
+        assert_eq!(s.each(2, change), [SoundDrop]);
+        assert!(s.shown[0].serious);
+    }
+    // The same numbers while nothing plays, or just after an output opened.
+    let mut s = Set::new();
+    let idle = |n: &mut Numbers| (n.playing, n.beat.load) = (0, 1.5);
+    assert!(s.run(60, idle).is_empty());
+    let opened = |n: &mut Numbers| (n.beat.device, n.beat.load) = (2, 1.5);
+    assert!(s.run(2, opened).is_empty());
+    let steady = |n: &mut Numbers| n.beat.device = 2;
+    assert!(s.run(60, steady).is_empty() && s.log.is_empty());
+}
+
+#[test]
+fn the_worst_comes_first_and_a_cause_is_not_a_second_warning() {
+    let mut s = Set::new();
+    let saving = |n: &mut Numbers| n.power.saver = true;
+    assert!(s.run(4, saving).is_empty());
+    assert_eq!(s.run(1, saving), [PowerSaver]);
+    let shown = s.run(40, |n| {
+        saving(n);
+        n.beat.load = 0.8;
+        n.free_mb = Some(300);
+        (n.late, n.slow) = (90, 4);
+    });
+    assert_eq!(shown, [SoundClose, Memory]);
+    assert_eq!(s.shown[0].cause, Some("Windows is saving power"));
+    // The likely cause, or that nobody knows it.
+    s.run(1, |n| n.beat.load = 0.8);
+    assert_eq!(s.shown[0].cause, Some("Not known"));
+    s.run(1, |n| n.cpu = 0.95);
+    assert_eq!(s.shown[0].cause, Some("The processor is busy"));
+}
+
+#[test]
+fn a_slow_window_never_claims_the_sound_is_at_risk() {
+    let mut s = Set::new();
+    let report = |late, slow| move |n: &mut Numbers| (n.late, n.slow) = (late, slow);
+    assert!(s.run(10, report(60, 1)).is_empty());
+    assert_eq!(s.run(10, report(60, 2)), [Window]);
+    assert!(!s.shown[0].serious && s.shown[0].reading.1.ends_with("Sound is on time"));
+    assert_eq!(s.run(29, |_| {}), [Window]);
+    assert!(s.run(1, |_| {}).is_empty());
+}
+
+#[test]
+fn a_slow_pc_and_a_slow_link_are_told_apart() {
+    let room = |n: &mut Numbers| n.online = true;
+    let mut s = Set::new();
+    s.run(40, room);
+    // Behind for two seconds is one stall. Three is a slow computer.
+    let behind = |n: &mut Numbers| (n.online, n.behind_ms) = (true, 1400);
+    assert!(s.run(2, behind).is_empty());
+    s.run(1, room);
+    assert_eq!(s.run(3, behind), [RoomBehind]);
+    assert!(s.run(30, room).is_empty());
+    // The room dropped this computer because it could not catch up.
+    let fell = |n: &mut Numbers| n.incident = Some((InterruptionKind::OutputBehind, 7));
+    assert_eq!(s.run(1, fell), [RoomBehind]);
+    assert!(s.run(31, fell).is_empty(), "one incident, one warning");
+
+    // Silence from the room twice, with this computer on time.
+    let mut s = Set::new();
+    s.run(40, room);
+    let shown = s.each(20, |t, n| {
+        n.online = true;
+        n.held = if t < 10 { 9600 } else { 19_200 };
+    });
+    assert_eq!(shown, [RoomLink]);
+    assert_eq!(
+        s.run(170, |n| (n.online, n.held) = (true, 19_200)),
+        [RoomLink]
+    );
+    assert!(s.run(1, |n| (n.online, n.held) = (true, 19_200)).is_empty());
+    // The same silence while this computer's own sound stopped, or on joining.
+    let mut s = Set::new();
+    s.run(40, room);
+    let shown = s.each(20, |t, n| {
+        n.online = true;
+        n.held = if t < 10 { 9600 } else { 19_200 };
+        n.beat.gap_ms = if t % 10 == 0 { 300 } else { 11 };
+    });
+    assert!(!shown.contains(&RoomLink), "{shown:?}");
+    let mut s = Set::new();
+    let joining = |t, n: &mut Numbers| (n.online, n.held) = (true, t * 4800);
+    assert!(s.each(29, joining).is_empty());
+}
+
+#[test]
+fn space_backlog_battery_and_memory() {
+    let mut s = Set::new();
+    let left = |m| move |n: &mut Numbers| (n.recording, n.minutes) = (true, Some(m));
+    assert!(s.run(5, left(60)).is_empty());
+    assert_eq!(s.run(1, left(59)), [Disk]);
+    assert!(!s.shown[0].serious);
+    assert_eq!(s.run(1, left(9)), [Disk]);
+    assert!(s.shown[0].serious);
+    assert_eq!(s.run(1, left(70)), [Disk]);
+    assert!(s.run(1, left(80)).is_empty());
+    assert_eq!(s.run(1, left(3)), [Disk]);
+    assert!(s.run(1, |_| {}).is_empty(), "the recording stopped");
+    assert_eq!(s.run(1, |n| n.backlog = BACKLOG), [DiskSlow]);
+    assert!(s.run(10, |_| {}).is_empty());
+
+    let battery = |charge, saver| {
+        move |n: &mut Numbers| {
+            n.power = Power {
+                battery: true,
+                saver,
+                charge: Some(charge),
+            }
+        }
+    };
+    assert!(s.run(60, battery(21, false)).is_empty());
+    assert_eq!(s.run(5, battery(20, true)), [Battery]);
+    assert_eq!(s.run(60, battery(22, false)), [Battery]);
+    assert!(s.run(5, |_| {}).is_empty());
+    assert!(s.run(29, |n| n.free_mb = Some(400)).is_empty());
+    assert_eq!(s.run(1, |n| n.free_mb = Some(400)), [Memory]);
+    // Between sets, with no room and nothing playing, none of it is urgent.
+    let mut s = Set::default();
+    let parked = |n: &mut Numbers| {
+        n.playing = 0;
+        n.free_mb = Some(100);
+        n.power.saver = true;
+    };
+    assert!(s.run(90, parked).is_empty());
+}
+
+#[test]
+fn a_regular_line_tells_what_normal_was() {
+    let mut s = Set::new();
+    s.run(400, |_| {});
+    assert_eq!(
+        s.log,
+        [
+            "health: 5 min of play, load usually 30% worst 30%, late in 0 s, window late 0, behind 0 ms"
+        ]
+    );
+}
+
+#[test]
+fn the_meter_rises_at_once_falls_softly_and_keeps_the_worst_ten_seconds() {
+    let mut m = Meter::default();
+    let mut beat = fine().beat;
+    // An output that just opened says nothing for two seconds.
+    beat.load = 3.;
+    for _ in 0..8 {
+        assert_eq!(m.read(&beat), Some([0, 0]));
+    }
+    beat.load = 0.1;
+    for _ in 0..40 {
+        m.read(&beat);
+    }
+    assert_eq!(m.shown(), [10, 10]);
+    beat.load = 0.9;
+    assert_eq!(m.read(&beat), Some([90, 90]));
+    beat.load = 0.1;
+    assert_eq!(m.read(&beat), Some([50, 90]));
+    assert_eq!(m.read(&beat), Some([30, 90]));
+    for _ in 0..37 {
+        m.read(&beat);
+    }
+    assert_eq!(m.shown(), [10, 90]);
+    assert_eq!(m.read(&beat), Some([10, 10]));
+    // The panel's line remembers it for five minutes.
+    assert_eq!(m.history().into_iter().max(), Some(90));
+    for _ in 0..1200 {
+        m.read(&beat);
+    }
+    assert_eq!(m.history(), [10; 60]);
+    // Late sound is not cut to a full meter, and a stopped output has none.
+    beat.load = 1.38;
+    assert_eq!(m.read(&beat), Some([138, 138]));
+    beat.running = false;
+    assert_eq!(m.read(&beat), None);
+}
+
+#[test]
+fn nothing_from_before_a_sleep_or_a_review_is_shown_after_it() {
+    let health = Health::default();
+    let mut bad = fine();
+    bad.beat.load = 1.5;
+    bad.beat.gap_ms = 9_000_000;
+    let mut s = health.0.lock();
+    for t in 0..12 {
+        s.meter.read(&bad.beat);
+        s.memories.judge(&bad, t);
+    }
+    assert!(!s.memories.items(&bad).is_empty());
+    assert_eq!(s.meter.shown()[1], 150);
+    s.beat = bad.beat.clone();
+    s.memories.states = Default::default();
+    s.restart();
+    drop(s);
+    // The first reading still spans the gap.
+    assert!(health.0.lock().beat.load == 0.);
+    health.listen(bad.beat.clone());
+    assert_eq!(health.meter(), Some([0, 0]));
+    let mut s = health.0.lock();
+    assert_eq!(s.meter.history(), [0]);
+    assert!(s.memories.judge(&bad, 13).0.is_empty());
+    for t in 14..40 {
+        assert!(s.memories.judge(&fine(), t).0.is_empty());
+    }
+}
+
+#[test]
+fn the_meter_starts_over_once_when_a_review_opens() -> Result<()> {
+    let (_root, desk) = desk("health-review");
+    let key = "take-1000-aaaa";
+    let mut rec = Recorder::prepare_session(desk.take_dir(key)?, true, true, Actor::Solo, false)?;
+    let live = desk.mode.lock().session()?.live.clone();
+    {
+        let mut live = live.lock();
+        rec.attach(&live.mix);
+        live.recorder = Some(rec);
+    }
+    thread::sleep(Duration::from_millis(300));
+    desk.finish()?;
+    let listen = |load| {
+        // Past the uneven start.
+        for _ in 0..12 {
+            let beat = audio::Beat {
+                load,
+                ..desk.audio.beat()
+            };
+            desk.health.listen(beat);
+        }
+        desk.health.0.lock().meter.shown()[1]
+    };
+    assert_eq!(listen(5.), 500);
+    desk.dispatch(json!({"cmd": "review", "key": key}))?;
+    desk.check_health();
+    assert!(desk.health.0.lock().meter.shown()[1] < 500);
+    assert_eq!(listen(3.), 300);
+    for _ in 0..3 {
+        desk.check_health();
+        assert_eq!(desk.health.0.lock().meter.shown()[1], 300);
+    }
+    Ok(())
+}
+
+/// The real desk, mixer and one-second check, on a virtual output.
+#[test]
+fn a_mixer_held_up_for_real_is_reported_and_a_full_drive_too() -> Result<()> {
+    let (_root, desk) = desk("health");
+    let until = |what: &str, ok: &dyn Fn(&Value) -> bool| {
+        let start = Instant::now();
+        loop {
+            let v = desk.snapshot(false)["health"].clone();
+            if ok(&v) {
+                return v;
+            }
+            assert!(start.elapsed().as_secs() < 25, "{what}: {v}");
+            thread::sleep(Duration::from_millis(50));
+        }
+    };
+    let live = desk.mode.lock().session()?.live.clone();
+    {
+        let mut live = live.lock();
+        let id = Id([3; 32]);
+        let n = RATE as usize * 120;
+        live.mix.clips[0] = Some(Arc::new(Clip::new(id, vec![[0.2; 2]; n])));
+        live.mix.board.decks[0] = Deck {
+            id,
+            length: n,
+            playing: true,
+            fader: 1.,
+            ..Default::default()
+        };
+    }
+    thread::sleep(Duration::from_secs(4));
+    let v = desk.health.report()["numbers"].clone();
+    println!("healthy: {v}");
+    assert_eq!(v["sound_load"], desk.sound_load().unwrap()[0]);
+    // Something keeps the mixer for longer than a 5 ms block, twice a second.
+    let stop = Arc::new(AtomicBool::new(false));
+    let (busy, held) = (stop.clone(), live.clone());
+    let hog = thread::spawn(move || {
+        while !busy.load(Ordering::Relaxed) {
+            let live = held.lock();
+            thread::sleep(Duration::from_millis(12));
+            drop(live);
+            thread::sleep(Duration::from_millis(400));
+        }
+    });
+    let v = until("slow callback", &|v| v[0]["kind"] == "sound-drop");
+    println!("held up: {v}");
+    assert_eq!(v[0]["serious"], true);
+    let shown = desk.sound_load().unwrap();
+    println!("meter: {shown:?}");
+    assert!(shown[1] >= 100);
+    stop.store(true, Ordering::Relaxed);
+    hog.join().unwrap();
+
+    // A drive with half an hour left for an open recording.
+    let folder = desk.take_dir("take-1000-aaaa")?;
+    let mut rec = Recorder::prepare_session(folder.clone(), true, true, Actor::Solo, true)?;
+    {
+        let mut live = live.lock();
+        rec.attach(&live.mix);
+        live.recorder = Some(rec);
+    }
+    desk.recordings.place(
+        folder.parent().unwrap(),
+        (1 << 30) + 444_000 * 60 * 30 + 1000,
+    );
+    let v = until("full drive", &|v| {
+        v.as_array()
+            .is_some_and(|x| x.iter().any(|i| i["kind"] == "disk"))
+    });
+    println!("full drive: {v}");
+    assert!(v.to_string().contains("30 min of recording"));
+
+    // The window reports late frames through the same command as its log.
+    desk.window_frames(&json!({"late": 80, "worst": 120}));
+    desk.window_frames(&json!({"late": 80, "worst": 120}));
+    thread::sleep(Duration::from_millis(1100));
+    let report = desk.health.report();
+    assert_eq!(report["numbers"]["window_late"], 80);
+    assert!(
+        report["earlier"]
+            .to_string()
+            .contains("Only the window is slow")
+    );
+    assert!(desk.agent_state()?["health"]["items"].is_array());
+    // Selecta's own use is measured only once somebody looks.
+    thread::sleep(Duration::from_millis(2300));
+    let v = desk.health.report()["numbers"].clone();
+    println!("looking: {v}");
+    assert!(v["selecta_mb"].as_u64().is_some_and(|m| m > 5));
+    assert!(v["selecta_cpu"].as_u64().is_some_and(|c| c <= 100));
+    assert!(v["total_mb"].as_u64() > v["free_mb"].as_u64());
+    let start = Instant::now();
+    let used = usage::usage().unwrap();
+    println!(
+        "{} processes, {} ms to read",
+        used.time.len(),
+        start.elapsed().as_millis()
+    );
+
+    for asked in [Some(Instant::now()), None] {
+        desk.health.0.lock().asked = asked;
+        let start = Instant::now();
+        for _ in 0..200 {
+            desk.check_health();
+        }
+        println!(
+            "{} us per check, looking: {}",
+            start.elapsed().as_micros() / 200,
+            asked.is_some()
+        );
+    }
+    let start = Instant::now();
+    assert!((0..1000).all(|_| processor()[1] > 0));
+    println!(
+        "of it {} us for processor time",
+        start.elapsed().as_micros() / 1000
+    );
+    println!("power {:?}", {
+        let p = power();
+        (p.battery, p.saver, p.charge)
+    });
+    Ok(())
+}

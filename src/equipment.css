@@ -498,44 +498,12 @@
   height: 5px;
   mask: url("./meter-x.svg") left center / 4px 100% repeat-x;
 }
-.vu i {
+/* Drawn, never moved with a style. See fit-canvas.ts. */
+.vu canvas {
   position: absolute;
   inset: 0;
-  display: flex;
-  flex-direction: column-reverse;
-}
-.vu.horizontal i {
-  flex-direction: row;
-}
-.vu b {
-  position: absolute;
-  inset: 0;
-  background: #323a40;
-  transform-origin: top;
-  /* No will-change here: a layer of its own snaps to device pixels apart
-     from the bands it covers and leaves a one-pixel strip of colour at
-     fractional widths and display scales. */
-}
-.vu.horizontal b {
-  transform-origin: right;
-}
-.vu .peakMark {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  will-change: transform;
-}
-.vu .peakMark::before {
-  content: "";
-  position: absolute;
-  background: currentColor;
-  inset: 0 0 auto;
-  height: 4px;
-}
-.vu.horizontal .peakMark::before {
-  inset: 0 0 0 auto;
-  height: auto;
-  width: 4px;
+  width: 100%;
+  height: 100%;
 }
 .monitor {
   background: #12171f;

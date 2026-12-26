@@ -2,6 +2,23 @@
 
 Open **Help → Version and updates**. The app number tells you which fixes you have. The room number tells you whether you can play together. The 0.6.0 installer and 0.6.1 previews require a one-time manual upgrade. Every Windows build checks the public [GitHub releases](https://github.com/BITRATE-Labs/selecta-desktop/releases) and accepts only a release signed with the key built into it.
 
+## What's new in 0.8.0
+
+- Stay in the room when a PC or connection stalls. Selecta catches up with the music and plays your own copy of a track instead of downloading it. After a late join you soon hear exactly the mix the others hear. Friends on 0.7.12 can still join.
+- Talk to the other DJs with **Voice chat** in the title bar. Hold F8 to talk. The audience, recordings and stream never hear it. Some networks block direct calls.
+- Speak to the crowd with the audience mic in Solo. **Talkover** lowers the music, and the decks keep playing.
+- Map or check your controller while music plays, and switch to ASIO in one step. Faders pick up without a jump when you finish.
+- Read hits, drops and quiet parts at a glance in new **3 Band**, **RGB** and **Deck colour** waveforms.
+- Open your Serato or VirtualDJ library with its crates or lists, cues and grids. Check a few tracks before your first set.
+- Choose whose playlists you see from one row: yours, each friend’s, Rekordbox, Beatport and the rest. Shared playlists keep their order and folders. Press **Ctrl+K** to find anything. Sign in to Beatport on Beatport’s own page.
+- Load tracks from your other PC with **Settings → Library → My computers**. Private tracks stay out.
+- Keep cues, playlists and private locks when you retag, rename or move a WAV, FLAC, AIFF or MP3. Some tracks may be private again after this update. Selecta names them once.
+- Keep Selecta in the tray, and recover your library after a power cut.
+- Automatic recordings start with the first sound, skip empty air, end with the music and go on after a room dropout. Older versions can’t open the replay of a new recording, but its WAV plays anywhere.
+- See how close the sound is to cutting out on the **Sound load** meter in the bottom bar, with one thing to do when your PC falls behind. The window stays smoother on slow and 4K laptops.
+- Put **Live shaders** on your stream. They follow your mix and turn from scene to scene without cuts. **Limit flashing** starts on.
+- See on the **Visuals** button whether your visuals are on screen. Selecta warns you when the OBS stream drops.
+
 ## What's new in 0.7.12
 
 - Take a playlist to another Windows PC with optional audio and analysis. Import the package privately from the playlist sidebar.
@@ -95,6 +112,8 @@ flowchart TD
 
 **Room codes** need the new desktop on each computer. A code replaces the old address-based invitation. Relay version 1 handles pairing. Both encrypted connections then check the mixer protocol before any music moves.
 
+**Room 2.16** lets a DJ who has the same file play their own copy instead of downloading it. The supplier, the room clock and that DJ need 2.16. Everyone else downloads as before, and 2.13 to 2.15 apps can still join.
+
 **Room 2.13** supports eight decks. Every participant needs room 2.13, including the browser listener. Earlier versions use four-deck snapshots and different Beat FX target numbers.
 
 **Room 2.12** adds optional library sharing for admitted DJs. The room clock and both desktops need 2.12 for sharing. Room 2.11 clients can still join a 2.12 room.
@@ -121,7 +140,7 @@ The app checks the code, both connections, reconnects and leadership changes. A 
 
 ## How do updates work?
 
-On a build with a signed channel, **Automatic** is the default for a new profile. A few seconds after your library opens, the app checks once if you are idle, outside a room and not recording. It downloads compatible updates for the **next launch**. If you started playing right away, use **Check now** between sets. A change that could stop you playing with friends needs your approval. **Notify me** checks without downloading. **Off** cancels the pending update and leaves checks to you. You can also choose **Cancel update** before the next launch.
+On a build with a signed channel, **Automatic** is the default for a new profile. A few seconds after your library opens, the app checks once if no deck is playing and you are outside a room. It downloads compatible updates for the **next launch**. If you started playing right away, use **Check now** between sets. A change that could stop you playing with friends needs your approval. **Notify me** checks without downloading. **Off** cancels the pending update and leaves checks to you. You can also choose **Cancel update** before the next launch.
 
 Always open the original `Selecta.exe`. It checks the signature and installed files, then tries the new app alongside the old one. The new version takes over once its window opens. If a first launch fails before that, open the original again to return to the previous version. The library, MIDI settings and recordings stay in the original `Data` folder. Keep a separate backup before moving a portable installation. A rollback cannot undo edits you make to that folder.
 

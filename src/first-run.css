@@ -17,12 +17,15 @@
   flex: none;
   gap: 8px;
 }
-.setupWelcome .setupControls {
-  justify-content: flex-end;
-  flex-wrap: wrap;
+/* One question needs less room than the B2B pane it borrows from. */
+dialog:has(.welcome + .setupNote) {
+  width: min(96rem, 95vw);
+  height: min(46rem, 92vh);
 }
-.setupWelcome .bare {
-  margin-right: auto;
+.setupNote {
+  margin: 0;
+  color: var(--muted);
+  text-align: center;
 }
 .firstRun .check,
 .firstRun .setupRow {
@@ -87,11 +90,6 @@
   }
   dialog .firstRun label.check {
     padding: 6px 12px;
-  }
-  dialog .firstRun > label:not(.check) {
-    flex-direction: row;
-    align-items: center;
-    justify-content: space-between;
   }
   .firstRun .setupControls {
     padding-top: 4px;

@@ -33,7 +33,17 @@ import "./web.css";
 import { activate } from "../../src/analytics-runtime";
 import { RadioAnalytics, AnalyticsPreferences } from "../../src/analytics-ui";
 
-import { radioFrame, type RadioFrame } from "./radio";
+import { rememberSimple, simpleWanted } from "../../src/heard";
+import { ListenWaves } from "../../src/listen-waves";
+import { now as clock } from "../../src/transport-view";
+import {
+  audible,
+  follow,
+  radioFrame,
+  songOf,
+  type Mix,
+  type RadioFrame,
+} from "./radio";
 import { PeakHistory, RadioIcon, RadioVolume, Tracks } from "./radio-player";
 const reactionNames: Record<ReactionKind, string> = {
   fire: "Fire",
@@ -256,6 +266,8 @@ function Room({
 }) {
   const [status, setStatus] = useState<Status | null>(null);
   const [frame, setFrame] = useState<RadioFrame>();
+  const mix = useRef<Mix>(undefined);
+  const [simple, setSimple] = useState(() => simpleWanted());
   const [volume, setVolume] = useState(0.5);
   const [locked, setLocked] = useState(false);
   const [feed, setFeed] = useState<Feed>(outside);
@@ -294,6 +306,8 @@ function Room({
         : undefined,
     );
     if (s.kind !== "listening") return;
+    const late = Math.min(0.5, room.current?.ctx.outputLatency || 0);
+    mix.current = follow(mix.current, s.view, clock() + late * 1000);
     shown.current = s.view;
     const { feed: next, bubbles: fresh } = readRoom(feedRef.current, {
       role: s.view.role,
@@ -323,6 +337,7 @@ function Room({
     feedRef.current = outside;
     setFeed(outside);
     shown.current = null;
+    mix.current = undefined;
     const check =
       location.hash.startsWith("#check") && !linkedRoom(location.hash);
     // The audio checks (web/check-audio.mjs, web/check-relay.mjs) collect
@@ -423,7 +438,7 @@ function Room({
   const others = feed.count - feed.names.length;
   const ask = asking && feed.ask !== "declined" ? "pending" : feed.ask;
   return (
-    <main className="room">
+    <main className={simple ? "room simple" : "room"}>
       <RadioAnalytics status={status} audible={volume > 0 && !locked} />
       {status?.kind === "listening" && view && (
         <RoomToast room={view} hidden={!!notice} />
@@ -457,7 +472,7 @@ function Room({
               </span>
             </div>
           )}
-          {frame && <PeakHistory history={frame.history} />}
+          {!simple && frame && <PeakHistory history={frame.history} />}
           {!status ? (
             <button className="start" onClick={start}>
               Start listening
@@ -492,11 +507,32 @@ function Room({
             </>
           )}
         </div>
-        {view && !stopped && (
-          <div className="stage">
-            <Bubbles listen={listen} />
-            <Tracks decks={view.decks} frame={frame} />
-          </div>
+        {status && !stopped && (simple || view) && (
+          <>
+            <div className="stage">
+              {simple ? (
+                <ListenWaves
+                  read={(t) => audible(mix.current, t)}
+                  song={(id) => songOf(shown.current?.decks ?? [], id)}
+                  picture={(id) => room.current!.picture(id)}
+                />
+              ) : (
+                <Tracks decks={view!.decks} frame={frame} />
+              )}
+              <Bubbles listen={listen} />
+            </div>
+            <div className="viewChoice">
+              <button
+                data-id={simple ? "dj-view" : "simple-view"}
+                onClick={() => {
+                  rememberSimple(!simple);
+                  setSimple(!simple);
+                }}
+              >
+                {simple ? "Show DJ view" : "Show simple view"}
+              </button>
+            </div>
+          </>
         )}
       </div>
       {view && !stopped && status?.kind === "listening" && (
@@ -553,7 +589,9 @@ function Room({
               </p>
             )}
           </div>
-          {!!view.pointers?.length && <Cursors points={view.pointers} />}
+          {!simple && !!view.pointers?.length && (
+            <Cursors points={view.pointers} />
+          )}
           {dj && (
             <p className="accepted" data-id="accepted">
               You’re in. {taking}

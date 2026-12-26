@@ -475,10 +475,5 @@ dialog:has(.outputNav) .outputNav {
 }
 .masterScale .reduction i {
   position: absolute;
-  inset: 0 0 auto;
-  transition: height 75ms linear;
-}
-.masterScale .reduction.boost i {
-  top: auto;
-  bottom: 0;
+  inset: 0;
 }

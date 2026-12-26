@@ -43,7 +43,8 @@ import { OpenBeatport, syncedPlaylist } from "./beatport";
 import { on } from "./flags";
 import { placeCard } from "./deck-hints";
 import { useMusicPriority } from "./music-folders";
-import type { WalkSources } from "./source-window";
+import type { Folds, WalkSources } from "./source-window";
+import { forget } from "./source-sections";
 import { exactId, selectedEpoch } from "./rekordbox";
 import { doubles } from "./demo-library";
 import { CrateRows, type ColumnSizes, type Sort, type Point } from "./crate";
@@ -77,6 +78,9 @@ import { displayKey } from "./music";
 import { followMasterKey, type KeyMode } from "./master-filters";
 import { KeyPicker } from "./key-picker";
 import { roomBrowser } from "./shared-browser";
+import { computerRow, useComputers, useComputerSource } from "./computers";
+import { computerSource } from "./computer-rows";
+import { ComputerBar } from "./my-computers";
 import { useLab } from "./labs";
 import { DropPreview } from "./drop-preview";
 import { useSharedContents, useSharedCrates } from "./sharing";
@@ -122,6 +126,12 @@ type Shelf = {
   quality: AudioQuality;
   dateField: DateField;
   period: Period;
+  /** Branches of the tree the DJ opened or closed. */
+  folds: Record<string, boolean>;
+  /** Saved by a new profile only: linked libraries start closed. */
+  calm: boolean;
+  /** Which source's playlists show. Empty for all of them. */
+  playlistSource: string;
 };
 const empty = (): Shelf => ({
   search: "",
@@ -142,6 +152,9 @@ const empty = (): Shelf => ({
   quality: "any",
   dateField: "added",
   period: "any",
+  folds: {},
+  calm: false,
+  playlistSource: "",
 });
 type State = {
   mode: Split;
@@ -163,7 +176,9 @@ function read(): State {
     row: 0.5,
   };
   try {
-    const raw = JSON.parse(localStorage.getItem(storage) || "null");
+    const saved = localStorage.getItem(storage);
+    if (saved === null) for (const pane of fresh.panes) pane.calm = true;
+    const raw = JSON.parse(saved || "null");
     if (
       !raw ||
       !splits.includes(raw.mode) ||
@@ -202,6 +217,13 @@ function read(): State {
       if (!Object.hasOwn(qualities, d.quality)) d.quality = "any";
       if (!Object.hasOwn(dateFields, d.dateField)) d.dateField = "added";
       if (!Object.hasOwn(periods, d.period)) d.period = "any";
+      d.calm = p.calm === true;
+      d.playlistSource = forget(p.playlistSource);
+      d.folds = Object.fromEntries(
+        Object.entries(p.folds ?? {}).filter(
+          ([, on]) => typeof on === "boolean",
+        ),
+      );
       d.sizes = {};
       for (const field of ["title" as const, ...columns]) {
         const size = p.sizes?.[field];
@@ -357,6 +379,12 @@ type PaneApi = {
   track: () => Song | undefined;
   encoder: (by: number, tree: boolean) => void;
   press: () => Song | undefined;
+  /** Opens the source or folder the knob is on, if it is one. */
+  expand: () => boolean;
+  /** Goes from one source back to all of them. False if all show. */
+  leave: () => boolean;
+  /** Shows a playlist, as a click in the tree does. */
+  open: (source: string) => void;
 };
 const WindowPane = memo(function WindowPane({
   checking,
@@ -401,6 +429,16 @@ const WindowPane = memo(function WindowPane({
   const select = useCallback(
     (selected: string, occurrence: number) => update({ selected, occurrence }),
     [update],
+  );
+  const folds = useMemo<Folds>(
+    () => ({
+      saved: p.folds,
+      calm: p.calm,
+      save: (change) => update({ folds: change(p.folds) }),
+      source: p.playlistSource,
+      choose: (playlistSource) => update({ playlistSource }),
+    }),
+    [p.folds, p.calm, p.playlistSource, update],
   );
   const sort = useCallback((sort: Sort) => update({ sort }), [update]);
   const [columnsAt, pickColumns] = useState<Point>();
@@ -449,19 +487,22 @@ const WindowPane = memo(function WindowPane({
   }, [cached, p.source, sets, update]);
   const remote = room.sources.get(p.source);
   useSharedContents(remote);
+  const machine = useComputerSource(p.source, catalog.items);
+  const listed = remote ?? machine;
   const keys = useMemo(
-    () => (remote ? keysIn(remote.tracks, camelot) : localKeys),
-    [remote, camelot, localKeys],
+    () => (listed ? keysIn(listed.tracks, camelot) : localKeys),
+    [listed, camelot, localKeys],
   );
   const validSource =
+    !!machine ||
     p.source.startsWith("room:") ||
     catalog.byList.has(p.source) ||
     (p.source === "other-copies" && catalog.hasCopies) ||
     ["all", "local", "recommended"].includes(p.source) ||
     (p.source === "beatport" && !!lib.beatport?.tracks.length) ||
     (p.source === "demo" && lib.demos.length > 0) ||
-    catalog.folders.includes(p.source) ||
-    catalog.hasSource(p.source);
+    catalog.hasSource(p.source) ||
+    catalog.tree.has(p.source);
   // The former starter playlist in the second pane becomes the first
   // nonempty personal playlist. Saved choices stay as the DJ left them.
   const source = validSource
@@ -547,7 +588,7 @@ const WindowPane = memo(function WindowPane({
             },
           )
         : {
-            rows: remote?.tracks ?? catalog.pick(source),
+            rows: listed?.tracks ?? catalog.pick(source),
             reasons: undefined,
             badges: undefined,
             dropMatches: undefined,
@@ -558,7 +599,7 @@ const WindowPane = memo(function WindowPane({
       mix,
       played,
       recorded,
-      remote,
+      listed,
       scope,
       missingScope,
       setFilter,
@@ -571,8 +612,8 @@ const WindowPane = memo(function WindowPane({
     source,
     p.sort,
     camelot,
-    remote?.items ?? catalog.items,
-    remote ? undefined : lib.catalog?.native_ids,
+    listed?.items ?? catalog.items,
+    listed ? undefined : lib.catalog?.native_ids,
   );
   const reviewVersion = useSyncExternalStore(
     reviews.subscribe,
@@ -623,7 +664,7 @@ const WindowPane = memo(function WindowPane({
     actions &&
     actions.source === p.source &&
     (!actions.source.startsWith("room:") || remote)
-      ? (remote?.items ?? catalog.items).get(actions.id)
+      ? (listed?.items ?? catalog.items).get(actions.id)
       : undefined;
   const selected = lib.catalog?.native_ids?.[p.selected]?.id ?? p.selected;
   const index = useMemo(() => {
@@ -644,7 +685,7 @@ const WindowPane = memo(function WindowPane({
       ? rows[index + 1]
       : undefined;
   usePreview("next", preview && active, next, 300);
-  useMusicPriority(rows, index, active && !remote);
+  useMusicPriority(rows, index, active && !listed);
   const reading = useMemo(
     () =>
       !local || !active || sorting || remote
@@ -680,16 +721,24 @@ const WindowPane = memo(function WindowPane({
           move(by);
           return;
         }
-        const next = walk.current?.(pendingFolder || source, by);
+        const next = walk.current?.step(pendingFolder || source, by);
         if (next) {
-          pendingFolder = next;
+          // Back on the list in view, nothing is still to come.
+          pendingFolder = next === source ? "" : next;
           pick(next);
         }
       },
       press: () => (pendingFolder ? undefined : rows[cursor]),
+      expand: () => !!walk.current?.expand(pendingFolder || source),
+      leave: () => !!walk.current?.leave(),
+      open: (source) => {
+        update({ search: "" });
+        pick(source);
+        walk.current?.reveal(source);
+      },
     });
     return () => bind(number, null);
-  }, [index, rows, select, bind, number, pick, source]);
+  }, [index, rows, select, bind, number, pick, source, update]);
   const filterId = "filter-pane-" + number;
   const dropPreview = useLab("dropPreview");
   const [previewSlot, setPreviewSlot] = useState<HTMLSpanElement | null>(null);
@@ -850,7 +899,7 @@ const WindowPane = memo(function WindowPane({
           <Icon name="search" size={15} />
           <input
             ref={search}
-            placeholder="Title or artist"
+            placeholder="Title, artist or comment"
             aria-label="Search"
             value={p.search}
             onChange={(e) => update({ search: e.target.value })}
@@ -1183,6 +1232,7 @@ const WindowPane = memo(function WindowPane({
           }
         />
       )}
+      {machine && <ComputerBar library={machine} />}
       <div
         className={
           "paneBody" +
@@ -1213,7 +1263,8 @@ const WindowPane = memo(function WindowPane({
           lib={lib}
           controls={practiceControls}
           practice={catalog.practice}
-          folders={catalog.folders}
+          folders={catalog.tree.folders}
+          folds={folds}
           source={source}
           select={pick}
           edit={edit}
@@ -1285,6 +1336,16 @@ const WindowPane = memo(function WindowPane({
                   : remote.tracks.length
                     ? "No shared tracks match these filters."
                     : "This shared playlist is empty."}
+              </div>
+            ) : machine ? (
+              <div className="emptyLibrary" role="status">
+                {machine.list?.problem
+                  ? machine.list.problem.replace(/^Error: /, "")
+                  : machine.list && !machine.list.reading
+                    ? machine.tracks.length
+                      ? "No tracks match these filters."
+                      : "That library has no tracks to show."
+                    : "Reading the list…"}
               </div>
             ) : source.startsWith("room:") ? (
               <div className="emptyLibrary" role="status">
@@ -1398,7 +1459,7 @@ const WindowPane = memo(function WindowPane({
   );
 });
 
-export type BrowserApi = Omit<PaneApi, "encoder"> & {
+export type BrowserApi = Omit<PaneApi, "encoder" | "expand" | "leave"> & {
   encoder: (by: number) => void;
   folders: () => void;
   roomDrop: (token: string) => Song | undefined;
@@ -1545,6 +1606,7 @@ export const Browser = memo(function Browser({
   const crates = useSharedCrates();
   const room = useMemo(() => roomBrowser(crates), [crates]);
   const catalog = useMemo(() => libraryIndex(lib), [lib]);
+  const { computers } = useComputers();
   const byId = catalog.items;
   const keys = useMemo(
     () => keysIn(lib.songs, layout.camelot),
@@ -1554,11 +1616,16 @@ export const Browser = memo(function Browser({
     const save = () => {
       try {
         // A role can identify a different person in the next room.
-        const panes = state.panes.map((pane) =>
-          pane.source.startsWith("room:")
-            ? { ...pane, source: "all", selected: "", occurrence: undefined }
-            : pane,
-        );
+        const panes = state.panes.map((pane) => ({
+          ...pane,
+          playlistSource: forget(pane.playlistSource),
+          folds: Object.fromEntries(
+            Object.entries(pane.folds).filter(([k]) => !k.includes("room-dj:")),
+          ),
+          ...(pane.source.startsWith("room:")
+            ? { source: "all", selected: "", occurrence: undefined }
+            : {}),
+        }));
         localStorage.setItem(storage, JSON.stringify({ ...state, panes }));
       } catch {
         /* Browsing remains available in memory. */
@@ -1601,7 +1668,7 @@ export const Browser = memo(function Browser({
   useImperativeHandle(
     bridge,
     () => ({
-      roomDrop: (token) => room.drops.get(token),
+      roomDrop: (token) => room.drops.get(token) ?? computerRow(token),
       observeFocus: (field) => {
         if (field === lastFocus.current) return;
         lastFocus.current = field;
@@ -1611,8 +1678,12 @@ export const Browser = memo(function Browser({
       focus: () => apis.current[active.current]?.focus(),
       move: (v) => apis.current[active.current]?.move(v),
       track: () => apis.current[active.current]?.track(),
-      folders: () =>
-        go(back(levelRef.current ?? "tracks", paneCount[state.mode])),
+      folders: () => {
+        const l = levelRef.current ?? "tracks";
+        // Out of one source first, then up.
+        if (l === "playlists" && apis.current[active.current]?.leave()) return;
+        go(back(l, paneCount[state.mode]));
+      },
       encoder: (by) => {
         const l = levelRef.current ?? "tracks";
         go(l);
@@ -1625,6 +1696,8 @@ export const Browser = memo(function Browser({
       },
       press: () => {
         const l = levelRef.current ?? "tracks";
+        // A source or a folder opens. On a playlist, on to its tracks.
+        if (l === "playlists" && apis.current[active.current]?.expand()) return;
         go(descend(l));
         return l === "tracks"
           ? apis.current[active.current]?.press()
@@ -1641,6 +1714,13 @@ export const Browser = memo(function Browser({
         apis.current[n]?.focus();
       },
       split: (n) => resize(n),
+      open: (source) => {
+        go(undefined);
+        // The arrows and deck keys work on its tracks at once.
+        if (document.activeElement instanceof HTMLElement)
+          document.activeElement.blur();
+        apis.current[active.current]?.open(source);
+      },
     }),
     [resize, activate, go, state.mode, room],
   );
@@ -1688,6 +1768,7 @@ export const Browser = memo(function Browser({
     const pane = state.panes[i];
     const name =
       room.sources.get(pane.source)?.title ??
+      computers.find((c) => computerSource(c.id) === pane.source)?.name ??
       catalog.byList.get(pane.source)?.name ??
       (pane.source === "other-copies"
         ? "Other copies"
@@ -1779,6 +1860,15 @@ export const Browser = memo(function Browser({
     550,
   );
 
+  const twoRows = tall && !!layoutSlot;
+  useLayoutEffect(() => {
+    const main = grid.current?.closest("main");
+    if (!main || !twoRows) return;
+    main.dataset.paneRows = "2";
+    return () => {
+      delete main.dataset.paneRows;
+    };
+  }, [twoRows]);
   const sections = (cut: number) => cut + "fr " + (1 - cut) + "fr";
   const style: CSSProperties = {
     gridTemplateColumns: wide ? sections(col) : "1fr",

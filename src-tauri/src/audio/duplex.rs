@@ -46,6 +46,9 @@ impl Buffers for Simulation {
 const CHUNK: usize = 240;
 pub(super) struct Pump {
     pub desktop: desktop_cue::Bus,
+    pub mic_peak: Arc<AtomicU32>,
+    /// The silent clock that kept the mix running while this driver opened.
+    pub handoff: Option<Backup>,
     source: Route,
     patch: Patch,
     settings: Arc<Mutex<LocalControls>>,
@@ -64,6 +67,8 @@ impl Pump {
         let local = *settings.lock();
         Self {
             desktop: Default::default(),
+            mic_peak: Default::default(),
+            handoff: None,
             source,
             inputs: DeviceRate::new(patch.device.rate, RATE),
             outputs: DeviceRate::new(RATE, patch.device.rate),
@@ -87,6 +92,9 @@ impl Pump {
         }
     }
     pub fn run(&mut self, buffers: &mut impl Buffers) {
+        if let Some(clock) = self.handoff.take() {
+            clock.stop();
+        }
         let frames = buffers.frames();
         for i in 0..self.patch.device.outputs.len() {
             buffers.output(i).fill(0.)
@@ -106,6 +114,7 @@ impl Pump {
             let has_input =
                 self.patch.mic.is_some() || self.patch.channels.iter().any(Option::is_some);
             let mut n = 0;
+            let mut loudest = 0f32;
             // Convert each selected input to the mixer clock using the
             // same fractional time for all channels. Never drop a partial
             // output block at the end of a callback.
@@ -113,6 +122,7 @@ impl Pump {
             for index in first..end {
                 if has_input {
                     let frame = self.frame(buffers, index);
+                    loudest = loudest.max(frame.mic[0].abs());
                     self.inputs.push(std::array::from_fn(|i| {
                         let pair = if i == DECKS {
                             frame.mic
@@ -135,6 +145,7 @@ impl Pump {
                     n += 1;
                 }
             }
+            microphone::note(&self.mic_peak, loudest);
             let line = LineFeed {
                 frames: &self.input[..n],
                 controls: self.local,

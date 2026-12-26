@@ -160,8 +160,14 @@ export const harness = {
   layoutCheck,
 };
 export async function trial(name: string) {
-  // Idle lab window for looking at the app by hand; never exits.
-  if (name === "look") return;
+  // Idle lab windows, for looking at the app by hand and for
+  // Tests/voice-pair.mjs, which drives two of them; they never exit.
+  if (
+    name === "look" ||
+    name === "internet-voice" ||
+    name === "beatport-signin"
+  )
+    return;
   const notes: Record<string, unknown> = { scenario: name };
   const report = async (result: Record<string, unknown>) =>
     send("qa_result", {

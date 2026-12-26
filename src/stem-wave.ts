@@ -1,6 +1,7 @@
 import {
   localDetail,
   mergeRegions,
+  regionUpdate,
   type RegionUpdate,
   type PartLayer,
 } from "./stem-bins";
@@ -102,8 +103,8 @@ export function usePartLayer(
             q,
           );
           if (cancelled) return;
-          if (packed.length === 4 * count)
-            pending.push({ offset, bytes: packed });
+          const update = regionUpdate(offset, packed, count);
+          if (update) pending.push(update);
           if (
             pending.length &&
             i !== order.at(-1) &&

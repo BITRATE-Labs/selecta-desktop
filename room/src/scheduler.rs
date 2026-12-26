@@ -39,6 +39,22 @@ mod win {
 }
 #[cfg(windows)]
 pub use win::{audio, playback};
+
+/// Let controls and audio run first. Windows background mode can also
+/// starve metadata reads or evict the decoded buffers under sustained load.
+/// Limit CPU priority here and let each worker decide when to pause.
+pub fn background() {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::Threading::{
+            GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL,
+        };
+        // SAFETY: the pseudo handle refers only to the calling thread.
+        unsafe {
+            SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+        }
+    }
+}
 #[cfg(not(windows))]
 pub fn playback() -> bool {
     false

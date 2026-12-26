@@ -148,14 +148,30 @@ impl Desk {
         }
         let mut index = HashMap::new();
         let inactive = self.data.lock().catalog.inactive_edits();
+        // Rows of older versions stay. Of several at one path, take the one
+        // that fits the file.
+        let mut shared: HashMap<String, Vec<(String, String)>> = HashMap::new();
         for entry in self.lib.entries.read().values() {
             let id = entry.id.to_string();
             if !inactive.contains(&id) {
-                index
+                let size = entry.meta.get("Size").cloned().unwrap_or_default();
+                shared
                     .entry(lookup_key(&entry.path))
-                    .and_modify(|old: &mut String| old.clear())
-                    .or_insert(id);
+                    .or_default()
+                    .push((id, size));
             }
+        }
+        for (path, mut rows) in shared {
+            if rows.len() > 1 {
+                let size = fs::metadata(&path).map_or(0, |m| m.len()).to_string();
+                rows.retain(|(_, s)| *s == size);
+            }
+            let id = if rows.len() == 1 {
+                rows.remove(0).0
+            } else {
+                String::new()
+            };
+            index.insert(path, id);
         }
         Ok(self.stage_review(read(&file, &index)?))
     }
@@ -237,10 +253,7 @@ impl Desk {
             }
             c.private_lists.insert(list.key.clone());
             c.playlists.insert(0, list);
-            if let Err(error) = self
-                .collection_bytes(&mut data)
-                .and_then(|bytes| self.store_collection(bytes))
-            {
+            if let Err(error) = self.store_collection(&mut data) {
                 let c = &mut data.catalog;
                 let inserted = c.playlists.remove(0);
                 c.private_lists.remove(&inserted.key);
@@ -325,11 +338,15 @@ impl Desk {
             .context("Playlist changed. Select the track again.")?;
         let prior = {
             let mut entries = self.lib.entries.write();
+            // Rows of older versions stay after a refresh adds the new one.
             ensure!(
-                !entries.values().any(|e| e.path == path && e.id != local),
+                entries.contains_key(&local) || !entries.values().any(|e| e.path == path),
                 "This file has changed. Refresh your music folder first."
             );
             let prior = entries.get(&local).cloned();
+            if let Some(old) = &prior {
+                c.also_at(local, path, &old.path);
+            }
             if prior.as_ref().is_none_or(|old| !old.path.is_file()) {
                 shared::admit(&mut entries, entry);
             }
@@ -337,10 +354,7 @@ impl Desk {
         };
         let offline = c.beatport.unavailable.remove(&local);
         c.playlists[at].ids[index] = local.to_string();
-        if let Err(err) = self
-            .collection_bytes(&mut data)
-            .and_then(|bytes| self.store_collection(bytes))
-        {
+        if let Err(err) = self.store_collection(&mut data) {
             data.catalog.playlists[at].ids[index] = id.to_owned();
             if offline {
                 data.catalog.beatport.unavailable.insert(local);

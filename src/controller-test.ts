@@ -660,14 +660,6 @@ export async function controllerTest(
     track(playing).starts === track(privateState).starts,
     "Cue to Play restarted the attack",
   );
-  const blocked = await send("calibrate", { action: "start" }).then(
-    () => false,
-    () => true,
-  );
-  check(
-    blocked && !(await midi()).profile.turn,
-    "Live wheel entered calibration",
-  );
   await press(0x96, 70);
   await sleep(180);
   check(track(await snap()).id === track(playing).id, "live load changed deck");

@@ -11,19 +11,61 @@ const server = read("../src-tauri/src/desk/agent.rs");
 const doc = read("../docs/Agent-control.md");
 const flash = read("../src/agent-flash.tsx");
 
-const routes = [...doc.matchAll(/^### `(GET|POST) \$A\/([a-z]+)/gm)].map(
+const routes = [...doc.matchAll(/^### `(GET|POST) \$A\/([a-z/]+)/gm)].map(
   (m) => [m[1], m[2]],
 );
-assert.equal(routes.length, 12, "one section per endpoint");
+assert.equal(routes.length, 29, "one section per endpoint");
+const posts = [
+  "wait",
+  "do",
+  "load",
+  "click",
+  "act",
+  "scene",
+  "access",
+  "record",
+  "quit",
+];
+const both = ["settings", "sharing", "playlists", "dialog"];
 for (const [method, name] of routes) {
   assert.ok(server.includes('"' + name), "server routes /" + name);
-  const post = ["wait", "do", "load", "click", "scene"].includes(name);
-  assert.equal(method, post ? "POST" : "GET", name);
+  const post = posts.includes(name) || name.startsWith("room/");
+  if (!both.includes(name)) assert.equal(method, post ? "POST" : "GET", name);
 }
+for (const name of both)
+  assert.deepEqual(
+    routes.filter(([, n]) => n === name).map(([m]) => m),
+    ["GET", "POST"],
+    name + " reads with GET and changes with POST",
+  );
 for (const key of ["seq", "target", "tint"]) {
   assert.ok(server.includes('"' + key + '": f.' + key), "desk sends " + key);
   assert.ok(flash.includes("f." + key), "UI reads " + key);
 }
+
+// Every field that holds an address, token or sign-in is hidden from /ui.
+const app = read("../src/agent-app.ts");
+assert.ok(
+  app.includes("[data-agent-secret]") && app.includes("matches(secret)"),
+);
+for (const [file, field] of [
+  ["agent-control", "value={address}"],
+  ["panels", "value={address}"],
+  ["stage-output", "value={address}"],
+  ["usage", 'data-id="usage-token"'],
+]) {
+  const source = read("../src/" + file + ".tsx");
+  const hidden = source.indexOf("data-agent-secret");
+  const at = source.indexOf(field);
+  assert.ok(hidden > 0 && at > hidden, file + " hides " + field);
+}
+assert.match(
+  read("../src/obs-connect.tsx"),
+  /type="password"/,
+  "the OBS password is a password field",
+);
+// Playlist shortcuts ignore an agent's key presses, even at Full.
+assert.match(read("../src/track-selection.ts"), /!e\.isTrusted \|\|/);
 
 const base = process.env.SELECTA_AGENT_URL;
 if (base) {

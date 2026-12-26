@@ -1,5 +1,6 @@
 //! Read-only VirtualDJ 8 database and saved-list adapter.
 //! A playlist can reference a database row, never authorize another file.
+mod lists;
 mod song;
 #[cfg(test)]
 mod tests;
@@ -9,6 +10,7 @@ use sha2::{Digest, Sha256};
 use std::{collections::HashSet, io::Read};
 
 const DATABASE: &str = "VirtualDJ_Database";
+const FILE: &str = "database.xml";
 const LIST: &str = "VirtualFolder";
 const MAX_DATABASE: u64 = 512 * 1024 * 1024;
 const MAX_LIST: u64 = 32 * 1024 * 1024;
@@ -136,72 +138,146 @@ pub(crate) fn plain_file(path: &Path, checked: &mut HashSet<PathBuf>) -> Result<
     Ok(m)
 }
 
-fn collect(dir: &Path, depth: usize, modern: bool, files: &mut Vec<PathBuf>) -> Result<()> {
-    ensure!(depth <= 32, "VirtualDJ lists are too deeply nested");
-    let m = match dir.symlink_metadata() {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        result => result?,
-    };
-    if !m.is_dir() || !ordinary(&m) {
-        return Ok(());
-    }
-    for child in fs::read_dir(dir)? {
-        let file = child?.path();
-        let m = file.symlink_metadata()?;
-        if !ordinary(&m) {
-            continue;
-        }
-        if m.is_dir() {
-            collect(&file, depth + 1, modern, files)?;
-        } else if m.is_file()
-            && match extension(&file).as_str() {
-                "vdjfolder" | "xml" => modern,
-                "m3u" | "m3u8" => !modern,
-                _ => false,
-            }
-        {
-            ensure!(
-                files.len() < 25_000 && m.len() <= MAX_LIST,
-                "VirtualDJ lists exceed the import limit"
-            );
-            files.push(file);
-        }
-    }
-    Ok(())
+/// Every place this computer's VirtualDJ reads, home first. Songs on another
+/// drive are kept in that drive's own `VirtualDJ` folder.
+#[cfg(windows)]
+fn installed() -> Vec<PathBuf> {
+    let home = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER)
+        .open_subkey(r"Software\VirtualDJ")
+        .ok()
+        .and_then(|k| k.get_value::<std::ffi::OsString, _>("HomeFolder").ok())
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute());
+    let homes: Vec<_> = [
+        home,
+        dirs::data_local_dir().map(|p| p.join("VirtualDJ")),
+        dirs::document_dir().map(|p| p.join("VirtualDJ")),
+    ]
+    .into_iter()
+    .flatten()
+    .map(|p| p.join(FILE))
+    .collect();
+    // Without a home database, home can still hold lists of songs elsewhere.
+    let home = homes
+        .iter()
+        .find(|p| present(p))
+        .or_else(|| homes.iter().find(|p| p.parent().is_some_and(Path::is_dir)))
+        .cloned();
+    let drives = ('C'..='Z')
+        .map(|d| PathBuf::from(format!("{d}:\\VirtualDJ\\{FILE}")))
+        .filter(|p| local_path(p) && present(p));
+    let mut seen = HashSet::new();
+    home.into_iter()
+        .chain(drives)
+        .filter(|p| seen.insert(comparison_key(&p.to_string_lossy())))
+        .collect()
+}
+#[cfg(not(windows))]
+fn installed() -> Vec<PathBuf> {
+    Vec::new()
 }
 
-fn inventory(db: &Path) -> Result<(String, Vec<PathBuf>)> {
+fn present(db: &Path) -> bool {
+    plain_file(db, &mut HashSet::new()).is_ok()
+}
+
+pub(crate) fn installed_library() -> Option<PathBuf> {
+    installed().into_iter().find(|p| present(p))
+}
+
+/// The other parts of the same library. A backup or a copy stands alone.
+fn companions(db: &Path) -> Vec<PathBuf> {
+    let key = |p: &Path| comparison_key(&p.to_string_lossy());
+    let mut all = installed();
+    let count = all.len();
+    all.retain(|p| key(p) != key(db));
+    if all.len() == count {
+        all.clear();
+    }
+    all
+}
+
+/// The drive a `X:\VirtualDJ\database.xml` belongs to.
+fn drive(db: &Path) -> Option<&Path> {
+    db.parent()?.parent().filter(|root| root.parent().is_none())
+}
+
+/// A drive's letter can change after VirtualDJ wrote the path.
+fn relocate(path: &str, root: &Path) -> Option<String> {
+    let rest = path
+        .get(1..3)
+        .filter(|s| matches!(*s, ":\\" | ":/"))
+        .and_then(|_| path.get(3..))?;
+    let moved = root.join(rest.replace('/', std::path::MAIN_SEPARATOR_STR));
+    let old = Path::new(path);
+    (!(local_path(old) && old.exists()) && local_path(&moved) && moved.is_file())
+        .then(|| moved.to_string_lossy().into_owned())
+}
+
+struct Inventory {
+    stamp: String,
+    databases: Vec<PathBuf>,
+    lists: Vec<lists::Saved>,
+    /// Other drives whose saved lists could not be read.
+    unread: Vec<PathBuf>,
+    /// Something in the list folders was passed over, such as a link or a
+    /// file that is only in the cloud.
+    passed: bool,
+}
+
+fn inventory(db: &Path, others: &[PathBuf]) -> Result<Inventory> {
     ensure!(
         extension(db) == "xml" && local_path(db),
         "Choose a local VirtualDJ database.xml"
     );
-    let meta = plain_file(db, &mut HashSet::new())?;
-    ensure!(
-        meta.len() <= MAX_DATABASE,
-        "VirtualDJ database exceeds 512 MiB"
-    );
-    let home = db.parent().context("Choose a VirtualDJ library")?;
-    let mut lists = Vec::new();
-    for root in ["MyLists", "My Lists", "Playlists"] {
-        collect(&home.join(root), 0, root != "Playlists", &mut lists)?;
-        if !lists.is_empty() {
-            break;
+    let mut databases = vec![db.to_owned()];
+    databases.extend(others.iter().filter(|p| present(p)).cloned());
+    plain_file(db, &mut HashSet::new())?;
+    let mut homes = std::iter::once(db)
+        .chain(others.iter().map(PathBuf::as_path))
+        .map(|p| p.parent().context("Choose a VirtualDJ library"))
+        .collect::<Result<Vec<_>>>()?;
+    let mut unread = Vec::new();
+    let mut lists = match lists::Lists::find(&homes) {
+        // Only the chosen library may stop the import.
+        Err(_) if homes.len() > 1 => {
+            homes.retain(|home| {
+                let good = Some(*home) == db.parent() || lists::Lists::find(&[home]).is_ok();
+                if !good {
+                    unread.push(home.join(FILE));
+                }
+                good
+            });
+            lists::Lists::find(&homes)?
         }
-    }
-    lists.sort();
+        lists => lists?,
+    };
+    lists.sources.sort();
     let mut digest = Sha256::new();
-    digest.update(b"virtualdj-library-1\0");
-    for source in std::iter::once(db).chain(lists.iter().map(PathBuf::as_path)) {
+    digest.update(b"virtualdj-library-2\0");
+    for home in &unread {
+        digest.update(b"unread\0");
+        digest.update(home.as_os_str().as_encoded_bytes());
+    }
+    for source in databases.iter().chain(&lists.sources) {
         digest.update(source.as_os_str().as_encoded_bytes());
         digest.update([0]);
         digest.update(stamp(source)?);
         digest.update([0]);
     }
-    Ok((hex::encode(digest.finalize()), lists))
+    // A drive's own database knows its songs best. Read it before home.
+    databases.sort_by_key(|p| drive(p).is_none());
+    Ok(Inventory {
+        stamp: hex::encode(digest.finalize()),
+        databases,
+        lists: lists.saved,
+        unread,
+        passed: lists.passed,
+    })
 }
 
 pub fn fingerprint(db: &Path) -> Result<String> {
-    Ok(inventory(db)?.0)
+    Ok(inventory(db, &companions(db))?.stamp)
 }
 
 // Reports the root attributes. Song callbacks run at the closing tag so a
@@ -216,7 +292,12 @@ fn xml(
     } else {
         MAX_LIST
     };
-    let mut reader = Reader::from_reader(BufReader::new(fs::File::open(file)?.take(limit + 1)));
+    let source = fs::File::open(file)?;
+    ensure!(
+        source.metadata()?.len() <= limit,
+        "This VirtualDJ file is too large to import"
+    );
+    let mut reader = Reader::from_reader(BufReader::new(source.take(limit + 1)));
     let mut buf = Vec::new();
     let mut root = None;
     let mut depth = 0_usize;
@@ -237,7 +318,8 @@ fn xml(
                 ensure!(depth < 32, "VirtualDJ XML is too deeply nested");
                 if depth == 0 {
                     ensure!(root.is_none(), "Multiple XML roots");
-                    if expected == LIST && name == "FilterFolder" {
+                    // Filters, favorite folders and other live views.
+                    if expected == LIST && name != LIST && name.ends_with("Folder") {
                         return Ok(None);
                     }
                     ensure!(name == expected, "Expected VirtualDJ {expected} XML");
@@ -311,67 +393,15 @@ fn xml(
     Ok(root)
 }
 
-fn playlist(
-    file: &Path,
-    progress: &mut impl FnMut(usize, usize) -> Result<()>,
-) -> Result<Option<Vec<Fields>>> {
-    let mut rows = Vec::new();
-    if matches!(extension(file).as_str(), "m3u" | "m3u8") {
-        let base = file.parent().context("Missing playlist directory")?;
-        let mut text = String::new();
-        fs::File::open(file)?
-            .take(MAX_LIST + 1)
-            .read_to_string(&mut text)
-            .context("Save the legacy M3U playlist as UTF-8")?;
-        ensure!(text.len() as u64 <= MAX_LIST, "Playlist grew during import");
-        for line in text.trim_start_matches('\u{feff}').lines().map(str::trim) {
-            if line.is_empty() || line.starts_with('#') {
-                continue;
-            }
-            // Only a lookup against the database. No path from this list is opened.
-            let mut resolved = PathBuf::new();
-            for part in base.join(line).components() {
-                match part {
-                    std::path::Component::CurDir => (),
-                    std::path::Component::ParentDir => {
-                        resolved.pop();
-                    }
-                    _ => resolved.push(part),
-                }
-            }
-            rows.push(Fields::from([(
-                "path".into(),
-                resolved.to_string_lossy().into_owned(),
-            )]));
-            if rows.len().is_multiple_of(256) {
-                progress(0, 0)?;
-            }
-        }
-        return Ok(Some(rows));
-    }
-    let Some(root) = xml(file, LIST, |raw| {
-        rows.push(raw.attrs);
-        if rows.len().is_multiple_of(256) {
-            progress(0, 0)?;
-        }
-        Ok(())
-    })?
-    else {
-        return Ok(None);
-    };
-    // Partial or colliding indices cannot justify reordering a saved list.
-    let mut seen = HashSet::new();
-    if !get(&root, "ordered").eq_ignore_ascii_case("no")
-        && rows
-            .iter()
-            .all(|r| get(r, "idx").parse::<u32>().is_ok_and(|n| seen.insert(n)))
-    {
-        rows.sort_by_cached_key(|r| get(r, "idx").parse::<u32>().ok());
-    }
-    Ok(Some(rows))
+/// Songs by file name and size. `None` when several songs share both.
+type Moved = HashMap<(String, u64), Option<String>>;
+
+fn moved_key(path: &str, size: u64) -> Option<(String, u64)> {
+    let name = path.rsplit(['/', '\\']).next()?;
+    (size != 0).then(|| (name.to_lowercase(), size))
 }
 
-fn reference(index: &mut Index, row: &Fields) -> Option<String> {
+fn reference(index: &mut Index, moved: &Moved, row: &Fields) -> Option<String> {
     let path = get(row, "path");
     if path.trim().is_empty() {
         index.skipped_refs += 1;
@@ -385,6 +415,14 @@ fn reference(index: &mut Index, row: &Fields) -> Option<String> {
     {
         return Some(key);
     }
+    // VirtualDJ also finds a moved file by its name and size.
+    if found.is_none()
+        && let Some(Some(key)) = size
+            .and_then(|n| moved_key(path, n))
+            .and_then(|k| moved.get(&k))
+    {
+        return Some(key.clone());
+    }
     let issue = if found.is_some() {
         "Playlist size does not match the database. Check this edit."
     } else {
@@ -397,6 +435,9 @@ fn reference(index: &mut Index, row: &Fields) -> Option<String> {
             issue: issue.into(),
             ..Default::default()
         };
+        if leftovers::named(path) {
+            item.fields.insert("Location".into(), path.into());
+        }
         for (source, dest) in [
             ("title", "Name"),
             ("artist", "Artist"),
@@ -428,55 +469,95 @@ pub(crate) fn validate(path: &Path, item: &Exported) -> Result<()> {
     );
     Ok(())
 }
-pub fn read(db: &Path, mut progress: impl FnMut(usize, usize) -> Result<()>) -> Result<Index> {
+
+pub fn read(db: &Path, progress: impl FnMut(usize, usize) -> Result<()>) -> Result<Index> {
+    read_all(db, &companions(db), progress)
+}
+
+fn read_all(
+    db: &Path,
+    others: &[PathBuf],
+    mut progress: impl FnMut(usize, usize) -> Result<()>,
+) -> Result<Index> {
     progress(0, 0)?;
-    let (before, files) = inventory(db)?;
-    let mut index = Index {
-        schema: 1,
-        items: HashMap::new(),
-        analysis: HashMap::new(),
-        provider_grids: HashMap::new(),
-        lists: Vec::new(),
-        outline: Vec::new(),
-        folders: 0,
-        skipped_refs: 0,
-        smart: 0,
-    };
+    let mut before = inventory(db, others)?;
+    let mut index = Index::default();
     let mut checked = HashSet::new();
-    xml(db, DATABASE, |raw| {
-        if index.items.len().is_multiple_of(64) {
-            progress(0, 0)?;
-        }
-        let path = get(&raw.attrs, "FilePath");
-        ensure!(!path.trim().is_empty(), "VirtualDJ song has no FilePath");
-        let key = id(path);
-        let item = raw.export(&mut checked);
-        match index.items.entry(key) {
-            std::collections::hash_map::Entry::Vacant(entry) => {
-                entry.insert(item);
+    for source in &before.databases {
+        // Kept apart until the whole file is known to be good.
+        let mut songs = HashMap::<String, Exported>::new();
+        let mut skipped = 0;
+        let mut cancelled = false;
+        let result = xml(source, DATABASE, |mut raw| {
+            if songs.len().is_multiple_of(64) {
+                progress(0, 0).inspect_err(|_| cancelled = true)?;
             }
-            std::collections::hash_map::Entry::Occupied(mut entry) => {
-                entry.get_mut().issue =
-                    "Multiple VirtualDJ songs use this path. Check this edit.".into();
+            let path = get(&raw.attrs, "FilePath");
+            if path.trim().is_empty() {
+                skipped += 1;
+                return Ok(());
             }
+            if let Some(path) = drive(source).and_then(|root| relocate(path, root)) {
+                raw.attrs.insert("FilePath".into(), path);
+            }
+            let key = id(get(&raw.attrs, "FilePath"));
+            if index.items.contains_key(&key) {
+                return Ok(());
+            }
+            match songs.entry(key) {
+                std::collections::hash_map::Entry::Vacant(entry) => {
+                    entry.insert(raw.export(&mut checked));
+                }
+                std::collections::hash_map::Entry::Occupied(mut entry) => {
+                    entry.get_mut().issue =
+                        "Multiple VirtualDJ songs use this path. Check this edit.".into();
+                }
+            }
+            Ok(())
+        });
+        match result {
+            Ok(_) => {
+                index.items.extend(songs);
+                index.skipped_refs += skipped;
+            }
+            // A damaged drive must not hide the chosen library.
+            Err(_) if source != db && !cancelled => before.unread.push(source.clone()),
+            Err(e) => return Err(e),
         }
-        Ok(())
-    })?;
+    }
+    let mut moved = Moved::new();
+    for (key, item) in &index.items {
+        if let Ok(size) = get(&item.fields, "Size").parse()
+            && let Some(name) = moved_key(get(&item.fields, "Location"), size)
+        {
+            moved
+                .entry(name)
+                .and_modify(|found| *found = None)
+                .or_insert_with(|| Some(key.clone()));
+        }
+    }
     let mut previous = Vec::<String>::new();
-    for (n, file) in files.iter().enumerate() {
-        progress(n, files.len())?;
-        let Some(rows) = playlist(file, &mut progress)? else {
-            index.smart += 1;
-            continue;
+    let count = before.lists.len();
+    for (n, list) in before.lists.into_iter().enumerate() {
+        progress(n, count)?;
+        let key = format!(
+            "vdj-list-{}",
+            hash(&comparison_key(&list.place.to_string_lossy()))
+        );
+        let (name, rows) = match list.rows() {
+            Ok(Some(rows)) if rows.is_empty() && list.parent => continue,
+            Ok(Some(rows)) => (list.name, rows),
+            Ok(None) => {
+                index.smart += 1;
+                continue;
+            }
+            // One damaged list must not hide the rest of the library.
+            Err(_) => {
+                index.unread.lists.insert(key.clone());
+                (format!("{} (could not be read)", list.name), Vec::new())
+            }
         };
-        let relative = file.strip_prefix(db.parent().context("No source folder")?)?;
-        let folder: Vec<_> = relative
-            .parent()
-            .context("Missing list folder")?
-            .iter()
-            .skip(1)
-            .map(|part| part.to_string_lossy().into_owned())
-            .collect();
+        let folder = list.folder;
         let common = previous
             .iter()
             .zip(&folder)
@@ -493,27 +574,32 @@ pub fn read(db: &Path, mut progress: impl FnMut(usize, usize) -> Result<()>) -> 
         previous.clone_from(&folder);
         let ids = rows
             .iter()
-            .filter_map(|row| reference(&mut index, row))
+            .filter_map(|row| reference(&mut index, &moved, row))
             .collect();
         index.lists.push(List {
-            key: format!(
-                "vdj-list-{}",
-                hash(&comparison_key(&file.to_string_lossy()))
-            ),
-            name: file
-                .file_stem()
-                .context("Missing playlist name")?
-                .to_string_lossy()
-                .into_owned(),
+            key,
+            name,
             folder,
             ids,
+        });
+    }
+    index.unread.part = before.passed || !before.unread.is_empty();
+    before.unread.sort();
+    before.unread.dedup();
+    for other in before.unread {
+        let root = drive(&other).or(other.parent()).unwrap_or(&other);
+        index.lists.push(List {
+            key: format!("vdj-unread-{}", id(&root.to_string_lossy())),
+            name: format!("VirtualDJ on {} (could not be read)", root.display()),
+            folder: Vec::new(),
+            ids: Vec::new(),
         });
     }
     index.folders = index.outline.len();
     let count = index.items.len();
     progress(count, count)?;
     ensure!(
-        fingerprint(db)? == before,
+        inventory(db, others)?.stamp == before.stamp,
         "VirtualDJ saved changes during import. Refresh again."
     );
     Ok(index)

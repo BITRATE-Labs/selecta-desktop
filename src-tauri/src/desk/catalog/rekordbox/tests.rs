@@ -482,3 +482,243 @@ fn linked_xml_refreshes_only_on_change_and_keeps_last_good_index() -> Result<()>
     assert!(desk.other_library(&startup)?.is_null());
     Ok(())
 }
+
+/// Serato writes each cue into the music file, so every one makes another file.
+#[test]
+fn a_cue_set_here_survives_a_cue_saved_in_serato() -> Result<()> {
+    use exchange::serato::tests::{cue, encode_points, fixture, id3, wav};
+    let (root, desk, _) = profile()?;
+    fixture(&desk.root.join("Imports"));
+    let song = desk.root.join("Imports/Discs/左.wav");
+    let save = |at: u32| {
+        let points = encode_points(&[("CUE", cue(0, at, "Serato"))]);
+        fs::write(&song, wav(1024, &id3(4, &[("Serato Markers2", &points)])))
+    };
+    let library = |method| desk.other_library(&json!({"provider":"serato","method":method}));
+    let open = |desk: &Desk| -> Result<Id> {
+        let edition = desk.native.others.lock()[&Kind::Serato].clone();
+        let mut rows = edition.index.items.iter();
+        let row = rows.find(|(_, i)| i.fields.get("Location").map(Path::new) == Some(&*song));
+        let row = desk.resolve_native(&json!({"key":row.unwrap().0,"epoch":edition.epoch}))?;
+        field(&row, "id")
+    };
+    let cues = |id| -> Vec<u64> {
+        let data = desk.data.lock();
+        let notes = data.catalog.local.get(&id);
+        notes.map_or(vec![], |n| n.cues.iter().map(|c| c.at).collect())
+    };
+    let mut listener = sounds::Listener::default();
+    save(100)?;
+    library("folder")?;
+    let first = open(&desk)?;
+    let mut old = first;
+    desk.change(|data| data.catalog.local_cue(old, 4_800, Some(1), "Mine".into()))?;
+    while listener.turn(&desk) {}
+    for at in [250, 400] {
+        save(at)?;
+        library("refresh")?;
+        let new = open(&desk)?;
+        assert_ne!(new, old);
+        // On the first load, also while music plays.
+        assert_eq!(cues(new), [4_800]);
+        {
+            let data = desk.data.lock();
+            assert!(!data.catalog.visible_edit(old) && data.catalog.visible_edit(new));
+            let bound = data.catalog.collections[&Kind::Serato].ids.values();
+            let item = bound
+                .filter(|b| b.id == new)
+                .find_map(|b| b.enriched.clone());
+            let theirs = serde_json::to_string(&item.unwrap())?;
+            assert!(theirs.contains("Serato"), "{theirs}");
+        }
+        old = new;
+    }
+    // The first file again, as from a backup.
+    save(100)?;
+    library("refresh")?;
+    assert_eq!(open(&desk)?, first);
+    assert_eq!(cues(first), [4_800]);
+    let data = desk.data.lock();
+    assert!(!data.catalog.visible_edit(old) && data.catalog.visible_edit(first));
+    drop(root);
+    Ok(())
+}
+
+#[test]
+fn a_macs_leftover_files_are_not_tracks_and_leave_the_order_alone() -> Result<()> {
+    let (_root, desk, db) = profile()?;
+    let a: Entry = serde_json::from_value(desk.resolve_native(&json!({"epoch":1,"key":"rb:1"}))?)?;
+    let junk = desk.root.join("._a.wav");
+    fs::write(&junk, b"\0\x05\x16\x07\0\x02\0\0")?;
+    let mut doc: Value = serde_json::from_slice(&fs::read(&db)?)?;
+    doc["items"]["rb:8"] =
+        json!({"fields":{"Location":desk.root.join("._gone.wav"),"Name":"._gone"}});
+    doc["items"]["rb:9"] = json!({"fields":{"Location":junk,"Name":"._a"}});
+    doc["lists"][0]["ids"] = json!(["rb:9", "rb:2", "rb:9", "rb:1", "rb:3", "rb:2", "rb:8"]);
+    fs::write(&db, serde_json::to_vec(&doc)?)?;
+    let stamp = desk
+        .data
+        .lock()
+        .catalog
+        .linked
+        .as_ref()
+        .unwrap()
+        .stamp
+        .clone();
+    // Placed beside the leftover rows by an earlier version.
+    let row = |row: &str, nth: usize, after: bool| json!({"id":a.id,"near":{"row":row,"nth":nth,"after":after}});
+    desk.edit_additions(&json!({"key":"rk-list-1","source":db,"stamp":stamp,"rows":[
+        row("rb:9", 0, false), row("rb:9", 1, true), row("rb:2", 1, true), row("rb:8", 0, true)
+    ]}))?;
+    let report = desk.read_native("refresh", &Value::Null)?;
+    assert_eq!(
+        (&report["items"], &report["missing"]),
+        (&json!(3), &json!(1))
+    );
+    let packed = desk.native_index(desk.native.summary()["epoch"].as_u64().unwrap())?;
+    let index: Value = serde_json::from_reader(flate2::read::GzDecoder::new(packed.as_slice()))?;
+    assert_eq!(
+        index["lists"][0]["ids"],
+        json!(["rb:2", "rb:1", "rb:3", "rb:2"])
+    );
+    assert!(index["items"].get("rb:9").is_none() && index["items"].get("rb:8").is_none());
+    let saved: Value = serde_json::from_slice(&fs::read(desk.root.join("collection.json"))?)?;
+    assert_eq!(
+        saved["catalog"]["additions"][0]["rows"],
+        json!([
+            row("rb:2", 0, false),
+            row("rb:2", 0, true),
+            row("rb:2", 1, true),
+            row("rb:2", 1, true)
+        ])
+    );
+    Ok(())
+}
+
+/// A damaged crate or list is shown empty. That says nothing about what the
+/// DJ keeps private in it.
+#[test]
+fn a_private_playlist_that_cannot_be_read_still_hides_its_tracks() -> Result<()> {
+    use exchange::serato::tests::fixture;
+    for kind in [Kind::Serato, Kind::VirtualDj] {
+        let (root, desk, _) = profile()?;
+        let imports = desk.root.join("Imports");
+        // The song, the file of its list, and that list without the song.
+        let (song, file, without) = if kind == Kind::Serato {
+            let source = fixture(&imports);
+            let empty = fs::read(source.join("Subcrates/Zulu.crate"))?;
+            (
+                imports.join("Discs/左.wav"),
+                source.join("Subcrates/Dawn%%Pool%%深い.crate"),
+                empty,
+            )
+        } else {
+            let dir = imports.join("VirtualDJ");
+            fs::create_dir_all(dir.join("MyLists"))?;
+            let song = dir.join("Song.wav");
+            fs::copy(root.path().join("Data/a.wav"), &song)?;
+            let path = song.to_string_lossy().replace('&', "&amp;");
+            let size = song.metadata()?.len();
+            fs::write(
+                dir.join("database.xml"),
+                format!(
+                    r#"<VirtualDJ_Database Version="8.5"><Song FilePath="{path}" FileSize="{size}"><Tags Title="Test"/></Song></VirtualDJ_Database>"#
+                ),
+            )?;
+            let file = dir.join("MyLists/Dubs.vdjfolder");
+            fs::write(
+                &file,
+                format!(r#"<VirtualFolder><song path="{path}" size="{size}"/></VirtualFolder>"#),
+            )?;
+            (song, file, b"<VirtualFolder></VirtualFolder>".to_vec())
+        };
+        let library = |method: &str| desk.other_library(&json!({"provider":kind,"method":method}));
+        let edition = || desk.native.others.lock()[&kind].clone();
+        let whole = fs::read(&file)?;
+        library(if kind == Kind::Serato {
+            "folder"
+        } else {
+            "file"
+        })?;
+        let now = edition();
+        let row = now
+            .index
+            .items
+            .iter()
+            .find(|(_, i)| i.fields.get("Location").map(Path::new) == Some(&*song));
+        let row = row.unwrap().0.clone();
+        let id: Id = field(
+            &desk.resolve_native(&json!({"key":row,"epoch":now.epoch}))?,
+            "id",
+        )?;
+        let list = now.index.lists.iter().find(|l| l.ids.contains(&row));
+        let key = list.unwrap().key.clone();
+        desk.library_request("privacy", &json!({"key":key,"private":true}))?;
+        let private = || {
+            let data = desk.data.lock();
+            let private = data.catalog.protected(id);
+            assert!(!private || !data.catalog.visible_edit(id));
+            private
+        };
+        assert!(private());
+
+        fs::write(&file, &whole[..whole.len() - 3])?;
+        for _ in 0..2 {
+            library("refresh")?;
+            let now = edition();
+            let list = now.index.lists.iter().find(|l| l.key == key).unwrap();
+            assert!(list.name.ends_with("(could not be read)") && list.ids.is_empty());
+            assert!(private(), "{kind:?}");
+            desk.save()?;
+        }
+        // Another part is missing, and the list with it.
+        fs::write(&file, &whole)?;
+        library("refresh")?;
+        fs::remove_file(&file)?;
+        library("refresh")?;
+        assert!(!private(), "deleted, {kind:?}");
+        fs::write(&file, &whole)?;
+        library("refresh")?;
+        assert!(private());
+        let read = edition();
+        let mut partly = Index {
+            items: read.index.items.clone(),
+            ..Default::default()
+        };
+        partly.unread.part = true;
+        let partly = Arc::new(Edition {
+            reader: match read.reader.volume() {
+                Some(volume) => Reader::Serato {
+                    volume,
+                    files: HashMap::new(),
+                },
+                None => Reader::Library(kind, HashMap::new()),
+            },
+            index: partly,
+            epoch: 99,
+            file: read.file.clone(),
+            stamp: "partly".into(),
+            references: Default::default(),
+            missing: 0,
+            buffer: Default::default(),
+            known: Default::default(),
+            dropped: Default::default(),
+        });
+        desk.install_index(partly, false)?;
+        assert!(private(), "a drive could not be read, {kind:?}");
+
+        // Its drive is away for one refresh, then back before the next.
+        library("refresh")?;
+        let away = song.with_extension("away");
+        fs::rename(&song, &away)?;
+        library("refresh")?;
+        fs::rename(&away, &song)?;
+        assert!(private(), "{kind:?}");
+
+        // A clean read that shows the song outside the list opens it.
+        fs::write(&file, without)?;
+        library("refresh")?;
+        assert!(!private(), "{kind:?}");
+    }
+    Ok(())
+}

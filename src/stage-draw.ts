@@ -8,6 +8,7 @@ import { fabric } from "./stage-fabric";
 import { drawBand, drawPlayer } from "./stage-booth";
 import { music } from "./stage-music";
 import { clipFrame, copiedFrame, mediaRect } from "./stage-live";
+import { shaderPicture } from "./shader/stage";
 import type { PreviewPerformance } from "./stage-resolution";
 import { drawMedia } from "./stage-effects";
 import { Painter, type Lane } from "./wave-painter";
@@ -41,6 +42,19 @@ export type DeckView = {
   glow: number;
   /** Post-fader level, smoothed (attack ~60 ms, release ~350 ms). */
   level: number;
+  /** The same as it arrived. */
+  raw?: number;
+  /** 1 is one second of the file each second; jog and brake move it. */
+  speed?: number;
+  /** The channel fader and low EQ: 1 is up and flat, 0 is down and cut. */
+  fader?: number;
+  low?: number;
+  /** Which parts sound: 1 drums, 2 vocal, 4 instruments, 8 bass, 16 others. */
+  parts?: number;
+  /** False when nobody knows where the beats are. */
+  hasGrid?: boolean;
+  /** Two linear colours from the cover. */
+  tints?: number[];
   bins?: Uint8Array;
   cover?: CanvasImageSource;
   loop_in: number;
@@ -161,7 +175,7 @@ function wave(
     phraseOffset: 0,
     points: [],
     ruler: false,
-    frequency: true,
+    waveColor: "3band",
     fitQuiet: true,
     loop_in: d.loop_in,
     loop_out: d.loop_out,
@@ -758,6 +772,34 @@ function content(
         (h - height) / 2,
         width,
         height,
+      );
+    }
+    case "shader": {
+      // Neighbouring screens can each show their part of one wide picture.
+      const size = s.performance ? 0.5 : ctx.canvas.width / layout.w;
+      const wide = w * zone.parts;
+      const made = shaderPicture(
+        ...([zone.scene, wide * size, h * size, s.t, music] as const),
+        zone.intensity,
+      );
+      if (!made)
+        return zone.id.startsWith("ring-")
+          ? drawBand(ctx, zone, w, h, layout)
+          : performanceView(ctx, zone, s, w, h, layout);
+      if (wide > h * 6) {
+        // Each part of a long strip wears the middle of the picture. Mirroring
+        // would hide the joins, but it would also turn the logo round.
+        const band = (made.w * h) / w;
+        return ctx.drawImage(
+          made.canvas,
+          ...([0, made.y + (made.h - band) / 2, made.w, band] as const),
+          ...([0, 0, w, h] as const),
+        );
+      }
+      const cut = made.w / zone.parts;
+      return ctx.drawImage(
+        made.canvas,
+        ...([zone.part * cut, made.y, cut, made.h, 0, 0, w, h] as const),
       );
     }
     case "show":

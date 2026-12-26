@@ -548,7 +548,7 @@ fn seeking_into_a_locked_break_restores_the_overlap_without_a_wav() {
     live.recorder.take().unwrap().close().unwrap();
     assert!(!dir.join("master.wav").exists());
     let history = Arc::new(History::open(&dir).unwrap());
-    assert_eq!(history.info.version, 6);
+    assert_eq!(history.info.version, 7);
     let mut replay = Player::new(history, HashMap::from([(id, clip)]));
     for at in [0, 73261, 51630, 97542, 321, 48291, 83712] {
         replay.seek(at as u64);

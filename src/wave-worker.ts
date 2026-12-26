@@ -1,9 +1,9 @@
 import { now, type Anchor } from "./transport-view";
-import { Painter, type Lane, type Bands } from "./wave-painter";
+import { keepSwings, Painter, type Lane, type Bands } from "./wave-painter";
 
 export type Drawing =
   | { op: "add"; n: number; canvas: OffscreenCanvas }
-  | { op: "set"; n: number; lane: Lane; data?: Bands }
+  | { op: "set"; n: number; lane: Lane; data?: Bands; swings?: Bands }
   | { op: "drop"; n: number }
   | { op: "tick"; frame?: Anchor }
   | { op: "trace"; enabled: boolean };
@@ -43,6 +43,7 @@ self.onmessage = ({ data: m }: MessageEvent<Drawing>) => {
       views.delete(m.n);
       break;
     case "set":
+      if (m.data) keepSwings(m.data, m.swings);
       views.get(m.n)?.setup(m.lane, m.data);
       break;
     case "tick":

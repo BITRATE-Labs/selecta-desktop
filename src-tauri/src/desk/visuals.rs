@@ -9,6 +9,8 @@ use tempfile::NamedTempFile;
 pub(super) struct Store {
     published: Result<Mutex<Arc<Value>>, String>,
     writer: Mutex<()>,
+    limit: std::sync::atomic::AtomicBool,
+    logo: Mutex<Arc<Value>>,
 }
 
 fn read(root: &Path, name: &str) -> Result<Value> {
@@ -35,10 +37,24 @@ fn save(root: &Path, name: &str, data: &Value) -> Result<()> {
 
 const LIBRARY: &str = "visuals-library.json";
 const PROGRAM: &str = "visuals-program.json";
+const OUTPUT: &str = "visuals-output.json";
+
+/// The logo shader scenes wear: the DJ's own picture, if any, and `use`,
+/// which is `selecta`, `yours` or `both`. Anything odd is the Selecta mark.
+fn logo_of(root: &Path) -> Value {
+    let v = read(root, OUTPUT).unwrap_or_default();
+    match (v["logo"]["src"].as_str(), v["logo"]["use"].as_str()) {
+        (Some(src), Some(r#use @ ("selecta" | "yours" | "both"))) if stage::logo_name(src) => {
+            json!({"src":src,"use":r#use})
+        }
+        _ => json!({"src":null,"use":"selecta"}),
+    }
+}
 
 impl Store {
     pub(super) fn open(root: &Path) -> Self {
         Self {
+            logo: Mutex::new(Arc::new(logo_of(root))),
             published: read(root, PROGRAM)
                 .map(|mut shows| {
                     // Window sharing lasts only for this app session. Keep
@@ -55,7 +71,24 @@ impl Store {
                 })
                 .map_err(|e| format!("Cannot read {PROGRAM} ({e}). Restore the file or move it aside in your profile, then restart Selecta.")),
             writer: Mutex::default(),
+            // A missing or damaged file must never turn the limit off.
+            limit: std::sync::atomic::AtomicBool::new(
+                read(root, OUTPUT).map_or(true, |v| v["limitFlashing"] != false),
+            ),
         }
+    }
+    pub(super) fn limit_flashing(&self) -> bool {
+        self.limit.load(Ordering::Relaxed)
+    }
+    pub(super) fn logo(&self) -> Arc<Value> {
+        self.logo.lock().clone()
+    }
+    /// One output setting. The others stay as they are.
+    fn keep(&self, root: &Path, key: &str, value: Value) -> Result<()> {
+        let _writer = self.writer.lock();
+        let mut all = read(root, OUTPUT).unwrap_or_else(|_| json!({}));
+        all[key] = value;
+        save(root, OUTPUT, &all)
     }
     pub(super) fn shows(&self) -> Option<Arc<Value>> {
         Some(self.published.as_ref().ok()?.lock().clone())
@@ -99,7 +132,7 @@ impl Store {
                 files.sort();
                 files.dedup();
                 Ok(
-                    json!({"media":files,"layouts":layouts,"shows":&*shows,"library":read(root,LIBRARY)?}),
+                    json!({"media":files,"layouts":layouts,"shows":&*shows,"library":read(root,LIBRARY)?,"limitFlashing":self.limit_flashing(),"logo":&*self.logo()}),
                 )
             }
             Some("import") => {
@@ -113,7 +146,7 @@ impl Store {
                 };
                 let names = paths
                     .iter()
-                    .map(|p| import(&media, p))
+                    .map(|p| import(&media, p, &["webm", "png", "webp"]))
                     .collect::<Result<Vec<_>>>()?;
                 Ok(json!(names))
             }
@@ -151,6 +184,46 @@ impl Store {
                 let _writer = self.writer.lock();
                 save(root, LIBRARY, &v["library"])?;
                 Ok(Value::Null)
+            }
+            Some("limit") => {
+                let on = v["on"].as_bool().context("Missing on")?;
+                self.keep(root, "limitFlashing", json!(on))?;
+                self.limit.store(on, Ordering::Relaxed);
+                Ok(json!(on))
+            }
+            Some("logo") => {
+                let mut logo = (*self.logo()).clone();
+                if v["remove"] == true {
+                    logo = json!({"src":null,"use":"selecta"});
+                } else if v["pick"] == true {
+                    let path: Option<PathBuf> = if v.get("path").is_some() {
+                        Some(field(v, "path")?)
+                    } else {
+                        rfd::FileDialog::new()
+                            .add_filter("Your logo", &["png", "webp", "svg"])
+                            .pick_file()
+                    };
+                    let Some(path) = path else { return Ok(logo) };
+                    check_logo(&path)?;
+                    logo["src"] = json!(import(&media, &path, &["png", "webp", "svg"])?);
+                    if logo["use"] == "selecta" {
+                        logo["use"] = json!("yours");
+                    }
+                }
+                if let Some(which) = v["use"].as_str() {
+                    ensure!(
+                        matches!(which, "selecta" | "yours" | "both"),
+                        "Unknown logo choice"
+                    );
+                    ensure!(
+                        which == "selecta" || logo["src"].is_string(),
+                        "Choose your logo first"
+                    );
+                    logo["use"] = json!(which);
+                }
+                self.keep(root, "logo", logo.clone())?;
+                *self.logo.lock() = Arc::new(logo.clone());
+                Ok(logo)
             }
             Some("take") => {
                 let published = published()?;
@@ -223,7 +296,47 @@ fn webm(name: &str) -> bool {
     name.len() <= 80 && name.ends_with(".webm") && stage::asset_name(name)
 }
 
-fn import(media: &Path, path: &Path) -> Result<String> {
+/// A logo comes from anywhere, so its size is known before a browser opens it.
+fn check_logo(path: &Path) -> Result<()> {
+    let size = fs::metadata(path)?.len();
+    ensure!(size <= 16 << 20, "Your logo is larger than 16 MB");
+    if path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("svg"))
+    {
+        ensure!(
+            size <= 2 << 20,
+            "Your logo is larger than 2 MB. Save it as PNG"
+        );
+        let text = fs::read_to_string(path).context("Your logo is not a readable SVG")?;
+        let text = text.to_ascii_lowercase();
+        // It is only ever drawn as an image, which runs nothing and loads
+        // nothing. Refuse the rest anyway.
+        ensure!(
+            text.contains("<svg")
+                && !["<script", "<foreignobject", "<!entity", "<iframe"]
+                    .iter()
+                    .any(|bad| text.contains(bad)),
+            "Your logo has more in it than a picture. Save it as PNG"
+        );
+        return Ok(());
+    }
+    let (w, h) = image::ImageReader::open(path)?
+        .with_guessed_format()?
+        .into_dimensions()
+        .context("Your logo cannot be read. Choose a PNG, WebP or SVG")?;
+    ensure!(
+        w >= 16
+            && h >= 16
+            && w <= 12_000
+            && h <= 12_000
+            && u64::from(w) * u64::from(h) <= 64_000_000,
+        "Your logo is {w} × {h}. Choose one between 16 pixels and 64 megapixels"
+    );
+    Ok(())
+}
+
+fn import(media: &Path, path: &Path, kinds: &[&str]) -> Result<String> {
     let mut source = fs::File::open(path)?;
     ensure!(source.metadata()?.is_file(), "Choose a media file");
     let ext = path
@@ -231,6 +344,11 @@ fn import(media: &Path, path: &Path) -> Result<String> {
         .and_then(|s| s.to_str())
         .unwrap_or_default()
         .to_ascii_lowercase();
+    ensure!(
+        kinds.contains(&ext.as_str()),
+        "Choose a {} file",
+        kinds.join(", ")
+    );
     let mut header = [0; 12];
     source
         .read_exact(&mut header)
@@ -240,6 +358,8 @@ fn import(media: &Path, path: &Path) -> Result<String> {
             "png" => header.starts_with(b"\x89PNG\r\n\x1a\n"),
             "webp" => header.starts_with(b"RIFF") && &header[8..] == b"WEBP",
             "webm" => header.starts_with(b"\x1a\x45\xdf\xa3"),
+            // check_logo has read it.
+            "svg" => true,
             _ => false,
         },
         "Choose a WebM, PNG or WebP file"
@@ -311,6 +431,78 @@ mod tests {
         assert_eq!(list["shows"], json!({"simple":first,"orbit":orbit}));
         assert_eq!(list["library"]["draft"], "private");
         assert_eq!(restored.command(root, &take)?["revision"], 2);
+        Ok(())
+    }
+
+    #[test]
+    fn flashing_is_limited_until_turned_off_and_that_is_remembered() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        let store = Store::open(root);
+        assert!(store.limit_flashing());
+        store.command(root, &json!({"action":"limit","on":false}))?;
+        assert!(!store.limit_flashing() && !Store::open(root).limit_flashing());
+        assert!(store.command(root, &json!({"action":"limit"})).is_err());
+        fs::write(root.join(OUTPUT), "{")?;
+        assert!(Store::open(root).limit_flashing());
+        Ok(())
+    }
+
+    #[test]
+    fn a_logo_is_checked_kept_and_leaves_the_limit_alone() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        let store = Store::open(root);
+        let logo = |v: Value| store.command(root, &v);
+        assert_eq!(*store.logo(), json!({"src":null,"use":"selecta"}));
+        assert!(logo(json!({"action":"logo","use":"yours"})).is_err());
+        store.command(root, &json!({"action":"limit","on":false}))?;
+        let png = root.join("My Logo.png");
+        image::RgbaImage::new(64, 20).save(&png)?;
+        let pick = |path: &Path| logo(json!({"action":"logo","pick":true,"path":path}));
+        assert_eq!(pick(&png)?, json!({"src":"my-logo.png","use":"yours"}));
+        logo(json!({"action":"logo","use":"both"}))?;
+        assert!(logo(json!({"action":"logo","use":"mine"})).is_err());
+        let bad = [
+            ("tiny.png", None),
+            ("fake.png", Some("GIF89a and then some more")),
+            ("run.svg", Some("<svg><SCRIPT>alert(1)</SCRIPT></svg>")),
+            (
+                "bomb.svg",
+                Some("<!DOCTYPE s [<!ENTITY a 'a'>]><svg>&a;</svg>"),
+            ),
+            ("page.html", Some("<html><svg></svg></html>")),
+        ];
+        for (name, text) in bad {
+            let path = root.join(name);
+            match text {
+                Some(text) => fs::write(&path, text)?,
+                None => image::RgbaImage::new(4, 4).save(&path)?,
+            }
+            assert!(pick(&path).is_err(), "{name}");
+        }
+        let both = json!({"src":"my-logo.png","use":"both"});
+        assert_eq!(*store.logo(), both);
+        let again = Store::open(root);
+        assert_eq!(*again.logo(), both);
+        assert!(!again.limit_flashing());
+        let svg = root.join("flat.svg");
+        fs::write(&svg, "<svg viewBox='0 0 2 1'><path d='M0 0h2v1z'/></svg>")?;
+        assert_eq!(pick(&svg)?, json!({"src":"flat.svg","use":"both"}));
+        // Layouts cannot show an SVG, so it stays out of the media list.
+        let list = store.command(root, &json!({"action":"list"}))?;
+        assert_eq!(list["media"], json!(["my-logo.png"]));
+        assert_eq!(list["logo"]["src"], "flat.svg");
+        logo(json!({"action":"logo","remove":true}))?;
+        assert_eq!(*store.logo(), json!({"src":null,"use":"selecta"}));
+        fs::write(
+            root.join(OUTPUT),
+            r#"{"version":1,"data":{"logo":{"src":"../a.png","use":"yours"}}}"#,
+        )?;
+        assert_eq!(
+            *Store::open(root).logo(),
+            json!({"src":null,"use":"selecta"})
+        );
         Ok(())
     }
 

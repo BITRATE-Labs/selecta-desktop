@@ -604,7 +604,7 @@ fn loop_start_survives_a_beat_jump_until_the_end_is_set() {
 }
 
 #[test]
-fn eject_is_explicit_solo_only_preserves_levels_and_cannot_target_a_newer_edit() {
+fn eject_is_explicit_owner_only_preserves_levels_and_cannot_target_a_newer_edit() {
     let mut b = pair();
     act(&mut b, 2, Op::Low, 0.45);
     let old = b.decks[2];
@@ -634,6 +634,23 @@ fn eject_is_explicit_solo_only_preserves_levels_and_cannot_target_a_newer_edit()
     assert_eq!(b.bpm(1), tempo);
     act(&mut b, 2, Op::Unload, 0.);
     assert!(!b.decks[2].ready());
+}
+
+#[test]
+fn a_dj_in_a_room_ejects_only_their_own_paused_deck() {
+    let mut b = pair();
+    b.decks[2].owner = Some(Actor::Dj(1));
+    b.decks[2].playing = true;
+    let live = Change::new(2, Op::Unload, 1.).on(&b.decks[2]);
+    assert!(b.apply(Actor::Dj(1), live).is_err(), "never a playing deck");
+    b.decks[2].playing = false;
+    let eject = Change::new(2, Op::Unload, 0.).on(&b.decks[2]);
+    for other in [Actor::Dj(2), Actor::Solo] {
+        assert!(b.apply(other, eject).is_err());
+        assert!(b.apply_shared(other, eject).is_err());
+    }
+    b.apply(Actor::Dj(1), eject).unwrap();
+    assert_eq!((b.decks[2].id, b.decks[2].owner), (Id::default(), None));
 }
 
 #[test]

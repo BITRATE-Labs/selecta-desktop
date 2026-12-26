@@ -1,5 +1,9 @@
-"""Open four independent collections in a clean Windows profile and restart it."""
+"""Open four independent collections in a clean Windows profile and restart it.
+
+Usage: libraries.py <new folder> <app folder> [older app folder for the first half]
+"""
 from pathlib import Path
+import base64
 import hashlib
 import json
 import math
@@ -14,6 +18,7 @@ from room_lab import run_desktops
 
 root = Path(sys.argv[1]).resolve()
 app = Path(sys.argv[2]).resolve(strict=True)
+prior = Path(sys.argv[-1]).resolve(strict=True)
 root.mkdir(parents=True)
 source = root / "one" / "Imports"
 audio = source / "Audio"
@@ -38,7 +43,22 @@ def tlv(tag, data):
 def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
+def cues(path, marks):
+    """Add Serato's own cue tag to a WAV: an ID3 GEOB frame in a chunk."""
+    body = b"\x01\x01"
+    for pad, ms, color, name in marks:
+        value = bytes((0, pad)) + ms.to_bytes(4, "big") + b"\0" + bytes.fromhex(color) + b"\0\0" + name.encode() + b"\0"
+        body += b"CUE\0" + len(value).to_bytes(4, "big") + value
+    text = base64.b64encode(body + b"\0").rstrip(b"=")
+    frame = b"\0application/octet-stream\0\0Serato Markers2\0\x01\x01" + text + b"\0"
+    def size(n): return bytes(n >> shift & 127 for shift in (21, 14, 7, 0))
+    frame = b"GEOB" + size(len(frame)) + b"\0\0" + frame
+    tag = b"ID3\x04\0\0" + size(len(frame)) + frame
+    data = path.read_bytes() + b"ID3 " + struct.pack("<I", len(tag)) + tag + b"\0" * (len(tag) % 2)
+    path.write_bytes(data[:4] + struct.pack("<I", len(data) - 8) + data[8:])
+
 a,b,c,d = [track(name+".wav",hz) for name,hz in zip(("Shore","Shore VIP","Cafe 雨","Spare"),(87,137,187,227))]
+cues(a, [(0,0,"cc0000","Start"),(1,1000,"cc8800","Vocal"),(4,2500,"00cc00","Drop"),(6,4000,"00cccc","Out")])
 missing = audio / "Unavailable.wav"
 apple = source / "iTunes" / "iTunes Music Library.xml"
 apple.parent.mkdir()
@@ -55,10 +75,22 @@ ET.ElementTree(record).write(source/"rekordbox.xml",encoding="utf-8",xml_declara
 def relative(path):
     return path.relative_to(source).as_posix()
 
-def crate(order):
-    return tlv("vrsn","1.0/Serato ScratchLive Crate")+b"".join(tlv("otrk",tlv("ptrk",relative(file))) for file in order)
+def crate(order, kind="Crate"):
+    return tlv("vrsn","1.0/Serato ScratchLive "+kind)+b"".join(tlv("otrk",tlv("ptrk",relative(file))) for file in order)
 crate_file=crates/"Night%%Vinyl.crate"
 crate_file.write_bytes(crate([a,b,missing,a]))
+(crates/"Warm up.crate").write_bytes(crate([b]))
+smart=crates.parent/"SmartCrates"
+smart.mkdir()
+(smart/"Night≫≫Low Lane.scrate").write_bytes(crate([a,b],"Smart Crate"))
+order="".join("[crate]"+name+"\n" for name in ("Night","Night%%Vinyl","Night≫≫Low Lane","Warm up"))
+(crates.parent/"neworder.pref").write_bytes(("[begin record]\n"+order+"[end record]\n").encode("utf-16-be"))
+sessions=crates.parent/"History"/"Sessions"
+sessions.mkdir(parents=True)
+def played(number,path):
+    fields=((1,number.to_bytes(4,"big")),(2,("/"+relative(path)+"\0").encode("utf-16-be")),(28,(1795000000).to_bytes(4,"big")),(50,b"\x01"))
+    return tlv("oent",tlv("adat",b"".join(key.to_bytes(4,"big")+len(value).to_bytes(4,"big")+value for key,value in fields)))
+(sessions/"1.session").write_bytes(tlv("vrsn","1.0/Serato Scratch LIVE Review")+played(1,b)+played(2,a))
 database=tlv("vrsn","2.0/Serato ScratchLive Database")
 for file in (a,b):
     database+=tlv("otrk",tlv("pfil",relative(file))+tlv("tsng","Shore")+tlv("tart","Low Lane")+tlv("tbpm","174")+tlv("tkey","Fm"))
@@ -97,7 +129,7 @@ def change_selected():
 before=inventory()
 thread=threading.Thread(target=change_selected,daemon=True)
 thread.start()
-initial=run_desktops(root,app,["one"],"libraries",{"linked":"one","shelves":"one"},timeout=80)["one"]
+initial=run_desktops(root,prior,["one"],"libraries",{"linked":"one","shelves":"one"},timeout=80)["one"]
 thread.join(timeout=2)
 assert not failure and not thread.is_alive()
 after=inventory()
@@ -112,10 +144,11 @@ assert initial["markers"]==[60000,96000,192000]
 # Change just one external playlist while Selecta is closed.
 crate_file.write_bytes(crate([b,a,missing,a]))
 before=inventory()
-again=run_desktops(root,app,["restart"],"libraries",{"reopened":"restart"},timeout=60)["restart"]
+again=run_desktops(root,app,["restart"],"libraries",{"reopened":"restart","unlinked":"restart","elsewhere":"restart","found":"restart"},timeout=60)["restart"]
 assert inventory()==before
 assert again["updated"]==[digest(b),digest(a),digest(d),"missing",digest(a)]
 assert again["remaining"]==["Rekordbox","VirtualDJ","iTunes"]
+assert again["found"]==["Night / Vinyl","Night / Low Lane (smart crate)","Warm up","History / 2026-11-18"]
 result=dict(executable=digest(app/"Selecta.exe"),initial=initial,restarted=again,originalsPreserved=True)
 (root/"proof.json").write_text(json.dumps(result,indent=2),encoding="utf-8")
 print("PASS mixed libraries, lazy binding, stale edits, repeated entries, cues, local changes and restart")

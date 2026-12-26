@@ -87,6 +87,8 @@ export function useTrackSelection(
     if (!pane) return;
     const key = (e: KeyboardEvent) => {
       if (
+        // Only a real key press edits playlists, never an agent's.
+        !e.isTrusted ||
         e.defaultPrevented ||
         e.repeat ||
         e.altKey ||

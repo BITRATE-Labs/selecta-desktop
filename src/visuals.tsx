@@ -9,15 +9,23 @@ import {
 } from "./stage-live-monitor";
 import { VisualLayout } from "./visual-layout";
 import type { PreviewStats } from "./stage-resolution";
-import { ObsConnect } from "./obs-connect";
+import { ObsConnect, StreamAlert, useVisualsStatus } from "./obs-connect";
+import { VisualsNote, VisualsWord } from "./visuals-status";
+import { pagesOpen, visualsName } from "./visuals-text";
+import { rotation, scenes } from "./shader/scenes";
+import { suits, TRAVELS } from "./shader/director";
 import { defaultIntensity, parseLayout, visualEffects } from "./stage-layout";
 import simple from "./stage-simple.json";
 import orbit from "./stage-orbit.json";
 import {
   agentScene,
   assign,
+  withShader,
   applyEffects,
   footage,
+  reactive,
+  cueOf,
+  shaderId,
   type EffectChange,
   autoCue,
   stillOnCue,
@@ -40,6 +48,32 @@ type DeskShow = Draft & { program?: Program };
 type Stage = { url?: string; clients?: number };
 const builtIn = { simple, orbit } as unknown as Record<Venue, VisualScene>;
 const label = { simple: "Full frame", orbit: "Orbit UVs" };
+/** The director first, then every scene, as they are named in a cue. */
+const shaders = ["+auto", ...Object.keys(scenes).map((id) => "+" + id)];
+const nameOf = (cue: string) =>
+  cue === "+auto" ? "Director" : (scenes[cue.slice(1)]?.name ?? cue);
+/** Auto picks a scene by the part of the track it suits best. */
+const shaderTags = Object.fromEntries(
+  Object.keys(scenes).map((id) => ["+" + id, suits[id]?.[0] ?? "steady"]),
+) as Record<string, Tag>;
+// One small page draws every tile, in a row that matches the buttons on it.
+const tiles: VisualScene = {
+  name: "shader-tiles",
+  size: [3840, Math.floor((3840 / shaders.length) * 0.5625)],
+  background: "#090b0f",
+  zones: shaders.map((cue, i) => ({
+    id: cue.slice(1),
+    rect: [
+      Math.floor((3840 / shaders.length) * i) + 4,
+      0,
+      Math.floor(3840 / shaders.length) - 8,
+      Math.floor((3840 / shaders.length) * 0.5625),
+    ],
+    inset: 0,
+    content: "shader",
+    scene: cue.slice(1),
+  })),
+};
 const blank: Inventory = { media: [], layouts: {}, shows: {} };
 const effectHints = {
   off: "Show the original footage and turn off flashes.",
@@ -57,27 +91,32 @@ function FootageEffects({
   change: (values: EffectChange, undo?: boolean) => void;
 }) {
   const dragging = useRef(false);
-  const targets = footage(draft, selected);
+  const clips = footage(draft, selected),
+    targets = reactive(draft, selected);
   const [first] = targets;
   if (!first)
     return (
-      <small className="vjStatus">Select a clip or image to add effects.</small>
+      <small className="vjStatus">
+        Select a clip, image or live shader to change its strength.
+      </small>
     );
-  const enabled = targets.some((z) => (z.effects ?? "off") !== "off");
-  const intensity = Number(first.intensity ?? defaultIntensity);
-  const mixed = targets.some(
-    (z) => (z.intensity ?? defaultIntensity) !== intensity,
+  const strength = (z: (typeof targets)[number]) =>
+    Number(z.intensity ?? (z.content === "shader" ? 1 : defaultIntensity));
+  const enabled = targets.some(
+    (z) => z.content === "shader" || (z.effects ?? "off") !== "off",
   );
-  const flashes = targets.every((z) => z.flashes === true);
-  const someFlashes = targets.some((z) => z.flashes === true);
+  const intensity = strength(first);
+  const mixed = targets.some((z) => strength(z) !== intensity);
+  const flashes = clips.every((z) => z.flashes === true);
+  const someFlashes = clips.some((z) => z.flashes === true);
   return (
     <div className="vjEffects" role="group" aria-label="Audio-reactive effects">
-      <span>Effects · {targets.length}</span>
-      {visualEffects.map((effects) => (
+      {clips.length > 0 && <span>Effects · {clips.length}</span>}
+      {(clips.length ? visualEffects : []).map((effects) => (
         <button
           key={effects}
           data-hint={effectHints[effects]}
-          aria-pressed={targets.every((z) => (z.effects ?? "off") === effects)}
+          aria-pressed={clips.every((z) => (z.effects ?? "off") === effects)}
           onClick={() => change({ effects })}
         >
           {effects[0].toUpperCase() + effects.slice(1)}
@@ -86,6 +125,7 @@ function FootageEffects({
       <label>
         Intensity
         <input
+          data-hint="How hard it hits. For live shaders, 100% is everything and lower is calmer."
           type="range"
           min={0}
           max={100}
@@ -110,14 +150,16 @@ function FootageEffects({
         />
         <span>{mixed ? "Mixed" : Math.round(intensity * 100) + "%"}</span>
       </label>
-      <button
-        disabled={!enabled}
-        aria-pressed={flashes ? true : someFlashes ? "mixed" : false}
-        data-hint="Add brief highlights on strong downbeats or drops. May cause discomfort for photosensitive viewers."
-        onClick={() => change({ flashes: !someFlashes })}
-      >
-        Flashes · {flashes ? "On" : someFlashes ? "Mixed" : "Off"}
-      </button>
+      {clips.length > 0 && (
+        <button
+          disabled={!enabled}
+          aria-pressed={flashes ? true : someFlashes ? "mixed" : false}
+          data-hint="Add brief highlights on strong downbeats or drops. May cause discomfort for photosensitive viewers."
+          onClick={() => change({ flashes: !someFlashes })}
+        >
+          Beat highlights · {flashes ? "On" : someFlashes ? "Mixed" : "Off"}
+        </button>
+      )}
     </div>
   );
 }
@@ -157,6 +199,7 @@ export function Visuals({
     localStorage.setItem("selecta-program-dock", side);
   }
   const previewRate = useMonitorRate();
+  const status = useVisualsStatus();
   const [open, display] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [stage, setStage] = useState<Stage>({});
@@ -183,7 +226,8 @@ export function Visuals({
   const [mediaError, badMedia] = useState("");
   const [saved, setSaved] = useState(true);
   const [history, remember] = useState<VisualScene[]>([]);
-  const [all, browse] = useState(false);
+  const [view, browse] = useState<"bank" | "all" | "shaders">("bank");
+  const all = view === "all";
   const [relink, setRelink] = useState("");
   const music = useRef<MusicCue | undefined>(undefined);
   const queued = useRef<
@@ -194,9 +238,13 @@ export function Visuals({
   const state = shows[venue],
     { draft, program, selected, banks, bank, tags } = state;
   const current = banks[bank];
-  const file = draft.zones.find(
-    (z) => selected.includes(z.id) && typeof z.src === "string",
-  )?.src as string | undefined;
+  const playing = draft.zones.find((z) => selected.includes(z.id) && cueOf(z));
+  const cued = playing && cueOf(playing);
+  const file = cued && !shaderId(cued) ? cued : undefined;
+  // What Next and Auto choose from. The director already changes by itself.
+  const rack = view === "shaders" ? shaders.slice(1) : current.clips,
+    turns = view === "shaders" ? rotation.map((id) => "+" + id) : rack;
+  const cues = { ...shaderTags, ...tags };
   const base = stage.url ?? "";
   const laptop = draft.zones.find((z) => z.id === "laptop");
   const sharesWindow = (scene?: VisualScene) =>
@@ -218,10 +266,10 @@ export function Visuals({
             orbit: loadVenue("orbit", list, builtIn.orbit),
           };
       if (!input) {
-        const status = await send<Stage>("stage");
+        const link = await send<Stage>("stage");
         return {
-          enabled: !!status.url,
-          clients: status.clients ?? 0,
+          enabled: !!link.url,
+          clients: link.clients ?? 0,
           media: list.media,
           layouts: Object.entries(list.layouts).map(([name, layout]) => ({
             name,
@@ -330,6 +378,8 @@ export function Visuals({
           orbit: loadVenue("orbit", list, builtIn.orbit),
         });
         setLoaded(true);
+        // Nothing imported yet, so show what is there to play with.
+        if (!list.media.length) browse("shaders");
       }
     } catch (e) {
       warn(String(e));
@@ -433,7 +483,7 @@ export function Visuals({
       setPending(false);
     }
   }
-  function cue(name: string, automatic = false) {
+  function preview(name: string, automatic = false) {
     if (!selected.length) {
       warn("Select a surface first.");
       return;
@@ -448,8 +498,8 @@ export function Visuals({
     warn("");
   }
   function next(tag?: Tag) {
-    const name = chooseClip(current.clips, file, tags, tag);
-    if (name) cue(name, !!tag);
+    const name = chooseClip(turns, cued, cues, tag);
+    if (name) preview(name, !!tag);
   }
   function onMusic(m: MusicCue) {
     const tag = autoCue(music.current, m);
@@ -482,6 +532,12 @@ export function Visuals({
   function setClips(clips: string[]) {
     edit({ banks: banks.map((b, i) => (i === bank ? { ...b, clips } : b)) });
   }
+  function changeLogo(change: Record<string, unknown>) {
+    send<Inventory["logo"]>("visuals", { action: "logo", ...change }).then(
+      (logo) => setData((d) => ({ ...d, logo })),
+      (e) => warn(String(e)),
+    );
+  }
   async function addMedia() {
     stopAuto();
     warn("");
@@ -490,7 +546,7 @@ export function Visuals({
       if (!files.length) return;
       setData((d) => ({ ...d, media: [...new Set([...d.media, ...files])] }));
       setClips([...new Set([...current.clips, ...files])]);
-      browse(false);
+      browse("bank");
     } catch (e) {
       warn(String(e));
     }
@@ -580,10 +636,10 @@ export function Visuals({
     <>
       <button
         type="button"
-        disabled={!selected.length || !chooseClip(current.clips, file, tags)}
+        disabled={!selected.length || !chooseClip(turns, cued, cues)}
         data-agent="visuals.next"
         onClick={() => next()}
-        data-hint="Preview the next clip"
+        data-hint="Preview the next clip or shader"
       >
         Next
       </button>
@@ -603,13 +659,10 @@ export function Visuals({
         type="button"
         disabled={
           !auto &&
-          (needsWindowTake ||
-            !active ||
-            current.clips.length < 2 ||
-            !selected.length)
+          (needsWindowTake || !active || rack.length < 2 || !selected.length)
         }
         aria-pressed={auto}
-        data-hint="Use two or more clips and a playing master with a beat grid"
+        data-hint="Take the next clip or shader every sixteen bars, by what the music does. Needs two or more clips and a playing master with a beat grid."
         onClick={() => (auto ? stopAuto() : setAuto(true))}
       >
         Auto
@@ -657,9 +710,14 @@ export function Visuals({
         className="bare"
         data-id="visuals"
         data-agent="visuals.open"
-        aria-label="Visuals"
-        data-hint="Visuals"
-        onClick={() => (open ? display(false) : void start())}
+        aria-label={visualsName(status)}
+        data-hint={visualsName(status)}
+        data-state={status?.state ?? "off"}
+        onClick={() => {
+          if (open) return display(false);
+          if (status?.state === "not-showing") setPage("obs");
+          void start();
+        }}
       >
         <svg
           width="18"
@@ -673,6 +731,7 @@ export function Visuals({
           <path d="M8 21h8M4 13l3-3 3 3 4-6 3 5 3-2" />
         </svg>
         <span>Visuals</span>
+        <VisualsWord status={status} />
       </button>
       {!open && stopSharing}
       {loaded && !open && <div className="vjQuick">{controls}</div>}
@@ -753,10 +812,9 @@ export function Visuals({
                 <option value={60}>Preview 60 fps</option>
               </select>
               <span className="vjStatus">
-                {base
-                  ? "Stage · " + (stage.clients ?? 0) + " viewers"
-                  : "Stage off"}
+                {base ? "Stage · " + pagesOpen(stage.clients) : "Stage off"}
               </span>
+              {open && page !== "obs" && <StreamAlert />}
               <button
                 disabled={!history.length}
                 onClick={() => {
@@ -774,6 +832,82 @@ export function Visuals({
                 Back to decks
               </button>
             </div>
+            <div className="vjBar vjLimit">
+              <button
+                aria-pressed={data.limitFlashing !== false}
+                aria-describedby="limit-flashing"
+                disabled={!loaded}
+                onClick={() => {
+                  const on = data.limitFlashing === false;
+                  send("visuals", { action: "limit", on }).then(
+                    () => setData((d) => ({ ...d, limitFlashing: on })),
+                    (e) => warn(String(e)),
+                  );
+                }}
+              >
+                Limit flashing · {data.limitFlashing !== false ? "On" : "Off"}
+              </button>
+              <span id="limit-flashing" className="vjStatus">
+                {data.limitFlashing !== false
+                  ? "At most three flashes a second and no strobing red."
+                  : "Full strobes go out. Turn on for streams and mixed crowds."}
+              </span>
+            </div>
+            {TRAVELS && loaded && (
+              <div className="vjBar vjLimit" role="group" aria-label="Logo">
+                <span>Logo in live shaders</span>
+                {(["selecta", "yours", "both"] as const).map((use, i) => (
+                  <button
+                    key={use}
+                    aria-pressed={(data.logo?.use ?? "selecta") === use}
+                    data-hint={
+                      [
+                        "Scenes and transitions wear the Selecta mark.",
+                        "Scenes and transitions wear your logo, in its own colours.",
+                        "The two take turns, sixteen bars each.",
+                      ][i]
+                    }
+                    onClick={() =>
+                      changeLogo(
+                        use === "selecta" || data.logo?.src
+                          ? { use }
+                          : { pick: true, use },
+                      )
+                    }
+                  >
+                    {["Selecta", "Yours", "Both"][i]}
+                  </button>
+                ))}
+                {data.logo?.src && base && (
+                  <img
+                    className="vjLogo"
+                    alt="Your logo"
+                    src={base + "image/" + encodeURIComponent(data.logo.src)}
+                  />
+                )}
+                <button onClick={() => changeLogo({ pick: true })}>
+                  {data.logo?.src ? "Change logo" : "Choose your logo"}
+                </button>
+                {data.logo?.src && (
+                  <button onClick={() => changeLogo({ remove: true })}>
+                    Remove
+                  </button>
+                )}
+                <span className="vjStatus" role="status">
+                  {data.logo?.src &&
+                  data.logo.use !== "selecta" &&
+                  measured?.logoFault
+                    ? measured.logoFault
+                    : "PNG, WebP or SVG. A transparent background works best."}
+                </span>
+              </div>
+            )}
+            {measured?.standIn && ready && (
+              <div className="vjWarning" role="status">
+                The graphics card is not available. Live shaders show the
+                standard show until it is.
+              </div>
+            )}
             {(error || mediaError) && (
               <div className="vjWarning" role="alert">
                 {error || mediaError}{" "}
@@ -887,14 +1021,17 @@ export function Visuals({
                   <div className="vjBar">
                     <select
                       aria-label="Clip bank"
-                      value={all ? -1 : bank}
+                      value={
+                        view === "shaders" ? -2 : view === "all" ? -1 : bank
+                      }
                       onChange={(e) => {
                         const n = Number(e.target.value);
-                        browse(n < 0);
+                        browse(n === -2 ? "shaders" : n < 0 ? "all" : "bank");
                         stopAuto();
                         if (n >= 0) edit({ bank: n });
                       }}
                     >
+                      <option value={-2}>Live shaders</option>
                       <option value={-1}>All media</option>
                       {banks.map((b, i) => (
                         <option value={i} key={i}>
@@ -911,7 +1048,7 @@ export function Visuals({
                             { name: "Bank " + (banks.length + 1), clips: [] },
                           ],
                         });
-                        browse(false);
+                        browse("bank");
                       }}
                     >
                       + Bank
@@ -1036,12 +1173,21 @@ export function Visuals({
                           selectScene(
                             name === "default"
                               ? builtIn[venue]
-                              : data.layouts[name],
+                              : name.startsWith("+")
+                                ? withShader(builtIn[venue], name.slice(1))
+                                : data.layouts[name],
                           );
                       }}
                     >
                       <option value="">Load layout…</option>
                       <option value="default">{label[venue]} original</option>
+                      <optgroup label="Live shaders">
+                        {shaders.map((cue) => (
+                          <option key={cue} value={cue}>
+                            {nameOf(cue)}
+                          </option>
+                        ))}
+                      </optgroup>
                       {Object.entries(data.layouts)
                         .filter(
                           ([, l]) =>
@@ -1055,13 +1201,43 @@ export function Visuals({
                         ))}
                     </select>
                   </div>
-                  <div className="vjBank">
-                    {(all ? data.media.filter(validMedia) : current.clips).map(
-                      (name) => (
+                  {view === "shaders" && (
+                    <div
+                      className="vjShaders"
+                      style={{ aspectRatio: tiles.size.join("/") }}
+                    >
+                      {open && page === "switch" && (
+                        <StageMonitor base={base} layout={tiles} />
+                      )}
+                      <div>
+                        {shaders.map((cue) => (
+                          <button
+                            key={cue}
+                            aria-pressed={cue === cued}
+                            disabled={!selected.length}
+                            data-hint={
+                              cue === "+auto"
+                                ? "Picks the scenes itself: a change on the phrase, the biggest looks for the drops."
+                                : "Preview " + nameOf(cue)
+                            }
+                            onClick={() => preview(cue)}
+                          >
+                            <span>{nameOf(cue)}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  {view !== "shaders" && (
+                    <div className="vjBank">
+                      {(all
+                        ? data.media.filter(validMedia)
+                        : current.clips
+                      ).map((name) => (
                         <div key={name} className="vjTile">
                           <button
                             aria-pressed={name === file}
-                            onClick={() => cue(name)}
+                            onClick={() => preview(name)}
                             disabled={!selected.length}
                             data-hint={name}
                           >
@@ -1090,21 +1266,21 @@ export function Visuals({
                             {current.clips.includes(name) ? "−" : "+"}
                           </button>
                         </div>
-                      ),
-                    )}
-                    {!(all ? data.media : current.clips).length && (
-                      <button
-                        className="vjEmpty"
-                        onClick={() =>
-                          data.media.length ? browse(true) : void addMedia()
-                        }
-                      >
-                        {data.media.length
-                          ? "Choose from All media"
-                          : "Import WebM, PNG or WebP"}
-                      </button>
-                    )}
-                  </div>
+                      ))}
+                      {!(all ? data.media : current.clips).length && (
+                        <button
+                          className="vjEmpty"
+                          onClick={() =>
+                            data.media.length ? browse("all") : void addMedia()
+                          }
+                        >
+                          {data.media.length
+                            ? "Choose from All media"
+                            : "Import WebM, PNG or WebP"}
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
                 {page === "layout" && (
                   <VisualLayout
@@ -1121,6 +1297,7 @@ export function Visuals({
             )}
             {page === "obs" && (
               <div className="vjObs">
+                <VisualsNote openSwitcher={() => setPage("switch")} />
                 <ObsConnect venue={venue} />
               </div>
             )}

@@ -1,8 +1,15 @@
 import { invoke } from "@tauri-apps/api/core";
-import { meterHeight, markerPosition, peakColor } from "./level-scale";
-import { HitchWatch } from "./hitch-watch";
+import { meterHeight } from "./level-scale";
+import { HitchWatch, LateFrames } from "./hitch-watch";
 import { meterLevel, send, type Side } from "./api";
-import { anchor, now, type Anchor, type Motion } from "./transport-view";
+import {
+  anchor,
+  now,
+  reachAfter,
+  readingTime,
+  type Anchor,
+  type Motion,
+} from "./transport-view";
 
 // A single pending cursor read is enough, even when the window is busy.
 // This read never waits behind a folder scan or a full room snapshot.
@@ -27,6 +34,50 @@ export function measurePaints(on: boolean) {
   return values;
 }
 const hitches = new HitchWatch();
+// The desk's own time for the last reply. The page's timer also counts the wait
+// for this thread. Cleared each time, because the browser stops at 250 entries.
+function answerTime(started: number) {
+  const entry = performance
+    .getEntriesByType("resource")
+    .findLast((e) => e.name.endsWith("/transport_view"));
+  performance.clearResourceTimings();
+  // An entry can arrive after its reply was read. Never take it for the next.
+  if (entry && performance.timeOrigin + entry.startTime >= started - 1)
+    return entry.duration;
+}
+type LongFrame = PerformanceEntry & { scripts: PerformanceEntry[] };
+const slowFrames = PerformanceObserver.supportedEntryTypes.includes(
+  "long-animation-frame",
+)
+  ? new PerformanceObserver((list) => noteFrames(list.getEntries()))
+  : undefined;
+let longest: { all: number; script: number } | undefined;
+function noteFrames(entries: PerformanceEntry[]) {
+  for (const e of entries as LongFrame[])
+    if (e.duration > (longest?.all ?? 0))
+      longest = {
+        all: e.duration,
+        script: e.scripts.reduce((sum, s) => sum + s.duration, 0),
+      };
+}
+slowFrames?.observe({ type: "long-animation-frame" });
+function slowFrame() {
+  noteFrames(slowFrames?.takeRecords() ?? []);
+  const frame = longest;
+  longest = undefined;
+  return frame;
+}
+let graphics = false;
+/** Once, and only after a gap: asking for a context takes a moment. */
+function graphicsName() {
+  if (graphics) return "";
+  graphics = true;
+  const gl = document.createElement("canvas").getContext("webgl");
+  const info = gl?.getExtension("WEBGL_debug_renderer_info");
+  const name = info && gl?.getParameter(info.UNMASKED_RENDERER_WEBGL);
+  gl?.getExtension("WEBGL_lose_context")?.loseContext();
+  return `, window ${innerWidth} x ${innerHeight} at ${devicePixelRatio}, graphics ${name || "none"}`;
+}
 // Record only whether Alt coincided with a missed transport update.
 function observeAlt(e: KeyboardEvent) {
   if (e.key === "Alt" && !e.repeat) hitches.alt(now());
@@ -36,6 +87,13 @@ window.addEventListener("keyup", observeAlt, true);
 document.addEventListener("visibilitychange", () =>
   hitches.sample(now(), 0, false),
 );
+const loads = new Set<(load: Motion["load"]) => void>();
+export function watchLoad(show: (load: Motion["load"]) => void) {
+  loads.add(show);
+  return () => {
+    loads.delete(show);
+  };
+}
 let fail = 0;
 export function listen(listener: Listener) {
   listeners.add(listener);
@@ -66,18 +124,31 @@ function pollFrame() {
     .then((packet) => {
       if (!live || serial !== generation) return;
       const ended = now();
+      const answer = answerTime(started);
+      const read = readingTime(started, ended, answer);
+      // Before a late reply is dropped: a struggling PC is what it shows.
+      if (packet) for (const show of loads) show(packet.load);
       const gap = hitches.sample(
         ended,
         ended - started,
         active && !document.hidden,
+        {
+          empty: !packet,
+          dropped: read === undefined,
+          answer,
+          frame: slowFrame(),
+        },
       );
-      if (gap) void send("log", { action: "ui", text: gap }).catch(() => {});
+      if (gap)
+        void send("log", { action: "ui", text: gap + graphicsName() }).catch(
+          () => {},
+        );
       if (trace && trace.length < 24000)
         trace.push([started, ended, packet?.at ?? -1]);
       if (
         !packet ||
-        (packet.review !== undefined) !== reviewMode ||
-        ended - started > 65
+        read === undefined ||
+        (packet.review !== undefined) !== reviewMode
       )
         return;
       fail = 0;
@@ -89,7 +160,12 @@ function pollFrame() {
         ended - latest.when > 180
       )
         return;
-      const next = anchor(latest, packet, (started + ended) / 2);
+      const next = anchor(
+        latest,
+        packet,
+        read,
+        reachAfter(latest, ended - read),
+      );
       active = packet.review ?? packet.decks.some((d) => !!d.speed);
       update(next);
     })
@@ -127,19 +203,25 @@ export function wakeMotion() {
 export type Bus = Side | "master" | "phones";
 type Meter = {
   bus: Bus;
-  el: HTMLElement;
-  horizontal: boolean;
+  paint: (level: number, peak: number) => void;
   level: number;
-  marker: HTMLElement;
   peak: number;
   holdUntil: number;
 };
 const meters = new Set<Meter>();
+const lateFrames = new LateFrames();
+let drawing = false;
+document.addEventListener("visibilitychange", () => (drawing = false));
 let lastAt = 0,
   lastReading = 0,
   lastPacket: Anchor | undefined;
 function paintLevels(t: number) {
   id = 0;
+  // The meters draw every frame while music plays, so they can tell whether
+  // the window keeps up. No drawing is added to find out.
+  const slow = lateFrames.frame(t, drawing);
+  if (slow) void send("log", { action: "frames", ...slow }).catch(() => {});
+  drawing = false;
   const dt = Math.min(100, Math.max(0, t - lastAt));
   lastAt = t;
   const fresh = latest !== lastPacket;
@@ -176,40 +258,28 @@ function paintLevels(t: number) {
             m.peak - Math.min(dt, Math.max(0, t - m.holdUntil)) / 650,
           );
     if (peak > 0 && peak >= m.peak) m.holdUntil = t + 145;
-    if (marker !== m.peak) {
-      m.peak = marker;
-      m.marker.style.transform = markerPosition(marker, m.horizontal);
-      m.marker.style.color = peakColor(marker, channel);
-    }
     const level = Math.max(body, m.level - dt / (rms == null ? 580 : 390));
-    if (level !== m.level) {
+    if (marker !== m.peak || level !== m.level) {
+      m.peak = marker;
       m.level = level;
-      const rest = (1 - level).toFixed(4);
-      m.el.style.transform =
-        (m.horizontal ? "scaleX(" : "scaleY(") + rest + ")";
+      m.paint(level, marker);
     }
     decaying ||= level > 0 || marker > 0;
   }
-  if (decaying) id = requestAnimationFrame(paintLevels);
+  if (decaying) {
+    drawing = true;
+    id = requestAnimationFrame(paintLevels);
+  }
 }
 listen((frame) => {
   if (frame && meters.size && !id) id = requestAnimationFrame(paintLevels);
 });
 export function watchMeter(
   bus: Bus,
-  el: HTMLElement,
-  marker: HTMLElement,
-  horizontal: boolean,
+  paint: (level: number, peak: number) => void,
 ) {
-  const item = {
-    bus,
-    el,
-    horizontal,
-    level: -1,
-    marker,
-    peak: 0,
-    holdUntil: 0,
-  };
+  const item = { bus, paint, level: 0, peak: 0, holdUntil: 0 };
+  paint(0, 0);
   meters.add(item);
   return () => {
     meters.delete(item);

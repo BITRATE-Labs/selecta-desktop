@@ -1,3 +1,4 @@
+import { openLibraries } from "./tree-test";
 import { send, type Song } from "./api";
 import type { harness } from "./trial";
 
@@ -107,6 +108,11 @@ export async function testDrops(
   await send("xml", { method: "detected", index: 0 });
   const linked = (await h.lib()).catalog?.linked?.lists[0];
   if (!linked || linked.ids.length !== 1) throw Error("Test playlist missing");
+  await h.wait(
+    () => document.querySelector(pane + '[data-source="xml"]'),
+    "linked library",
+  );
+  await openLibraries();
   const linkedTree = pane + '[data-list="' + CSS.escape(linked.key) + '"]';
   await target("linked", linkedTree);
   const additions = async () =>

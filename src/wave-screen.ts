@@ -1,5 +1,5 @@
 import { current, listen } from "./motion";
-import { Painter, type Lane, type Bands } from "./wave-painter";
+import { Painter, swingsOf, type Lane, type Bands } from "./wave-painter";
 import type { Drawing } from "./wave-worker";
 
 // One worker owns the scrolling canvases. The fixed whole-track views only
@@ -75,9 +75,10 @@ export class Screen {
   private data?: Bands;
   constructor(
     private box: HTMLDivElement,
-    private overview: boolean,
+    // Only the overview has a canvas of its own for the markers.
+    private marks: HTMLCanvasElement | null,
   ) {
-    if (!overview && renderer()) {
+    if (!marks && renderer()) {
       surfaces.add(this);
       try {
         const off = this.canvas().transferControlToOffscreen();
@@ -97,9 +98,9 @@ export class Screen {
   }
   local() {
     if (this.painter) return;
-    this.painter = new Painter(this.canvas());
+    this.painter = new Painter(this.canvas(), this.marks ?? undefined);
     if (this.lane) this.painter.setup(this.lane, this.data);
-    if (!this.overview) this.stop = listen(() => this.queue());
+    if (!this.marks) this.stop = listen(() => this.queue());
     this.queue();
   }
   private queue() {
@@ -117,7 +118,14 @@ export class Screen {
     if (this.painter) {
       this.painter.setup(lane, data);
       this.queue();
-    } else post({ op: "set", n: this.n, lane, data });
+    } else
+      post({
+        op: "set",
+        n: this.n,
+        lane,
+        data,
+        swings: data && swingsOf(data),
+      });
   }
   close() {
     surfaces.delete(this);

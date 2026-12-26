@@ -7,6 +7,7 @@ import {
   pickupPreferences,
 } from "../src/midi-controls.ts";
 import type { Snapshot } from "../../src/api";
+import { mismatch } from "../../src/pickup-rules.ts";
 
 function pickupRig() {
   const requests: Record<string, unknown>[] = [];
@@ -141,8 +142,8 @@ test("Instant is the default and reports normalized physical positions", () => {
   controller.observe(snapshot);
   assert.equal(requests.length, 3);
   assert.deepEqual(snapshot.midi_positions, {
-    "a.fader": { value: 0.1, waiting: false },
-    "mix.cross": { value: 0.2, waiting: false },
+    "a.fader": { value: 0.1, waiting: false, moving: true },
+    "mix.cross": { value: 0.2, waiting: false, moving: true },
   });
   controller.release();
   controller.observe(snapshot);
@@ -180,6 +181,7 @@ test("Catch blocks distant controls, accepts crossings and rearms after a softwa
   assert.deepEqual(snapshot.midi_positions?.["a.fader"], {
     value: 0.1,
     waiting: true,
+    moving: false,
   });
   send("a.fader", 0.6);
   send("a.fader", 0.75);
@@ -196,6 +198,156 @@ test("Catch blocks distant controls, accepts crossings and rearms after a softwa
   controller.release();
   send("a.fader", 0);
   assert.equal(requests.length, 5);
+});
+// A 1 kHz sweep there and back against a board that applies the newest move
+// every 30 ms, `lag` ms late. Returns [dropped, red marks], as desktop's test.
+// The link can also stall for `stall` ms, 300 ms in.
+function sweep(mode: "instant" | "catch", lag: number, stall = 0) {
+  const back = 300 + stall;
+  // Stalled, one slow fade: it never comes back past the held value.
+  const end = stall ? 2000 : 1500;
+  const path = (ms: number) =>
+    stall
+      ? ms / 2000
+      : ms > 1000
+        ? (ms - 1000) / 600
+        : 1 - Math.abs(ms / 500 - 1);
+  const { controller, snapshot, requests, deck } = pickupRig();
+  controller.setPickup({ mode, overrides: {} });
+  deck.fader = 0;
+  const sent: [number, number][] = [];
+  let dropped = 0,
+    red = 0;
+  const move = (value: number, now: number) => {
+    const before = requests.length;
+    controller.accept(
+      { target: "a.fader", value, bank: null, fine: false, down: true },
+      now,
+    );
+    return requests.length > before;
+  };
+  controller.observe(snapshot, 0);
+  move(0, 0);
+  for (let ms = 1; ms <= Math.max(end, back) + lag + 40; ms++) {
+    const silent = Math.max(0, Math.min(ms, back) - 300);
+    snapshot.room = {
+      role: "solo",
+      group: { people: [], stalled_ms: silent < 100 ? 0 : silent },
+    } as unknown as Snapshot["room"];
+    while ((ms < 300 || ms >= back) && sent.length && sent[0][0] <= ms)
+      deck.fader = sent.shift()![1];
+    controller.prime(snapshot);
+    if (ms <= end) {
+      const value = path(ms);
+      if (move(value, ms)) sent.push([Math.ceil(ms / 30) * 30 + lag, value]);
+      else dropped++;
+    }
+    controller.telemetry(snapshot, ms);
+    if (mismatch(snapshot.midi_positions!["a.fader"], deck.fader) != null)
+      red++;
+  }
+  assert.ok(dropped > 0 || Math.abs(deck.fader - path(end)) < 1e-9);
+  return [dropped, red];
+}
+test("a lagging board is neither a red mark nor a dropped move", () => {
+  for (const lag of [5, 60, 330, 500])
+    for (const mode of ["instant", "catch"] as const)
+      assert.deepEqual(sweep(mode, lag), [0, 0], mode + " " + lag + " ms");
+});
+test("a fade through a stalled link arrives whole", () => {
+  for (const lag of [5, 80, 330])
+    for (const stall of [90, 300, 700, 1000, 2000, 2900])
+      assert.deepEqual(sweep("catch", lag, stall), [0, 0], stall + " ms");
+});
+test("a real disagreement still shows at once, and a refused move after 600 ms", () => {
+  for (const mode of ["instant", "catch"] as const) {
+    const { controller, snapshot, deck } = pickupRig();
+    controller.setPickup({ mode, overrides: {} });
+    const red = (now: number) => {
+      controller.telemetry(snapshot, now);
+      const position = snapshot.midi_positions!["a.fader"];
+      return mismatch(position, deck.fader) != null;
+    };
+    for (let ms = 0; ms <= 300; ms++)
+      controller.accept(
+        {
+          target: "a.fader",
+          value: 0.5 + ms / 1000,
+          bank: null,
+          fine: false,
+          down: true,
+        },
+        ms,
+      );
+    assert.equal(red(300), false);
+    assert.equal(red(1000), true);
+    // The board arrives, then another DJ takes it back onto the swept path.
+    deck.fader = 0.8;
+    assert.equal(red(1001), false);
+    deck.fader = 0.6;
+    assert.equal(red(1002), true);
+  }
+});
+test("the mark follows the board on screen, not the one already planned", () => {
+  const { controller, snapshot, send, deck } = pickupRig();
+  send("a.fader", 0.9);
+  const board = snapshot.view.board;
+  snapshot.plan = {
+    ...board,
+    decks: [{ ...deck, fader: 0.9 }],
+  } as unknown as typeof board;
+  controller.observe(snapshot);
+  assert.equal(snapshot.midi_positions!["a.fader"].moving, true);
+});
+test("with other DJs in the room, shared controls catch whatever the setting", () => {
+  const people = (access: string) =>
+    [
+      { role: "dj-1", access: "owner" },
+      { role: "dj-2", access },
+    ] as unknown as NonNullable<Snapshot["room"]>["group"];
+  const room = (access: string) =>
+    ({
+      role: "dj-1",
+      online: true,
+      group: { people: people(access) },
+    }) as unknown as Snapshot["room"];
+  for (const key of [
+    "mix.cross",
+    "mix.master",
+    "a.fader",
+    "a.trim",
+    "a.low",
+    "a.mid",
+    "a.high",
+    "a.color",
+  ]) {
+    const { controller, snapshot, requests, send } = pickupRig();
+    controller.setPickup({ mode: "instant", overrides: { [key]: "instant" } });
+    snapshot.room = room("member");
+    controller.observe(snapshot);
+    send(key, 0.1);
+    send(key, 0.2);
+    assert.equal(requests.length, 0, key);
+    controller.observe(snapshot);
+    assert.equal(snapshot.midi_positions![key].waiting, true, key);
+    send(key, 0.6);
+    assert.equal(requests.length, 1, key);
+    // A listener is not a DJ, and alone the setting applies.
+    for (const alone of [room("listener"), undefined]) {
+      controller.release();
+      snapshot.room = alone;
+      controller.observe(snapshot);
+      const before = requests.length;
+      send(key, 0.1);
+      assert.equal(requests.length, before + 1, key);
+    }
+  }
+  const { controller, snapshot, requests, send } = pickupRig();
+  snapshot.room = room("member");
+  controller.observe(snapshot);
+  send("mix.phones", 0.1);
+  send("mix.blend", 0.1);
+  assert.equal(requests.length, 2, "only this DJ hears these");
 });
 test("a moving software target cannot forge a crossing, and Catch can be enabled per control", () => {
   const { controller, snapshot, requests, send, deck } = pickupRig();
@@ -541,6 +693,7 @@ test("extra MIDI channels can move faders without stealing the FLX master target
   assert.deepEqual(snapshot.midi_positions?.["h.fader"], {
     value: 0.25,
     waiting: false,
+    moving: true,
   });
   assert.deepEqual(
     requests.map(({ change }) => {

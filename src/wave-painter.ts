@@ -1,14 +1,30 @@
 import { atScreen, horizon, type WaveId, type Anchor } from "./transport-view";
 import { cueColors, cuePaths, type CueArt } from "./cue-art";
-import { envelope, division, waveScale } from "./wave-envelope";
+import {
+  bandHeights,
+  bandLevels,
+  bandReach,
+  classicBands,
+  division,
+  heldBands,
+  keepSwings,
+  rgbColumn,
+  rgbOverview,
+  stackedBands,
+  swingColumn,
+  swingsOf,
+  waveScale,
+} from "./wave-envelope";
 import {
   waveStart,
   mixDiamonds,
   visibleSections,
   type WaveSection,
 } from "./wave-markers";
+export { keepSwings, swingsOf };
 // Rust sends peak, bass, body and treble in that order for each bin.
 export type Bands = Uint8Array;
+export type WaveColor = "3band" | "3band-classic" | "rgb" | "deck";
 export type Lane = WaveId & {
   w: number;
   h: number;
@@ -30,7 +46,7 @@ export type Lane = WaveId & {
   phraseOffset: number;
   points: { at: number; hot: boolean; art?: CueArt }[];
   ruler: boolean;
-  frequency: boolean;
+  waveColor: WaveColor;
   fitQuiet: boolean;
   split?: boolean;
   loopPin?: number | null;
@@ -39,6 +55,14 @@ export type Lane = WaveId & {
   overview: boolean;
 };
 type Surface = OffscreenCanvas | HTMLCanvasElement;
+function surface(width: number, height: number): Surface {
+  if (typeof OffscreenCanvas !== "undefined")
+    return new OffscreenCanvas(width, height);
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  return canvas;
+}
 const symbols = new Map<string, Path2D>();
 function cueSymbol(
   ctx: Context,
@@ -74,7 +98,7 @@ export function drawWave(
   w: number,
   h: number,
   color: string,
-  spectral: boolean,
+  mode: WaveColor,
   tiny: boolean,
   fitQuiet = true,
   reference?: Bands,
@@ -83,6 +107,8 @@ export function drawWave(
 ) {
   const count = data.length / 4;
   const gain = fitQuiet ? waveScale(reference ?? data) : 1;
+  const levels = fitQuiet ? bandLevels(reference ?? data) : undefined;
+  const reach = fitQuiet ? bandReach(reference ?? data) : undefined;
   const step = ((span / len) * count) / w;
   const origin = (start / len) * count;
   // Upper half rises from the bottom edge with twice the vertical reach.
@@ -91,40 +117,162 @@ export function drawWave(
   const first = Math.max(0, Math.floor(-origin / step)),
     end = Math.min(n, Math.ceil((count - origin) / step));
   if (first >= end) return;
-  const outer = new Float32Array(n),
-    body = new Float32Array(n),
-    bass = new Float32Array(n);
+  const outer = new Float32Array(n);
+  // The sound itself differs above and below the middle line.
+  const swing =
+    !tiny && (mode === "rgb" || mode === "deck")
+      ? swingColumn(data, gain, reference)
+      : undefined;
+  const under = swing && !half ? new Float32Array(n) : outer;
+  const lows = new Float32Array(n),
+    mids = new Float32Array(n),
+    highs = new Float32Array(n);
+  const inks = mode === "rgb" ? new ImageData(n, 1) : undefined;
+  // 1,600 frames are 33 ms, about one and a half cycles of a low bass note.
+  const bassSpan = (1600 / len) * count,
+    tintSpan = (576 / len) * count;
+  // Held for 75 ms, which is 3,600 frames.
+  const held =
+    mode === "3band" && !tiny
+      ? heldBands(
+          data,
+          origin + first * step,
+          origin + end * step,
+          (3600 / len) * count,
+          gain,
+        )
+      : undefined;
+  // Both of these nest the bands, so each edge is one plain outline.
+  const nested = mode === "3band-classic" || (mode === "3band" && tiny);
   for (let x = first; x < end; x++) {
-    const a = origin + x * step;
-    const { height, mid, low } = envelope(data, a, a + step, gain);
-    outer[x] = height * base;
-    body[x] = base * (spectral ? mid : height * 0.77);
-    bass[x] = base * (spectral ? low : height * 0.52);
+    const a = origin + x * step,
+      b = a + step;
+    if (mode === "deck" || inks) {
+      if (swing) {
+        const [top, bottom] = swing(a, b);
+        if (half) outer[x] = base * Math.max(Math.abs(top), Math.abs(bottom));
+        else {
+          // Deck colour is a solid shape. RGB leaves the gaps open.
+          const least = inks ? -base : 0;
+          outer[x] = Math.max(least, base * top);
+          under[x] = Math.max(least, -base * bottom);
+        }
+        if (!inks) continue;
+      }
+      const { height, ink } = tiny
+        ? rgbOverview(data, a, b, gain)
+        : rgbColumn(data, a, b, gain, bassSpan, tintSpan);
+      if (!swing) outer[x] = base * height;
+      if (!inks) continue;
+      inks.data.set(ink, x * 4);
+      // A muted stem leaves no line across the full track behind it.
+      inks.data[x * 4 + 3] = height && 255;
+      continue;
+    }
+    const { low, mid, high } =
+      mode === "3band-classic"
+        ? classicBands(data, a, b, gain)
+        : held
+          ? bandHeights(held, a, b, reach)
+          : stackedBands(data, a, b, levels);
+    outer[x] = base * Math.max(low, mid, high);
+    lows[x] = base * low;
+    mids[x] = base * mid;
+    highs[x] = base * high;
   }
   // Draw mirrored envelopes as continuous paths, with no per-bin DOM nodes.
-  function band(points: Float32Array, paint: string, opacity: number) {
-    ctx.globalAlpha = opacity;
-    ctx.fillStyle = paint;
+  function outline(points: Float32Array, below = points) {
     ctx.beginPath();
     ctx.moveTo(first, base);
     for (let x = first; x < end; x++) ctx.lineTo(x, base - points[x]);
     if (half) ctx.lineTo(end - 1, base);
-    else for (let x = end - 1; x >= first; x--) ctx.lineTo(x, base + points[x]);
+    else for (let x = end - 1; x >= first; x--) ctx.lineTo(x, base + below[x]);
     ctx.closePath();
+  }
+  function band(
+    points: Float32Array,
+    paint: string | CanvasPattern | CanvasGradient,
+    opacity: number,
+    below = points,
+  ) {
+    ctx.globalAlpha = opacity;
+    ctx.fillStyle = paint;
+    outline(points, below);
     ctx.fill();
   }
+  // Upright columns, since two neighbours may not overlap at all. Joined into
+  // one outline they still cost a single fill.
+  function columns(paint: string | CanvasPattern, opacity: number) {
+    ctx.beginPath();
+    for (let x = first; x < end; x++) {
+      const y = base - Math.max(outer[x], 0.5 - under[x]);
+      ctx.lineTo(x, y);
+      ctx.lineTo(x + 1, y);
+    }
+    for (let x = end - 1; x >= first; x--) {
+      const y = base + Math.max(under[x], 0.5 - outer[x]);
+      ctx.lineTo(x + 1, y);
+      ctx.lineTo(x, y);
+    }
+    ctx.closePath();
+    ctx.globalAlpha = opacity;
+    ctx.fillStyle = paint;
+    ctx.fill();
+  }
+  const open = inks && under !== outer;
   if (ghost) {
-    band(outer, "#a8c4df", 0.32);
+    if (open) columns("#a8c4df", 0.32);
+    else band(outer, "#a8c4df", 0.32, under);
     ctx.globalAlpha = 1;
     return;
   }
-  band(outer, spectral ? "#f8faff" : color, tiny ? 0.86 : 1);
-  band(body, spectral ? "#ff9844" : color, 1);
-  band(
-    bass,
-    spectral ? "#248aff" : "#07111e",
-    spectral ? 1 : tiny ? 0.32 : 0.44,
-  );
+  if (inks) {
+    // One fill with a row of colours costs far less than a fill per column.
+    const row = surface(n, 1);
+    (row.getContext("2d") as Context).putImageData(inks, 0, 0);
+    const colors = ctx.createPattern(row, "repeat-y")!;
+    if (open) columns(colors, 1);
+    else band(outer, colors, 1);
+    if (tiny) {
+      // Rekordbox's overview darkens from the middle line out to the tips.
+      const fade = ctx.createLinearGradient(0, 0, 0, 2 * base);
+      fade.addColorStop(0, "#0000005c");
+      fade.addColorStop(0.5, "#00000000");
+      fade.addColorStop(1, "#0000005c");
+      band(outer, fade, 1);
+    }
+    return;
+  }
+  if (nested) {
+    const [high, mid, low] =
+      mode === "3band"
+        ? ["#ffffff", "#ffa600", "#0055e1"]
+        : ["#f8faff", "#ff9844", "#248aff"];
+    band(highs, high, tiny && mode !== "3band" ? 0.86 : 1);
+    band(mids, mid, 1);
+    band(lows, low, 1);
+    return;
+  }
+  if (mode === "3band") {
+    // Lows at the back, then mids, then highs. Each overlap has its own flat
+    // shade in Rekordbox, which no single opacity would give.
+    const both = (a: Float32Array, b: Float32Array) =>
+      a.map((v, x) => Math.min(v, b[x]));
+    band(lows, "#0055e1", 1);
+    band(mids, "#ffa600", 1);
+    band(both(lows, mids), "#b4690a", 1);
+    band(highs, "#ffffff", 1);
+    band(both(highs, lows), "#d6e4fa", 1);
+    band(both(highs, mids), "#f5ebd7", 1);
+    return;
+  }
+  const layer = (share: number, paint: string, opacity: number) => {
+    const scaled = (points: Float32Array) => points.map((v) => v * share);
+    band(scaled(outer), paint, opacity, scaled(under));
+  };
+  layer(1, color, tiny ? 0.86 : 1);
+  layer(0.77, color, 1);
+  layer(0.52, "#07111e", tiny ? 0.32 : 0.44);
   ctx.globalAlpha = 1;
 }
 
@@ -147,10 +295,20 @@ function unchanged(a: Lane, b: Lane) {
     a.barOffset === b.barOffset &&
     a.phraseOffset === b.phraseOffset &&
     a.ruler === b.ruler &&
-    a.frequency === b.frequency &&
+    a.waveColor === b.waveColor &&
     a.fitQuiet === b.fitQuiet &&
     a.overview === b.overview
   );
+}
+/** The fewest screen pixels, up to `most`, that hold a whole number of
+ * drawing columns. A strip that starts on such a step shows the same lines
+ * after each redraw. At 125% or 150% scaling, any other start picks other
+ * bins or falls between two pixels. */
+function wholeStep(scale: number, most: number) {
+  for (let n = 1; n <= 20 && n * scale <= most; n++)
+    if (Math.abs(n * scale - Math.round(n * scale)) < 1e-4)
+      return Math.round(n * scale);
+  return 1;
 }
 // Cache the ruler and the three audio envelopes together. A steady deck
 // advances its window through this strip without tracing the paths again.
@@ -162,12 +320,21 @@ export class Painter {
   private drawn = -Infinity;
   private current?: Lane;
   private bins: Bands = new Uint8Array();
+  private halves?: [Bands, Bands];
   private ctx: Context;
-  constructor(private canvas: Surface) {
+  // The overview keeps its lines and markers on a second canvas, above the
+  // shade over the played part.
+  constructor(
+    private canvas: Surface,
+    private marks: Surface = canvas,
+  ) {
     this.ctx = canvas.getContext("2d")! as Context;
   }
   setup(lane: Lane, data?: Bands) {
-    if (data) this.bins = data;
+    if (data) {
+      this.bins = data;
+      this.halves = undefined;
+    }
     if (
       this.current &&
       (lane.cue !== this.current.cue ||
@@ -223,21 +390,23 @@ export class Painter {
       head.rev === lane.rev &&
       !overview &&
       !lane.fixed &&
-      t - frame.when < horizon
+      t - frame.when < (frame.reach ?? horizon)
     );
     if (!miss && start === this.drawn)
       return { moving, painted: false, p, side };
     const ctx = this.ctx;
     if (miss) {
-      this.first = overview ? 0 : Math.floor(start - guard * 0.25);
+      // Classic keeps its own grid.
+      const step =
+        lane.waveColor === "3band-classic" ? 1 : wholeStep(scale, guard / 2);
+      this.first = overview
+        ? 0
+        : Math.floor((start - guard * 0.25) / step) * step;
       this.last = lane;
       this.data = this.bins;
       if (this.canvas.width !== width) this.canvas.width = width;
       if (this.canvas.height !== height) this.canvas.height = height;
-      const tile = (this.tile ??=
-        typeof OffscreenCanvas !== "undefined"
-          ? new OffscreenCanvas(width + guard, height)
-          : document.createElement("canvas"));
+      const tile = (this.tile ??= surface(width + guard, height));
       tile.width = width + guard;
       tile.height = height;
       const off = tile.getContext("2d")! as Context;
@@ -254,11 +423,34 @@ export class Painter {
     ctx.resetTransform();
     ctx.clearRect(0, 0, width, height);
     ctx.drawImage(this.tile!, this.first - start, 0);
+    let top = ctx;
+    if (this.marks !== this.canvas) {
+      this.marks.width = width;
+      this.marks.height = height;
+      top = this.marks.getContext("2d")! as Context;
+    }
     if (length) {
-      ctx.setTransform(scale, 0, 0, scale, 0, 0);
-      this.overlay(ctx, lane, from);
+      top.setTransform(scale, 0, 0, scale, 0, 0);
+      if (overview)
+        this.rule(top, lane, 0, (span * width) / pixels, width / scale);
+      this.overlay(top, lane, from);
     }
     return { moving, painted: true, p, side };
+  }
+  // A split layer holds the full track first and then the chosen stems.
+  private parts() {
+    if (this.halves) return this.halves;
+    const half = this.bins.length / 2,
+      swings = swingsOf(this.bins);
+    const cut = (at: number) => {
+      const bins = this.bins.subarray(at * half, (at + 1) * half);
+      keepSwings(
+        bins,
+        swings?.subarray((at * half) / 2, ((at + 1) * half) / 2),
+      );
+      return bins;
+    };
+    return (this.halves = [cut(0), cut(1)]);
   }
   private strip(
     ctx: Context,
@@ -267,14 +459,9 @@ export class Painter {
     span: number,
     w: number,
   ) {
-    const { h, beat, grid, overview, text, frequency, color, ruler, length } =
-      lane;
+    const { h, overview, waveColor, color, length } = lane;
     const ready = length > 0;
-    const peaks = lane.split
-      ? this.bins.subarray(0, this.bins.length / 2)
-      : this.bins;
-    const fs = Math.max(span, 1) / w;
-    const beatWidth = beat / fs;
+    const [peaks, shown] = lane.split ? this.parts() : [this.bins, this.bins];
     if (ready && peaks.length && lane.split)
       drawWave(
         ctx,
@@ -285,7 +472,7 @@ export class Painter {
         w,
         h,
         color,
-        frequency,
+        waveColor,
         overview,
         lane.fitQuiet,
         peaks,
@@ -295,14 +482,14 @@ export class Painter {
     if (ready && peaks.length)
       drawWave(
         ctx,
-        lane.split ? this.bins.subarray(peaks.length) : peaks,
+        shown,
         from,
         span,
         length,
         w,
         h,
         color,
-        frequency,
+        waveColor,
         overview,
         lane.fitQuiet,
         peaks,
@@ -313,7 +500,19 @@ export class Painter {
       ctx.fillStyle = "#05080c52";
       ctx.fillRect(0, h / 2, w, 1);
     }
-    if (!ready || !ruler) return;
+    if (ready && !overview) this.rule(ctx, lane, from, span, w);
+  }
+  private rule(
+    ctx: Context,
+    lane: Lane,
+    from: number,
+    span: number,
+    w: number,
+  ) {
+    const { h, beat, grid, overview, text, length } = lane;
+    if (!lane.ruler) return;
+    const fs = Math.max(span, 1) / w;
+    const beatWidth = beat / fs;
     const first = Math.floor((from - grid) / beat);
     ctx.textBaseline = "top";
     for (let b = first; b <= first + span / beat + 1; b++) {

@@ -2,9 +2,9 @@
 
 ## Before anyone hears the mix
 
-1. Start Selecta. Use the DDJ-FLX10 for MIDI only. Keep **Audio outputs → Devices** on WASAPI, **Headphones (Shure MV7+)**. Leave FLX10 ASIO closed until the crash fix passes a hardware test.
+1. Start Selecta. Use the DDJ-FLX10 for MIDI only. Keep **Audio outputs → Devices** on WASAPI with your headphones. Use FLX10 ASIO only if you have tested it on this PC.
 2. Check trims, deck faders and crossfader before pressing Play. Selecta reads the controller’s physical positions on connection. Start with the master low.
-3. In **Audio outputs → OBS**, press **Start output**. In OBS, open **DJing**. Check that **Selecta** is connected and unmuted. Keep **Scarlett**, **TestScarlett**, **MainMic** and **Desktop Mic** muted. Play one track briefly and check that only one mix reaches the recording.
+3. In **Audio outputs → OBS**, press **Start output**. In OBS, open the scene you stream. Check that **Selecta** is connected and unmuted. Mute every microphone and interface source you are not using. Play one track briefly and check that only one mix reaches the recording.
 4. On a build with **Stage page for OBS**, press **Start stage**, select the matching layout and **Copy stage address**. Use one Browser source below. If it’s missing, add it with the copied URL, custom 30 fps and **Shutdown source when not visible** off. The Stage address is separate from the audio address.
 
 | Show | Browser source | Picture check |
@@ -25,9 +25,9 @@ Start one Selecta recording. Flag each boundary. Say **Starting [mode]** and **S
 | Time | Mode | What to say and do |
 | --- | --- | --- |
 | 0:00–2:30 | Manual | “Watch only.” You load and play. The agent logs timing and levels. |
-| 2:30–5:00 | Setup | “Quad on Holy Moly. Bring Lock Stock in at its drop. Arm it and wait.” Check the four titles and cue positions before you start. |
-| 5:00–7:30 | Hybrid | “I have the faders. Duck Lock Stock at the roar and the drop.” The agent announces each agreed move. |
-| 7:30–10:00 | Agent only | “Start the quad, then cut to Reload It solo. Stop at ten minutes.” Confirm all decks stop, end the recording and check its duration. |
+| 2:30–5:00 | Setup | “Quad on track A. Bring track B in at its drop. Arm it and wait.” Check the four titles and cue positions before you start. |
+| 5:00–7:30 | Hybrid | “I have the faders. Duck track B at the build and the drop.” The agent announces each agreed move. |
+| 7:30–10:00 | Agent only | “Start the quad, then cut to track C solo. Stop at ten minutes.” Confirm all decks stop, end the recording and check its duration. |
 
 ## If something drops out
 

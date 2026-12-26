@@ -120,7 +120,7 @@ export function geometry() {
       : [el.getAttribute("aria-label") || el.title || el.innerText];
   });
   const meter = rect(".masterScale .vu");
-  const fill = rect(".masterScale .vu i");
+  const fill = rect(".masterScale .vu canvas");
   check(
     meter.height > 9 &&
       Math.abs(fill.top - meter.top) < 0.6 &&

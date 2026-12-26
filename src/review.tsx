@@ -345,7 +345,7 @@ export function Timeline({
     <section className="timeline">
       <div className="reviewLine">
         <div>
-          <h2>{timeLabel(meta.name)}</h2>
+          <h2>{timeLabel(meta.name, meta.info.started)}</h2>
           <small>
             Offline review
             {meta.info.actor !== "solo" && (

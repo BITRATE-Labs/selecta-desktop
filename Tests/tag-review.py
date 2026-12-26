@@ -38,9 +38,13 @@ with TemporaryDirectory() as tmp, sync_playwright() as driver:
     path = Path(tmp)
     subprocess.run(["node", "-e", """
 const fs=require("node:fs");
-require("esbuild").buildSync({stdin:{contents:fs.readFileSync(0,"utf8"),
+// Vite builds the voice gate as a worker. Nothing here opens a microphone.
+const worker={name:"worker",setup(b){
+ b.onResolve({filter:/\\?worker&url$/},({path})=>({path,namespace:"worker"}));
+ b.onLoad({filter:/./,namespace:"worker"},()=>({contents:'export default ""'}))}};
+require("esbuild").build({plugins:[worker],stdin:{contents:fs.readFileSync(0,"utf8"),
  resolveDir:process.cwd(),loader:"tsx"},jsx:"automatic",define:{"import.meta.url":"location.href"},
- loader:{".svg":"dataurl"},bundle:true,outfile:process.argv[1]});
+ loader:{".svg":"dataurl"},bundle:true,outfile:process.argv[1]}).catch(()=>process.exit(1));
 """, str(path / "test.js")], cwd=root, input=page_code, text=True, check=True)
     html = path / "index.html"
     html.write_text('<div id="test"></div><link rel="stylesheet" href="test.css"><script src="test.js"></script>')

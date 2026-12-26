@@ -326,3 +326,31 @@ fn a_second_reader_between_blocks_still_sees_the_rider() {
     });
     assert_eq!(live.take().rider, 1.);
 }
+
+#[derive(serde::Deserialize)]
+struct CrossCase {
+    cross: f64,
+    assign: f64,
+    gain: f32,
+}
+
+// The app warns about a muted deck with the same cases
+// (Tests/silence-rule.test.mjs), so the two curves cannot drift.
+#[test]
+fn the_crossfader_curve_matches_the_cases_the_app_warns_from() {
+    let cases: Vec<CrossCase> =
+        serde_json::from_str(include_str!("../../Tests/crossfader-cases.json")).unwrap();
+    let c = clip(0, 48000 * 90);
+    let mut m = loaded(c.clone(), c);
+    act(&mut m, 0, Op::Fader, 1.);
+    act(&mut m, 0, Op::Play, 1.);
+    for case in cases {
+        act(&mut m, 0, Op::Cross, case.cross);
+        act(&mut m, 0, Op::Assign, case.assign);
+        assert_eq!(m.board.channel_gain(0), case.gain);
+        let mut out = vec![Output::default(); 2048];
+        m.render(&mut out);
+        let peak = out.iter().fold(0_f32, |p, f| p.max(f.a[0].abs()));
+        assert_eq!(peak > 0., case.gain > 0.);
+    }
+}

@@ -123,16 +123,6 @@ export function LiveFlag({ disabled }: { disabled: boolean }) {
     </button>
   );
 }
-// Recording minutes left in `free` bytes. Bytes per second: 48 kHz stereo
-// 32-bit float WAV, and replay files (80–96 kB/s measured, rounded up).
-export function minutesLeft(
-  free: number | null | undefined,
-  replay: boolean,
-  wav: boolean,
-) {
-  if (free == null || !(replay || wav)) return undefined;
-  return Math.floor(free / ((wav ? 384_000 : 0) + (replay ? 100_000 : 0)) / 60);
-}
 export function RecordStopped({ text }: { text: string }) {
   return (
     <div className="recordStopped" role="alert" data-id="record-stopped">
@@ -277,8 +267,11 @@ export function RecordingSettings({
   setPerformance,
   close,
   external,
+  open,
 }: ReturnType<typeof useRecordingFormat> & {
   close: () => void;
+  // A recording is open now, so changes wait for the next one.
+  open: boolean;
   external: boolean;
 }) {
   const replay = format !== "audio",
@@ -296,8 +289,9 @@ export function RecordingSettings({
             : "Practice stays out of live history. Mark Mix still counts."}
         </p>
         <p>
-          Record starts immediately when you press it. Choose what this computer
-          saves.
+          {open
+            ? "Changes apply to your next recording."
+            : "Record starts immediately when you press it. Choose what this computer saves."}
         </p>
         <label className="check">
           <input
@@ -329,8 +323,8 @@ export function RecordingSettings({
         </p>
         {external && (
           <p className="amber">
-            A line or microphone input is connected. Only the WAV can capture
-            its sound. Disconnect it for replay.
+            A line or microphone input is in use. Only the WAV can capture its
+            sound.
           </p>
         )}
         <div className="line">

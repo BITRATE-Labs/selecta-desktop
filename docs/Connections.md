@@ -76,15 +76,30 @@ Checks pause while mixing, recording, previewing, using a room or listening to a
 
 Choose **Possible copies** to check recordings already in the collection. A catalog number can identify a candidate. Without one, look for a recording code or a title, version and artist match, with a duration within two seconds. Two edits can share those details. Compare the file and both catalog numbers before confirming. A suggestion never replaces a track or starts playback. If none fits, choose another file.
 
-Select a file and drag the preview slider to a section you recognize. Press **Preview in headphones** to hear up to 12 seconds. With one stereo output, **Preview on speakers** works in offline practice while the decks and sampler are silent and recording and external inputs are off. Starting playback stops a speaker preview. **Back** stops the preview and leaves the track unlinked. After **Link local file** or **Use this edit**, load the track when you’re ready.
+Select a file and drag the preview slider to a section you recognize. Press **Preview in headphones** to hear up to 12 seconds. With one stereo output, **Preview on speakers** works in offline practice while the decks and sampler are silent and external inputs are disconnected. Starting playback stops a speaker preview. **Back** stops the preview and leaves the track unlinked. After **Link local file** or **Use this edit**, load the track when you’re ready.
 
 ### Online options
 
 Drag a missing Beatport entry onto a deck to open its file options. Choose a local copy or sign in to check download access. Once the track is linked, press **Load on Deck** to finish. The original deck stays selected only for that recording.
 
-Choose **Library → Beatport → Sign in → Sign in to Beatport**. Enter your Beatport username and password in the Windows prompt. Selecta sends them directly to Beatport for that sign-in and does not save the password. The app supplies the public application ID. If you previously set up browser sign-in, your existing configuration still opens Beatport’s website.
+Choose **Library → Beatport → Sign in → Sign in to Beatport**. Beatport’s own sign-in page opens in a small window. Type or paste your details there and follow anything else the page asks for. The window closes by itself when you’re done. Selecta doesn’t read or save your password.
 
-On an installed copy, **Stay signed in on this computer** lets Windows protect a saved refresh token. Leave this off for a single session. Portable sign-in always ends when you quit. **Disconnect** stops transfers and clears the saved connection. Local matching and [browser purchases](https://support.beatport.com/hc/en-us/articles/4412668129428-How-do-I-download-multiple-tracks-at-once) also work without signing in here.
+- The title bar shows the address of the page. While you sign in it starts with `https://api.beatport.com` or `https://account.beatport.com`.
+- Other links on the page open in your browser. If you reset your password there, come back to the window and sign in.
+- Browser extensions don’t work in this window. A password manager with its own app can still fill in or paste.
+- To stop, close the window or choose **Cancel sign-in**. It also stops after ten minutes.
+
+| Message | What to do |
+| --- | --- |
+| **Can’t reach Beatport** | Check your connection. Local files still work. |
+| **Beatport asked for something Selecta can’t open** | Sign in at beatport.com in your browser, finish what it asks, then try again. |
+| **Beatport didn’t send Selecta a sign-in** or **declined the connection** | Try once more. If it repeats, **Help → Diagnostics** lists the pages the window went through, without your details. |
+| **Beatport isn’t accepting sign-ins from Selecta** | Nothing is wrong with your account. Use [browser purchases](#use-a-beatport-track) until Selecta is updated. |
+| **Beatport doesn’t let this account connect** | Use [browser purchases](#use-a-beatport-track) and files on this computer. |
+
+If you set up your own Beatport application ID, sign-in uses your normal browser instead.
+
+On an installed copy, **Stay signed in on this computer** lets Windows protect a saved refresh token. Leave this off for a single session. The sign-in window’s cookies are deleted either way. Portable sign-in always ends when you quit. **Disconnect** stops transfers and clears the saved connection. Local matching and [browser purchases](https://support.beatport.com/hc/en-us/articles/4412668129428-How-do-I-download-multiple-tracks-at-once) also work without signing in here.
 
 Account features were checked with an offline service. Live sign-in, provider responses and download access remain unverified. This build does not stream subscription tracks.
 

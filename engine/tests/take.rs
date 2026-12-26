@@ -133,13 +133,15 @@ fn automatic_take_starts_on_first_play_and_checkpoints_through_pauses() {
     assert_eq!(snapshots.len(), 2);
     assert_eq!(snapshots[0].markers, [marker]);
     assert!(snapshots[1].markers.is_empty());
-    assert!(
-        hound::WavReader::open(root.join("master.wav"))
-            .unwrap()
-            .duration()
-            >= RATE * 2
-    );
+    // The silence at the end stays out of the file until the end is known.
+    let path = root.join("master.wav");
+    let saved = |path| hound::WavReader::open(path).unwrap().duration();
+    assert_eq!(saved(&path), BLOCK as u32);
+    let mix = excerpt::RecordingAudio::from_path(&path, frames).unwrap();
+    assert_eq!(u64::from(mix.frames()), frames);
+    drop(mix);
     assert_eq!(rec.close().unwrap().frames, frames);
+    assert_eq!(u64::from(saved(&path)), frames);
     assert!(root.join("take.json").exists());
     assert!(!root.join("checkpoint.json").exists());
     assert!(!root.join("phrases.jsonl").exists());
@@ -236,9 +238,11 @@ fn abrupt_exit_recovers_replay_and_master_without_finalizing() {
         .write_all(b"{")
         .unwrap();
     let history = History::open(&root).unwrap();
-    let wav = hound::WavReader::open(root.join("master.wav")).unwrap();
-    assert!(history.info.frames >= 2 * RATE as u64);
-    assert!(u64::from(wav.duration()) >= history.info.frames);
+    let frames = history.info.frames;
+    assert!(frames >= 2 * RATE as u64 && history.info.started.is_some());
+    let mix = excerpt::RecordingAudio::from_path(&root.join("master.wav"), frames).unwrap();
+    assert_eq!(u64::from(mix.frames()), frames);
+    drop(mix);
     let notes = history.notes.unwrap();
     assert_eq!(notes.phrases.len(), 2);
     assert_eq!(notes.phrases[0].at, 0);
@@ -461,10 +465,10 @@ fn small_callbacks_survive_a_stalled_disk() {
     let frames = 16 * RATE as usize + 7;
     let mut sound = [Output::default(); 64];
     let sample = |i: usize| [i as f32 / 1048576., -((i + 1) as f32) / 1048576.];
-    let mut screens = 0;
     for start in (0..frames).step_by(64) {
         let n = 64.min(frames - start);
-        let row = Row::start(&mix, n);
+        let mut row = Row::start(&mix, n);
+        row.levels.master = sample(start + n)[0];
         for (i, x) in sound[..n].iter_mut().enumerate() {
             x.master = sample(start + i);
         }
@@ -476,7 +480,6 @@ fn small_callbacks_survive_a_stalled_disk() {
                 phones: mix.phones,
                 levels: row.levels,
             });
-            screens += 1;
         }
         rec.block(row, &sound[..n]);
         assert!(!rec.failed, "queue stopped after {start} frames");
@@ -488,9 +491,13 @@ fn small_callbacks_survive_a_stalled_disk() {
         serde_json::from_slice(&fs::read(path.join("writer.json")).unwrap()).unwrap();
     assert!(stats["peak_pending_frames"].as_u64().unwrap() > 8 * RATE as u64);
     let history = History::open(&path).unwrap();
-    assert_eq!(history.rows.len(), frames.div_ceil(64));
-    assert_eq!(history.screens.len(), screens);
-    assert_eq!(history.rows.last().unwrap().n, 7);
+    // Level rows join up to 50 ms, and a board that never changes is one screen.
+    assert_eq!(history.rows.len(), frames.div_ceil(2400 / 64 * 64));
+    assert_eq!(
+        history.rows.iter().map(|r| r.n as usize).sum::<usize>(),
+        frames
+    );
+    assert_eq!(history.screens.len(), 1);
     let mut wav = hound::WavReader::open(path.join("master.wav")).unwrap();
     let mut samples = wav.samples::<f32>();
     for i in 0..frames {
@@ -499,9 +506,7 @@ fn small_callbacks_survive_a_stalled_disk() {
         }
     }
     assert!(samples.next().is_none());
-    println!(
-        "Stalled writer retained all {frames} stereo frames, {screens} screens and the short final block"
-    );
+    println!("Stalled writer retained all {frames} stereo frames and the short final block");
 }
 
 #[test]

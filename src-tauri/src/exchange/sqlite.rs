@@ -47,7 +47,8 @@ unsafe extern "C" {
     ) -> c_int;
 }
 
-pub(crate) struct Db(Handle, Option<fs::File>);
+/// The connection, a guard on the original and a private copy, if any.
+pub(crate) struct Db(Handle, Option<fs::File>, Option<tempfile::TempDir>);
 struct Statement(Handle);
 
 impl Drop for Db {
@@ -56,6 +57,7 @@ impl Drop for Db {
         unsafe {
             sqlite3_close(self.0);
             self.1.take();
+            self.2.take();
         }
     }
 }
@@ -69,37 +71,77 @@ impl Drop for Statement {
     }
 }
 
+/// Files beside a database that hold changes not yet in it.
+pub(crate) fn pending(path: &Path) -> Result<Vec<PathBuf>> {
+    let mut found = Vec::new();
+    for suffix in ["-wal", "-journal"] {
+        let mut side = path.as_os_str().to_owned();
+        side.push(suffix);
+        match fs::symlink_metadata(&side) {
+            Ok(meta) if meta.len() == 0 => (),
+            Ok(_) => found.push(side.into()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Ok(found)
+}
+
+fn connect(path: &Path, query: &str, flags: c_int) -> Result<Db> {
+    let mut uri = Url::from_file_path(path).map_err(|_| anyhow::anyhow!("Invalid SQLite path"))?;
+    uri.set_query(Some(query));
+    let uri = CString::new(uri.as_str())?;
+    let mut db = Db(ptr::null_mut(), None, None);
+    // SAFETY: the URI is NUL-terminated and the out pointer is live.
+    let rc = unsafe { sqlite3_open_v2(uri.as_ptr(), &mut db.0, flags | 0x40, ptr::null()) };
+    ensure!(
+        rc == 0 && !db.0.is_null(),
+        "Cannot open this snapshot read-only"
+    );
+    // SAFETY: live connection. Limit 0 is SQLITE_LIMIT_LENGTH.
+    unsafe {
+        sqlite3_limit(db.0, 0, 16 * 1024 * 1024);
+    }
+    Ok(db)
+}
+
 impl Db {
+    /// Read a database its application may have open or did not close
+    /// cleanly. The newest changes are applied to a private copy. The caller
+    /// checks that the originals did not change meanwhile.
+    pub(crate) fn open_busy(path: &Path) -> Result<Self> {
+        let sides = pending(path)?;
+        if sides.is_empty()
+            && let Ok(db) = Self::open(path)
+        {
+            return Ok(db);
+        }
+        let temp = tempfile::tempdir()?;
+        for file in std::iter::once(path).chain(sides.iter().map(PathBuf::as_path)) {
+            let name = file.file_name().context("Invalid SQLite path")?;
+            fs::copy(file, temp.path().join(name))
+                .context("This library is busy. Close the DJ application and refresh")?;
+        }
+        let copy = temp
+            .path()
+            .join(path.file_name().context("Invalid SQLite path")?);
+        let mut db = connect(&copy, "mode=rw", 0x02)?;
+        db.2 = Some(temp);
+        Ok(db)
+    }
+
     pub(crate) fn open(path: &Path) -> Result<Self> {
-        let mut uri =
-            Url::from_file_path(path).map_err(|_| anyhow::anyhow!("Invalid SQLite path"))?;
-        uri.set_query(Some("mode=ro&immutable=1"));
-        let uri = CString::new(uri.as_str())?;
         let guard = OpenOptions::new()
             .read(true)
             .share_mode(FILE_SHARE_READ)
             .open(path)
             .context("Close the DJ application before refreshing this library")?;
-        for suffix in ["-journal", "-wal"] {
-            let mut side = path.as_os_str().to_owned();
-            side.push(suffix);
-            ensure!(
-                !Path::new(&side).try_exists()?,
-                "Close the DJ application before refreshing this library"
-            );
-        }
-        let mut db = Self(ptr::null_mut(), Some(guard));
-        const READONLY_URI: i32 = 0x01 | 0x40;
-        // SAFETY: the URI is NUL-terminated and the out pointer is live.
-        let rc = unsafe { sqlite3_open_v2(uri.as_ptr(), &mut db.0, READONLY_URI, ptr::null()) };
         ensure!(
-            rc == 0 && !db.0.is_null(),
-            "Cannot open this snapshot read-only"
+            pending(path)?.is_empty(),
+            "Close the DJ application before refreshing this library"
         );
-        // SAFETY: live connection. Limit 0 is SQLITE_LIMIT_LENGTH.
-        unsafe {
-            sqlite3_limit(db.0, 0, 16 * 1024 * 1024);
-        }
+        let mut db = connect(path, "mode=ro&immutable=1", 0x01)?;
+        db.1 = Some(guard);
         Ok(db)
     }
 
@@ -151,6 +193,18 @@ impl Db {
         }
     }
 
+    pub(crate) fn has(&self, table: &str) -> Result<bool> {
+        let mut found = false;
+        self.rows(
+            &format!("SELECT 1 FROM sqlite_master WHERE type='table' AND name='{table}'"),
+            |_| {
+                found = true;
+                Ok(())
+            },
+        )?;
+        Ok(found)
+    }
+
     pub(crate) fn columns(
         &self,
         table: &'static str,
@@ -184,12 +238,13 @@ impl Db {
     }
 }
 
+/// A new, isolated synthetic database. The writer stays open until dropped.
 #[cfg(test)]
-pub(crate) fn synthetic(path: &Path, schema: &str) {
+pub(crate) fn synthetic(path: &Path, schema: &str) -> Db {
     let path = CString::new(path.to_str().unwrap()).unwrap();
     let schema = CString::new(schema).unwrap();
-    let mut db = Db(ptr::null_mut(), None);
-    // SAFETY: this helper exists only for a new, isolated synthetic database.
+    let mut db = Db(ptr::null_mut(), None, None);
+    // SAFETY: both strings are NUL-terminated and the connection is live.
     unsafe {
         assert_eq!(sqlite3_open_v2(path.as_ptr(), &mut db.0, 6, ptr::null()), 0);
         assert_eq!(
@@ -203,4 +258,5 @@ pub(crate) fn synthetic(path: &Path, schema: &str) {
             0
         );
     }
+    db
 }

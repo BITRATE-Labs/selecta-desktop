@@ -1,3 +1,5 @@
+import { isComputer } from "./computer-rows";
+import { computerLoad } from "./computers";
 import { SaveStartupRoom } from "./startup-room";
 import { useVisibleSides } from "./deck-count";
 import { laneCount } from "./deck-coverage";
@@ -34,6 +36,7 @@ import {
   letter,
   cssSide,
 } from "./api";
+import { useStopFirst } from "./stop-first";
 import { Pop } from "./widgets";
 import { Icon } from "./icons";
 import { Pending, RoomPeople } from "./room-people";
@@ -66,6 +69,7 @@ type Ask = {
   epoch?: number;
   startMuted?: boolean;
   startAtZero?: boolean;
+  catchFader?: boolean;
 };
 export function ConfirmShare({
   s,
@@ -161,6 +165,18 @@ export function ConfirmShare({
             if (!exact) return;
             close();
             const load = async () => {
+              if (isComputer(song.id)) {
+                await computerLoad(song, {
+                  side: i,
+                  before: ask.before,
+                  emptyOnly: ask.emptyOnly,
+                  smart: ask.smart,
+                  muteOnLoad: ask.startMuted,
+                  catch: ask.catchFader,
+                  allowRoom: ask.invite,
+                });
+                return;
+              }
               if (rowSource(song.id)) {
                 await send("pick_native", {
                   side: i,
@@ -172,12 +188,14 @@ export function ConfirmShare({
                   replace: !!ask.replace,
                   muteOnLoad: ask.replace?.mute || ask.startMuted,
                   startAtZero: ask.startAtZero,
+                  catch: ask.catchFader,
                   allowEdit: exact,
                   allowRoom: ask.invite,
                 });
                 return;
               }
               await send("control", {
+                catch: ask.catchFader,
                 allowRoom: ask.invite,
                 allowEdit: song.id,
                 change: {
@@ -316,6 +334,8 @@ function Invite({ room }: { room: Room }) {
       {owner && (hidden || pending || failed) && (
         <button
           className="inviteButton"
+          // Even as Cancel it turns the code off for everyone.
+          data-agent-confirm
           onClick={() => changeCode(false)}
           data-hint="Stops new code lookups. Current listeners stay connected."
         >
@@ -806,6 +826,8 @@ export function RoomSetup({
   const [buffer, setBuffer] = useState("standard");
   const [joining, setJoining] = useState(false);
   const attempt = useRef(0);
+  // A live microphone is the only thing the room itself asks to turn off.
+  const [prompt, stopFirst] = useStopFirst(s, "inputs");
   function cancel() {
     if (attempt.current) void send("cancel_room", { attempt: attempt.current });
     attempt.current = 0;
@@ -814,6 +836,7 @@ export function RoomSetup({
   useEffect(() => {
     if (joining && r.online && r.group) close();
   }, [joining, r.online, r.group, close]);
+  const tracks = !!pending?.decks.some(Boolean);
   const partial = r.group?.decks.some(
     (d) => d && d.source === r.role && (!d.pages || d.prepared < d.pages),
   );
@@ -840,7 +863,7 @@ export function RoomSetup({
     if (
       cmd === "offline" &&
       !r.group?.ended &&
-      (s.record ||
+      ((s.record && !s.recordings?.automatic) ||
         partial ||
         s.view.board.decks.some((d) => d.playing) ||
         (r.group?.timing.leader === r.role && r.group.people.length > 1)) &&
@@ -852,7 +875,8 @@ export function RoomSetup({
     if (
       !confirmed &&
       (cmd === "room" || cmd === "join") &&
-      s.view.board.decks.some((d) => d.length)
+      (s.view.board.decks.some((d) => d.length) ||
+        (s.record && !s.recordings?.automatic))
     ) {
       setBring(false);
       setPending({
@@ -868,17 +892,13 @@ export function RoomSetup({
     working(true);
     warn("");
     try {
-      if (cmd === "offline" && (confirmLeave || r.group?.ended) && s.record)
-        await send("stop");
       if (cmd !== "offline" && !localTrial) attempt.current = Date.now();
       if (cmd === "join") {
         const current = attempt.current;
         code = await resolveInvite(code);
         if (current !== attempt.current) return;
       }
-      if ((cmd === "room" || cmd === "join") && s.recordings?.automatic)
-        await send("disarm_recording");
-      await send(cmd, {
+      const request = {
         attempt: attempt.current,
         replaceDecks: confirmed?.decks,
         bringTracks: cmd === "room" && !!confirmed && bring,
@@ -894,7 +914,9 @@ export function RoomSetup({
         profile:
           shareProfile && (cmd === "join" || cmd === "room") ? profile : null,
         endShared: cmd === "offline" && (confirmLeave || !!r.group?.ended),
-      });
+      };
+      const task = cmd === "room" ? "start a room" : "join the room";
+      if (!(await stopFirst(task, () => send(cmd, request)))) return;
       // Listing and settings are room commands, sent once the owner is live.
       if (cmd === "room") startWith(listing);
       if (cmd === "join") joinedWith(code.startsWith("listen/") ? code : "");
@@ -928,6 +950,7 @@ export function RoomSetup({
       }
       close={step === "name" && after ? () => go("rooms") : cancel}
     >
+      {prompt}
       {r.group && !r.group.ended && r.invite && (
         <Invite key={r.invite} room={r} />
       )}
@@ -954,12 +977,23 @@ export function RoomSetup({
           <h3>
             {pending.cmd === "room" ? "Start a room?" : "Join this room?"}
           </h3>
-          <p role="alert">
-            {bring
-              ? "Playback will stop. These tracks will load paused on the same decks and their audio will be shared with the room."
-              : "This will stop and unload all of your tracks."}
-          </p>
-          {pending.cmd === "room" && !browserOnly && (
+          <div role="alert">
+            {tracks && (
+              <p>
+                {bring
+                  ? "Playback will stop. These tracks will load paused on the same decks and their audio will be shared with the room."
+                  : "This will stop and unload all of your tracks."}
+              </p>
+            )}
+            {s.record && (
+              <p>
+                {s.recordings?.automatic
+                  ? "Selecta’s recording of your set will be saved in Recordings."
+                  : "The recording you started will be finished and saved in Recordings."}
+              </p>
+            )}
+          </div>
+          {pending.cmd === "room" && !browserOnly && tracks && (
             <fieldset className="startOptions">
               <label className="check">
                 <input
@@ -1131,7 +1165,7 @@ export function RoomSetup({
               <h3>
                 {r.group.ended === "full" ? "Room is full" : r.group.phase}
               </h3>
-              {s.record && <p>This computer will save your recording.</p>}
+              {s.record && <p>Your recording will be saved in Recordings.</p>}
               <p>
                 {r.group.ended === "expired"
                   ? "To join another session, ask for a new invite."
@@ -1160,12 +1194,9 @@ export function RoomSetup({
               <h3>{s.record ? "Save and leave?" : "Leave the room?"}</h3>
               {s.record && (
                 <p>
-                  Your{" "}
-                  {s.record[1] && s.record[2]
-                    ? "recording and replay"
-                    : s.record[1]
-                      ? "replay"
-                      : "recording"}{" "}
+                  {s.recordings?.automatic
+                    ? "Selecta’s recording of your set"
+                    : "The recording you started"}{" "}
                   will be saved in Recordings on this computer.
                 </p>
               )}
@@ -1194,7 +1225,7 @@ export function RoomSetup({
                 links will stop working.
               </p>
               {s.record && (
-                <p>You can save your recording when you return to practice.</p>
+                <p>Your recording ends here and is saved in Recordings.</p>
               )}
             </div>
           )}
@@ -1206,9 +1237,7 @@ export function RoomSetup({
                 disabled={busy}
                 onClick={() => enter("offline")}
               >
-                {s.record
-                  ? "Save and return to practice"
-                  : "Return to practice"}
+                Back to decks
               </button>
             </div>
           ) : confirmClose ? (

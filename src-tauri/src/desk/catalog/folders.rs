@@ -49,9 +49,10 @@ fn playlist(file: &Path, index: &HashMap<String, Id>) -> Result<(Vec<String>, us
             missed += 1;
             continue;
         }
-        if let Some(id) = index.get(&lookup_key(&base.join(entry))) {
+        let path = base.join(entry);
+        if let Some(id) = index.get(&lookup_key(&path)) {
             ids.push(id.to_string());
-        } else {
+        } else if !exchange::leftovers::no_audio(&path.to_string_lossy()) {
             missed += 1;
         }
     }
@@ -86,7 +87,7 @@ impl Batch {
             report(i, total)?;
             if path.is_absolute() && music_file(&path) && path.is_file() {
                 batch.read_track(&path);
-            } else {
+            } else if !exchange::leftovers::no_audio(&path.to_string_lossy()) {
                 batch.skipped += 1;
             }
         }
@@ -178,6 +179,9 @@ impl Batch {
                 if private {
                     catalog.private_tracks.insert(entry.id.to_string());
                 }
+                if let Some(old) = entries.get(&entry.id) {
+                    catalog.also_at(entry.id, &old.path, &entry.path);
+                }
                 if shared::admit(&mut entries, entry) {
                     new += 1;
                 }
@@ -228,7 +232,11 @@ impl Desk {
         let nested = v["nested"].as_bool().unwrap_or(false);
         let private = v["private"].as_bool().unwrap_or(false);
         let lists = v["lists"].as_bool().unwrap_or(false);
-        let path = if self.qa.is_empty() {
+        let path = if !v["path"].is_null() {
+            let path = crate::desk::agent::session::local_path(v)?;
+            ensure!(path.is_dir(), "path is a folder");
+            path
+        } else if self.qa.is_empty() {
             let title = if private {
                 "Choose music to keep private"
             } else if nested {
@@ -304,7 +312,46 @@ impl Desk {
                 Vec::new()
             };
             let ids = dropped.then(|| batch.entries.iter().map(|e| e.id).collect::<Vec<_>>());
-            let mut result = batch.merge(&self.lib, &mut self.data.lock().catalog, private);
+            // Decks may be playing.
+            thread::scope(|s| {
+                let listen = s.spawn(|| {
+                    selecta_room::scheduler::background();
+                    self.listen_now(
+                        &batch.entries,
+                        !private,
+                        &|| !self.importing.lock().cancel,
+                        |i, n| self.advance_import(i, n),
+                    )
+                });
+                listen.join().expect("reading sounds")
+            })?;
+            let plan = self.plan_sounds(sounds::Arrival {
+                files: batch.entries.clone(),
+                new: {
+                    let library = self.lib.entries.read();
+                    let ids = batch.entries.iter().map(|e| e.id);
+                    ids.filter(|id| !library.contains_key(id)).collect()
+                },
+                unasked: false,
+            });
+            let follow = self.ready_to_follow(&plan)?;
+            // One save, so a new version of a private file is never open.
+            let mut result = self.change(|data| {
+                let mut result = batch.merge(&self.lib, &mut data.catalog, private);
+                if follow {
+                    let kept = data.follow_sounds(
+                        &mut self.lib.entries.write(),
+                        &plan,
+                        &self.native.editions(),
+                    );
+                    result["kept"] = json!(kept);
+                }
+                Ok(result)
+            })?;
+            self.sounds.settle(&plan.settled);
+            if follow {
+                self.sounds_followed();
+            }
             if let Some(ids) = ids
                 && let Some(&first) = ids.first()
             {
@@ -312,7 +359,7 @@ impl Desk {
                 result["first"] = json!(self.lib.lookup(first)?);
                 result["first"]["privateTrack"] = json!(self.data.lock().catalog.protected(first));
             }
-            self.persist_library()?;
+            self.generation.fetch_add(1, Ordering::Relaxed);
             if private {
                 self.clear_previews();
             }
@@ -380,12 +427,12 @@ mod tests {
         let mut bytes = fs::read(&one)?;
         bytes[64] = 99;
         fs::write(&two, bytes)?;
-        fs::write(root.join("._One.wav"), b"sidecar")?;
+        fs::write(root.join("._One.wav"), b"\0\x05\x16\x07sidecar")?;
         let list = root.join("Lists/Night.m3u8");
         fs::write(
             &list,
             format!(
-                "\u{feff}#EXTM3U\n..\\Edits\\Two Æ.wav\n{}\n../Edits/Two Æ.wav\n../missing.aiff\nhttps://example.invalid/music.mp3\n",
+                "\u{feff}#EXTM3U\n..\\Edits\\Two Æ.wav\n{}\n../Edits/Two Æ.wav\n../missing.aiff\n../._One.wav\nhttps://example.invalid/music.mp3\n",
                 one.display()
             ),
         )?;

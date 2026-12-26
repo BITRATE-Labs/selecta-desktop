@@ -16,6 +16,9 @@
   margin: 0;
   line-height: 1.45;
 }
+body:has(.startupNotice) .toast {
+  bottom: 122px;
+}
 .startupNotice {
   position: fixed;
   left: 50%;

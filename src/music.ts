@@ -51,6 +51,8 @@ export type Cue = {
   end?: number | null;
   slot?: number | null;
   kind: string;
+  /** The look an imported cue arrived with. The DJ's own choice wins. */
+  art?: import("./cue-art").CueArt;
 };
 export type SourceFolder = {
   key: string;
@@ -144,6 +146,8 @@ export type Catalog = {
   private_lists?: string[];
   selecta_links?: Record<string, unknown>;
   private_tracks?: string[];
+  /** Later versions of private files, and linked rows that hold one. */
+  private_from?: Record<string, string>;
   previews_off?: boolean;
   source_paused?: boolean;
   native_ids?: Record<string, { id: string; stamp: string }>;
@@ -242,7 +246,9 @@ export function decorate(lib: Library): Library {
     }
   }
   const locked = new Set(lib.catalog?.private_lists);
-  const privateIds = new Set(lib.catalog?.private_tracks);
+  const privateMarks = new Set(lib.catalog?.private_tracks);
+  // Covered by an earlier version, or kept from its private playlist.
+  const covered = new Set(Object.keys(lib.catalog?.private_from ?? {}));
   const privateFromList = new Set(
     [
       ...(lib.catalog?.playlists ?? []),
@@ -281,7 +287,9 @@ export function decorate(lib: Library): Library {
         meta = { ...s.meta, ...source?.fields };
       return {
         ...s,
-        privateTrack: privateIds.has(s.id),
+        privateTrack:
+          privateMarks.has(s.id) ||
+          (covered.has(s.id) && !privateFromList.has(s.id)),
         privateList: privateFromList.has(s.id),
         meta,
         mine: lib.catalog?.local[s.id],
@@ -344,7 +352,12 @@ export function displayKey(raw: string, camelot = true, shift = 0) {
   const value = text
     .replace(/\s+/g, "")
     .replaceAll("♭", "b")
-    .replaceAll("♯", "#");
+    .replaceAll("♯", "#")
+    // Open Key, as other DJ software tags it. 1m is A minor, or 8A.
+    .replace(
+      /^0?([1-9]|1[0-2])([md])$/,
+      (_, n, mode) => ((+n + 6) % 12) + 1 + (mode === "m" ? "A" : "B"),
+    );
   const wheel = value.match(/^0?([1-9]|1[0-2])([aAbB])$/);
   let pitch, isMinor;
   if (wheel) {

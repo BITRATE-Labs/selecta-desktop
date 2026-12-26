@@ -13,6 +13,7 @@ import {
   issue,
 } from "./api";
 import { Icon, type Glyph } from "./icons";
+import { inVoice, useVoice } from "./voice-store";
 
 type LiveRoom = { r: Room; g: RoomGroup };
 type Command = "grant" | "revoke" | "transfer" | "remove" | "propose" | "offer";
@@ -174,12 +175,17 @@ export function Avatar({
       return () => portraitChange.removeEventListener(key, refresh);
     }
     let mounted = true;
+    const known = portraits.get(key);
+    if (known) {
+      load({ src: known, id, slug });
+      return;
+    }
     send<string>("vrdex_picture", { id, slug })
       .then((src) => {
         if (!mounted || !src) return;
         load({ src, id, slug });
         portraits.set(key, src);
-        if (portraits.size > 8)
+        if (portraits.size > 16)
           portraits.delete(portraits.keys().next().value!);
         portraitChange.dispatchEvent(new Event(key));
       })
@@ -217,12 +223,23 @@ export function Avatar({
     </span>
   );
 }
+/** Everyone in voice chat comes first. voice.css lights the one who speaks,
+ * and gives a hidden one the last place until they stop. */
 export function RoomFaces({ DJs, group }: { DJs: Person[]; group: RoomGroup }) {
+  useVoice();
+  const faces = [
+    ...DJs.filter((p) => inVoice(p.role)),
+    ...DJs.filter((p) => !inVoice(p.role)),
+  ];
   return (
     <span className="roomFaces" aria-hidden="true">
-      {DJs.slice(0, 4).map((p) => (
-        <span key={p.role} data-hint={roleName(p.role, group)}>
-          <Avatar person={p} cachedOnly />
+      {faces.map((p) => (
+        <span
+          key={p.role}
+          data-voice={p.role}
+          data-hint={roleName(p.role, group)}
+        >
+          <Avatar person={p} cachedOnly={!inVoice(p.role)} />
         </span>
       ))}
     </span>
@@ -299,12 +316,17 @@ export function Pending({ r, g }: LiveRoom) {
         </div>
         {b.eligible && b.choice === null && (
           <>
-            <button data-id="vote-no" onClick={() => vote(false)}>
+            <button
+              data-id="vote-no"
+              data-agent="room.vote.no"
+              onClick={() => vote(false)}
+            >
               Keep
             </button>
             <button
               className="dangerAction"
               data-id="vote-yes"
+              data-agent="room.vote.yes"
               onClick={() => vote(true)}
             >
               Remove
@@ -340,12 +362,17 @@ export function Pending({ r, g }: LiveRoom) {
         </div>
         {target && asked ? (
           <>
-            <button data-id="decline-lead" onClick={() => lead("decline")}>
+            <button
+              data-id="decline-lead"
+              data-agent="room.lead.decline"
+              onClick={() => lead("decline")}
+            >
               Decline
             </button>
             {canHost && (
               <button
                 data-id="accept-lead"
+                data-agent="room.lead.accept"
                 className="primary"
                 onClick={() => lead("accept")}
               >
@@ -354,7 +381,11 @@ export function Pending({ r, g }: LiveRoom) {
             )}
           </>
         ) : (mine || target) && p.step !== "switching" ? (
-          <button data-id="cancel-lead" onClick={() => lead("cancel")}>
+          <button
+            data-id="cancel-lead"
+            data-agent="room.lead.cancel"
+            onClick={() => lead("cancel")}
+          >
             Cancel
           </button>
         ) : null}
@@ -381,6 +412,7 @@ export function Pending({ r, g }: LiveRoom) {
             <button
               className="primary"
               data-id="lead-here"
+              data-agent="room.lead.here"
               onClick={() => (hosting ? lead("host_here") : confirm(true))}
             >
               {hosting ? "Confirm takeover" : "Lead here"}
@@ -393,6 +425,7 @@ export function Pending({ r, g }: LiveRoom) {
 }
 
 export function RoomPeople({ s, g, r }: LiveRoom & { s: Snapshot }) {
+  useVoice();
   const [focus, select] = useState<Role>();
   const [confirm, pick] = useState<Command>();
   const [help, explain] = useState(false);
@@ -529,11 +562,22 @@ export function RoomPeople({ s, g, r }: LiveRoom & { s: Snapshot }) {
               data-access={p.access}
               data-leader={g.timing.leader === p.role || undefined}
             >
-              <Avatar person={p} />
+              <span data-voice={p.role}>
+                <Avatar person={p} />
+              </span>
               <div className="djDetails">
                 <div className="djName">
                   <b data-hint-clip>{name(p.role)}</b>
                   {me && <small>You</small>}
+                  {inVoice(p.role) && (
+                    <span
+                      role="img"
+                      aria-label="In voice chat"
+                      data-hint="In voice chat"
+                    >
+                      <Icon name="phones" size={13} />
+                    </span>
+                  )}
                 </div>
                 {!p.live ? (
                   <small className="amber">

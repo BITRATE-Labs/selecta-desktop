@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { send, complain } from "./api";
+import { send, complain, type Snapshot } from "./api";
 import { Icon } from "./icons";
 import {
   Address,
@@ -13,12 +13,18 @@ import {
 } from "./midi-bindings";
 import { bindingName, modeOf } from "./midi-targets";
 import { Outlines } from "./midi-outlines";
+import { LiveStrip, type TitleOf } from "./live-strip";
 
-type Props = { close: () => void; settings: () => void };
+type Props = {
+  s: Snapshot;
+  title: TitleOf;
+  close: () => void;
+  settings: () => void;
+};
 type Reply = Pick<MapStatus, "ports" | "session">;
 const ask = (action: string, args: Record<string, unknown> = {}) =>
   send<MapStatus>("binding", { action, ...args });
-export function LearnDecks({ close, settings }: Props) {
+export function LearnDecks({ s, title, close, settings }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const requests = useRef(0);
   const [status, update] = useState<MapStatus>();
@@ -32,7 +38,6 @@ export function LearnDecks({ close, settings }: Props) {
   const active = useRef(false);
   useLayoutEffect(() => {
     const d = dialog.current!;
-    d.showModal();
     let disposed = false;
     void ask("open")
       .then((result) => {
@@ -47,7 +52,9 @@ export function LearnDecks({ close, settings }: Props) {
         if (!disposed) fail(String(e));
       })
       .finally(() => {
-        if (!disposed) working(false);
+        if (disposed) return;
+        d.showModal();
+        working(false);
       });
     return () => {
       disposed = true;
@@ -55,6 +62,8 @@ export function LearnDecks({ close, settings }: Props) {
       if (active.current) void ask("close").catch(complain);
     };
   }, []);
+  const finished = useRef(close);
+  finished.current = close;
   useEffect(() => {
     let reading = false,
       disposed = false;
@@ -64,7 +73,12 @@ export function LearnDecks({ close, settings }: Props) {
       reading = true;
       try {
         const next = await send<Reply>("binding", { action: "status" });
-        if (!disposed && seq === requests.current) {
+        if (disposed || seq !== requests.current) return;
+        if (!next.session) {
+          // The desk gave the controller back by itself.
+          active.current = false;
+          finished.current();
+        } else {
           update((old) => old && { ...old, ...next });
         }
       } catch (e) {
@@ -238,22 +252,19 @@ export function LearnDecks({ close, settings }: Props) {
       {!status ? (
         <div className="mapBlocked">
           <Icon name="midi" size={38} />
-          <h2>
-            {error
-              ? "MIDI Learn needs an idle deck setup"
-              : "Opening MIDI Learn…"}
-          </h2>
+          <h2>MIDI Learn couldn’t open</h2>
           <p>{error}</p>
-          {!!error && (
-            <button className="primary" onClick={() => end(close)}>
-              Back to decks
-            </button>
-          )}
+          <button className="primary" onClick={() => end(close)}>
+            Back to decks
+          </button>
         </div>
       ) : (
         <>
           <Outlines status={status} zone={zone} select={select} point={point} />
           <div className="mapBottom">
+            <LiveStrip s={s} title={title}>
+              Your controller can’t move the mix while you map.
+            </LiveStrip>
             <section className="mapInspector" aria-label="Assignment">
               {key ? (
                 <>
@@ -493,7 +504,7 @@ export function LearnDecks({ close, settings }: Props) {
                     {status.ports.length ? (
                       <span>
                         <i />
-                        MIDI input is isolated from playback
+                        Your music and recording carry on
                       </span>
                     ) : (
                       <button onClick={() => act("rescan")}>

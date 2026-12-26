@@ -49,44 +49,95 @@ impl Selection {
     }
 }
 
+const FORMAT: hound::WavSpec = hound::WavSpec {
+    channels: 2,
+    sample_rate: RATE,
+    bits_per_sample: 32,
+    sample_format: hound::SampleFormat::Float,
+};
+type Piece = hound::WavReader<BufReader<File>>;
+
+/// The stereo mix across its WAV files. A file that is gone, or audio that
+/// ends before the take does, reads as silence: silent files may have been
+/// deleted by hand, and a live take keeps its last silence to itself.
 pub struct RecordingAudio {
-    parts: Vec<hound::WavReader<BufReader<File>>>,
+    parts: Vec<(Option<Piece>, u32)>,
     frames: u32,
 }
 impl RecordingAudio {
     pub fn open(file: File, frames: u64) -> Result<Self> {
-        Self::read_parts(file, frames, None)
+        Self::join(vec![Some(Self::piece(file)?)], frames)
     }
     pub fn from_path(path: &Path, frames: u64) -> Result<Self> {
-        Self::read_parts(File::open(path)?, frames, Some(path))
-    }
-    fn read_parts(mut file: File, frames: u64, path: Option<&Path>) -> Result<Self> {
-        let frames = u32::try_from(frames)?;
+        // Each file is full to within one block of the writer.
+        let full = PIECE_FRAMES - (8 * BLOCK) as u64;
         let mut parts = Vec::new();
-        let mut remaining = frames;
-        loop {
-            let reader = hound::WavReader::new(BufReader::with_capacity(128 * 1024, file))?;
-            let spec = reader.spec();
-            ensure!(
-                spec.sample_rate == RATE
-                    && spec.channels == 2
-                    && spec.bits_per_sample == 32
-                    && spec.sample_format == hound::SampleFormat::Float
-                    && frames > 0
-                    && reader.duration() > 0,
-                "The stereo mix is missing or incomplete"
-            );
-            remaining = remaining.saturating_sub(reader.duration());
-            parts.push(reader);
-            if remaining == 0 {
+        let mut saved = 0;
+        for n in 1.. {
+            let path = if n == 1 {
+                path.to_owned()
+            } else {
+                path.with_file_name(format!("master-{n}.wav"))
+            };
+            parts.push(match File::open(path) {
+                Ok(file) => {
+                    let piece = Self::piece(file)?;
+                    saved += u64::from(piece.duration());
+                    Some(piece)
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    if n >= frames.div_ceil(full) {
+                        break;
+                    }
+                    None
+                }
+                Err(e) => return Err(e.into()),
+            });
+            if saved >= frames {
                 break;
             }
-            file = File::open(
-                path.context("Incomplete master")?
-                    .with_file_name(format!("master-{}.wav", parts.len() + 1)),
-            )?;
         }
+        Self::join(parts, frames)
+    }
+    fn piece(file: File) -> Result<Piece> {
+        let reader = hound::WavReader::new(BufReader::with_capacity(128 * 1024, file))?;
+        ensure!(
+            reader.spec() == FORMAT,
+            "The stereo mix is missing or incomplete"
+        );
+        Ok(reader)
+    }
+    fn join(mut parts: Vec<Option<Piece>>, frames: u64) -> Result<Self> {
+        let frames = u32::try_from(frames)?;
+        parts.truncate(parts.iter().rposition(Option::is_some).map_or(0, |i| i + 1));
+        ensure!(
+            frames > 0 && !parts.is_empty(),
+            "The stereo mix is missing or incomplete"
+        );
+        let saved: u64 = parts.iter().flatten().map(|p| p.duration() as u64).sum();
+        let gone = parts.iter().filter(|p| p.is_none()).count() as u64;
+        // Files gone from between the others share what is missing. Anything
+        // more than a full file each was at the end.
+        let each = u64::from(frames)
+            .saturating_sub(saved)
+            .checked_div(gone)
+            .map_or(0, |n| n.min(PIECE_FRAMES)) as u32;
+        let parts = parts
+            .into_iter()
+            .map(|p| {
+                let n = p.as_ref().map_or(each, Piece::duration);
+                (p, n)
+            })
+            .collect();
         Ok(Self { parts, frames })
+    }
+    /// Where the last saved file ends. Only silence follows.
+    pub fn saved(&self) -> u32 {
+        let end = self
+            .parts
+            .iter()
+            .fold(0u32, |sum, (_, n)| sum.saturating_add(*n));
+        end.min(self.frames)
     }
     pub fn frames(&self) -> u32 {
         self.frames
@@ -106,15 +157,7 @@ impl RecordingAudio {
         );
         player.playing = true;
         {
-            let mut writer = hound::WavWriter::new(
-                BufWriter::new(&mut file),
-                hound::WavSpec {
-                    channels: 2,
-                    sample_rate: RATE,
-                    bits_per_sample: 32,
-                    sample_format: hound::SampleFormat::Float,
-                },
-            )?;
+            let mut writer = hound::WavWriter::new(BufWriter::new(&mut file), FORMAT)?;
             let mut buf = [Output::default(); BLOCK];
             while player.cursor < frames {
                 let n = (frames - player.cursor).min(BLOCK as u64) as usize;
@@ -146,12 +189,19 @@ impl RecordingAudio {
             "The recording selection has changed"
         );
         let mut offset = 0u32;
-        for reader in &mut self.parts {
+        for (reader, frames) in &mut self.parts {
             if offset >= end {
                 break;
             }
-            let next = offset.saturating_add(reader.duration());
+            let next = offset.saturating_add(*frames);
             if start < next {
+                let Some(reader) = reader else {
+                    for n in start.max(offset)..end.min(next) {
+                        visit(n, [0.; 2])?;
+                    }
+                    offset = next;
+                    continue;
+                };
                 reader.seek(start.saturating_sub(offset))?;
                 let mut samples = reader.samples::<f32>();
                 for n in start.max(offset)..end.min(next) {
@@ -167,6 +217,9 @@ impl RecordingAudio {
                 }
             }
             offset = next;
+        }
+        for n in start.max(offset)..end {
+            visit(n, [0.; 2])?;
         }
         Ok(())
     }
@@ -232,10 +285,8 @@ impl RecordingAudio {
             "Trim the set below the 4 GiB WAV limit (about 3 hours 6 minutes)"
         );
         let file = File::create_new(path)?;
-        let mut writer = hound::WavWriter::new(
-            BufWriter::with_capacity(128 * 1024, &file),
-            self.parts[0].spec(),
-        )?;
+        let mut writer =
+            hound::WavWriter::new(BufWriter::with_capacity(128 * 1024, &file), FORMAT)?;
         self.scan(start, end, |_, pair| {
             writer.write_sample(pair[0])?;
             writer.write_sample(pair[1])?;
@@ -246,7 +297,7 @@ impl RecordingAudio {
         drop(file);
         let mut check = hound::WavReader::open(path)?;
         ensure!(
-            check.spec() == self.parts[0].spec() && check.duration() == frames,
+            check.spec() == FORMAT && check.duration() == frames,
             "Exported WAV does not match the chosen range"
         );
         for sample in check.samples::<f32>() {

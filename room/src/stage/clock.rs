@@ -1,14 +1,16 @@
 //! One sample clock for every deck. No dependency on an audio device or a library.
 use super::*;
-use socket::{Bytes, Input, Port};
+use socket::{Bytes, Input, Packet, Port};
 use std::{net::TcpListener, sync::atomic::AtomicUsize};
 mod dispatch;
 mod handoff;
+mod health;
 mod members;
 mod samples;
 mod studio;
 pub(super) use handoff::{Standby, standby};
 mod transfer;
+use health::{Flow, Health};
 use members::Membership;
 use transfer::Slot;
 // A clock accepted from a peer runs in this process. Its lifetime is
@@ -114,12 +116,20 @@ impl Relay {
     pub fn invite(&self) -> String {
         self.route.invite()
     }
+    /// Negotiate as an earlier release did.
+    #[cfg(test)]
+    pub(super) fn speaking(mut self, minor: u16) -> Self {
+        self.route.network.minor = minor;
+        self
+    }
     pub fn run(self, empty_timeout: Duration) -> Result<()> {
+        crate::tag_clock();
+        crate::log(format!("room: clock started · {}", crate::version::APP));
         let (tx, rx) = bounded(1024);
         let stop = Arc::new(AtomicBool::new(false));
         let registration = self
             .edge
-            .map(|listener| listener.listen(tx.clone()))
+            .map(|listener| listener.listen(socket::relayed(tx.clone())))
             .transpose()?;
         socket::accept(self.listener, self.route, tx, stop.clone())?;
         scheduler::playback();
@@ -152,7 +162,7 @@ impl Channel {
             let _ = p.send(m);
         }
     }
-    fn bytes(&self, data: &Bytes) {
+    fn bytes(&self, data: &Packet) {
         if let Some(p) = &self.control {
             let _ = p.bytes(data.clone());
         }
@@ -184,23 +194,46 @@ struct Peer {
     left: Option<Instant>,
     joining: bool,
     ticket: u64,
-    issued: HashSet<(Key, usize)>,
-    receiving: HashSet<(Key, usize)>,
+    issued: Flow,
+    receiving: Flow,
+    /// When the current connection opened, and the pages received before it.
+    since: u64,
+    before: (u64, u64),
+    live_at: u64,
     next_spare: u64,
     has: HashMap<Key, Vec<bool>>,
     hints: [Option<Key>; 2],
     rtt_seen: u64,
+    /// The usual round trip, in ms. A shorter one counts at once. A lasting
+    /// change of path becomes the new usual within seconds.
+    rtt_usual: Option<u32>,
     transfer: Option<(Key, usize, Instant)>,
     reacted: Option<u64>,
     /// A listener who joined with the room code, not from the public list.
     coded: bool,
 }
+/// Frames between two pings.
+const PING: u64 = 24_000;
+/// Within the least reserve a guest keeps (`Playout::transit`, 56 ms).
+const LATE_MS: u32 = 40;
 impl Peer {
     fn active(&self) -> bool {
         self.person.connected && (self.person.live || self.joining)
     }
     fn send(&self, m: &Msg) {
         self.ports.send(m)
+    }
+    /// Pages that are not urgent allowed on the wire. No `spare` ones while
+    /// this peer's timing is late: pages and pulses have separate sockets, but
+    /// share the path between the computers, and pages can fill it.
+    fn window(&self, spare: bool, now: u64) -> usize {
+        let late = spare
+            && self.rtt_usual.is_some_and(|ms| {
+                let limit = ms + LATE_MS;
+                // The latest answer, or the next one, which is overdue.
+                self.person.rtt_ms > limit || now > self.rtt_seen + PING + u64::from(limit) * 48
+            });
+        if late { 0 } else { transfer::SPARE_WINDOW }
     }
     fn has(&self, key: Key, i: usize) -> bool {
         self.has
@@ -237,6 +270,7 @@ struct Clock {
     board: Board,
     participants: BTreeMap<Actor, Peer>,
     members: Membership,
+    health: Health,
     turn: handoff::Turn,
     identities: HashMap<Cookie, Actor>,
     links: HashMap<u64, Actor>,
@@ -307,7 +341,7 @@ impl Clock {
             // Confirm the shared timeline twice as often for the short buffer.
             // A client's audio thread cannot consume any later command early.
             if now >= self.last + pulse {
-                self.advance(now)?;
+                self.tick(now)?;
                 if !self.moving() {
                     self.refresh_studio()?;
                 }
@@ -353,7 +387,7 @@ impl Clock {
                     }
                 }
             }
-            if self.last_ping + 24000 <= now {
+            if self.last_ping + PING <= now {
                 self.last_ping = now;
                 self.broadcast(&Msg::Ping(now), false);
                 self.expire();
@@ -391,6 +425,7 @@ impl Clock {
             if self.load_changed || now >= self.last_load + 7200 {
                 self.last_load = now;
                 self.load_changed = false;
+                self.watch();
                 self.progress();
             }
             let wait = Duration::from_secs_f64(
@@ -399,7 +434,7 @@ impl Clock {
             if let Ok(packet) = rx.try_recv() {
                 let then = base + elapsed(epoch);
                 if then > self.now {
-                    self.advance(then)?
+                    self.tick(then)?
                 }
                 self.input(packet);
                 // Don't let a queue of acknowledgements starve the clock.
@@ -510,6 +545,10 @@ impl Clock {
                     .iter()
                     .any(|row| has_split_bass(&row.event.board)))
         {
+            crate::log(format!(
+                "room: a guest was turned away ({:?})",
+                Exit::UpdateApp
+            ));
             self.members.finish(ports, Exit::UpdateApp);
             return;
         }
@@ -536,6 +575,7 @@ impl Clock {
             })
         });
         if let Some(reason) = reason {
+            crate::log(format!("room: a guest was turned away ({reason:?})"));
             self.members.finish(ports, reason);
             return;
         }
@@ -566,10 +606,20 @@ impl Clock {
             ..Default::default()
         };
         peer.left = None;
+        peer.rtt_usual = None;
+        peer.since = self.now;
+        peer.before = peer.receiving.total;
         peer.ports = ports;
         peer.pair = Some(pair);
         peer.coded = listener && admission == self.members.admission;
         self.links.insert(pair, who);
+        let skip = peer.ports.control.as_ref().is_some_and(|p| p.skip);
+        crate::log(format!(
+            "room: {who:?} {} as {:?}{}",
+            if fresh { "joined" } else { "rejoined" },
+            peer.person.access,
+            if skip { ", at now" } else { "" }
+        ));
         if let Some(id) = self.turn.standby {
             peer.person.live = true;
             peer.send(&Msg::Bridge(Box::new(Bridge::Registered(id, who))));
@@ -686,6 +736,15 @@ impl Clock {
                 }
             }
         }
+        crate::log(format!(
+            "room: {who:?} {}",
+            if leave {
+                "departed"
+            } else {
+                "dropped (connection ended)"
+            }
+        ));
+        crate::log(self.person(who, None));
         let p = self.participants.get_mut(&who).unwrap();
         p.studio = Default::default();
         p.ports = Channel::default();
@@ -696,8 +755,8 @@ impl Clock {
         p.left = Some(Instant::now());
         // A reconnect with this cookie still owns its verified, immutable
         // pages. Only unacknowledged work is requested again.
-        p.receiving.clear();
-        p.issued.clear();
+        p.receiving.retain(self.now, |_| false);
+        p.issued.retain(self.now, |_| false);
         p.hints = [None; 2];
         self.future.retain(|_, (a, _)| *a != who);
         self.cancel_peer_seeks(who);
@@ -727,6 +786,7 @@ impl Clock {
             .map(|(a, _)| *a)
             .collect();
         for who in gone {
+            crate::log(format!("room: {who:?} departed (did not return)"));
             self.depart(who)
         }
     }

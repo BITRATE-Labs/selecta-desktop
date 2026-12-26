@@ -1,4 +1,5 @@
 // Real WebView controls, the live Rust engine and an isolated local library.
+import { openLibraries } from "./tree-test";
 import { HZ, defaultSides as sides, letter, cssSide, type Song } from "./api";
 import type { harness } from "./trial";
 import { displayKey } from "./music";
@@ -454,7 +455,7 @@ export async function collection(
       "show mixer values",
     );
     await click("pref-values");
-    await click("options-Library");
+    await click("all-settings");
     const notation = 'select[aria-label="Key notation"]';
     check(
       find<HTMLSelectElement>(notation).value === "wheel",
@@ -470,7 +471,7 @@ export async function collection(
     await sleep(200);
     check(find(".deck.b .trackInfo b").textContent === "Dm", "musical key");
     choose(notation, "wheel");
-    await click("doneView");
+    await click("settings-back");
     check(find(".deck.b .trackInfo b").textContent === "7A", "Camelot deck");
     await tag("FourBanks");
     await mode("loop");
@@ -623,6 +624,7 @@ export async function collection(
     );
     await click("panes-one");
     await loaded(song.id);
+    await openLibraries();
     const listButton = first + '.playlistItem [data-source^="xml:"]';
     right(listButton);
     await click("duplicate-list");

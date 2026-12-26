@@ -1,10 +1,7 @@
-import type {
-  Snapshot,
-  Side,
-  PickupPreferences,
-  MidiPosition,
-} from "../../src/api";
+import type { Snapshot, Side, PickupPreferences } from "../../src/api";
 import type { PadBank, Catalog } from "../../src/music";
+import { heardByRoom } from "../../src/pickup-rules.ts";
+import { withDjs } from "../../src/room-control.ts";
 
 export type Gesture = {
   target: string;
@@ -103,8 +100,40 @@ const continuous = new Set([
 ]);
 const near = (a: number, b: number) =>
   Math.abs(a - b) <= 1 / 127 + Number.EPSILON;
-function software(s: Snapshot, target: string) {
-  const board = s.plan ?? s.view.board;
+// How long the board may still show a value the control has left: a room's
+// send interval, round trip and playout. A refused move shows after this.
+const lag = 600;
+// Moves stay on their way while the room is out of reach, so their time
+// stands still.
+const reachable = (s: Snapshot, now: number) =>
+  now - (s.room?.group?.stalled_ms ?? 0);
+type Position = {
+  value: number;
+  target: number;
+  waiting: boolean;
+  // Values the board can still show while accepted moves are on their way,
+  // each with the time the control moved past it.
+  pending: { at: number; value: number }[];
+};
+const tracks = (p: Position, live: number, now: number) =>
+  near(p.value, live) ||
+  p.pending.some((x) => now - x.at < lag && near(x.value, live));
+/** The shown board is behind this control's own moves, not against them. */
+function moving(p: Position, live: number, now: number) {
+  // Values the board has passed are over. A later return to one is somebody
+  // else's move.
+  const passed = p.pending.findIndex((x) => near(x.value, live));
+  if (passed >= 0) p.pending.splice(0, passed);
+  else if (near(p.value, live)) p.pending = [];
+  return !p.waiting && !!p.pending.length && tracks(p, live, now);
+}
+const chosen = (p: PickupPreferences, target: string) =>
+  (p.overrides[target] ?? p.mode) === "catch";
+function software(
+  s: Snapshot,
+  target: string,
+  board: Snapshot["view"]["board"],
+) {
   const [side, name] = target.split(".");
   const deck = board.decks["abcdefgh".indexOf(side)];
   switch (name) {
@@ -173,15 +202,16 @@ export class Controller {
   private lastFx = 1;
   private blocked = false;
   private pickup = pickupPreferences();
-  private positions = new Map<
-    string,
-    MidiPosition & { anchor?: number; pending?: number[] }
-  >();
+  private positions = new Map<string, Position>();
   setPickup(input: PickupPreferences) {
+    const last = this.pickup;
     this.pickup = pickupPreferences(input);
-    for (const position of this.positions.values()) {
-      position.anchor = undefined;
-      position.pending = undefined;
+    for (const [target, position] of this.positions) {
+      if (chosen(last, target) === chosen(this.pickup, target)) continue;
+      // The room's rule holds whatever the setting says.
+      if (withDjs(this.snapshot?.room) && heardByRoom(target)) continue;
+      position.pending = [];
+      position.waiting = true;
     }
   }
   private catches(s: Snapshot, target: string) {
@@ -193,33 +223,43 @@ export class Controller {
         null
     )
       return false;
-    return (this.pickup.overrides[target] ?? this.pickup.mode) === "catch";
+    return (
+      chosen(this.pickup, target) || (heardByRoom(target) && withDjs(s.room))
+    );
   }
-  private moved(s: Snapshot, target: string, value: number) {
+  // Matches Pickup::take in src-tauri/src/midi/pickup.rs.
+  private moved(s: Snapshot, target: string, value: number, at: number) {
     if (!continuous.has(target)) return true;
     if (!Number.isFinite(value) || value < 0 || value > 1) return false;
-    const anchor = software(s, target);
+    const now = reachable(s, at);
+    const live = software(s, target, s.plan ?? s.view.board) ?? NaN;
     const prior = this.positions.get(target);
-    const stable =
-      anchor != null && prior?.anchor != null && near(prior.anchor, anchor);
+    const acquired = !!prior && !prior.waiting && tracks(prior, live, now);
     // Only the physical control can cross the target. A mouse edit or a
     // room update invalidates the old crossing direction.
-    const crossed = stable && (prior.value - anchor) * (value - anchor) <= 0;
-    const gated = this.catches(s, target);
-    const waiting =
-      gated &&
-      !(anchor != null && near(anchor, value)) &&
-      !(stable && (!prior.waiting || crossed));
-    // A worklet snapshot may have been requested partway through a sweep.
-    // Remember only this frame's writes, never old positions from a prior sweep.
-    let pending;
-    if (gated && !waiting) {
-      pending = prior?.pending ?? [];
-      if (pending.length === 32) pending.shift();
-      pending.push(value);
-    }
-    this.positions.set(target, { value, waiting, anchor, pending });
-    return !waiting;
+    const crossed =
+      !!prior &&
+      Math.abs(live - prior.target) < 1e-6 &&
+      (near(prior.value, live) || (prior.value - live) * (value - live) <= 0);
+    const take =
+      !this.catches(s, target) || acquired || near(value, live) || crossed;
+    const pending = take
+      ? (prior?.pending ?? []).filter((p) => now - p.at < lag)
+      : [];
+    // The board's own value counts only where a move starts away from it.
+    // Later ones it did not get from here are somebody else's.
+    if (take)
+      pending.push({
+        at: now,
+        value: prior && (acquired || pending.length) ? prior.value : live,
+      });
+    this.positions.set(target, {
+      value,
+      target: live,
+      waiting: !take,
+      pending,
+    });
+    return take;
   }
   constructor(send: (req: Request) => void) {
     this.send = send;
@@ -231,10 +271,20 @@ export class Controller {
   prime(s: Snapshot) {
     this.snapshot = s;
   }
-  telemetry(s: Snapshot) {
+  telemetry(s: Snapshot, at = performance.now()) {
+    const now = reachable(s, at);
     s.midi_positions = {};
-    for (const [target, { value, waiting }] of this.positions)
-      s.midi_positions[target] = { value, waiting };
+    for (const [target, p] of this.positions) {
+      // What the screen shows, which can trail the plan the moves go to.
+      const live = software(s, target, s.view.board) ?? NaN;
+      const waiting =
+        this.catches(s, target) && (p.waiting || !tracks(p, live, now));
+      s.midi_positions[target] = {
+        value: p.value,
+        waiting,
+        moving: !waiting && moving(p, live, now),
+      };
+    }
   }
   observe(s: Snapshot, now = performance.now()) {
     this.snapshot = s;
@@ -263,26 +313,7 @@ export class Controller {
       repeat.next = now + 168;
       this.send(repeat.req);
     }
-    for (const [target, pos] of this.positions) {
-      const expected = software(s, target);
-      const inFlight =
-        expected != null &&
-        pos.pending &&
-        ((pos.anchor != null && near(pos.anchor, expected)) ||
-          pos.pending.some((value) => near(value, expected)));
-      pos.pending = undefined;
-      pos.waiting =
-        this.catches(s, target) &&
-        !inFlight &&
-        !(expected != null && near(pos.value, expected));
-      if (
-        pos.waiting &&
-        (pos.anchor == null || expected == null || !near(expected, pos.anchor))
-      )
-        pos.anchor = undefined;
-      if (!pos.waiting) pos.anchor = expected;
-    }
-    this.telemetry(s);
+    this.telemetry(s, now);
     if (this.navigation.length)
       s.navigation = [...(s.navigation ?? []), ...this.navigation.splice(0)];
     s.pads.shift = this.shift.slice(0, s.view.board.decks.length);
@@ -359,7 +390,7 @@ export class Controller {
     const b = s.plan ?? s.view.board,
       d = b.decks[side];
     if (!d) return;
-    if (!this.moved(s, target, x)) return;
+    if (!this.moved(s, target, x, now)) return;
     const identity = { side, id: d.id, rev: d.rev };
     const request = (op: string, value = 0, next_beat = false) => ({
       cmd: "control",

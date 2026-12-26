@@ -270,17 +270,76 @@ function HostSettings() {
   );
 }
 
+function PlayAsk() {
+  const feed = useRoomFeed();
+  const [gate, ask] = useState(false);
+  return (
+    <div className="playAsk" aria-live="polite">
+      {askText[feed.ask] && <span>{askText[feed.ask]}</span>}
+      {(feed.ask === "idle" || feed.ask === "declined") && (
+        <button
+          data-id="request-play"
+          onClick={() => (feed.name ? void request() : ask(true))}
+        >
+          {feed.ask === "declined" ? "Ask again" : "Request to play"}
+        </button>
+      )}
+      {gate && (
+        <NameGate
+          reason="Choose a name before you ask to play."
+          close={() => ask(false)}
+          done={(name) => {
+            ask(false);
+            named(name, () => void request()).catch(complain);
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+// Everything a listener can do, in one row under the music (listen-desk.tsx).
+export function ListenerActions() {
+  const feed = useRoomFeed();
+  const [gate, ask] = useState<ReactionKind>();
+  if (!feed.live) return null;
+  return (
+    <div className="listenerActions">
+      {feed.settings?.reactions && (
+        <div role="group" aria-label="React">
+          {(Object.keys(reactionKinds) as ReactionKind[]).map((kind) => (
+            <button
+              key={kind}
+              aria-label={reactionNames[kind]}
+              onClick={() => (feed.name ? void sendReaction(kind) : ask(kind))}
+            >
+              {reactionKinds[kind]}
+            </button>
+          ))}
+        </div>
+      )}
+      {feed.settings?.requests && <PlayAsk />}
+      {gate && (
+        <NameGate
+          reason="Choose a name before you react."
+          close={() => ask(undefined)}
+          done={(name) => {
+            ask(undefined);
+            named(name, () => void sendReaction(gate)).catch(complain);
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
 // Audience, reactions and the listener's request, inside the room panel.
 export function RoomAudience() {
   const feed = useRoomFeed();
-  const [gate, ask] = useState<{ reason: string; then: () => void }>();
   if (!feed.inRoom) return null;
   const listener = feed.access === "listener";
   const host = feed.access === "owner" || feed.access === "moderator";
   const reactions = !!feed.settings?.reactions;
-  // Only the request to play needs a name here.
-  const withName = (reason: string, then: () => void) =>
-    feed.name ? then() : ask({ reason, then });
   const others = feed.count - feed.names.length;
   return (
     <section className="roomAudience" aria-labelledby="room-audience">
@@ -295,24 +354,7 @@ export function RoomAudience() {
         </p>
       )}
       {host && <HostSettings />}
-      {listener && feed.settings?.requests && (
-        <div className="playAsk" aria-live="polite">
-          {askText[feed.ask] && <span>{askText[feed.ask]}</span>}
-          {(feed.ask === "idle" || feed.ask === "declined") && (
-            <button
-              data-id="request-play"
-              onClick={() =>
-                withName(
-                  "Choose a name before you ask to play.",
-                  () => void request(),
-                )
-              }
-            >
-              {feed.ask === "declined" ? "Ask again" : "Request to play"}
-            </button>
-          )}
-        </div>
-      )}
+      {listener && feed.settings?.requests && <PlayAsk />}
       {!listener && reactions && (
         <label className="check">
           <input
@@ -322,16 +364,6 @@ export function RoomAudience() {
           />
           Show reactions on this computer
         </label>
-      )}
-      {gate && (
-        <NameGate
-          reason={gate.reason}
-          close={() => ask(undefined)}
-          done={(name) => {
-            ask(undefined);
-            named(name, gate.then).catch(complain);
-          }}
-        />
       )}
     </section>
   );

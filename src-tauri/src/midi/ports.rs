@@ -166,9 +166,8 @@ impl Midi {
         {
             let _g = self.guard.lock();
             let _s = self.serial.lock();
-            desk.check_calibration()?;
             ensure!(
-                !self.checking() && !self.measuring() && self.state.lock().learn.is_none(),
+                !self.aside(),
                 "Finish the current controller check or MIDI Learn first"
             );
             let choices = self.port_choices(desk)?;

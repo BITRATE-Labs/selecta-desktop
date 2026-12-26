@@ -53,6 +53,11 @@ export class LiveProgram<T> {
     }
   }
 
+  /** The Take on screen, or 0. */
+  get revision() {
+    return this.active?.revision ?? 0;
+  }
+
   mix() {
     if (!this.previous) return 1;
     const elapsed = this.now() - this.start;
@@ -139,6 +144,13 @@ export async function prepareScene(
   const chrome = zones.some((z) => z.content === "chrome")
     ? await import("./stage-brand").then((m) => m.loadChrome())
     : undefined;
+  const shaders = new Set(
+    zones.filter((z) => z.content === "shader").map((z) => z.scene),
+  );
+  if (shaders.size) {
+    const { checkShader } = await import("./shader/stage");
+    for (const id of shaders) loads.push(checkShader(id));
+  }
   for (const { content, src } of [...zones, ...masks]) {
     const url = "media/" + encodeURIComponent(src);
     if (content === "image" && !images.has(src)) {

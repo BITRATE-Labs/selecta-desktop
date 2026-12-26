@@ -63,18 +63,39 @@ pub(super) struct LiveMic {
     delay: beat_fx::Delay,
     hold: usize,
     reduction: f32,
-    on: bool,
+    pub on: bool,
+    // The level in the master and in the headphones, for the fades.
+    air: f32,
+    ear: f32,
+    // Fades from here if the input goes away first.
+    last: Stereo,
+}
+/// 10 ms on or off.
+const FADE: f32 = 1. / 480.;
+fn fade(level: &mut f32, on: bool) -> f32 {
+    *level = (*level + if on { FADE } else { -FADE }).clamp(0., 1.);
+    *level
 }
 impl LiveMic {
     pub fn clear(&mut self) {
         self.on = false;
+        self.air = 0.;
+        self.ear = 0.;
         self.low = [0.; 2];
         self.reduction = 0.;
         self.hold = 0;
         self.delay.clear();
     }
-    pub fn prepare(&mut self, active: bool, fx: BeatFx) {
-        if !active {
+    /// An open but Off mic is no input at all. One that just went Off stays
+    /// until its fade and the music's return are over.
+    pub fn wanted(&self, input: &LineFeed<'_>) -> bool {
+        (input.mic && (input.controls.mic != 0 || input.controls.mic_cue))
+            || self.air > 0.
+            || self.ear > 0.
+            || self.reduction > 1e-4
+    }
+    pub fn prepare(&mut self, input: &LineFeed<'_>, fx: BeatFx) {
+        if !self.wanted(input) {
             if self.on {
                 self.clear()
             }
@@ -92,7 +113,7 @@ impl LiveMic {
         &mut self,
         sum: &mut Stereo,
         cue: &mut Stereo,
-        raw: Stereo,
+        raw: Option<Stereo>,
         controls: LocalControls,
         fx: BeatFx,
         bpm: f64,
@@ -100,16 +121,22 @@ impl LiveMic {
         if !self.on {
             return;
         }
-        let mut x = clean(raw);
-        for (i, a) in x.iter_mut().enumerate() {
-            // Complementary low and high shelves meet near 1.5 kHz.
-            self.low[i] += 0.178275 * (*a - self.low[i]);
-            *a = controls.mic_level
-                * (controls.mic_low * self.low[i] + controls.mic_high * (*a - self.low[i]));
+        let live = raw.is_some();
+        if let Some(raw) = raw {
+            let mut x = clean(raw);
+            for (i, a) in x.iter_mut().enumerate() {
+                // Complementary low and high shelves meet near 1.5 kHz.
+                self.low[i] += 0.178275 * (*a - self.low[i]);
+                *a = controls.mic_level
+                    * (controls.mic_low * self.low[i] + controls.mic_high * (*a - self.low[i]));
+            }
+            self.last = x;
         }
-        if controls.mic == 2 && x[0].abs().max(x[1].abs()) > 0.012 {
+        let mut x = self.last;
+        let talkover = live && controls.mic == 2;
+        if talkover && x[0].abs().max(x[1].abs()) > 0.012 {
             self.hold = 10560;
-        } else if controls.mic != 2 {
+        } else if !talkover {
             self.hold = 0;
         }
         // Roughly 12 dB duck, a fast attack and a slower release.
@@ -122,13 +149,11 @@ impl LiveMic {
         if fx.applies(MIC) {
             x = self.delay.process(x, fx, bpm)
         }
+        let air = fade(&mut self.air, live && controls.mic != 0);
+        let ear = fade(&mut self.ear, live && controls.mic_cue);
         for k in 0..2 {
-            if controls.mic_cue {
-                cue[k] += x[k];
-            }
-            if controls.mic != 0 {
-                sum[k] = sum[k] * (1. - self.reduction) + x[k];
-            }
+            cue[k] += x[k] * ear;
+            sum[k] = sum[k] * (1. - self.reduction) + x[k] * air;
         }
     }
 }

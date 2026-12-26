@@ -51,3 +51,89 @@
   background: black;
   margin-bottom: 0.5rem;
 }
+.obsConnect .obsBad {
+  color: var(--red);
+}
+.obsStream {
+  display: grid;
+  gap: 0.4rem;
+  font-variant-numeric: tabular-nums;
+}
+.streamAlert {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 3px;
+  background: var(--amber);
+  color: #14181e;
+  white-space: nowrap;
+}
+/* Mic, speaker and Visuals controls must never move under a hand. The warning
+   sits outside the bar, over the library. Without a library the deck controls
+   are there, so it stays in the footer and the left side gives up the room. */
+footer,
+.vjBar {
+  position: relative;
+}
+footer.browsing > .streamAlert,
+.vjBar > .streamAlert {
+  position: absolute;
+  z-index: 6;
+  right: 7px;
+  box-shadow: 0 2px 8px #0008;
+}
+footer > .streamAlert {
+  bottom: calc(100% + 5px);
+}
+.vjBar > .streamAlert {
+  top: calc(100% + 5px);
+}
+/* A class, not :has(). With :has() here, a change on any deck restyled every
+   element in the window. */
+footer:not(.browsing) {
+  > :not(.audioDetail) {
+    flex-shrink: 0;
+  }
+  > :is(.pair, .guide, .state) {
+    flex-shrink: 100;
+    overflow: hidden;
+  }
+  > .pair {
+    flex-shrink: 10000;
+  }
+}
+.streamAlert.severe {
+  background: var(--red);
+}
+.streamAlert button {
+  min-height: 0;
+  padding: 0 4px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+}
+.visualsNote {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem 1.1rem;
+  margin: 1.2rem 0 0;
+  padding: 0.8rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  font-size: 1.3rem;
+}
+.visualsNote strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.visualsNote:is(.in-obs, .on-air) strong {
+  color: var(--green);
+}
+.visualsNote small {
+  color: var(--muted);
+}

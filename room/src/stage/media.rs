@@ -167,6 +167,7 @@ mod tests {
                 id: Id([4; 32]),
                 frames: data.len(),
                 peaks: vec![],
+                audio: None,
             };
             let b = pack(4, 0, &data);
             assert_eq!(valid(&b, &spec).unwrap(), 0);

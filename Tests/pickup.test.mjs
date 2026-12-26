@@ -13,6 +13,8 @@ test("ignore jitter, held tempo and absent hardware", () => {
   assert.equal(mismatch({ value: 0.52 }, 0.5), 0.52);
   assert.equal(mismatch({ value: 0 }, 1, true), undefined);
   assert.equal(mismatch({ value: 1 }, 0), 1);
+  assert.equal(mismatch({ value: 1, moving: true }, 0), undefined);
+  assert.equal(mismatch({ value: 1, waiting: true, moving: false }, 0), 1);
 });
 test("manual keeps mouse edits, hardware locks mapped targets, unplug restores software", () => {
   for (const mode of ["assist", "manual", "hardware"]) {

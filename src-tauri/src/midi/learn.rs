@@ -5,7 +5,7 @@ use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::BTreeMap,
     fs,
     sync::{
         OnceLock,
@@ -122,13 +122,13 @@ pub(super) fn defaults(model: Model) -> &'static BTreeMap<String, (u8, u8)> {
     })
 }
 impl Mapping {
-    pub(super) fn observe(&mut self, key: Key, wire: &flx10::Wire, old: bool) {
+    pub(super) fn observe(&mut self, key: &Key, wire: &flx10::Wire, old: bool) {
         let Some(m) = self.learn.as_mut() else { return };
         if !m.listening || (!m.source.is_empty() && m.source != key.port) {
             return;
         }
         if let Some(c) = m.candidate.as_mut() {
-            if c.key == key {
+            if c.key == *key {
                 c.value = wire.amount;
             }
             return;
@@ -147,7 +147,7 @@ impl Mapping {
             0xb0 if !axis && wire.amount == 0. => return,
             _ => (),
         }
-        let existing = self.controls.iter().find(|(_, b)| b.key == key);
+        let existing = self.controls.iter().find(|(_, b)| b.key == *key);
         let factory = existing.is_none() && self.flx.contains_key(&key.port);
         let conflict = existing
             .map(|(name, _)| name.clone())
@@ -155,7 +155,7 @@ impl Mapping {
                 if !factory {
                     return None;
                 }
-                let target = self.flx.get(&key.port)?.native(&key, wire)?.target;
+                let target = self.flx.get(&key.port)?.native(key, wire)?.target;
                 if self.controls.keys().any(|k| matches_action(k, &target)) {
                     return None;
                 }
@@ -164,7 +164,7 @@ impl Mapping {
             .filter(|target| !matches_action(target, &m.target));
         m.notice = "";
         m.candidate = Some(Candidate {
-            key,
+            key: key.clone(),
             value: wire.amount,
             fine: wire.fine,
             conflict,
@@ -244,6 +244,7 @@ impl Midi {
     }
     pub fn binding(&self, desk: &Desk, v: &Value) -> Result<Value> {
         let action = v["action"].as_str().unwrap_or("status");
+        *self.asked.lock() = Instant::now();
         if action == "status" {
             return Ok(self.binding_state(false));
         }
@@ -252,30 +253,16 @@ impl Midi {
         }
         let mut serial = self.serial.lock();
         if action == "open" {
-            desk.check_calibration()?;
             ensure!(
-                !self.measuring() && !self.checking() && !self.trace.lock().active(),
+                !self.measuring() && !self.checking(),
                 "Finish the current controller check first"
             );
-            self.reset_input(desk);
+            self.set_aside(desk);
             self.state.lock().learn = Some(Session::new("", ""));
         } else if action == "close" {
-            let held = {
-                let mut m = self.state.lock();
-                m.learn = None;
-                m.down
-                    .iter()
-                    .filter(|k| {
-                        k.status < 0xb0
-                            || m.controls
-                                .iter()
-                                .any(|(t, b)| b.key == **k && shape(t) != Some("axis"))
-                    })
-                    .cloned()
-                    .collect::<HashSet<_>>()
-            };
-            self.reset_input(desk);
-            self.state.lock().suppressed = held;
+            if self.state.lock().learn.is_some() {
+                self.give_back(desk);
+            }
         } else {
             let previous = self
                 .state
@@ -334,6 +321,19 @@ impl Midi {
                     let mut selected = Session::new(&previous.target, &previous.source);
                     selected.listening = false;
                     let mut m = self.state.lock();
+                    // Another knob or fader has this control now.
+                    let mut pickup = self.pickup.lock();
+                    for (target, binding) in m.controls.iter().chain(&next) {
+                        if m.controls.get(target) != next.get(target) {
+                            pickup.forget(target);
+                            let wire = flx10::Wire::plain(binding.key.number, 127);
+                            let native = m.flx.get(&binding.key.port);
+                            if let Some(g) = native.and_then(|d| d.native(&binding.key, &wire)) {
+                                pickup.forget(&g.target);
+                            }
+                        }
+                    }
+                    drop(pickup);
                     m.controls = next;
                     m.learn = Some(selected);
                 }

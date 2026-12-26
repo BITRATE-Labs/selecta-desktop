@@ -45,7 +45,7 @@ impl Desk {
     }
     fn open_clip(&self, v: &Value) -> Result<Value> {
         let id = self.serial.fetch_add(1, Ordering::Relaxed) + 1;
-        let (mut audio, marks, name, focus) = if let Some(key) = v["key"].as_str() {
+        let (mut audio, marks, name, focus, started) = if let Some(key) = v["key"].as_str() {
             let dir = self.take_dir(key)?;
             let info = takes::listed(&dir)?;
             ensure!(info.wav || info.replay, "No playable audio was saved");
@@ -93,9 +93,9 @@ impl Desk {
                     sources.context("Open the replay first to recreate its stereo mix")?;
                 RecordingAudio::render(history, clips, tempfile::tempfile_in(&self.root)?)?
             };
-            (file, marks, key.to_owned(), focus)
+            (file, marks, key.to_owned(), focus, info.started)
         } else {
-            let (path, reply, marks) = {
+            let (path, reply, marks, started) = {
                 let mode = self.mode.lock();
                 let mut l = mode.session()?.live.lock();
                 let board = l.mix.board;
@@ -104,7 +104,7 @@ impl Desk {
                     .as_mut()
                     .context("Recording ended. Open it in Recordings.")?;
                 let marks = recording_grid(&board, rec.accepted_frames());
-                (rec.root.clone(), rec.snapshot_wav()?, marks)
+                (rec.root.clone(), rec.snapshot_wav()?, marks, rec.started())
             };
             let frames = reply
                 .recv_timeout(Duration::from_secs(4))
@@ -119,12 +119,13 @@ impl Desk {
                 marks,
                 name,
                 frames,
+                Some(started),
             )
         };
         let frames = audio.frames();
         let overview = audio.wave(0, frames)?;
         let flags = self.data.lock().flags(&name, u64::from(frames));
-        let response = json!({"id":id.to_string(),"title":name,"artist":"","frames":frames,"marks":marks.unwrap_or_default(),
+        let response = json!({"id":id.to_string(),"title":name,"started":started,"artist":"","frames":frames,"marks":marks.unwrap_or_default(),
             "beatgrid":marks.is_some(),"focus":focus,"limit":frames,"private":true,"flags":flags,"overview":overview});
         let mut slot = self.clip_slot(v).lock();
         ensure!(

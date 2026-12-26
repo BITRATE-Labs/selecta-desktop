@@ -122,6 +122,9 @@
     "fullview": "button",
     "prevpane": "button",
     "nextpane": "button",
-    "guidance": "button"
+    "guidance": "button",
+    "talk": "hold",
+    "voicemute": "button",
+    "micbutton": "button"
   }
 }

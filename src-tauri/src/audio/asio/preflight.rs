@@ -68,14 +68,12 @@ fn wait_for_check(mut child: Child, timeout: Duration) -> Result<()> {
     loop {
         match child.try_wait() {
             Ok(Some(status)) if status.success() => return Ok(()),
-            Ok(Some(status)) => bail!(
-                "ASIO sound check failed ({status}). Outputs unchanged. Check that the driver is available or use Windows audio."
-            ),
+            Ok(Some(status)) => bail!("The ASIO driver failed its silent sound check ({status})"),
             Ok(None) if start.elapsed() < timeout => thread::sleep(Duration::from_millis(25)),
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();
-                bail!("ASIO sound check timed out. Outputs unchanged.")
+                bail!("The ASIO driver did not finish its silent sound check in time")
             }
         }
     }

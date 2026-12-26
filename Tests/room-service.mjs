@@ -46,7 +46,9 @@ globalThis.Response = class extends Real {
   }
 };
 let now = 1e12;
-const settle = () => new Promise((r) => setTimeout(r, 5));
+// Everything the rooms asked the runtime to keep running for.
+const background = [];
+const settle = () => Promise.all(background.splice(0));
 Date.now = () => now;
 
 function storage() {
@@ -99,7 +101,9 @@ function service() {
                 .map((x) => x.ws);
             },
             setWebSocketAutoResponse() {},
-            waitUntil() {},
+            waitUntil(work) {
+              background.push(work);
+            },
             storage: {
               async setAlarm(at, options) {
                 alarms.push({ at, options });

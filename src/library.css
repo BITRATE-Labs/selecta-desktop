@@ -31,6 +31,30 @@
 .sourceList .sourceBranch[aria-expanded="false"] svg {
   transform: rotate(-90deg);
 }
+.sourceItem > .sourceFold {
+  display: flex;
+  height: 100%;
+}
+.sourceFold > :last-child {
+  flex: 1;
+  min-width: 0;
+}
+.sourceList .sourceItem button.bare[data-fold] {
+  flex: none;
+  width: 18px;
+  padding: 0 0 0 4px;
+  color: #adbfd2;
+}
+.sourceFold > [aria-expanded="false"] svg {
+  transform: rotate(-90deg);
+}
+/* Nothing inside: only the names stay in line. */
+.sourceFold > [data-fold]:disabled {
+  visibility: hidden;
+}
+.sourceList .sourceFold button[data-source] {
+  padding-left: 2px;
+}
 .sourceItem .listHeading {
   margin-top: 0;
 }
@@ -352,10 +376,9 @@ button.masterFilter:enabled:hover {
   text-align: center;
 }
 
-main:has(
-  [data-id="panes-quad"][aria-pressed="true"],
-  [data-id="panes-splitY"][aria-pressed="true"]
-) {
+/* Set by the library. A :has() on the pane buttons restyled main whenever any
+   button in the window was pressed. Doubled to outrank the other ceilings. */
+main[data-pane-rows][data-pane-rows] {
   --ceiling: clamp(364px, calc(100vh - 338px), 890px);
 }
 .paneBody {
@@ -478,16 +501,38 @@ main:has(
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-.sourceList .listHeading input {
+.sourceList .listHeading > span {
+  flex: 1;
+}
+.sourceList .listSearch {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 4px 3px 7px;
+  background: inherit;
+  color: #93a1b6;
+}
+.sourceList .listSearch > svg {
+  flex: none;
+}
+.sourceList .listSearch input {
+  flex: 1;
   min-width: 0;
-  width: 100%;
-  height: 1.7em;
-  min-height: 17px;
-  padding: 0 3px;
+  height: 2em;
+  min-height: 20px;
+  padding: 0 4px;
   font-size: 1.1rem;
 }
-.sourceList .listHeading .findLists {
-  margin-left: auto;
+.sourceList .listSearch button.bare {
+  flex: none;
+  width: auto;
+  padding: 0 3px;
+}
+.sourceItem.marked {
+  box-shadow: inset 0 0 0 1px var(--accent);
 }
 .sourceList .listHeading button.bare {
   flex: none;
@@ -1069,7 +1114,8 @@ footer .paneCounts button svg {
   font-size: 0.93em;
   overflow-wrap: anywhere;
 }
-.followSource {
+.xmlSetup .followSource {
+  flex-direction: row;
   margin-top: 0.85rem;
 }
 .xmlSetup .sourceChoices {

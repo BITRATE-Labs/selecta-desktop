@@ -1,4 +1,6 @@
 import { OutputPanel } from "./output";
+import { isComputer } from "./computer-rows";
+import { computerLoad } from "./computers";
 import { sharedOrigin } from "./shared-browser";
 import { sharedLoad } from "./sharing";
 import { readSets, subscribeSets } from "./set-history";
@@ -32,12 +34,22 @@ import { Pop } from "./widgets";
 import { browserMusic } from "./browser-music";
 import { ControllerProfile } from "./controller";
 import { on } from "./flags";
-import { AsioSetup, LivePanel } from "./audio-routing";
+import {
+  AsioSetup,
+  LivePanel,
+  openAsio,
+  previousWindows,
+  sendAsio,
+} from "./audio-routing";
+import { dead, lineOn, micOn, refused, sounding } from "./asio-rules";
+import { ControllerAudioSetting, StopForAudio } from "./controller-audio";
+import { MicDevice } from "./audience-mic";
+import { useStopFirst } from "./stop-first";
+import { LiveStrip, type TitleOf } from "./live-strip";
 import { JumpTest } from "./jump-check";
 import { Icon } from "./icons";
 import { StageOutput } from "./stage-output";
 import { ObsConnect } from "./obs-connect";
-import { AgentControl } from "./agent-control";
 type Close = { close: () => void };
 const quickProbe = "probesize=64 analyzeduration=10000";
 export function ObsSetup({ s }: { s: Snapshot }) {
@@ -172,6 +184,7 @@ export function ObsOutput({ s }: { s: Snapshot }) {
       {address && (enabled || address === quickProbe) && (
         <input
           aria-label={address === quickProbe ? "FFmpeg options" : "OBS address"}
+          data-agent-secret
           value={address}
           readOnly
           onFocus={(e) => e.target.select()}
@@ -197,6 +210,16 @@ function ComputerCue({ audio }: { audio: Snapshot["audio"] }) {
   const [level, setLevel] = useState(active?.level ?? 0.25);
   const [error, warn] = useState("");
   const [busy, wait] = useState(false);
+  // Follow a change made elsewhere, such as by an agent.
+  const live = (active?.device ?? "") + "|" + (active?.level ?? "");
+  const [seen, see] = useState(live);
+  if (live !== seen && !busy) {
+    see(live);
+    if (active) {
+      pick(active.device);
+      setLevel(active.level);
+    }
+  }
   const devices = audio.devices.filter(
     (d) => d.name !== audio.choice.main && d.name !== audio.choice.phones,
   );
@@ -295,9 +318,23 @@ export function AudioSetup({
   const audio = s.audio as Snapshot["audio"] & { browserChannels?: number };
   const browser = audio.browserChannels != null;
   const [tab, choose] = useState<AudioTab>(initial);
-  const [driver, setDriver] = useState(audio.choice.asio ? "asio" : "wasapi");
-  const [route, setRoute] = useState(audio.choice);
+  const asio = audio.choice.asio;
+  const [drivers, setDrivers] = useState<string[]>([]);
+  // An ASIO driver, or empty for Windows audio.
+  const [target, setTarget] = useState<string>();
+  const [confirming, confirm] = useState<string>();
+  const driver = target ?? asio?.device.driver ?? "";
+  const [route, setRoute] = useState(() =>
+    asio ? previousWindows(audio) : audio.choice,
+  );
   const [opening, setOpening] = useState(false);
+  // Follow outputs chosen elsewhere, such as by an agent.
+  const live = JSON.stringify(audio.choice);
+  const [seen, see] = useState(live);
+  if (live !== seen && !opening) {
+    see(live);
+    setRoute(asio ? previousWindows(audio) : audio.choice);
+  }
   const { main, microphone = "" } = route;
   const cue = route.speaker_cue
     ? "speakers"
@@ -309,26 +346,54 @@ export function AudioSetup({
       ? audio.browserChannels!
       : audio.devices.find((d) => d.name === main)?.channels || 2;
   const [error, warn] = useState("");
+  const [prompt, attempt] = useStopFirst(s);
   // Outputs plugged in after launch. The snapshot carries the new list.
   useEffect(() => {
-    if (tab === "devices") send("audio_devices").catch((e) => warn(String(e)));
+    if (tab !== "devices") return;
+    send("audio_devices").catch((e) => warn(String(e)));
+    if (on("asio"))
+      send<string[]>("asio_drivers").then(setDrivers, (e) => warn(String(e)));
   }, [tab]);
-  async function apply(next: Snapshot["audio"]["choice"]) {
-    if (opening) return;
-    const choice = { ...next, asio: undefined };
-    setRoute(choice);
+  // False when it failed or the DJ would rather keep things as they are.
+  async function run(open: () => Promise<unknown>, ask?: () => void) {
+    if (opening) return false;
     setOpening(true);
     warn("");
     try {
-      await send("audio", { choice });
+      return await attempt("connect an input", open);
     } catch (e) {
-      warn(String(e));
+      if (ask && refused(e)) ask();
+      else warn(String(e));
+      return false;
     } finally {
       setOpening(false);
     }
   }
+  // Choosing a driver is the whole switch. A failure reopens the old output.
+  async function pick(name: string, stopped = false) {
+    confirm(undefined);
+    setTarget(name);
+    // Something may start while the driver is being checked. Ask then too.
+    const unless = stopped || s.review ? undefined : "sounding";
+    const ask = () => confirm(name);
+    if (name) await run(() => openAsio(name, audio.choice, unless), ask);
+    else await apply(previousWindows(audio), unless, ask);
+    setTarget(undefined);
+  }
+  async function apply(
+    next: Snapshot["audio"]["choice"],
+    unless?: "sounding",
+    ask?: () => void,
+  ) {
+    const choice = { ...next, asio: undefined };
+    setRoute(choice);
+    const opened = await run(() => send("audio", { choice, unless }), ask);
+    // The desk went back to the old output, so show that one.
+    if (!opened && audio.running && !browser) setRoute(route);
+  }
   return (
     <Pop title="Audio" close={close} closeId="bus-close" dismissOutside>
+      {prompt}
       <div className="outputNav">
         <div
           className="audioTabs"
@@ -399,7 +464,6 @@ export function AudioSetup({
         hidden={tab !== "obs"}
       >
         {tab === "obs" && <ObsSetup s={s} />}
-        {tab === "obs" && on("agent") && <AgentControl />}
       </div>
       <div
         role="tabpanel"
@@ -415,18 +479,50 @@ export function AudioSetup({
               value={driver}
               disabled={opening}
               onChange={(e) => {
-                setDriver(e.target.value);
-                if (e.target.value === "wasapi" && audio.choice.asio)
-                  void apply(route);
+                const name = e.target.value;
+                if (sounding(s) && !s.review) confirm(name);
+                else void pick(name);
               }}
             >
-              <option value="wasapi">Windows audio (WASAPI)</option>
-              <option value="asio">ASIO</option>
+              <option value="">Windows audio (WASAPI)</option>
+              {Array.from(new Set(driver ? [driver, ...drivers] : drivers)).map(
+                (name) => (
+                  <option key={name} value={name}>
+                    ASIO · {name}
+                  </option>
+                ),
+              )}
             </select>
           </label>
         )}
-        {driver === "asio" ? (
-          <AsioSetup s={s} close={close} />
+        {on("asio") && <ControllerAudioSetting model={s.controller} />}
+        {confirming != null && !dead(s) && (
+          <StopForAudio
+            s={s}
+            frame={Pop}
+            stop={() => void pick(confirming, true)}
+            keep={() => confirm(undefined)}
+          />
+        )}
+        {driver ? (
+          asio && (!opening || driver === asio.device.driver) ? (
+            <AsioSetup
+              s={s}
+              current={asio}
+              error={error}
+              busy={opening}
+              attempt={attempt}
+              open={(patch) => {
+                setTarget(driver);
+                void run(() => sendAsio(patch)).then((opened) => {
+                  setTarget(undefined);
+                  if (opened) close();
+                });
+              }}
+            />
+          ) : (
+            <p role="status">Switching audio…</p>
+          )
         ) : (
           <>
             <label>
@@ -527,34 +623,13 @@ export function AudioSetup({
               </p>
             )}
             {audio.microphones && (
-              <label>
-                Microphone · first channel
-                <select
-                  value={microphone}
-                  data-id="wasapi-mic"
-                  disabled={
-                    opening ||
-                    s.room?.role !== "solo" ||
-                    !!s.review ||
-                    !!s.record?.[1]
-                  }
-                  onChange={(e) =>
-                    void apply({ ...route, microphone: e.target.value })
-                  }
-                >
-                  <option value="">Off</option>
-                  {audio.microphones.map((name, i) => (
-                    <option key={i} value={name}>
-                      {name}
-                    </option>
-                  ))}
-                </select>
-                {s.room?.role !== "solo" && (
-                  <small>Microphone input is available in Solo.</small>
+              <section className="micCard" data-id="audience-mic-card">
+                <MicDevice s={s} />
+                {audio.choice.microphone && s.room?.role === "solo" && (
+                  <LivePanel s={s} attempt={attempt} />
                 )}
-              </label>
+              </section>
             )}
-            {audio.choice.microphone && <LivePanel s={s} />}
             {!browser && (
               <p>
                 If speakers disconnect, Selecta retries the same output while
@@ -710,6 +785,15 @@ function ControlCheck({
                 Sweep meters
               </button>
             )}
+            {c.model === "FLX10" && (
+              <button
+                data-id="test-key"
+                disabled={running}
+                onClick={() => action("key")}
+              >
+                {c.key_step ? "Next key step" : "Jog key"}
+              </button>
+            )}
             <button data-id="lamp-clear" onClick={() => action("light")}>
               {running ? "Stop sweep" : "Clear"}
             </button>
@@ -717,11 +801,13 @@ function ControlCheck({
           <p role="status">
             {running
               ? "Watch channels 3, 1, 2 and 4 in order."
-              : c.meters.state === "sent"
-                ? "Sweep sent. Each meter should have risen and fallen once."
-                : c.meters.state === "interrupted"
-                  ? "Sweep interrupted. Check the USB inputs and light output."
-                  : "Look for Play, headphone cue, pads and a steady meter on the chosen deck. No audio plays."}
+              : c.key_step
+                ? `Jog key ${c.key_step} of 5 on deck ${letter(c.lamp ?? 0)}. Note whether the screen shows 4A, Fm or something else.`
+                : c.meters.state === "sent"
+                  ? "Sweep sent. Each meter should have risen and fallen once."
+                  : c.meters.state === "interrupted"
+                    ? "Sweep interrupted. Check the USB inputs and light output."
+                    : "Look for Play, headphone cue, pads and a steady meter on the chosen deck. No audio plays."}
           </p>
         </>
       ) : (
@@ -747,7 +833,9 @@ function ControlCheck({
     </section>
   );
 }
-export function Learn(props: { s: Snapshot; choose: () => void } & Close) {
+export function Learn(
+  props: { s: Snapshot; title: TitleOf; choose: () => void } & Close,
+) {
   const BrowserMidi = browserMusic.selectaMidi;
   return BrowserMidi ? (
     <BrowserMidi close={props.close} />
@@ -758,8 +846,9 @@ export function Learn(props: { s: Snapshot; choose: () => void } & Close) {
 function DesktopLearn({
   close,
   s,
+  title,
   choose,
-}: { s: Snapshot; choose: () => void } & Close) {
+}: { s: Snapshot; title: TitleOf; choose: () => void } & Close) {
   const [m, set] = useState<Midi>(),
     [saved, savedTo] = useState(""),
     [error, warn] = useState("");
@@ -813,12 +902,21 @@ function DesktopLearn({
   if (m?.check)
     return (
       <Pop title="Check controls" close={cancel}>
+        <LiveStrip s={s} title={title}>
+          Your controller can’t move the mix during this check, and its lights
+          are only a test.
+        </LiveStrip>
         <ControlCheck m={m} action={checkAction} save={saveLog} saved={saved} />
         {error && <p className="bad">{error}</p>}
       </Pop>
     );
   return (
     <Pop title="Controllers" close={cancel}>
+      {m?.profile.turn && (
+        <LiveStrip s={s} title={title}>
+          Your controller can’t move the mix while you measure.
+        </LiveStrip>
+      )}
       <div className="controllerLearn">
         <button
           className="primary"
@@ -861,7 +959,10 @@ function DesktopLearn({
           >
             Check controls
           </button>
-          <small>Test input and lights with all decks paused.</small>
+          <small>
+            Test input and lights. Your controller stays out of the mix until
+            you finish.
+          </small>
         </div>
       )}
       <h3>Other controllers</h3>
@@ -937,7 +1038,12 @@ export function Takes({
   const [error, warn] = useState("");
   const [busy, working] = useState(false);
   const shared = !!s.room && s.room.role !== "solo";
-  const current = s.recordings?.automatic ? s.recordings.active : null;
+  const current = s.record ? s.recordings?.active : null;
+  const started = !!current && !s.recordings?.automatic;
+  const inputs = (s: Snapshot) => micOn(s) || lineOn(s);
+  const music =
+    !!s.view.board.sampler?.mask ||
+    s.view.board.decks.some((d) => d.playing || d.jog?.frames);
   async function choose(key: string, from?: Snapshot) {
     if (busy) return;
     warn("");
@@ -945,10 +1051,7 @@ export function Takes({
     if (
       !from &&
       !clipCurrent &&
-      (shared ||
-        s.obs ||
-        s.view.board.sampler?.mask ||
-        s.view.board.decks.some((d) => d.playing || d.jog?.frames))
+      (shared || s.obs || music || inputs(s) || (started && key !== current))
     ) {
       confirm({ key, from: s });
       return;
@@ -1002,7 +1105,10 @@ export function Takes({
       {current && s.record && !busy && !pending && (
         <div className="saved">
           <div>
-            <b>Current recording · {clock(s.record[0])}</b>
+            <b>
+              {started ? "The recording you started" : "Current recording"} ·{" "}
+              {clock(s.record[0])}
+            </b>
             <RecordingMode
               prefix="session"
               performance={performance}
@@ -1019,7 +1125,7 @@ export function Takes({
           </button>
         </div>
       )}
-      {s.recordings && !current && !busy && !pending && (
+      {s.recordings && !busy && !pending && (
         <p className="takesFolder">
           New recordings: <small>{s.recordings.folder}</small>{" "}
           <button data-id="takes-folder" onClick={() => void folder("choose")}>
@@ -1046,24 +1152,47 @@ export function Takes({
           <h3 id="review-question">
             {shared
               ? "Leave the room and review?"
-              : "Stop the decks and review?"}
+              : started && !music
+                ? "Finish the recording you started and review?"
+                : "Stop the decks and review?"}
           </h3>
-          <p>{timeLabel(pending.key)}</p>
           <p>
-            {current && "Your current recording will be saved. "}Review replaces
-            this session. {pending.from.obs ? "The OBS output will stop. " : ""}
+            {timeLabel(
+              pending.key,
+              rows?.find((r) => r.name === pending.key)?.info.started,
+            )}
+          </p>
+          <p>
+            {current &&
+              (started
+                ? "The recording you started will be saved in Recordings. "
+                : "Selecta’s recording of your set will be saved in Recordings. ")}
+            Review replaces your decks.{" "}
+            {pending.from.obs ? "The OBS output will stop. " : ""}
+            {inputs(pending.from)
+              ? "Your microphone and line inputs go silent. "
+              : ""}
             Your saved recordings stay on this computer.
           </p>
           <div>
-            <button data-id="review-cancel" onClick={() => confirm(undefined)}>
-              Keep mixing
+            <button
+              data-id="review-cancel"
+              data-agent="review.keep"
+              onClick={() => confirm(undefined)}
+            >
+              {started && !music ? "Keep recording" : "Keep mixing"}
             </button>
             <button
               className="primary"
               data-id="review-confirm"
+              data-agent={(shared || started ? "host." : "") + "review.go"}
               onClick={() => void choose(pending.key, pending.from)}
             >
-              {shared ? "Leave and review" : "Stop and review"}
+              {shared
+                ? "Leave and review"
+                : started && !music
+                  ? "Finish and review"
+                  : "Stop and review"}
             </button>
           </div>
         </section>
@@ -1077,7 +1206,7 @@ export function Takes({
             <div>
               <b>
                 {r.favorite != null ? "★ " : ""}
-                {timeLabel(r.name)}
+                {timeLabel(r.name, r.info.started)}
               </b>
               <p>
                 {clock(r.info.frames, true)} ·{" "}
@@ -1090,7 +1219,9 @@ export function Takes({
                       {" "}
                       ·{" "}
                       <select
-                        aria-label={"Set label for " + timeLabel(r.name)}
+                        aria-label={
+                          "Set label for " + timeLabel(r.name, r.info.started)
+                        }
                         data-id={"label-" + r.name}
                         data-hint={
                           r.info.replay
@@ -1276,6 +1407,7 @@ export function firstFreeDeck(s: Snapshot, available: Side[] = sides) {
       d.id === blank &&
       s.view.board.decks[i].id === blank &&
       !s.checking?.[i] &&
+      !s.copying?.[i] &&
       !external(s.audio, i) &&
       canLoad(d, s)
     );
@@ -1290,6 +1422,7 @@ export function load(
   replace?: { before: number; mute: boolean },
   startMuted = false,
   startAtZero = false,
+  catchFader = false,
 ) {
   if (song.unavailable) return Promise.reject(new Error(song.unavailable));
   const d = (s.plan || s.view.board).decks[i];
@@ -1310,9 +1443,21 @@ export function load(
       return Promise.reject(
         new Error("Pause this deck before loading a shared track"),
       );
-    return sharedLoad(shared.owner, song.id, i);
+    return sharedLoad(shared.owner, song.id, i).then(async () => {
+      // A smart double-click closes the stopped deck's fader with its own commit.
+      if (catchFader)
+        await issue("control", {
+          catch: true,
+          change: { op: "fader", side: i, value: 0, id: d.id, rev: d.rev },
+        });
+    });
   }
-  if (s.room?.group && (song.privateTrack || song.privateList)) {
+  const elsewhere = isComputer(song.id);
+  if (elsewhere && (replace || d.playing))
+    return Promise.reject(
+      new Error("Pause this deck before loading a track from another computer"),
+    );
+  if (s.room?.group && (elsewhere || song.privateTrack || song.privateList)) {
     window.dispatchEvent(
       new CustomEvent("share-edit", {
         detail: {
@@ -1325,12 +1470,22 @@ export function load(
           startAtZero,
           emptyOnly,
           smart,
+          catchFader,
           epoch: rowSource(song.id) ? sourceEpoch(song.id) : undefined,
         },
       }),
     );
     return Promise.resolve();
   }
+  if (elsewhere)
+    return computerLoad(song, {
+      side: i,
+      before: d.rev,
+      emptyOnly,
+      smart,
+      muteOnLoad: startMuted,
+      catch: catchFader,
+    });
   if (rowSource(song.id))
     return send<string | null>("pick_native", {
       side: i,
@@ -1342,8 +1497,10 @@ export function load(
       startAtZero,
       emptyOnly,
       smart,
+      catch: catchFader,
     });
   return issue("control", {
+    catch: catchFader,
     change: {
       side: i,
       op: "select",

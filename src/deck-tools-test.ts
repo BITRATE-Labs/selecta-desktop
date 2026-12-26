@@ -1,3 +1,4 @@
+import { readMeter } from "./meters-test";
 import { bpm, HZ, send } from "./api";
 import type { harness } from "./trial";
 import { metrics } from "./display-test";
@@ -586,11 +587,7 @@ export async function deckTools(
   });
   await sleep(700);
   const bars = await wait(() => {
-    const mask = Array.from(
-      "abcd",
-      (side) => find(".channel." + side + " .vu b").style.transform,
-    );
-    const values = mask.map((s) => Number(s.match(/scaleY\((.+)\)/)?.[1]));
+    const values = Array.from("abcd", (side) => 1 - readMeter(side).fill);
     return values.slice(0, 3).every((n) => n >= 0 && n < 0.98) &&
       values[3] === 1
       ? values

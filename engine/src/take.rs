@@ -2,6 +2,7 @@
 use super::*;
 mod clock;
 pub mod excerpt;
+mod sparse;
 use crate::mix::continuation::Pointer;
 use anyhow::{Context, Result, anyhow, ensure};
 pub use clock::{ClockWait, Playout, RoomClock};
@@ -15,7 +16,17 @@ use std::{
     sync::Arc,
 };
 
-const REPLAY_VERSION: u32 = 6;
+/// From version 7 the writer joins level rows, writes nothing while nothing
+/// plays, and leaves out screens that only show the decks playing on.
+const REPLAY_VERSION: u32 = 7;
+/// The most one WAV file holds, a little under 4 GiB.
+const PIECE_FRAMES: u64 = (u32::MAX as u64 - 4096) / 8;
+/// The longest a level row of sound lasts: 50 ms.
+const ROW_FRAMES: u32 = 2400;
+/// The longest a changing board goes without a screen: 250 ms.
+pub const SCREEN_FRAMES: u64 = 12_000;
+/// A master peak above this is sound (-100 dBFS).
+const AUDIBLE: f32 = 1e-5;
 
 #[derive(Debug, Copy, Clone, Serialize, Deserialize)]
 pub struct Screen {
@@ -47,6 +58,50 @@ impl Row {
             phones: m.phones,
         }
     }
+    /// Nothing plays and every bus is exactly silent.
+    pub fn idle(&self) -> bool {
+        let l = &self.levels;
+        !self.play.contains(&true)
+            && l.channels() == [0.; DECKS]
+            && l.pre_fader.is_none_or(|p| p == [0.; DECKS])
+            && (l.master, l.phones, l.sampler) == (0., 0., 0.)
+    }
+    /// Take in the next row if this one can stand for both: any length of
+    /// silence, or up to 50 ms of the same decks in the same state. False
+    /// leaves both as they were.
+    fn absorb(&mut self, next: &Self) -> bool {
+        let Some(n) = self.n.checked_add(next.n) else {
+            return false;
+        };
+        let audible = |r: &Self| r.levels.channels().map(|x| x > 0.);
+        if next.at != self.at + u64::from(self.n)
+            || (next.seq, next.play, next.phones) != (self.seq, self.play, self.phones)
+            || audible(next) != audible(self)
+        {
+            return false;
+        }
+        // A playing deck moves on. After a loop wraps it is back near the start.
+        let straight = (0..DECKS).all(|i| {
+            let moved = next.pos[i] - self.pos[i];
+            if self.play[i] {
+                moved > 0.1 * f64::from(self.n)
+            } else {
+                moved == 0.
+            }
+        });
+        let idle = self.idle();
+        if !straight || idle != next.idle() || (!idle && n > ROW_FRAMES) {
+            return false;
+        }
+        if idle {
+            // Every peak is zero. What is left is where the meters settled.
+            self.levels = next.levels;
+        } else {
+            self.levels.merge(next.levels);
+        }
+        self.n = n;
+        true
+    }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Info {
@@ -59,6 +114,10 @@ pub struct Info {
     /// Older take files also deserialize. Their obsolete output field is ignored.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub room_frame: Option<u64>,
+    /// When the first frame was recorded, in Unix milliseconds. The folder is
+    /// named when an automatic recording is armed, which can be hours before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started: Option<u64>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Passage {
@@ -151,6 +210,9 @@ struct Checkpoint {
     /// Absent on older takes. A zero length means no confirmed journal rows.
     #[serde(default)]
     phrase_bytes: Option<u64>,
+    /// The level row still open at this point, not yet in the journal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tail: Option<Row>,
 }
 
 // Keep the wire protocol strict. Only old recordings may contain four strips,
@@ -197,6 +259,16 @@ fn expand_legacy_row(row: &mut serde_json::Value) -> Result<()> {
 }
 
 fn lines<T: DeserializeOwned + Send>(file: &Path, bytes: u64, version: u32) -> Result<Vec<T>> {
+    lines_into(file, bytes, version, Vec::push)
+}
+/// `add` may join a row to the one before it, so that a long take from an
+/// older version never has to fit in memory row by row.
+fn lines_into<T: DeserializeOwned + Send>(
+    file: &Path,
+    bytes: u64,
+    version: u32,
+    add: fn(&mut Vec<T>, T),
+) -> Result<Vec<T>> {
     use std::io::{Seek, SeekFrom};
     let len = File::open(file)?.metadata()?.len().min(bytes);
     let workers = std::thread::available_parallelism()
@@ -224,13 +296,14 @@ fn lines<T: DeserializeOwned + Send>(file: &Path, bytes: u64, version: u32) -> R
             let count = reader.read_line(&mut line)?;
             ensure!(count > 0, "Recording changed during replay load");
             pos += count as u64;
-            rows.push(if version >= 6 {
+            let row = if version >= 6 {
                 serde_json::from_str(&line)?
             } else {
                 let mut row = serde_json::from_str(&line)?;
                 expand_legacy_row(&mut row)?;
                 serde_json::from_value(row)?
-            });
+            };
+            add(&mut rows, row);
         }
         Ok(rows)
     };
@@ -241,9 +314,23 @@ fn lines<T: DeserializeOwned + Send>(file: &Path, bytes: u64, version: u32) -> R
         let parts: Vec<_> = (1..workers).map(|i| scope.spawn(move || read(i))).collect();
         let mut rows = read(0)?;
         for part in parts {
-            rows.append(&mut part.join().map_err(|_| anyhow!("Replay reader failed"))??);
+            for row in part.join().map_err(|_| anyhow!("Replay reader failed"))?? {
+                add(&mut rows, row);
+            }
         }
         Ok(rows)
+    })
+}
+/// How many events apply to this row. After a dropout two events can share
+/// a sequence number, so their time decides. In older takes only the number
+/// is certain.
+fn before(version: u32, events: &[Event], row: &Row) -> usize {
+    events.partition_point(|e| {
+        if version >= 7 {
+            e.at <= row.at
+        } else {
+            e.seq <= row.seq
+        }
     })
 }
 impl History {
@@ -253,36 +340,67 @@ impl History {
             .flat_map(|e| e.board.sampler.cuts.iter().flatten().copied())
     }
     pub fn open(root: &Path) -> Result<Self> {
-        let (info, limits, phrase_bytes): (Info, _, _) = if root.join("take.json").is_file() {
-            (
-                serde_json::from_slice(&fs::read(root.join("take.json"))?)?,
-                [u64::MAX; 4],
-                None,
-            )
-        } else {
-            let checkpoint: Checkpoint =
-                serde_json::from_slice(&fs::read(root.join("checkpoint.json"))?)?;
-            (checkpoint.info, checkpoint.bytes, checkpoint.phrase_bytes)
-        };
+        let (info, limits, phrase_bytes, tail): (Info, _, _, _) =
+            if root.join("take.json").is_file() {
+                (
+                    serde_json::from_slice(&fs::read(root.join("take.json"))?)?,
+                    [u64::MAX; 4],
+                    None,
+                    None,
+                )
+            } else {
+                let checkpoint: Checkpoint =
+                    serde_json::from_slice(&fs::read(root.join("checkpoint.json"))?)?;
+                (
+                    checkpoint.info,
+                    checkpoint.bytes,
+                    checkpoint.phrase_bytes,
+                    checkpoint.tail,
+                )
+            };
         ensure!(
             info.replay && matches!(info.version, 2..=REPLAY_VERSION),
             "No compatible replay"
         );
         let mut events: Vec<Event> = lines(&root.join("moves.jsonl"), limits[0], info.version)?;
-        let rows: Vec<Row> = lines(&root.join("levels.jsonl"), limits[1], info.version)?;
+        let joined = info.version >= 7;
+        let mut rows: Vec<Row> = lines_into(
+            &root.join("levels.jsonl"),
+            limits[1],
+            info.version,
+            // Older versions wrote a row for every block, silent or not.
+            if joined {
+                Vec::push
+            } else {
+                |rows: &mut Vec<Row>, row| {
+                    if !rows.last_mut().is_some_and(|last| last.absorb(&row)) {
+                        rows.push(row)
+                    }
+                }
+            },
+        )?;
+        rows.extend(tail);
         let mut screens: Vec<Screen> = lines(&root.join("display.jsonl"), limits[2], info.version)?;
-        if limits[0] != u64::MAX {
+        // Past the last checkpoint, or past a silent end that was left out.
+        let trimmed = joined || limits[0] != u64::MAX;
+        if trimmed {
             events.retain(|e| e.at <= info.frames);
             screens.retain(|s| s.at <= info.frames);
+            rows.truncate(rows.partition_point(|r| r.at < info.frames));
+            if let Some(last) = rows.last_mut() {
+                last.n = last
+                    .n
+                    .min((info.frames - last.at).min(u32::MAX.into()) as u32);
+            }
         }
         ensure!(
             !events.is_empty() && !rows.is_empty() && events[0].at == 0 && rows[0].at == 0,
             "Empty take"
         );
         ensure!(
-            events
-                .windows(2)
-                .all(|w| w[1].seq > w[0].seq && w[1].at >= w[0].at),
+            events.windows(2).all(|w| w[1].at >= w[0].at
+                && (w[1].seq > w[0].seq
+                    || (joined && w[1].change.op == Op::Resume && w[1].seq == w[0].seq))),
             "Event order"
         );
         ensure!(
@@ -305,7 +423,7 @@ impl History {
         let pointer_file = root.join("readers.jsonl");
         let pointers: Vec<Pointer> = if pointer_file.is_file() {
             let mut saved: Vec<Pointer> = lines(&pointer_file, limits[3], info.version)?;
-            if limits[3] != u64::MAX {
+            if trimmed {
                 saved.retain(|p| p.at() <= info.frames);
             }
             saved
@@ -326,12 +444,14 @@ impl History {
         let mut pos = 0;
         for row in &rows {
             ensure!(
-                row.at == pos && row.n > 0 && row.n as usize <= BLOCK,
+                row.at == pos && row.n > 0,
                 "Gap in captured levels at {pos}"
             );
-            let e = &events[events
-                .binary_search_by_key(&row.seq, |e| e.seq)
-                .map_err(|_| anyhow!("Missing event"))?];
+            let e = before(info.version, &events, row)
+                .checked_sub(1)
+                .map(|i| &events[i])
+                .filter(|e| e.seq == row.seq)
+                .context("Missing event")?;
             for (i, last) in prev.iter_mut().enumerate() {
                 let id = e.board.decks[i].id;
                 let audible = row.levels.channels()[i] > 0. && e.board.master > 0.;
@@ -389,7 +509,7 @@ impl History {
     pub fn inspect(&self, t: u64) -> Inspection {
         let t = t.min(self.info.frames - 1);
         let row = self.rows[self.rows.partition_point(|r| r.at <= t) - 1];
-        let last = self.events[self.events.partition_point(|e| e.seq <= row.seq) - 1];
+        let last = self.events[before(self.info.version, &self.events, &row) - 1];
         let mut sound = last.board;
         sound.advance(row.at.saturating_sub(last.at));
         for i in 0..DECKS {
@@ -797,15 +917,34 @@ pub struct Live {
     pub recorder: Option<Recorder>,
     /// Prepared off the audio thread. No silence is written before playback.
     pub armed: Option<Recorder>,
+    /// The last block had sound on the master.
+    loud: bool,
     /// One count per actual transport start, once exposed on a non-muted bus.
     /// The consumer writes only to the local collection, off the audio thread.
     pub on_air: Option<Sender<Id>>,
     credited: [Option<(Id, u64, u32)>; DECKS],
+    ramp: clock::Ramp,
+    over: clock::Over,
+    /// In a room: the frame from which this mix is the room's, sample for
+    /// sample. None while a late join still plays its settled copy.
+    pub exact: Option<u64>,
 }
 impl Live {
+    /// Whether this block can be heard on the master: a deck with its channel
+    /// open, a sample pad, or a mic or line that was heard in the last block.
+    fn reaches_master(&self) -> bool {
+        let b = &self.mix.board;
+        let deck = |i: usize| {
+            let d = &b.decks[i];
+            (d.playing || d.sounding()) && d.trim > 0. && b.channel_gain(i) > 0.
+        };
+        self.loud
+            || b.master > 0.
+                && ((0..DECKS).any(deck) || b.sampler.mask != 0 && b.sampler.level > 0.)
+    }
     pub fn idle_for_preview(&self) -> bool {
+        // A recording may stay open: a preview is added after it.
         self.clock.is_none()
-            && self.recorder.is_none()
             && self.mix.board.sampler.mask == 0
             && !self
                 .mix
@@ -896,6 +1035,7 @@ impl Live {
         {
             clock.note_wait(&self.mix, out.len(), self.recorder.is_some());
             out.fill(Output::default());
+            self.ramp.apply(out, true);
             self.spectrum.write(out);
             if let Some(send) = &mut self.master_send {
                 send.write(out);
@@ -909,7 +1049,7 @@ impl Live {
             self.at_boundary();
             if self.armed.is_some()
                 && self.recorder.is_none()
-                && self.mix.board.decks.iter().any(|d| d.playing)
+                && self.reaches_master()
                 && let Some(mut rec) = self.armed.take()
             {
                 rec.attach(&self.mix);
@@ -923,9 +1063,11 @@ impl Live {
             let held = std::array::from_fn::<_, DECKS, _>(|i| self.mix.board.decks[i].holding);
             let idle = self.audition.is_some()
                 && self.idle_for_preview()
-                && !input.mic
+                && !self.mix.mic_wanted(&input)
                 && !input.channels.iter().any(|enabled| *enabled);
             row.levels = self.mix.render_local(&mut out[..n], input);
+            self.over.apply(&mut out[..n]);
+            self.loud = row.levels.master > AUDIBLE;
             self.monitor_levels.merge(row.levels);
             self.spectrum.write(&out[..n]);
             if let Some(tx) = &self.on_air
@@ -947,7 +1089,12 @@ impl Live {
                 }
             }
             if let Some(r) = &mut self.recorder {
+                r.open_input =
+                    input.mic && input.controls.mic != 0 || (0..DECKS).any(|i| input.replacing(i));
                 r.block(row, &out[..n])
+            }
+            if self.clock.is_some() {
+                self.ramp.apply(&mut out[..n], false);
             }
             if let Some(send) = &mut self.master_send {
                 send.write(&out[..n]);
@@ -1024,9 +1171,11 @@ impl Player {
     pub fn use_master(&mut self, path: &Path) -> Result<()> {
         ensure!(self.history.info.wav, "Master recording was disabled");
         let mut file = excerpt::RecordingAudio::from_path(path, self.history.info.frames)?;
+        // Silence after the last saved piece is not worth memory.
+        let frames = file.saved().max(1);
         let mut audio = Vec::new();
-        audio.try_reserve_exact(file.frames() as usize)?;
-        file.scan(0, file.frames(), |_, frame| {
+        audio.try_reserve_exact(frames as usize)?;
+        file.scan(0, frames, |_, frame| {
             audio.push(frame);
             Ok(())
         })?;
@@ -1095,13 +1244,16 @@ impl Player {
         } else {
             4800
         };
-        self.cursor = self.history.inspect(t.saturating_sub(warm)).row.at;
+        let early = t.saturating_sub(warm);
+        let row = self.history.inspect(early).row;
+        // A silent row can last for hours. There is nothing in it to render.
+        self.cursor = if row.idle() { early } else { row.at };
         self.mark = self
             .history
             .pointers
             .partition_point(|p| p.at() < self.cursor);
         let s = self.history.inspect(self.cursor);
-        self.next = self.history.events.partition_point(|e| e.seq <= s.last.seq);
+        self.next = before(self.history.info.version, &self.history.events, &s.row);
         self.mix.reset();
         self.mix.frame = self.cursor;
         if self.cursor == 0 && matches!(self.history.pointers.first(), Some(Pointer::Initial(_))) {
@@ -1172,7 +1324,11 @@ impl Player {
             && let Some(audio) = &self.master
         {
             let start = self.cursor as usize;
-            for (row, &s) in block.iter_mut().zip(&audio[start..start + count]) {
+            let saved = audio.get(start..).unwrap_or_default().iter().copied();
+            for (row, s) in block
+                .iter_mut()
+                .zip(saved.chain(std::iter::repeat([0.; 2])))
+            {
                 *row = Output {
                     master: s,
                     ..Output::default()

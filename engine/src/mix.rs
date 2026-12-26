@@ -885,9 +885,10 @@ impl Board {
                 return Ok(());
             }
             Unload => {
+                // In a room the clock decides: only the DJ who holds the deck.
                 ensure!(
-                    who == Actor::Solo && d.owner == Some(who),
-                    "Eject is available in solo mode"
+                    d.owner == Some(who),
+                    "Only the DJ who holds this deck can eject it"
                 );
                 ensure!(
                     d.id != Id::default() && d.id == m.id && d.rev == m.rev,
@@ -897,7 +898,10 @@ impl Board {
                     !d.holding && !d.jog.moving(),
                     "Release Cue and the waveform first"
                 );
-                ensure!(!d.playing || x == 1., "Pause this deck before ejecting");
+                ensure!(
+                    !d.playing || (x == 1. && who == Actor::Solo),
+                    "Pause this deck before ejecting"
+                );
                 let rev = d.rev.checked_add(1).context("Deck revision exhausted")?;
                 self.replacing(i);
                 let d = &mut self.decks[i];
@@ -1407,6 +1411,17 @@ pub struct Output {
     pub booth: Stereo,
 }
 impl Output {
+    /// Mix in `old` at this weight, on every bus.
+    pub(crate) fn blend(&mut self, old: &Self, weight: f32) {
+        macro_rules! blend {
+            ($($bus:ident)*) => {$(
+                for (x, y) in self.$bus.iter_mut().zip(old.$bus) {
+                    *x += (y - *x) * weight;
+                }
+            )*};
+        }
+        blend!(a b c d e f g h master phones sampler booth);
+    }
     pub fn peaks(&self) -> Levels {
         let p = |s: Stereo| s[0].abs().max(s[1].abs());
         Levels {
@@ -1858,6 +1873,32 @@ impl Mixer {
         self.pending.push_back(p);
         Ok(())
     }
+    /// Begin at `frame` of a room whose first move was at frame 0. Auto gain
+    /// measures in steps counted from that move, not from this mix's start.
+    pub fn start_at(&mut self, frame: u64) {
+        self.frame = frame;
+        self.processors.measure_from(frame);
+    }
+    /// Forget the moves still waiting. A room sends them again on a rejoin.
+    pub fn clear_queue(&mut self) {
+        self.pending.clear();
+    }
+    /// Go on as `next`, which mixed the same moves up to the same frame.
+    /// Queued moves, the headphones, meters and the local microphone stay.
+    /// Returns the mixer this was.
+    pub(crate) fn become_exact(&mut self, mut next: Self) -> Result<Self> {
+        ensure!(
+            (next.frame, next.seq) == (self.frame, self.seq),
+            "The two mixes are at different moves"
+        );
+        next.pending = std::mem::take(&mut self.pending);
+        next.kit.take_samples(&mut self.kit);
+        next.phones = self.phones;
+        next.levels = self.levels;
+        next.late = self.late;
+        std::mem::swap(&mut next.mic, &mut self.mic);
+        Ok(std::mem::replace(self, next))
+    }
     pub fn install(&mut self, p: Prepared) {
         let e = p.event;
         for (i, next) in e.board.decks.iter().enumerate() {
@@ -1965,6 +2006,9 @@ impl Mixer {
     pub fn render(&mut self, out: &mut [Output]) -> Levels {
         self.render_local(out, LineFeed::default())
     }
+    pub(crate) fn mic_wanted(&self, input: &LineFeed<'_>) -> bool {
+        self.mic.wanted(input)
+    }
     pub fn render_local(&mut self, out: &mut [Output], mut input: LineFeed<'_>) -> Levels {
         if out.len() > BLOCK {
             let mut peak = Levels::default();
@@ -2028,10 +2072,7 @@ impl Mixer {
             }
             self.route(i, d, if on { parts::ALL } else { fx_parts });
         }
-        self.mic.prepare(
-            input.mic && (input.controls.mic != 0 || input.controls.mic_cue),
-            self.board.beat_fx,
-        );
+        self.mic.prepare(&input, self.board.beat_fx);
         let b = &mut self.board;
         let moving = b.jog_mask();
         let live = b.live_mask();
@@ -2164,11 +2205,11 @@ impl Mixer {
                     sum[k] += contribution[k]
                 }
             }
-            if input.mic {
+            if self.mic.on {
                 self.mic.mix(
                     &mut sum,
                     &mut cue,
-                    external.map_or([0.; 2], |v| v.mic),
+                    external.filter(|_| input.mic).map(|v| v.mic),
                     input.controls,
                     b.beat_fx,
                     fx_bpm,

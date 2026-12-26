@@ -15,9 +15,7 @@ export class VoicePeer {
   private closed = false;
   private negotiated = false;
   private transceiver?: RTCRtpTransceiver;
-  lastHello = performance.now();
-  volume = 0.8;
-  muted = false;
+  readonly born = performance.now();
   get state() {
     return this.pc.connectionState;
   }
@@ -27,12 +25,11 @@ export class VoicePeer {
     ctx: AudioContext,
     monitor: AudioNode,
     private signal: (kind: "offer" | "answer", sdp: string) => void,
-    refresh: () => void,
+    changed: () => void,
     iceServers: RTCIceServer[],
   ) {
     this.pc = new RTCPeerConnection({ iceServers });
     this.channel = ctx.createGain();
-    this.channel.gain.value = this.volume;
     this.analyser = ctx.createAnalyser();
     this.analyser.fftSize = this.samples.length;
     this.channel.connect(this.analyser).connect(monitor);
@@ -46,7 +43,7 @@ export class VoicePeer {
       this.source = ctx.createMediaStreamSource(stream);
       this.source.connect(this.channel);
     };
-    this.pc.onconnectionstatechange = refresh;
+    this.pc.onconnectionstatechange = changed;
     this.pc.onicegatheringstatechange = () => {
       if (this.pc.iceGatheringState === "complete") this.publish();
     };
@@ -65,6 +62,8 @@ export class VoicePeer {
     if (this.closed) return;
     await this.pc.setLocalDescription();
     if (this.pc.iceGatheringState === "complete") this.publish();
+    // One slow address lookup must not hold the call up.
+    else setTimeout(() => this.publish(), 2000);
   }
   async start() {
     if (!this.caller || this.closed || this.transceiver) return;
@@ -89,8 +88,6 @@ export class VoicePeer {
     await this.sender?.replaceTrack(mic);
   }
   setLevel(volume: number, muted: boolean) {
-    this.volume = volume;
-    this.muted = muted;
     this.channel.gain.setTargetAtTime(
       muted ? 0 : volume,
       this.channel.context.currentTime,

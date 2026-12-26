@@ -1,11 +1,14 @@
 //! Local OBS WebSocket v5. Losing this socket never tears down either HTTP output.
-use super::*;
+use super::{
+    visuals_status::{Numbers, Obs as Placed, Page, Source, Venue},
+    *,
+};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use sha2::{Digest, Sha256};
 use std::{
     net::{Ipv4Addr, TcpStream},
     path::Path,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tungstenite::{Message, WebSocket};
 use zeroize::Zeroizing;
@@ -13,7 +16,25 @@ use zeroize::Zeroizing;
 #[derive(Default)]
 pub(super) struct Control {
     socket: Option<Connection>,
+    watch: Watch,
+    /// The last stream report and collection name, repeated while OBS is busy.
+    last: Value,
+    name: Option<String>,
+    /// Whether a lost connection is being retried, and when to try next.
+    retrying: bool,
+    retry: Option<Instant>,
+    /// The DJ pressed Disconnect, so only the DJ connects again.
+    left: bool,
+    /// Selecta's browser sources by OBS id, and when they were last listed.
+    sources: Vec<(String, Source)>,
+    listed: Option<(Instant, usize)>,
+    /// The last answer about them, and when it came.
+    found: Option<(Instant, Placed)>,
 }
+/// The port and password for connecting without asking, if allowed.
+type Saved = Option<(u16, Zeroizing<Vec<u8>>)>;
+/// How long an answer about the sources counts while OBS gives no new one.
+const ANSWER: Duration = Duration::from_secs(15);
 struct Connection {
     ws: WebSocket<TcpStream>,
     sequence: u64,
@@ -24,6 +45,12 @@ trait Obs {
 
 const OFFLINE: &str = "OBS disconnected. Check Tools > WebSocket Server Settings in OBS.";
 const INVALID: &str = "Unexpected OBS reply. Use OBS with WebSocket 5.4 or newer.";
+const DECLINED: &str = "OBS declined";
+/// OBS declines everything while it changes scene collection. The connection
+/// is still good then.
+fn declined(e: &anyhow::Error) -> bool {
+    e.to_string().starts_with(DECLINED)
+}
 fn string<'a>(v: &'a Value, key: &str) -> Result<&'a str> {
     v[key].as_str().filter(|s| !s.is_empty()).context(INVALID)
 }
@@ -99,10 +126,233 @@ impl Obs for Connection {
         // OBS comments can include input settings and URLs.
         ensure!(
             d["requestStatus"]["result"] == true,
-            "OBS declined {request} (code {}). Check the active scene collection.",
+            "{DECLINED} {request} (code {}). Check the active scene collection.",
             d["requestStatus"]["code"].as_i64().unwrap_or_default()
         );
         Ok(d["responseData"].clone())
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Sample {
+    at: Instant,
+    bytes: u64,
+    dropped: u64,
+    frames: u64,
+}
+/// What OBS says about its stream, kept between polls: OBS restarts its
+/// counters on every reconnect and forgets a stream once it has stopped.
+#[derive(Default)]
+struct Watch {
+    started: Option<Instant>,
+    /// Length of a stream that has ended, until the next one starts.
+    ended: Option<u64>,
+    dropped: u64,
+    last: Option<Sample>,
+    /// The last 10 seconds on this connection.
+    recent: VecDeque<Sample>,
+}
+impl Watch {
+    fn report(&self, state: &str, now: Instant, kbps: Option<u64>) -> Value {
+        let seconds = self.started.map(|t| (now - t).as_secs()).or(self.ended);
+        json!({"state":state,"seconds":seconds.unwrap_or(0),"kbps":kbps,"dropped":self.dropped})
+    }
+    /// No answer from OBS. Only worth reporting if it was live.
+    fn silent(&self, now: Instant) -> Value {
+        if self.started.is_some() {
+            self.report("lost", now, None)
+        } else if self.ended.is_some() {
+            self.report("stopped", now, None)
+        } else {
+            Value::Null
+        }
+    }
+    fn update(&mut self, now: Instant, reply: &Value) -> Result<Value> {
+        let count = |key: &str| reply[key].as_u64().context(INVALID);
+        if !reply["outputActive"].as_bool().context(INVALID)? {
+            if let Some(start) = self.started.take() {
+                self.ended = Some((now - start).as_secs());
+            }
+            let state = if self.ended.is_some() {
+                "stopped"
+            } else {
+                "idle"
+            };
+            return Ok(self.report(state, now, None));
+        }
+        let sample = Sample {
+            at: now,
+            bytes: count("outputBytes")?,
+            dropped: count("outputSkippedFrames")?,
+            frames: count("outputTotalFrames")?,
+        };
+        if self.started.is_none() {
+            let before = Duration::from_millis(count("outputDuration")?);
+            *self = Self {
+                started: Some(now.checked_sub(before).unwrap_or(now)),
+                ..Self::default()
+            };
+        }
+        let before = self.last.replace(sample);
+        if before.is_some_and(|b| sample.bytes < b.bytes || sample.dropped < b.dropped) {
+            self.recent.clear();
+            self.dropped += sample.dropped;
+        } else {
+            self.dropped += sample.dropped - before.map_or(0, |b| b.dropped);
+        }
+        if reply["outputReconnecting"] == true {
+            self.recent.clear();
+            return Ok(self.report("reconnecting", now, None));
+        }
+        self.recent.push_back(sample);
+        while now - self.recent[0].at > Duration::from_secs(10) {
+            self.recent.pop_front();
+        }
+        let kbps = self
+            .recent
+            .iter()
+            .rev()
+            .find(|s| now - s.at >= Duration::from_secs(2))
+            .map(|s| (sample.bytes - s.bytes) * 8 / (now - s.at).as_millis() as u64);
+        let first = self.recent[0];
+        let lost = sample.dropped - first.dropped;
+        let state = if kbps == Some(0) && sample.bytes > 0 {
+            "stalled"
+        // One percent of the frames in the window. A stray frame stays quiet.
+        } else if lost > 0 && lost * 100 >= sample.frames.saturating_sub(first.frames) {
+            "dropping"
+        } else {
+            "live"
+        };
+        Ok(self.report(state, now, kbps))
+    }
+}
+impl Control {
+    /// `expected`: OBS opened a Stage page or tried to, so it is running.
+    fn stream(&mut self, expected: bool, saved: impl Fn() -> Saved) -> Value {
+        // Losing OBS mid-stream must not end the warnings for the rest of the set.
+        if self.socket.is_none()
+            && !self.left
+            && (self.watch.started.is_some() || expected)
+            && self.retry.is_none_or(|t| Instant::now() >= t)
+        {
+            let saved = saved();
+            self.retrying = saved.is_some();
+            self.socket =
+                saved.and_then(|(port, password)| Connection::connect(port, &password).ok());
+            self.retry = Some(Instant::now() + Duration::from_secs(5));
+        }
+        let reply = self
+            .socket
+            .as_mut()
+            .map(|obs| obs.call("GetStreamStatus", json!({})));
+        let now = Instant::now();
+        let report = match reply {
+            Some(Ok(reply)) => self.watch.update(now, &reply),
+            Some(Err(e)) if declined(&e) => return self.last.clone(),
+            Some(Err(e)) => Err(e),
+            None => Ok(self.watch.silent(now)),
+        };
+        self.last = report.unwrap_or_else(|_| {
+            self.socket = None;
+            self.retry = None;
+            self.retrying = saved().is_some();
+            self.found = None;
+            self.watch.silent(now)
+        });
+        if self.last["state"] == "lost" {
+            self.last["retrying"] = json!(self.retrying);
+        }
+        self.last.clone()
+    }
+    /// The stream report, and what `Judge` needs from OBS and the open pages.
+    fn numbers(
+        &mut self,
+        stage: Option<(Vec<Page>, bool)>,
+        saved: impl Fn() -> Saved,
+        known: impl Fn() -> Known,
+    ) -> (Value, Numbers) {
+        let server = stage.is_some();
+        let (pages, refused) = stage.unwrap_or_default();
+        let inside = pages.iter().filter(|p| p.obs).count();
+        let stream = self.stream(inside > 0 || refused, saved);
+        // Pages in OBS say so themselves.
+        let recording = pages.iter().all(|p| p.recording.is_none());
+        let obs = self.placed(inside, recording, known);
+        let numbers = Numbers {
+            server,
+            pages,
+            refused,
+            obs,
+            stream: stream["state"].as_str().unwrap_or_default().into(),
+            ..Numbers::default()
+        };
+        (stream, numbers)
+    }
+    /// Where Selecta's browser sources are in OBS, or nothing while
+    /// disconnected. Addresses are compared here and never leave.
+    fn placed(
+        &mut self,
+        pages: usize,
+        recording: bool,
+        known: impl Fn() -> Known,
+    ) -> Option<Placed> {
+        let now = Instant::now();
+        // Twice if the source is gone or another collection is open.
+        for _ in 0..2 {
+            let obs = self.socket.as_mut()?;
+            // A page that opened or closed often means a changed source.
+            let stale = self
+                .listed
+                .is_none_or(|(at, n)| n != pages || now - at > Duration::from_secs(30));
+            let result = if stale {
+                list_sources(obs, &known()).map(|sources| {
+                    self.sources = sources;
+                    self.listed = Some((now, pages));
+                })
+            } else {
+                Ok(())
+            }
+            .and_then(|()| place(obs, &self.sources, recording));
+            match result {
+                Ok(found) => {
+                    self.found = Some((now, found));
+                    break;
+                }
+                // Busy, as while it changes collection. Repeat the last answer.
+                Err(e) if declined(&e) => {
+                    self.listed = None;
+                    if stale {
+                        break;
+                    }
+                }
+                Err(_) => {
+                    self.socket = None;
+                    self.retry = None;
+                    self.found = None;
+                }
+            }
+        }
+        // OBS that keeps refusing is not still showing what it showed.
+        self.found.take_if(|(at, _)| now - *at > ANSWER);
+        self.found.as_ref().map(|(_, found)| found.clone())
+    }
+    /// The open scene collection, or nothing while disconnected.
+    fn collection(&mut self) -> Result<Option<String>> {
+        let Some(obs) = self.socket.as_mut() else {
+            return Ok(None);
+        };
+        match collection(obs) {
+            Ok(name) => self.name = Some(name),
+            Err(e) if declined(&e) && self.name.is_some() => {}
+            Err(e) => {
+                if !declined(&e) {
+                    self.socket = None;
+                }
+                return Err(e);
+            }
+        }
+        Ok(self.name.clone())
     }
 }
 
@@ -196,6 +446,21 @@ impl Profile {
         }
         serde_json::from_slice(&fs::read(path)?)
             .map_err(|_| anyhow!("Cannot read the saved OBS setup."))
+    }
+    /// The browser sources Selecta made, in every collection.
+    fn browsers(&self) -> Vec<(String, Venue)> {
+        self.collections
+            .values()
+            .flatten()
+            .filter_map(|(name, id)| {
+                let of = |key: &str| {
+                    venue(&json!({"venue":key}))
+                        .is_ok_and(|(scene, ..)| browser_name(scene) == *name)
+                };
+                let i = visuals_status::VENUES.iter().position(|key| of(key))?;
+                Some((id.clone(), Some(i)))
+            })
+            .collect()
     }
     fn save(&self, root: &Path) -> Result<()> {
         let mut temp = tempfile::NamedTempFile::new_in(root)?;
@@ -305,17 +570,160 @@ fn refresh_stage(obs: &mut impl Obs, profile: &Profile, base: &str) -> Result<()
     Ok(())
 }
 
+/// The Stage address now, and the browser sources Selecta made.
+type Known = (String, Vec<(String, Venue)>);
+/// `http://127.0.0.1:<port>/<token>/`, whatever the port and token.
+fn stage_shaped(url: &str) -> bool {
+    url.strip_prefix("http://127.0.0.1:")
+        .and_then(|s| s.split_once('/'))
+        .is_some_and(|(port, rest)| {
+            port.parse::<u16>().is_ok()
+                && rest.as_bytes().get(32) == Some(&b'/')
+                && rest.as_bytes()[..32].iter().all(u8::is_ascii_hexdigit)
+        })
+}
+fn list_sources(obs: &mut impl Obs, (base, made): &Known) -> Result<Vec<(String, Source)>> {
+    let list = obs.call("GetInputList", json!({"inputKind":"browser_source"}))?;
+    let mut sources = vec![];
+    for row in list["inputs"].as_array().context(INVALID)? {
+        let id = string(row, "inputUuid")?;
+        let settings = obs.call("GetInputSettings", json!({"inputUuid":id}))?;
+        let settings = &settings["inputSettings"];
+        let Some(url) = settings["url"].as_str() else {
+            continue;
+        };
+        if settings["is_local_file"] == true {
+            continue;
+        }
+        let query = url.split_once('?').map_or("", |(_, q)| q);
+        let venue = if !base.is_empty() && url.starts_with(base) {
+            // A rehearsal draws by itself and never asks Selecta.
+            if visuals_status::field_of(query, "demo") == Some("1") {
+                continue;
+            }
+            Some((visuals_status::venue(query), true))
+        } else {
+            made.iter()
+                .find(|(mine, _)| mine == id && stage_shaped(url))
+                .map(|(_, venue)| (*venue, false))
+        };
+        if let Some((venue, current)) = venue {
+            sources.push((
+                id.into(),
+                Source {
+                    venue,
+                    current,
+                    ..Source::default()
+                },
+            ));
+        }
+    }
+    Ok(sources)
+}
+fn place(obs: &mut impl Obs, sources: &[(String, Source)], recording: bool) -> Result<Placed> {
+    let mut found = Placed::default();
+    for (id, source) in sources {
+        let reply = obs.call("GetSourceActive", json!({"sourceUuid":id}))?;
+        found.sources.push(Source {
+            active: reply["videoActive"].as_bool().context(INVALID)?,
+            showing: reply["videoShowing"].as_bool().context(INVALID)?,
+            ..*source
+        });
+    }
+    if found.sources.iter().any(|s| s.active) {
+        if recording {
+            found.recording = obs.call("GetRecordStatus", json!({}))?["outputActive"] == true;
+        }
+    } else if !sources.is_empty() {
+        let scene = obs.call("GetCurrentProgramScene", json!({}))?;
+        let inside = scene_sources(obs, string(&scene, "sceneUuid")?)?;
+        for ((id, _), source) in sources.iter().zip(&mut found.sources) {
+            source.hidden = inside.contains(id);
+        }
+    }
+    Ok(found)
+}
+/// Everything in a scene, in its groups and in the scenes inside it.
+fn scene_sources(obs: &mut impl Obs, scene: &str) -> Result<Vec<String>> {
+    let mut found = vec![];
+    let mut open = vec![(scene.to_owned(), false)];
+    let mut next = 0;
+    // ponytail: 20 scenes and groups at most. More only loses a hint.
+    while next < open.len().min(20) {
+        let (id, group) = open[next].clone();
+        next += 1;
+        let request = if group {
+            "GetGroupSceneItemList"
+        } else {
+            "GetSceneItemList"
+        };
+        let list = obs.call(request, json!({"sceneUuid":id}))?;
+        for item in list["sceneItems"].as_array().context(INVALID)? {
+            let id = string(item, "sourceUuid")?.to_owned();
+            let group = item["isGroup"] == true;
+            if (group || item["sourceType"] == "OBS_SOURCE_TYPE_SCENE")
+                && open.iter().all(|(seen, _)| *seen != id)
+            {
+                open.push((id.clone(), group));
+            }
+            found.push(id);
+        }
+    }
+    Ok(found)
+}
+
 impl Desk {
+    /// The stream, and whether the visuals are on screen. The window asks for
+    /// this, so there is one conversation with OBS.
+    fn watch_visuals(&self, state: &mut Control) -> Value {
+        let stage = self.stage.lock().as_ref().map(stage::Link::pages);
+        let known = || {
+            let base = fs::read(self.root.join("stage-local.json"))
+                .ok()
+                .and_then(|data| serde_json::from_slice::<(u16, String)>(&data).ok())
+                .map(|(port, token)| format!("http://127.0.0.1:{port}/{token}/"))
+                .unwrap_or_default();
+            let made = Profile::load(&self.root).map_or(vec![], |p| p.browsers());
+            (base, made)
+        };
+        let (stream, mut numbers) = state.numbers(stage, || self.saved_obs(), known);
+        if let Some(shows) = self.visuals.shows() {
+            numbers.shows = visuals_status::VENUES.map(|v| shows[v]["revision"].as_u64());
+        }
+        let at = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as u64);
+        let status = self
+            .visuals_status
+            .lock()
+            .judge(&numbers, Instant::now(), at);
+        json!({"stream":stream,"visuals":status})
+    }
+    fn saved_obs(&self) -> Saved {
+        let profile = Profile::load(&self.root).ok().filter(|p| p.reconnect)?;
+        Some((profile.port?, credential::read(&self.root).ok()?))
+    }
     pub(super) fn obs_control(&self, v: &Value) -> Result<Value> {
         ensure!(
             crate::flags::on(crate::flags::Flag::Stage),
             "Stage is unavailable."
         );
         let mut state = self.obs_control.lock();
+        if v["action"] == "stream" {
+            return Ok(state.stream(false, || self.saved_obs()));
+        }
+        if v["action"] == "watch" {
+            return Ok(self.watch_visuals(&mut state));
+        }
         let root = &self.root;
         let mut profile = Profile::load(root)?;
         match string(v, "action")? {
-            "disconnect" => state.socket = None,
+            "disconnect" => {
+                *state = Control {
+                    left: true,
+                    ..Control::default()
+                }
+            }
             "forget" => {
                 profile.port = None;
                 profile.reconnect = false;
@@ -355,6 +763,10 @@ impl Desk {
                     profile.save(root)?;
                 }
                 state.socket = Some(socket);
+                state.name = None;
+                state.left = false;
+                state.listed = None;
+                state.found = None;
             }
             "status" => {}
             "refreshStage" => {
@@ -377,7 +789,14 @@ impl Desk {
                         &format!("?live={}", string(v, "venue")?),
                     )?;
                 }
+                state.listed = None;
                 return setup(state.socket.as_mut().context(OFFLINE)?, root, v);
+            }
+            "captures" => {
+                return match state.socket.as_mut() {
+                    Some(obs) => Ok(json!(captures(obs)?)),
+                    None => Ok(json!([])),
+                };
             }
             "preview" => {
                 let obs = state.socket.as_mut().context(OFFLINE)?;
@@ -393,17 +812,7 @@ impl Desk {
             }
             _ => bail!("Unknown OBS action."),
         }
-        let current = if let Some(obs) = state.socket.as_mut() {
-            match collection(obs) {
-                Ok(name) => Some(name),
-                Err(e) => {
-                    state.socket = None;
-                    return Err(e);
-                }
-            }
-        } else {
-            None
-        };
+        let current = state.collection()?;
         let restore = current
             .as_ref()
             .filter(|_| v["action"] == "startup" && profile.reconnect)
@@ -412,6 +821,38 @@ impl Desk {
             json!({"collection":current,"remember":profile.port.is_some(),"port":profile.port.unwrap_or(4455),"reconnect":profile.reconnect,"restoreStage":restore}),
         )
     }
+}
+
+/// Sources in OBS that can hear voice chat: the whole computer, or one app
+/// when that app is Selecta. Muted ones cannot.
+fn captures(obs: &mut impl Obs) -> Result<Vec<String>> {
+    let list = obs.call("GetInputList", json!({}))?;
+    let mut found = vec![];
+    for row in list["inputs"].as_array().context(INVALID)? {
+        let kind = row["inputKind"].as_str().unwrap_or_default();
+        if matches!(
+            kind,
+            "wasapi_output_capture" | "wasapi_process_output_capture"
+        ) {
+            let uuid = string(row, "inputUuid")?;
+            if kind == "wasapi_process_output_capture" {
+                // "Title:Class:App.exe". OBS escapes any colon in a name.
+                let set = obs.call("GetInputSettings", json!({"inputUuid": uuid}))?;
+                let window = set["inputSettings"]["window"].as_str().unwrap_or_default();
+                let app = window.rsplit(':').next().unwrap_or_default();
+                let app = app.to_ascii_lowercase();
+                // Selecta's own window, or the browser part that plays voices.
+                if !app.starts_with("selecta") && app != "msedgewebview2.exe" {
+                    continue;
+                }
+            }
+            let mute = obs.call("GetInputMute", json!({"inputUuid": uuid}))?;
+            if mute["inputMuted"] != true {
+                found.push(string(row, "inputName")?.to_owned());
+            }
+        }
+    }
+    Ok(found)
 }
 
 struct SourceSpec {
@@ -736,9 +1177,39 @@ mod tests {
                     assert_eq!(d["sceneItemTransform"]["boundsWidth"], 1280);
                     json!({})
                 }
+                "GetInputMute" => json!({"inputMuted": d["inputUuid"] == "muted"}),
                 _ => panic!("Unexpected OBS command {request}"),
             })
         }
+    }
+    #[test]
+    fn only_unmuted_computer_audio_can_hear_voice_chat() -> Result<()> {
+        let input = |name: &str, kind: &str, id: &str| json!({"inputName": name, "inputKind": kind, "inputUuid": id});
+        let mut obs = Mock {
+            inputs: vec![
+                input("Desktop Audio", "wasapi_output_capture", "a"),
+                input("Desktop Audio 2", "wasapi_output_capture", "muted"),
+                input("Discord", "wasapi_process_output_capture", "other app"),
+                input("Unset", "wasapi_process_output_capture", "no app"),
+                input("DJ app", "wasapi_process_output_capture", "this app"),
+                input("Mic", "wasapi_input_capture", "c"),
+                input("Selecta", "ffmpeg_source", "d"),
+            ],
+            ..Default::default()
+        };
+        for (id, window) in [
+            (
+                "other app",
+                "Selecta - Discord:Chrome_WidgetWin_1:Discord.exe",
+            ),
+            ("no app", ""),
+            ("this app", "Selecta:Tauri Window:Selecta.exe"),
+        ] {
+            obs.settings.insert(id.into(), json!({"window": window}));
+        }
+        assert_eq!(captures(&mut obs)?, ["Desktop Audio", "DJ app"]);
+        assert!(obs.writes.is_empty());
+        Ok(())
     }
     fn request() -> Value {
         json!({"venue":"orbit","collection":"Rehearsal","stage":"http://127.0.0.1:5555/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/?live=orbit","audio":"http://127.0.0.1:5556/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/master.wav"})
@@ -782,6 +1253,506 @@ mod tests {
             refresh_stage(&mut obs, &profile, base)?;
             assert!(obs.writes.is_empty());
         }
+        Ok(())
+    }
+    fn stream(bytes: u64, dropped: u64, total: u64) -> Value {
+        json!({"outputActive":true,"outputReconnecting":false,"outputDuration":60_000,
+            "outputBytes":bytes,"outputSkippedFrames":dropped,"outputTotalFrames":total})
+    }
+    #[test]
+    fn stream_reports_time_bitrate_and_a_drop_warning_that_clears() -> Result<()> {
+        let start = Instant::now();
+        let at = |s: u64| start + Duration::from_secs(s);
+        let mut w = Watch::default();
+        assert_eq!(
+            w.update(start, &json!({"outputActive":false}))?["state"],
+            "idle"
+        );
+        // Found already running: OBS supplies the time and drops so far.
+        assert_eq!(
+            w.update(start, &stream(1_000_000, 5, 1800))?,
+            json!({"state":"live","seconds":60,"kbps":null,"dropped":5})
+        );
+        // 437,500 bytes a second is 3,500 kbit/s. One lost frame in 60 is over 1%.
+        w.update(at(1), &stream(1_437_500, 5, 1830))?;
+        assert_eq!(
+            w.update(at(2), &stream(1_875_000, 6, 1860))?,
+            json!({"state":"dropping","seconds":62,"kbps":3500,"dropped":6})
+        );
+        for s in 3..=13 {
+            w.update(at(s), &stream(1_000_000 + 437_500 * s, 6, 1800 + 30 * s))?;
+        }
+        let clear = w.update(at(14), &stream(7_125_000, 6, 2220))?;
+        assert_eq!(clear["state"], "live");
+        assert_eq!(clear["dropped"], 6);
+        // Below 1% stays quiet, but is still counted.
+        let few = w.update(at(15), &stream(7_562_500, 8, 2250))?;
+        assert_eq!(
+            (&few["state"], &few["dropped"]),
+            (&json!("live"), &json!(8))
+        );
+        // No bytes for two seconds while OBS still says it is live.
+        w.update(at(16), &stream(7_562_500, 8, 2280))?;
+        assert_eq!(
+            w.update(at(17), &stream(7_562_500, 8, 2310))?["state"],
+            "stalled"
+        );
+        Ok(())
+    }
+    #[test]
+    fn reconnect_keeps_the_totals_and_a_stop_stays_reported_until_live_again() -> Result<()> {
+        let start = Instant::now();
+        let at = |s: u64| start + Duration::from_secs(s);
+        let mut w = Watch::default();
+        w.update(start, &stream(9_000_000, 5, 1800))?;
+        let mut retry = stream(9_000_000, 5, 1800);
+        retry["outputReconnecting"] = json!(true);
+        assert_eq!(w.update(at(4), &retry)?["state"], "reconnecting");
+        // OBS starts its counters again on the new connection.
+        assert_eq!(
+            w.update(at(8), &stream(100_000, 2, 30))?,
+            json!({"state":"live","seconds":68,"kbps":null,"dropped":7})
+        );
+        let off = json!({"outputActive":false});
+        assert_eq!(
+            w.update(at(10), &off)?,
+            json!({"state":"stopped","seconds":70,"kbps":null,"dropped":7})
+        );
+        assert_eq!(w.update(at(60), &off)?["seconds"], 70);
+        let again = w.update(at(61), &stream(0, 0, 0))?;
+        assert_eq!(
+            (&again["state"], &again["dropped"]),
+            (&json!("live"), &json!(0))
+        );
+        // A stream delay sends nothing at first. That is not a fault.
+        w.update(at(63), &stream(0, 0, 60))?;
+        assert_eq!(w.update(at(65), &stream(0, 0, 120))?["state"], "live");
+        assert!(w.update(at(66), &json!({})).is_err());
+        Ok(())
+    }
+    /// A local OBS that answers one request per reply, then closes.
+    fn fake_obs(replies: Vec<Value>) -> (u16, std::thread::JoinHandle<()>) {
+        let server = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = server.local_addr().unwrap().port();
+        let peer = std::thread::spawn(move || {
+            let mut socket = tungstenite::accept(server.accept().unwrap().0).unwrap();
+            let mut say = |v: Value| socket.send(Message::text(v.to_string())).unwrap();
+            say(json!({"op":0,"d":{"authentication":{"salt":"s","challenge":"c"}}}));
+            say(json!({"op":2,"d":{}}));
+            socket.read().unwrap();
+            for reply in replies {
+                let text = socket.read().unwrap().into_text().unwrap();
+                let d = serde_json::from_str::<Value>(&text).unwrap()["d"].clone();
+                // The service settings contain the stream key. Never ask for them.
+                let asked = if reply["currentSceneCollectionName"].is_string() {
+                    "GetSceneCollectionList"
+                } else {
+                    "GetStreamStatus"
+                };
+                assert!(reply.is_null() || d["requestType"] == asked);
+                let ok = !reply.is_null();
+                socket.send(Message::text(json!({"op":7,"d":{"requestId":d["requestId"],"requestType":d["requestType"],
+                    "requestStatus":{"result":ok,"code":if ok {100} else {207}},"responseData":reply}}).to_string())).unwrap();
+            }
+        });
+        (port, peer)
+    }
+    /// A small OBS that stays up, with scenes, sources and a stream.
+    #[derive(Default)]
+    struct World {
+        /// Browser sources: id, address, on program.
+        sources: Vec<(&'static str, String, bool)>,
+        /// Scenes and groups: id, items.
+        scenes: HashMap<&'static str, Vec<Value>>,
+        program: &'static str,
+        stream: Value,
+        busy: bool,
+        closed: bool,
+    }
+    impl World {
+        fn answer(&self, request: &str, d: &Value) -> Option<Value> {
+            if self.busy {
+                return None;
+            }
+            let source = || {
+                let id = d["sourceUuid"].as_str().or(d["inputUuid"].as_str())?;
+                self.sources.iter().find(|s| s.0 == id)
+            };
+            Some(match request {
+                "GetStreamStatus" => self.stream.clone(),
+                "GetInputList" => {
+                    json!({"inputs":self.sources.iter().map(|s| json!({"inputUuid":s.0,"inputKind":"browser_source"})).collect::<Vec<_>>()})
+                }
+                "GetInputSettings" => json!({"inputSettings":{"url":source()?.1}}),
+                "GetSourceActive" => {
+                    let on = source()?.2;
+                    json!({"videoActive":on,"videoShowing":on})
+                }
+                "GetCurrentProgramScene" => json!({"sceneUuid":self.program}),
+                "GetSceneItemList" | "GetGroupSceneItemList" => {
+                    json!({"sceneItems":self.scenes.get(d["sceneUuid"].as_str()?)?})
+                }
+                "GetRecordStatus" => json!({"outputActive":false}),
+                _ => panic!("Selecta must only look: {request}"),
+            })
+        }
+    }
+    fn open_obs(world: &Arc<Mutex<World>>) -> (u16, std::thread::JoinHandle<()>) {
+        let server = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = server.local_addr().unwrap().port();
+        world.lock().closed = false;
+        let world = world.clone();
+        let task = std::thread::spawn(move || {
+            let stream = server.accept().unwrap().0;
+            let mut socket = tungstenite::accept(stream).unwrap();
+            let mut say = |v: Value| socket.send(Message::text(v.to_string())).unwrap();
+            say(json!({"op":0,"d":{"authentication":{"salt":"s","challenge":"c"}}}));
+            say(json!({"op":2,"d":{}}));
+            socket.read().unwrap();
+            socket
+                .get_ref()
+                .set_read_timeout(Some(Duration::from_millis(20)))
+                .unwrap();
+            loop {
+                if world.lock().closed {
+                    return;
+                }
+                let text = match socket.read() {
+                    Ok(m) => m.into_text().unwrap(),
+                    Err(tungstenite::Error::Io(_)) => continue,
+                    Err(_) => return,
+                };
+                let d = serde_json::from_str::<Value>(&text).unwrap()["d"].clone();
+                let reply = world
+                    .lock()
+                    .answer(d["requestType"].as_str().unwrap(), &d["requestData"]);
+                socket.send(Message::text(json!({"op":7,"d":{"requestId":d["requestId"],"requestType":d["requestType"],
+                    "requestStatus":{"result":reply.is_some(),"code":if reply.is_some() {100} else {600}},"responseData":reply}}).to_string())).unwrap();
+            }
+        });
+        (port, task)
+    }
+    /// A Stage page in OBS, down to its sockets.
+    struct Tab {
+        base: url::Url,
+        stop: Arc<std::sync::atomic::AtomicBool>,
+        task: Option<std::thread::JoinHandle<()>>,
+    }
+    impl Tab {
+        fn ask(base: &url::Url, path: &str) -> TcpStream {
+            use std::io::Write;
+            let host = format!("127.0.0.1:{}", base.port().unwrap());
+            let mut socket = TcpStream::connect(&host).unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_millis(500)))
+                .unwrap();
+            let path = format!("{}{path}", base.path());
+            write!(socket, "GET {path} HTTP/1.1\r\nHost: {host}\r\n\r\n").unwrap();
+            socket
+        }
+        fn open(base: &url::Url) -> Self {
+            use std::io::Read;
+            let mut events = Self::ask(base, "state?page=00000000000000aa&host=obs&live=orbit");
+            let mut buf = [0; 65536];
+            assert!(events.read(&mut buf).unwrap() > 0);
+            let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let seen = stop.clone();
+            Self {
+                base: base.clone(),
+                stop,
+                task: Some(std::thread::spawn(move || {
+                    while !seen.load(Ordering::Acquire) && events.read(&mut buf).is_ok() {}
+                })),
+            }
+        }
+        fn report(&self, rest: &str) {
+            use std::io::Read;
+            let mut reply = String::new();
+            let path = format!("seen?page=00000000000000aa&picture=scene&take=1&{rest}");
+            let _ = Self::ask(&self.base, &path).read_to_string(&mut reply);
+            assert!(reply.contains("204"), "{reply}");
+        }
+    }
+    impl Drop for Tab {
+        fn drop(&mut self) {
+            self.stop.store(true, Ordering::Release);
+            let _ = self.task.take().unwrap().join();
+        }
+    }
+    #[test]
+    fn the_title_bar_follows_obs_and_the_page_through_a_whole_night() -> Result<()> {
+        use visuals_status::{Judge, Kind, State, Status};
+        let dir = tempfile::tempdir()?;
+        let (_desk, link) = stage::for_test(dir.path());
+        let base = url::Url::parse(link.addr())?;
+        let ours = format!("{base}?live=orbit&build=1");
+        let world = Arc::new(Mutex::new(World {
+            sources: vec![
+                ("orbit", ours.clone(), true),
+                ("chat", "https://example.com/chat".into(), true),
+                ("demo", format!("{base}?live=orbit&demo=1"), true),
+            ],
+            scenes: HashMap::from([
+                ("stage", vec![json!({"sourceUuid":"orbit"})]),
+                ("camera", vec![json!({"sourceUuid":"webcam"})]),
+            ]),
+            program: "stage",
+            stream: json!({"outputActive":false}),
+            ..World::default()
+        }));
+        let (mut port, mut peer) = open_obs(&world);
+        let mut control = Control::default();
+        let mut judge = Judge::default();
+        // The rules run on a made-up clock, so waits cost nothing here.
+        let mut now = Instant::now();
+        let mut poll = |control: &mut Control, port: u16, secs: u64, painting: bool| -> Status {
+            let mut last = Status::default();
+            for _ in 0..secs {
+                now += Duration::from_secs(1);
+                control.retry = None;
+                let saved = || Some((port, Zeroizing::new(b"demo".to_vec())));
+                let known = || (base.to_string(), vec![("orbit".to_owned(), Some(1))]);
+                let (stream, mut n) = control.numbers(Some(link.pages()), saved, known);
+                n.shows[1] = Some(1);
+                if painting {
+                    n.pages.iter_mut().for_each(|p| p.painted = now);
+                }
+                last = judge.judge(&n, now, 0);
+                let said = json!([stream, last]).to_string();
+                assert!(
+                    !said.contains("http") && !said.contains(base.path()),
+                    "{said}"
+                );
+            }
+            last
+        };
+        // Selecta is alone. A page opening in OBS makes it connect by itself.
+        assert_eq!(poll(&mut control, port, 1, true).state, State::Ready);
+        assert!(control.socket.is_none());
+        let on = "paints=60&visible=1&active=1&streaming=0&recording=0";
+        let mut tab = Tab::open(&base);
+        assert_eq!(poll(&mut control, port, 1, true).state, State::Ready);
+        tab.report(on);
+        assert_eq!(poll(&mut control, port, 1, true).state, State::InObs);
+        assert!(control.socket.is_some());
+        world.lock().stream = stream(1000, 0, 30);
+        assert_eq!(poll(&mut control, port, 1, true).state, State::OnAir);
+
+        // Nothing is called a fault in the first seconds.
+        poll(&mut control, port, 20, true);
+
+        // Another scene, and back.
+        {
+            let mut w = world.lock();
+            w.program = "camera";
+            w.sources[0].2 = false;
+        }
+        tab.report("paints=0&visible=0&active=0&streaming=1&recording=0");
+        let away = poll(&mut control, port, 3, true);
+        assert_eq!((away.state, away.kind), (State::Ready, None));
+        assert_eq!(away.text, "Another scene is live in OBS.");
+        {
+            let mut w = world.lock();
+            w.program = "stage";
+            w.sources[0].2 = true;
+        }
+        tab.report(on);
+        assert_eq!(poll(&mut control, port, 1, true).state, State::OnAir);
+
+        // Hidden inside a group in a scene inside the live scene.
+        {
+            let mut w = world.lock();
+            w.program = "outer";
+            w.sources[0].2 = false;
+            w.scenes.insert(
+                "outer",
+                vec![json!({"sourceUuid":"inner","sourceType":"OBS_SOURCE_TYPE_SCENE","isGroup":null})],
+            );
+            w.scenes.insert(
+                "inner",
+                vec![json!({"sourceUuid":"group","sourceType":"OBS_SOURCE_TYPE_SCENE","isGroup":true})],
+            );
+            w.scenes.insert(
+                "group",
+                vec![json!({"sourceUuid":"orbit","sourceType":"OBS_SOURCE_TYPE_INPUT"})],
+            );
+        }
+        tab.report("paints=0&visible=0&active=0&streaming=1&recording=0");
+        let hidden = poll(&mut control, port, 7, true);
+        assert_eq!((hidden.kind, hidden.serious), (Some(Kind::Hidden), false));
+        world.lock().sources[0].2 = true;
+        tab.report(on);
+        assert_eq!(poll(&mut control, port, 3, true).state, State::OnAir);
+
+        // The page freezes. A refresh in OBS brings a new one.
+        std::thread::sleep(Duration::from_millis(5));
+        let frozen = poll(&mut control, port, 20, false);
+        assert_eq!((frozen.kind, frozen.serious), (Some(Kind::Frozen), true));
+        drop(tab);
+        while link.pages().0.iter().any(|p| p.obs) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(poll(&mut control, port, 1, true).kind, Some(Kind::NoPage));
+        tab = Tab::open(&base);
+        tab.report(on);
+        assert_eq!(poll(&mut control, port, 3, true).state, State::OnAir);
+
+        // OBS answers nothing while it changes collection.
+        world.lock().busy = true;
+        assert_eq!(poll(&mut control, port, 10, true).state, State::OnAir);
+        // It can't go on repeating that. The page has not said where it is.
+        control.found.as_mut().unwrap().0 -= ANSWER;
+        tab.report("paints=60");
+        let refusing = poll(&mut control, port, 3, true);
+        assert_eq!(refusing.state, State::Ready, "{refusing:?}");
+        world.lock().busy = false;
+        tab.report(on);
+        assert_eq!(poll(&mut control, port, 1, true).state, State::OnAir);
+
+        // The source still has an address from before.
+        drop(tab);
+        world.lock().sources[0].1 =
+            format!("http://127.0.0.1:1234/{}/?live=orbit", "ab".repeat(16));
+        let gone = |link: &stage::Link| {
+            while !link.pages().0.is_empty() {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+        gone(&link);
+        let address = poll(&mut control, port, 6, true);
+        assert_eq!((address.kind, address.serious), (Some(Kind::Address), true));
+
+        // Deleted in OBS.
+        world.lock().sources.remove(0);
+        let deleted = poll(&mut control, port, 3, true);
+        assert_eq!(deleted.state, State::Ready);
+        assert_eq!(deleted.text, "Not in OBS yet. Press Add to OBS.");
+        world.lock().sources.push(("orbit", ours, true));
+        tab = Tab::open(&base);
+        tab.report(on);
+        assert_eq!(poll(&mut control, port, 3, true).state, State::OnAir);
+
+        // OBS goes away mid-stream, and comes back by itself.
+        world.lock().closed = true;
+        peer.join().unwrap();
+        drop(tab);
+        gone(&link);
+        let lost = poll(&mut control, 1, 6, true);
+        assert_eq!((lost.kind, lost.serious), (Some(Kind::Lost), true));
+        (port, peer) = open_obs(&world);
+        tab = Tab::open(&base);
+        tab.report(on);
+        assert_eq!(poll(&mut control, port, 3, true).state, State::OnAir);
+
+        // The stream stops, then OBS closes. That is a normal end.
+        world.lock().stream = json!({"outputActive":false});
+        assert_eq!(poll(&mut control, port, 1, true).state, State::InObs);
+        world.lock().closed = true;
+        peer.join().unwrap();
+        drop(tab);
+        gone(&link);
+        let closed = poll(&mut control, 1, 30, true);
+        assert_eq!(closed.state, State::Ready);
+        assert_eq!(closed.text, "OBS is closed or not connected.");
+        Ok(())
+    }
+    #[test]
+    fn after_disconnect_only_the_dj_connects_again() {
+        let mut control = Control {
+            left: true,
+            ..Default::default()
+        };
+        control.stream(true, || panic!("the DJ disconnected"));
+        control.left = false;
+        let asked = std::cell::Cell::new(false);
+        control.stream(true, || {
+            asked.set(true);
+            None
+        });
+        assert!(asked.get());
+    }
+    #[test]
+    fn a_busy_obs_repeats_its_last_answer_and_keeps_its_connection() -> Result<()> {
+        let named = json!({"currentSceneCollectionName":"Rehearsal"});
+        let (port, peer) = fake_obs(vec![
+            stream(1000, 0, 30),
+            Value::Null,
+            named,
+            Value::Null,
+            stream(2000, 0, 60),
+        ]);
+        let mut control = Control {
+            socket: Some(Connection::connect(port, b"demo")?),
+            ..Default::default()
+        };
+        let live = control.stream(false, || None);
+        assert_eq!(live["state"], "live");
+        assert_eq!(control.stream(false, || None), live);
+        // The OBS page asks for the collection on the same connection.
+        assert_eq!(control.collection()?.as_deref(), Some("Rehearsal"));
+        assert_eq!(control.collection()?.as_deref(), Some("Rehearsal"));
+        assert_eq!(control.stream(false, || None)["state"], "live");
+        peer.join().unwrap();
+        assert!(control.collection().is_err());
+        assert!(control.socket.is_none());
+        Ok(())
+    }
+    #[test]
+    fn a_lost_connection_is_retried_while_live_if_the_password_is_saved() -> Result<()> {
+        let (port, peer) = fake_obs(vec![stream(1000, 0, 30)]);
+        let mut control = Control {
+            socket: Some(Connection::connect(port, b"demo")?),
+            ..Default::default()
+        };
+        control.stream(false, || None);
+        peer.join().unwrap();
+        let (port, peer) = fake_obs(vec![stream(2000, 0, 60), json!({"outputActive":false})]);
+        let saved = || Some((port, Zeroizing::new(b"demo".to_vec())));
+        let lost = control.stream(false, saved);
+        assert_eq!(
+            (&lost["state"], &lost["retrying"]),
+            (&json!("lost"), &json!(true))
+        );
+        assert_eq!(control.stream(false, saved)["state"], "live");
+        assert_eq!(control.stream(false, saved)["state"], "stopped");
+        peer.join().unwrap();
+        assert_eq!(control.stream(false, saved)["state"], "stopped");
+        // A stream that ended needs no retry, and tries are five seconds apart.
+        control.stream(false, || panic!("not live"));
+        control.watch.started = Some(Instant::now());
+        assert_eq!(control.stream(false, || None)["retrying"], false);
+        assert_eq!(
+            control.stream(false, || panic!("too soon"))["state"],
+            "lost"
+        );
+        control.retry = Some(Instant::now());
+        let asked = std::cell::Cell::new(false);
+        control.stream(false, || {
+            asked.set(true);
+            None
+        });
+        assert!(asked.get());
+        Ok(())
+    }
+    #[test]
+    fn losing_obs_while_live_is_reported() -> Result<()> {
+        assert_eq!(Control::default().stream(false, || None), Value::Null);
+        let (port, peer) = fake_obs(vec![stream(1000, 0, 30)]);
+        let mut control = Control {
+            socket: Some(Connection::connect(port, b"demo")?),
+            ..Default::default()
+        };
+        assert_eq!(control.stream(false, || None)["state"], "live");
+        peer.join().unwrap();
+        assert_eq!(control.stream(false, || None)["state"], "lost");
+        assert!(control.socket.is_none());
+        assert_eq!(control.stream(false, || None)["state"], "lost");
+        // Back again after the stream ended.
+        let (port, peer) = fake_obs(vec![json!({"outputActive":false})]);
+        control.socket = Some(Connection::connect(port, b"demo")?);
+        assert_eq!(control.stream(false, || None)["state"], "stopped");
+        peer.join().unwrap();
+        assert_eq!(control.stream(false, || None)["state"], "stopped");
         Ok(())
     }
     #[test]

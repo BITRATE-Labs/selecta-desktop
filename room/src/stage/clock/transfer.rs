@@ -10,12 +10,17 @@ pub(super) struct Slot {
     pub source: Actor,
     pub spec: Option<Spec>,
     pages: Vec<Option<Page>>,
+    /// When each page came from the supplier, and how long that took.
+    pub(super) came: HashMap<usize, (u64, u64)>,
     backing: Option<Arc<Clip>>,
     pub(super) used: Vec<bool>,
     pub failed: bool,
     pub opened: u64,
     pub ready_since: Option<u64>,
     pub selected: bool,
+    /// A second supplier took over halfway. No one decode is sure to match
+    /// every page.
+    mixed: bool,
 }
 impl Slot {
     pub fn new(card: Card, source: Actor, opened: u64, selected: bool) -> Self {
@@ -24,18 +29,20 @@ impl Slot {
             source,
             spec: None,
             pages: vec![],
+            came: HashMap::new(),
             backing: None,
             used: vec![],
             failed: false,
             opened,
             ready_since: None,
             selected,
+            mixed: false,
         }
     }
-    fn loaded(&self, i: usize) -> bool {
+    pub(super) fn loaded(&self, i: usize) -> bool {
         self.pages.get(i).is_some_and(Option::is_some)
     }
-    fn range(&self, at: usize) -> std::ops::Range<usize> {
+    pub(super) fn range(&self, at: usize) -> std::ops::Range<usize> {
         media::around(self.card.frames, at, media::LOOKBACK, media::LEAD)
     }
 }
@@ -44,6 +51,8 @@ pub(super) struct Need {
     pub key: Key,
     pub page: usize,
     urgent: bool,
+    /// The room does not wait for it: it may wait for late timing.
+    spare: bool,
 }
 
 // Keep reporting accurate totals even when adversarially fragmented input
@@ -94,7 +103,7 @@ fn spare_period(listeners: usize) -> u64 {
 }
 // Keep half the credits free for a jump, a loop or a different edit. Allow
 // several different background pages on the wire during a round trip.
-const SPARE_WINDOW: usize = media::DEPTH / 2;
+pub(super) const SPARE_WINDOW: usize = media::DEPTH / 2;
 const FILL_INTERVAL: u64 = 720;
 impl Clock {
     pub(super) fn prune(&mut self) {
@@ -119,8 +128,15 @@ impl Clock {
             self.cache.remove(&key);
             for p in self.participants.values_mut() {
                 p.has.remove(&key);
-                p.issued.retain(|(k, _)| *k != key);
-                p.receiving.retain(|(k, _)| *k != key);
+                // An older app still sends the pages it was asked for. Until
+                // they are here they fill its short queue, so they count.
+                if p.person.build.network.minor >= OWN_COPY_MINOR {
+                    p.issued.retain(self.now, |k| k != key);
+                }
+                p.receiving.retain(self.now, |k| k != key);
+                if let Some(port) = &p.ports.bulk {
+                    port.forget(key);
+                }
                 p.send(&Msg::Forget(key));
             }
         }
@@ -164,6 +180,10 @@ impl Clock {
                     && (s.spec.is_none() || s.pages.iter().any(Option::is_none))
                 {
                     s.source = who;
+                    if let Some(spec) = &mut s.spec {
+                        spec.audio = None;
+                        s.mixed = true;
+                    }
                     self.participants[&who].send(&Msg::Produce {
                         ticket,
                         key,
@@ -219,6 +239,9 @@ impl Clock {
     pub(super) fn upload(&mut self, who: Actor, bytes: Bytes, digest: Id) -> Result<()> {
         let (key, page) = media::inspect(&bytes)?;
         let Some(slot) = self.cache.get_mut(&key) else {
+            if let Some(p) = self.participants.get_mut(&who) {
+                p.issued.arrived((key, page), self.now);
+            }
             return Ok(());
         };
         ensure!(
@@ -228,9 +251,11 @@ impl Clock {
         let spec = slot.spec.as_ref().context("No track description")?;
         media::valid(&bytes, spec)?;
         let p = self.participants.get_mut(&who).unwrap();
-        if !p.issued.remove(&(key, page)) || slot.loaded(page) {
+        p.issued.size((key, page), bytes.len());
+        let took = p.issued.arrived((key, page), self.now);
+        let Some(took) = took.filter(|_| !slot.loaded(page)) else {
             return Ok(());
-        }
+        };
         if bytes[12] == 4 {
             ensure!(
                 bytes[13..]
@@ -242,6 +267,7 @@ impl Clock {
             )
         }
         slot.pages[page] = Some(Page::Packed(bytes, digest));
+        slot.came.insert(page, (self.now, took));
         self.dirty = true;
         Ok(())
     }
@@ -258,10 +284,10 @@ impl Clock {
         }
         if page == usize::MAX && who == slot.source && digest == slot.card.id {
             p.has.insert(key, vec![]);
-            p.receiving.retain(|(k, _)| *k != key);
+            p.receiving.retain(self.now, |k| k != key);
             return Ok(());
         }
-        if !p.receiving.remove(&(key, page)) {
+        if p.receiving.arrived((key, page), self.now).is_none() {
             return Ok(());
         }
         ensure!(
@@ -277,7 +303,44 @@ impl Clock {
         self.dirty = true;
         Ok(())
     }
-    fn cached_by(&self, who: Actor, key: Key, i: usize) -> bool {
+    /// From the supplier: the hash of the whole decode, for everyone who can
+    /// use it. From anyone else: they decoded the same audio themselves. A
+    /// wrong or old hash changes nothing, and the pages go on as before.
+    pub(super) fn decoded(&mut self, who: Actor, key: Key, audio: Id) {
+        let Some(slot) = self.cache.get_mut(&key) else {
+            return;
+        };
+        let Some(spec) = &mut slot.spec else { return };
+        if who == slot.source {
+            if spec.audio.is_some() || slot.mixed {
+                return;
+            }
+            spec.audio = Some(audio);
+            for (&to, p) in &self.participants {
+                if to != who && p.person.connected && p.person.build.network.minor >= OWN_COPY_MINOR
+                {
+                    p.send(&Msg::Decoded(key, audio));
+                }
+            }
+            return;
+        }
+        if spec.audio != Some(audio) {
+            return;
+        }
+        let n = slot.pages.len();
+        let p = self.participants.get_mut(&who).unwrap();
+        let before = p.has.insert(key, vec![true; n]).unwrap_or_default();
+        // Pages under way still arrive and are confirmed as usual, so this
+        // connection's credits stay right.
+        let got = before.iter().filter(|v| **v).count();
+        crate::log(format!(
+            "room: {who:?} has its own copy of a track, {} of {n} pages need not be sent",
+            n - got
+        ));
+        self.dirty = true;
+        self.load_changed = true;
+    }
+    pub(super) fn cached_by(&self, who: Actor, key: Key, i: usize) -> bool {
         let slot = &self.cache[&key];
         if who == slot.source
             && self
@@ -312,14 +375,18 @@ impl Clock {
         s.spec.is_some() && at < s.card.frames && s.range(at).all(|i| self.all_have(key, i, false))
     }
     fn priority(&self) -> Vec<Need> {
-        let mut need = Vec::new();
-        let mut seen = HashSet::new();
-        let mut add = |key, i, urgent| {
-            if seen.insert((key, i)) {
+        let mut need = Vec::<Need>::new();
+        let mut seen = HashMap::new();
+        let mut add = |key, page, urgent, spare| {
+            let at = *seen.entry((key, page)).or_insert(need.len());
+            if let Some(known) = need.get_mut(at) {
+                known.spare &= spare;
+            } else {
                 need.push(Need {
                     key,
-                    page: i,
+                    page,
                     urgent,
+                    spare,
                 })
             }
         };
@@ -342,43 +409,45 @@ impl Clock {
                 let n = slot.card.frames;
                 if pass == 0 && deck.sounding() {
                     for j in media::near(n, deck.pos as usize, 5, deck.jog.reverse) {
-                        add(key, j, true)
+                        add(key, j, true, false)
                     }
                 }
                 if pass == 1 {
                     if let Some(pending) = self.aims[i].pending {
                         for j in media::near(n, pending.at as usize, 5, false) {
-                            add(key, j, true)
+                            add(key, j, true, false)
                         }
                     }
                     for j in media::near(n, at, media::LEAD, false) {
-                        add(key, j, true)
+                        add(key, j, true, false)
                     }
                     if let Some((pos, _)) = seek {
                         for j in media::near(n, pos, 5, false) {
-                            add(key, j, true)
+                            add(key, j, true, false)
                         }
                     }
                     if deck.looping() {
                         for j in media::near(n, deck.loop_in as usize, 5, false) {
-                            add(key, j, true)
+                            add(key, j, true, false)
                         }
                     }
                 }
                 if pass == 2 {
+                    // The room pauses a playing deck when a DJ runs out of
+                    // pages. These four seconds outlast a stalled link.
                     for j in media::near(n, at, 16, deck.jog.reverse) {
-                        add(key, j, false)
+                        add(key, j, false, !deck.sounding())
                     }
                 }
                 if pass == 3 {
                     if warming {
                         for (j, _) in slot.used.iter().enumerate().filter(|(_, used)| **used) {
-                            add(key, j, false)
+                            add(key, j, false, true)
                         }
                     }
                     for mark in predict::landmarks(deck.marks, n, self.aims[i].hints) {
                         for j in media::near(n, mark, media::LEAD, false) {
-                            add(key, j, false)
+                            add(key, j, false, true)
                         }
                     }
                 }
@@ -390,7 +459,7 @@ impl Clock {
             let slot = &self.cache[&pad.key];
             if slot.spec.is_some() {
                 for j in 0..slot.pages.len() {
-                    add(pad.key, j, false)
+                    add(pad.key, j, false, false)
                 }
             }
         }
@@ -400,7 +469,7 @@ impl Clock {
             }
             for at in [slot.card.cue, slot.card.drop] {
                 for j in media::near(slot.card.frames, at, 4, false) {
-                    add(key, j, false)
+                    add(key, j, false, true)
                 }
             }
         }
@@ -426,7 +495,13 @@ impl Clock {
                 .filter(|p| p.person.connected)
                 .count(),
         );
-        for Need { key, page, urgent } in wanted {
+        for Need {
+            key,
+            page,
+            urgent,
+            spare,
+        } in wanted
+        {
             let s = &self.cache[&key];
             if s.failed {
                 continue;
@@ -438,9 +513,9 @@ impl Clock {
                         < if urgent || s.used[page] {
                             media::DEPTH
                         } else {
-                            SPARE_WINDOW
+                            p.window(spare, self.now)
                         }
-                    && p.issued.insert((key, page))
+                    && p.issued.insert((key, page), self.now)
                 {
                     p.send(&Msg::Pull(key, page));
                 }
@@ -452,15 +527,18 @@ impl Clock {
                     || peer.receiving.len() >= media::DEPTH
                     || (!urgent
                         && (peer.active() || !s.used[page])
-                        && (self.now < peer.next_spare || peer.receiving.len() >= SPARE_WINDOW))
+                        && (self.now < peer.next_spare
+                            || peer.receiving.len() >= peer.window(spare, self.now)))
                     || who == s.source && peer.has.get(&key).is_some_and(Vec::is_empty)
                     || peer.has(key, page)
-                    || !peer.receiving.insert((key, page))
+                    || !peer.receiving.insert((key, page), self.now)
                 {
                     continue;
                 }
                 if let Some(port) = &peer.ports.bulk {
-                    let _ = port.bytes(s.bytes(key, page));
+                    let bytes = s.bytes(key, page);
+                    peer.receiving.size((key, page), bytes.len());
+                    let _ = port.bytes(Packet::page(key, bytes));
                     peer.next_spare = self.now + period;
                 }
                 peer.transfer = Some((key, page, Instant::now()));
@@ -499,15 +577,16 @@ impl Clock {
                     continue;
                 }
                 if who == s.source
-                    && peer.issued.len() < SPARE_WINDOW
+                    && peer.issued.len() < peer.window(true, self.now)
                     && s.pages.iter().any(Option::is_none)
                     && let Some(j) =
                         near().find(|&j| !s.loaded(j) && !peer.issued.contains(&(key, j)))
                 {
-                    peer.issued.insert((key, j));
+                    peer.issued.insert((key, j), self.now);
                     peer.send(&Msg::Pull(key, j));
                 }
-                if peer.receiving.len() >= SPARE_WINDOW || self.now < peer.next_spare {
+                if peer.receiving.len() >= peer.window(true, self.now) || self.now < peer.next_spare
+                {
                     continue;
                 }
                 let Some(has) = peer.has.get(&key) else {
@@ -520,9 +599,11 @@ impl Clock {
                     near().find(|&j| !has[j] && s.loaded(j) && !peer.receiving.contains(&(key, j)))
                     && let Some(port) = &peer.ports.bulk
                 {
-                    peer.receiving.insert((key, j));
+                    peer.receiving.insert((key, j), self.now);
                     peer.next_spare = self.now + period.max(FILL_INTERVAL);
-                    let _ = port.bytes(s.bytes(key, j));
+                    let bytes = s.bytes(key, j);
+                    peer.receiving.size((key, j), bytes.len());
+                    let _ = port.bytes(Packet::page(key, bytes));
                     peer.transfer = Some((key, j, Instant::now()));
                 }
             }
@@ -803,6 +884,7 @@ impl Clock {
                     )),
                     false,
                 );
+                self.trouble("paused deck", i + 1, Some(i), key, span.chain(travel));
                 continue;
             }
             let s = self.cache.get_mut(&key).unwrap();
@@ -853,13 +935,32 @@ impl Clock {
             let p = self.participants.get_mut(&who).unwrap();
             p.joining = true;
             p.send(&Msg::First(self.now));
-            let (a, b) = self.journal.as_slices();
-            for span in [a, b].into_iter().flat_map(|s| s.chunks(48)) {
-                p.send(&Msg::History(
-                    span.iter().map(Move::instant_history).collect(),
-                ))
+            // It replays from the last board before its preroll
+            // (rejoin::Warm::skip with a page, as a browser guest skips).
+            let before = |m: &Move| m.event.at + PAGE as u64 <= self.now;
+            let from = if skip {
+                self.journal.iter().rposition(before).unwrap_or(0)
+            } else {
+                0
+            };
+            let tail: Vec<_> = self.journal.range(from..).collect();
+            let mut size = 0;
+            for span in tail.chunks(48) {
+                if let Ok(bytes) = socket::pack(&Msg::History(
+                    span.iter().map(|m| m.instant_history()).collect(),
+                )) {
+                    size += bytes.len() as u64;
+                    p.ports.bytes(&bytes);
+                }
             }
             p.send(&Msg::CatchUp(self.now));
+            crate::log(format!(
+                "room: {who:?} admitted after {:.1} s with {} of {} moves, {}",
+                (self.now - p.since) as f64 / HZ,
+                tail.len(),
+                self.journal.len(),
+                health::size(size)
+            ));
         }
     }
     pub(super) fn fail(&mut self, key: Key, why: String) {

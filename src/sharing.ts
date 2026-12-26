@@ -4,7 +4,15 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { send, complain, type Role, type Side, type Song } from "./api";
+import {
+  send,
+  complain,
+  onSettingsChanged,
+  type Role,
+  type Side,
+  type Song,
+} from "./api";
+import { indexCrates } from "./shared-browser";
 import { SharingPanel } from "./sharing-panel";
 
 type Access = {
@@ -24,6 +32,8 @@ export type SharedCrate = Access & {
   name: string;
   key: string;
   title: string;
+  /** Folders around it, outermost first. 0.7.12 and older send none. */
+  folder?: string[];
   tracks: Song[];
   loading: boolean;
   revision: number;
@@ -37,14 +47,16 @@ export type SharingState = {
   people: { role: Role; name: string; device?: string }[];
   lists: { key: string; title: string }[];
 };
+export type SharedIndex = {
+  op: "index";
+  owner: Role;
+  offset: number;
+  revision: number;
+  more: boolean;
+  lists: (Access & { key: string; title: string; folder?: string[] })[];
+};
 type Update =
-  | {
-      op: "index";
-      owner: Role;
-      offset: number;
-      revision: number;
-      lists: (Access & { key: string; title: string })[];
-    }
+  | SharedIndex
   | { op: "page"; owner: Role; key: string; tracks: Song[]; more: boolean }
   | { op: "saved"; path: string }
   | { op: "added" }
@@ -84,6 +96,7 @@ export function setRoomShare(enabled: boolean) {
   return request("room_share", { enabled });
 }
 let indexGeneration = 0;
+const waiting = new Map<Role, SharedIndex["lists"]>();
 let audio: AudioContext | undefined;
 let playing: AudioBufferSourceNode | undefined;
 let requested: Role | undefined;
@@ -112,27 +125,10 @@ function apply(response: Response) {
   for (const event of response.events) {
     switch (event.op) {
       case "index": {
-        if (!event.offset) {
-          indexGeneration++;
-          next = next.filter((c) => c.owner !== event.owner);
-        }
-        const name = people.get(event.owner);
-        if (name)
-          for (const item of event.lists) {
-            if (
-              !next.some((c) => c.owner === event.owner && c.key === item.key)
-            )
-              next.push({
-                ...item,
-                name,
-                owner: event.owner,
-                tracks: [],
-                loading: false,
-                loaded: false,
-                revision: indexGeneration,
-              });
-          }
-        changed = true;
+        if (!event.offset) indexGeneration++;
+        const last = next;
+        next = indexCrates(last, event, people, indexGeneration, waiting);
+        changed ||= next !== last;
         break;
       }
       case "page":
@@ -297,8 +293,20 @@ export function SharingHost({ active }: { active: boolean }) {
       publish([]);
     };
   }, [active]);
+  // An agent saved sharing or trust while the panel is open: show its
+  // rules, not the ones read at open.
+  const scope = panel?.scope;
+  useEffect(() => {
+    if (scope === undefined) return;
+    return onSettingsChanged(() => {
+      void request("settings").then((r) => {
+        if (r.settings) set({ scope, state: r.settings });
+      }, complain);
+    });
+  }, [scope]);
   if (!panel) return null;
   return createElement(SharingPanel, {
+    key: panel.state.epoch,
     ...panel,
     close: () => set(undefined),
     save: async (rules: ShareRule[], friends: Friend[]) => {

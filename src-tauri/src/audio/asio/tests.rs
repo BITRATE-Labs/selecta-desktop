@@ -77,7 +77,11 @@ fn asio_driver_callbacks_keep_the_master_booth_and_cue_on_their_selected_pairs()
     for ch in &mut buffers.output {
         ch.fill(0.999)
     }
-    pump.run(&mut buffers);
+    // Past the microphone's 10 ms fade.
+    let settle = 1 + 480usize.div_ceil(p.frames);
+    for _ in 0..settle {
+        pump.run(&mut buffers);
+    }
     for (v, want) in buffers.output.iter().zip([
         5. / 32.,
         5.5 / 32.,
@@ -96,7 +100,9 @@ fn asio_driver_callbacks_keep_the_master_booth_and_cue_on_their_selected_pairs()
     }
     live.lock().mix.board.master = 0.;
     local.lock().mic = 0;
-    pump.run(&mut buffers);
+    for _ in 0..settle {
+        pump.run(&mut buffers);
+    }
     for (v, want) in
         buffers
             .output
@@ -128,7 +134,7 @@ fn asio_both_directions_share_a_clock_even_across_partial_callbacks() {
                 live.lock().mix.frame,
                 (processed * 48000 / rate as usize) as u64
             );
-            if processed > 20 {
+            if processed * 48000 / rate as usize > 600 {
                 assert!((buffers.output[2][frames - 1] - 0.25).abs() < 1e-5);
                 assert!((buffers.output[6][frames - 1] - 3. / 32.).abs() < 1e-5);
             }

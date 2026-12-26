@@ -141,7 +141,7 @@ row(
     236,
     "03   Set the jog",
     [
-        "Pause offline and stop recording. Open Controller setup and jog",
+        "Stop the decks. Open Controller setup and jog",
         "sensitivity. Click Measure a turn, rotate one wheel once, then click Use turn.",
     ],
 )

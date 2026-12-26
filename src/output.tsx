@@ -34,7 +34,8 @@ export function Reduction({ value }: { value: number }) {
       aria-valuetext={reduceText(value)}
       data-hint={"Gain reduction · " + reduceText(value)}
     >
-      <i style={{ height: Math.min(1, value / 12) * 100 + "%" }} />
+      {/* A transition on the height would lay out the window every frame. */}
+      <i style={{ transform: "scaleY(" + Math.min(1, value / 12) + ")" }} />
     </div>
   );
 }

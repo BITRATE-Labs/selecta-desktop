@@ -6,6 +6,7 @@ import {
   sharedDownload,
 } from "./sharing";
 import type { RoomSource } from "./shared-browser";
+import { isComputer } from "./computer-rows";
 import { addTracks } from "./track-selection";
 import { OpenTags } from "./tag-review";
 import { queueKey } from "./smart-load";
@@ -42,11 +43,14 @@ import {
   saveAddition,
 } from "./track-drag";
 import { withAdditions } from "./playlist-additions";
-import { useSources, type WalkSources } from "./source-window";
+import { folderTree, type Folder } from "./folder-tree";
+import { useSources, type Folds, type WalkSources } from "./source-window";
+import { SourceMenu, SourcePicture, SourceRow, stepKeys } from "./source-row";
+import type { Source } from "./source-sections";
 import { exactId, rowSource, selectedEpoch } from "./rekordbox";
 import { practiceLists } from "./demo-library";
 import { columnName, columns, type Column } from "./layout";
-import { links, playlistName, providerNames, type Playlist } from "./music";
+import { links, playlistName, type Playlist } from "./music";
 import { Icon, type Glyph } from "./icons";
 import { OpenSampler } from "./sample-editor";
 import { useContext } from "react";
@@ -60,7 +64,6 @@ import { hint as card } from "./deck-hints";
 
 export const defaultFields: Column[] = ["artist", "key", "bpm", "plays"];
 export const folder = (path: string) => path.replace(/[/\\][^/\\]+$/, "");
-const folderName = (path: string) => path.split(/[/\\]/).pop() || path;
 export function libraryIndex(lib: Library) {
   const copies = recordingCopies(lib.songs);
   const items = songMap(lib.songs);
@@ -84,18 +87,22 @@ export function libraryIndex(lib: Library) {
       link.lists.map((l) => withAdditions(l, layers, link)),
     ),
   ];
-  const folders = new Map<string, Song[]>();
-  for (const t of lib.songs)
-    if (!builtIn.has(t.id) && !t.unavailable) {
-      const name = folder(t.path);
-      if (!folders.has(name)) folders.set(name, []);
-      folders.get(name)!.push(t);
-    }
+  const local = lib.songs.filter((t) => !builtIn.has(t.id) && !t.unavailable);
+  // The website has only the folders chosen there, by name. Single files are
+  // in one of their own.
+  const added = browserMusic.selectaFiles
+    ? local.flatMap(({ path }) => path.match(/^[^/]+(?=\/)/)?.[0] ?? [])
+    : lib.catalog?.beatport?.roots;
+  const tree = folderTree(
+    local,
+    [...new Set(added)].filter((name) => name !== "Added files"),
+  );
   const byList = new Map(lists.map((l) => [l.key, l]));
   return {
     items,
     hasCopies: copies.others.length > 0,
-    folders: [...folders.keys()].sort(),
+    folders: [...new Set(local.map((t) => folder(t.path)))].sort(),
+    tree,
     byList,
     practice,
     hasSource(source: string) {
@@ -109,8 +116,7 @@ export function libraryIndex(lib: Library) {
     pick(source: string): Song[] {
       if (source === "all") return copies.rows;
       if (source === "other-copies") return copies.others;
-      if (source === "local")
-        return lib.songs.filter((t) => !builtIn.has(t.id) && !t.unavailable);
+      if (source === "local") return local;
       if (source === "beatport") return lib.beatport?.tracks ?? [];
       for (const { key, link } of sources) {
         const missing =
@@ -124,12 +130,10 @@ export function libraryIndex(lib: Library) {
       }
       if (source === "demo") return lib.songs.filter((t) => builtIn.has(t.id));
       return (
-        folders.get(source) ??
         byList
           .get(source)
           ?.ids.map((id) => items.get(id))
-          .filter((t): t is Song => !!t) ??
-        []
+          .filter((t): t is Song => !!t) ?? tree.pick(source)
       );
     },
   };
@@ -438,6 +442,32 @@ export function TrackOptions({
     )
       ? [...room.values()].filter((c) => c.contribute)
       : [];
+  if (isComputer(song.id))
+    return (
+      <Flyout at={at} label="Track actions" close={close}>
+        <div className="trackOptions">
+          <strong>{song.title}</strong>
+          <small>
+            {song.unavailable || "Copies the track here, then loads it"}
+          </small>
+          {!song.unavailable &&
+            sides.map((i) => (
+              <button
+                key={i}
+                data-load={i}
+                className={"bare " + cssSide(i)}
+                disabled={!can[i]}
+                onClick={() => {
+                  put(i, song);
+                  close();
+                }}
+              >
+                <b>{letter(i)}</b>Load on deck {letter(i)}
+              </button>
+            ))}
+        </div>
+      </Flyout>
+    );
   if (remote)
     return (
       <Flyout at={at} label="Shared track actions" close={close}>
@@ -945,7 +975,8 @@ type SourceProps = {
   controls?: ReactNode;
   practice: Playlist[];
   lib: Library;
-  folders: string[];
+  folders: Folder[];
+  folds: Folds;
   source: string;
   select: (s: string) => void;
   edit: (job: EditList) => void;
@@ -965,6 +996,7 @@ export const SourceTree = memo(function SourceTree({
   select,
   edit,
   folders,
+  folds,
   xml,
 }: SourceProps) {
   const [review, showReview] = useState<PlaylistReview | "source" | null>(null);
@@ -972,6 +1004,7 @@ export const SourceTree = memo(function SourceTree({
   const [exportList, setExportList] = useState<Playlist>();
   const [menu, menuAt] = useState<{ list: Playlist; at: Point }>();
   const openBeatport = useContext(OpenBeatport);
+  // Null until used. The field may show without it.
   const [find, searchLists] = useState<string | null>(null);
   const view = useSources(
     lib,
@@ -980,8 +1013,22 @@ export const SourceTree = memo(function SourceTree({
     folders,
     walk,
     find ?? "",
+    searchLists,
     room,
+    folds,
   );
+  const pane = Number(id.replace("sources-", ""));
+  const [more, showMore] = useState<{ at: Point; sources: Source[] }>();
+  const [addAt, showAdd] = useState<Point>();
+  const below = (el: HTMLElement): Point => {
+    const { left, bottom } = el.getBoundingClientRect();
+    return { x: left, y: bottom + 2 };
+  };
+  const query = find?.trim();
+  const marked = id + "-marked";
+  // The field stays while there are enough lists to need it, or in use.
+  const choosing = view.sources.length > 0;
+  const showSearch = view.many || find !== null;
   const personal = lib.catalog?.playlists ?? [];
   const menuIndex = personal.findIndex((l) => l.key === menu?.list.key);
   const playList = (key: string, kind: "list" | "demo" | "bpSet") => {
@@ -1082,41 +1129,43 @@ export const SourceTree = memo(function SourceTree({
   function item(
     value: string,
     name: string,
-    icon: Glyph | "BP" | "RB",
+    icon: Glyph,
     hint?: string,
     additions = false,
     partial = false,
   ) {
+    // In a search, whose it is comes with every name.
+    const whose = view.whose.get(value);
     return (
       <button
         type="button"
         className="bare"
         data-source={value}
+        id={query && value === view.marked ? marked : undefined}
         onContextMenu={
           value === "all" && !browserMusic.selectaFiles
             ? (e) => setAllAt(here(e))
             : undefined
         }
-        aria-label={name}
+        aria-label={whose ? name + " · " + whose.name : name}
         key={value}
         aria-pressed={source === value}
-        {...(hint ? card(name, hint) : {})}
+        {...(hint || whose
+          ? card(name, [whose?.name, hint].filter(Boolean).join(" · "))
+          : {})}
         onClick={() =>
           value === "beatport" && !lib.beatport?.tracks.length && openBeatport
             ? openBeatport()
             : select(value)
         }
       >
-        {icon === "BP" || icon === "RB" ? (
-          <i
-            className="providerBadge"
-            data-provider={icon}
-            aria-hidden="true"
-          />
+        {whose ? (
+          <SourcePicture source={whose.source} />
         ) : (
           <Icon name={icon} size={14} />
         )}
         <span data-hint-clip>{name}</span>
+        {whose && <small className="whose">{whose.name}</small>}
         {additions && (
           <span className="listLocal" aria-label="Includes local additions">
             +
@@ -1128,6 +1177,28 @@ export const SourceTree = memo(function SourceTree({
           </span>
         )}
       </button>
+    );
+  }
+  // The arrow opens it, the name shows its tracks.
+  function branch(
+    { key, name, open }: { key: string; name: string; open?: boolean },
+    shown: ReactNode,
+  ) {
+    return (
+      <div className="sourceFold">
+        <button
+          type="button"
+          className="bare"
+          data-fold={key}
+          aria-label={"Contents of " + name}
+          aria-expanded={open}
+          disabled={open === undefined}
+          onClick={() => view.toggle(key, !!open)}
+        >
+          <Icon name="down" size={13} />
+        </button>
+        {shown}
+      </div>
     );
   }
   function render(row: (typeof view.entries)[number]) {
@@ -1144,18 +1215,51 @@ export const SourceTree = memo(function SourceTree({
           .join(" · ");
         return item(
           row.key,
-          c.title + " · " + c.name,
+          c.title,
           "people",
-          access || "Browse only",
+          (query ? "" : c.name + " · ") + (access || "Browse only"),
         );
       }
+      case "section": {
+        const { source } = row;
+        return (
+          <button
+            type="button"
+            className={
+              "bare sectionHead" + (row.key === view.aimed ? " aimed" : "")
+            }
+            data-section={source.key}
+            aria-label={"Show only " + source.name}
+            onClick={() => view.chooseSource(source.key)}
+          >
+            <SourcePicture source={source} />
+            <span data-hint-clip>{source.name}</span>
+            <small>{source.count?.toLocaleString()}</small>
+            <Icon name="arrow" size={12} />
+          </button>
+        );
+      }
+      case "left":
+        return (
+          <div className="sourceLeft">
+            <span data-hint-clip>{row.name} is no longer sharing</span>
+          </div>
+        );
+      case "computer":
+        return item(
+          row.key,
+          row.computer.name,
+          "library",
+          "The library of your other computer",
+        );
       case "branch":
         return (
           <button
             type="button"
             className={
-              "bare sourceBranch " +
-              (row.key === "practice" ? "practiceLists" : "")
+              "bare sourceBranch" +
+              (row.key === "practice" ? " practiceLists" : "") +
+              (row.key === view.aimed ? " aimed" : "")
             }
             aria-expanded={row.open}
             onClick={() => view.toggle(row.key, row.open)}
@@ -1184,13 +1288,12 @@ export const SourceTree = memo(function SourceTree({
                 : undefined
             }
           >
-            {item("beatport", "Beatport", "BP")}
+            {item("beatport", "All Beatport", "library")}
           </div>
         );
       case "external":
-        return item(row.key, providerNames[row.key], "library");
       case "collection":
-        return item("xml", "Rekordbox", "RB");
+        return item(row.key, "All " + row.name, "library");
       case "missing":
         return item(row.key, "Unavailable", "warning");
       case "setup":
@@ -1209,7 +1312,15 @@ export const SourceTree = memo(function SourceTree({
       case "local":
         return item("local", "My tracks", "song");
       case "folder":
-        return item(row.key, folderName(row.key), "folder");
+        return branch(
+          row,
+          item(
+            row.key,
+            row.place ? row.name + " · " + row.place : row.name,
+            "folder",
+            row.key,
+          ),
+        );
     }
   }
   function change(action: EditList["action"]) {
@@ -1223,6 +1334,113 @@ export const SourceTree = memo(function SourceTree({
     });
     menuAt(undefined);
   }
+  const searchButton = (
+    <button
+      className="bare"
+      data-id={id.replace("sources", "show-list-search")}
+      aria-label="Search playlists"
+      data-hint="Search playlists"
+      onClick={() => searchLists("")}
+    >
+      <Icon name="search" size={13} />
+    </button>
+  );
+  const newButton = (
+    <button
+      className="bare"
+      data-id="new-list"
+      aria-label="Create playlist"
+      data-hint="Create playlist"
+      onClick={() => edit({ action: "create" })}
+    >
+      <Icon name="plus" size={14} />
+    </button>
+  );
+  // In the row, import and create share one button to leave room.
+  const addButton = browserMusic.selectaFiles ? (
+    newButton
+  ) : (
+    <button
+      className="bare"
+      data-id="add-list"
+      aria-label="Add playlist"
+      aria-haspopup="dialog"
+      data-hint="Create or import a playlist"
+      onClick={(e) => showAdd(below(e.currentTarget))}
+    >
+      <Icon name="plus" size={14} />
+    </button>
+  );
+  const heading = (
+    <div className="listHeading">
+      <span>Playlists</span>
+      {!browserMusic.selectaFiles && (
+        <button
+          className="bare importLists"
+          aria-label="Import playlist"
+          data-hint="Import from a file or SoundCloud"
+          onClick={() => showReview("source")}
+        >
+          <Icon name="update" size={14} />
+        </button>
+      )}
+      {!showSearch && searchButton}
+      {newButton}
+    </div>
+  );
+  const searchField = (
+    <div className="listSearch">
+      <Icon name="search" size={12} />
+      <input
+        autoFocus={find !== null}
+        role="searchbox"
+        data-id={id.replace("sources", "list-search")}
+        aria-label="Search playlists"
+        aria-controls={id}
+        aria-activedescendant={query && view.marked ? marked : undefined}
+        aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight Enter Escape"
+        placeholder="Search playlists"
+        autoComplete="off"
+        spellCheck={false}
+        value={find ?? ""}
+        onChange={(e) => searchLists(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing) return;
+          if (choosing && !find) stepKeys(e, view.stepSource);
+          // Nothing typed here may reach the decks. Without text, Escape
+          // leaves the field like any other.
+          if (e.key === "Escape") {
+            if (find) e.stopPropagation();
+            if (find !== null) searchLists(null);
+          } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+            e.preventDefault();
+            e.stopPropagation();
+            if (query) view.mark(e.key === "ArrowDown" ? 1 : -1);
+          } else if (e.key === "Enter") {
+            e.preventDefault();
+            e.stopPropagation();
+            if (query && view.marked && !e.repeat) select(view.marked);
+          }
+        }}
+      />
+      {find && (
+        <button
+          className="bare"
+          aria-label="Clear playlist search"
+          onClick={() => searchLists(null)}
+        >
+          <Icon name="close" size={12} />
+        </button>
+      )}
+      {/* The typed name needs the room more. */}
+      {choosing && !find && addButton}
+      <span className="sr" role="status">
+        {query &&
+          view.hits.toLocaleString() +
+            (view.hits === 1 ? " playlist" : " playlists")}
+      </span>
+    </div>
+  );
   return (
     <nav
       ref={view.viewport}
@@ -1248,6 +1466,7 @@ export const SourceTree = memo(function SourceTree({
         delete document.body.dataset.dropFiles;
         void stagePlaylist(files).then(showReview).catch(complain);
       }}
+      onPointerDown={view.letGo}
       className="sourceList"
       aria-label="Playlists and folders"
     >
@@ -1272,61 +1491,32 @@ export const SourceTree = memo(function SourceTree({
             {controls}
           </div>
         )}
-        <div className="listHeading">
-          {find === null ? (
-            <>
-              <span>Playlists</span>
-              {!browserMusic.selectaFiles && (
-                <button
-                  className="bare"
-                  aria-label="Import playlist"
-                  data-hint="Import from a file or SoundCloud"
-                  onClick={() => showReview("source")}
-                >
-                  <Icon name="update" size={14} />
-                </button>
-              )}
-              <button
-                className="bare findLists"
-                aria-label="Find playlist"
-                onClick={() => searchLists("")}
-              >
-                <Icon name="search" size={13} />
-              </button>
-            </>
-          ) : (
-            <>
-              <input
-                autoFocus
-                aria-label="Search playlists"
-                placeholder="Playlist"
-                value={find}
-                onChange={(e) => searchLists(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Escape") {
-                    e.stopPropagation();
-                    searchLists(null);
-                  }
-                }}
-              />
-              <button
-                className="bare"
-                aria-label="Clear playlist search"
-                onClick={() => searchLists(null)}
-              >
-                <Icon name="close" size={13} />
-              </button>
-            </>
-          )}
-          <button
-            className="bare"
-            data-id="new-list"
-            aria-label="Create playlist"
-            onClick={() => edit({ action: "create" })}
-          >
-            <Icon name="plus" size={14} />
-          </button>
-        </div>
+      </div>
+      <div className="sourceBar" ref={view.bar}>
+        {choosing ? (
+          <div className="sourceLine">
+            <SourceRow
+              pane={pane}
+              sources={view.sources}
+              chosen={view.chosen}
+              choose={view.chooseSource}
+              step={view.stepSource}
+              more={(el, sources) => showMore({ at: below(el), sources })}
+            />
+            {!showSearch && (
+              <span className="sourceTools">
+                {searchButton}
+                {addButton}
+              </span>
+            )}
+          </div>
+        ) : (
+          heading
+        )}
+        {showSearch && searchField}
+        <span className="sr" role="status">
+          {view.left && view.left + " is no longer sharing"}
+        </span>
       </div>
       {exportList && (
         <PlaylistExport
@@ -1360,18 +1550,24 @@ export const SourceTree = memo(function SourceTree({
           />
         )
       )}
-      {find?.trim() && !view.total && (
+      {query && !view.total && (
         <div className="sourceNoMatch">No playlists found</div>
       )}
-      <div className="sourcesWindow" style={{ height: view.total * view.row }}>
+      <div
+        className="sourcesWindow"
+        style={{ height: view.total * view.row, minHeight: view.least }}
+      >
         <div style={{ paddingTop: view.start * view.row }}>
           {view.entries.map((row) => (
             <div
               key={row.key}
-              className="sourceItem"
+              className={
+                "sourceItem" +
+                (query && row.key === view.marked ? " marked" : "")
+              }
               style={{
                 height: view.row,
-                paddingLeft: Math.min(5, row.depth) * 8,
+                paddingLeft: Math.min(6, row.depth) * 8,
               }}
             >
               {render(row)}
@@ -1397,6 +1593,54 @@ export const SourceTree = memo(function SourceTree({
             >
               <Icon name="people" size={14} />
               Share…
+            </button>
+          </div>
+        </Flyout>
+      )}
+      {more && (
+        <Flyout
+          at={more.at}
+          label="More playlist sources"
+          close={() => showMore(undefined)}
+        >
+          <SourceMenu
+            pane={pane}
+            sources={more.sources}
+            choose={(key) => {
+              showMore(undefined);
+              view.chooseSource(key);
+            }}
+          />
+        </Flyout>
+      )}
+      {addAt && (
+        <Flyout
+          at={addAt}
+          label="Add playlist"
+          close={() => showAdd(undefined)}
+        >
+          <div className="trackOptions">
+            <button
+              className="bare"
+              data-id="new-list"
+              onClick={() => {
+                showAdd(undefined);
+                edit({ action: "create" });
+              }}
+            >
+              <Icon name="plus" size={14} />
+              New playlist…
+            </button>
+            <button
+              className="bare"
+              data-id="import-list"
+              onClick={() => {
+                showAdd(undefined);
+                showReview("source");
+              }}
+            >
+              <Icon name="update" size={14} />
+              Import playlist…
             </button>
           </div>
         </Flyout>

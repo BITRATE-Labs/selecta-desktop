@@ -4,6 +4,11 @@ import { join } from "node:path";
 import { defineConfig } from "vite";
 
 export default defineConfig({
+  experimental: {
+    // The stage page starts this one from below its token path as well.
+    renderBuiltUrl: (file) =>
+      file.includes("mark-worker") ? { relative: true } : undefined,
+  },
   build: {
     rollupOptions: {
       input: {

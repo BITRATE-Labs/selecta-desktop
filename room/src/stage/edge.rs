@@ -13,7 +13,7 @@ use tungstenite::{
 };
 
 /// The relay. Override it at build time with SELECTA_ROOMS_HOST. Selecta
-/// 0.6.x and earlier used selecta-rooms.perkcord-trials.workers.dev.
+/// 0.6.x and earlier used a workers.dev host.
 pub const HOST: &str = match option_env!("SELECTA_ROOMS_HOST") {
     Some(host) => host,
     None => "selecta-rooms.basicbit.net",
@@ -195,6 +195,18 @@ fn configure_sender(tls: &mut rustls::ClientConnection) {
     tls.set_buffer_limit(Some(link::PACKET_LIMIT + MAX_CLIENT_HEADER));
 }
 
+/// Wake regularly to notice local changes while waiting for a message.
+pub(super) fn poll(ws: &Socket) -> Result<()> {
+    let short = Some(Duration::from_millis(200));
+    match ws.get_ref() {
+        #[cfg(not(target_arch = "wasm32"))]
+        MaybeTlsStream::Rustls(tls) => tls.sock.set_read_timeout(short)?,
+        MaybeTlsStream::Plain(s) => s.set_read_timeout(short)?,
+        _ => {}
+    }
+    Ok(())
+}
+
 pub(super) fn guest(room: &str) -> Result<Socket> {
     tls("guest", room, None, None)
 }
@@ -326,7 +338,8 @@ pub(super) enum Door {
 pub(super) struct Listener {
     admission: Cookie,
     owner: String,
-    socket: Socket,
+    /// `None` until the relay first answers. `listen` keeps trying.
+    socket: Option<Socket>,
     listing: Option<Listing>,
     shown: Option<Listing>,
     status: Arc<Mutex<String>>,
@@ -378,16 +391,22 @@ impl Registration {
 
 impl Listener {
     pub(super) fn register(admission: Cookie) -> Result<Self> {
-        let owner = hex::encode(random::<32>());
-        let socket = Self::open(admission, &owner)?;
-        Ok(Self {
+        let mut listener = Self::later(admission, hex::encode(random::<32>()));
+        listener.socket = Some(Self::open(admission, &listener.owner)?);
+        Ok(listener)
+    }
+    /// A door that may start offline. A lasting address needs a lasting
+    /// owner too: after a crash the relay then lets the new process replace
+    /// its own abandoned door at once.
+    pub(super) fn later(admission: Cookie, owner: String) -> Self {
+        Self {
             admission,
             owner,
-            socket,
+            socket: None,
             listing: None,
             shown: None,
             status: Default::default(),
-        })
+        }
     }
     fn open(admission: Cookie, owner: &str) -> Result<Socket> {
         let mut ws = tls("lead", &lookup(admission), Some(owner), None)?;
@@ -395,36 +414,40 @@ impl Listener {
             ws.read()? == Message::text("ready"),
             "Room service is starting. Try again"
         );
-        let short = Some(Duration::from_millis(200));
-        match ws.get_ref() {
-            #[cfg(not(target_arch = "wasm32"))]
-            MaybeTlsStream::Rustls(tls) => tls.sock.set_read_timeout(short)?,
-            MaybeTlsStream::Plain(s) => s.set_read_timeout(short)?,
-            _ => {}
-        }
+        poll(&ws)?;
         Ok(ws)
     }
-    pub(super) fn listen(mut self, tx: Sender<socket::Input>) -> Result<Registration> {
+    /// `accept` runs on its own thread for every guest lane, with the socket
+    /// and the address the guest dialed.
+    pub(super) fn listen(
+        mut self,
+        accept: impl Fn(Socket, Cookie) + Clone + Send + 'static,
+    ) -> Result<Registration> {
         let (change, rx) = crossbeam_channel::unbounded::<Door>();
         let status = self.status.clone();
         thread::Builder::new()
             .name("room-door".into())
-            .spawn(move || {
+            .spawn(crate::tagged(move || {
                 let mut backoff = Duration::ZERO;
                 loop {
-                    let next = self.accept(&rx, &tx);
-                    let _ = self.socket.close(None);
-                    self.shown = None;
-                    self.status.lock().clear();
-                    if let Ok(Some(next)) = next {
-                        self.admission = next;
-                        self.owner = hex::encode(random::<32>());
-                        backoff = Duration::ZERO;
-                    } else if matches!(next, Ok(None)) {
-                        break;
-                    } else {
-                        backoff =
-                            (backoff * 2).clamp(Duration::from_millis(800), Duration::from_secs(8));
+                    // A door that starts closed opens at once.
+                    if self.socket.is_some() {
+                        let next = self.accept(&rx, &accept);
+                        if let Some(mut socket) = self.socket.take() {
+                            let _ = socket.close(None);
+                        }
+                        self.shown = None;
+                        self.status.lock().clear();
+                        if let Ok(Some(next)) = next {
+                            self.admission = next;
+                            self.owner = hex::encode(random::<32>());
+                            backoff = Duration::ZERO;
+                        } else if matches!(next, Ok(None)) {
+                            break;
+                        } else {
+                            backoff = (backoff * 2)
+                                .clamp(Duration::from_millis(800), Duration::from_secs(8));
+                        }
                     }
                     loop {
                         match rx.recv_timeout(backoff) {
@@ -437,21 +460,22 @@ impl Listener {
                             Err(crossbeam_channel::RecvTimeoutError::Timeout) => (),
                         }
                         if let Ok(socket) = Self::open(self.admission, &self.owner) {
-                            self.socket = socket;
+                            self.socket = Some(socket);
                             break;
                         }
                         backoff =
                             (backoff * 2).clamp(Duration::from_millis(800), Duration::from_secs(8));
                     }
                 }
-            })?;
+            }))?;
         Ok(Registration { change, status })
     }
     fn accept(
         &mut self,
         rx: &Receiver<Door>,
-        tx: &Sender<socket::Input>,
+        accept: &(impl Fn(Socket, Cookie) + Clone + Send + 'static),
     ) -> Result<Option<Cookie>> {
+        let socket = self.socket.as_mut().context(DOWN)?;
         let mut sent = Instant::now();
         let mut heard = sent;
         loop {
@@ -468,14 +492,14 @@ impl Listener {
                 if self.shown.as_ref().is_some_and(|l| !l.unlisted)
                     && self.listing.as_ref().is_some_and(|l| l.unlisted)
                 {
-                    self.socket.send(Message::text("unlist"))?;
+                    socket.send(Message::text("unlist"))?;
                 }
                 let text = match &self.listing {
                     Some(l) => l.announce(self.admission),
                     None if self.shown.is_some() => "unlist".into(),
                     None => "ping".into(),
                 };
-                self.socket.send(Message::text(text))?;
+                socket.send(Message::text(text))?;
                 self.shown = self.listing.clone();
                 sent = Instant::now();
             }
@@ -483,7 +507,7 @@ impl Listener {
                 heard.elapsed() < Duration::from_secs(30),
                 "Room service paused"
             );
-            let lane = match self.socket.read() {
+            let lane = match socket.read() {
                 Ok(Message::Text(msg)) => msg,
                 Err(Error::Io(e))
                     if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) =>
@@ -509,14 +533,14 @@ impl Listener {
                 lane.len() == 32 && lane.bytes().all(|x| x.is_ascii_hexdigit()),
                 "Invalid connection"
             );
-            let (admission, owner, tx) = (self.admission, self.owner.clone(), tx.clone());
+            let (admission, owner, accept) = (self.admission, self.owner.clone(), accept.clone());
             thread::Builder::new()
                 .name("room-return".into())
-                .spawn(move || {
+                .spawn(crate::tagged(move || {
                     if let Ok(ws) = tls("peer", &lookup(admission), Some(&owner), Some(&lane)) {
-                        let _ = socket::accept_relay(ws, admission, tx);
+                        accept(ws, admission);
                     }
-                })?;
+                }))?;
         }
     }
 }

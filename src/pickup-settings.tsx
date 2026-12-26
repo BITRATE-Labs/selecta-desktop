@@ -54,7 +54,11 @@ const modes = (
     <option value="catch">Catch</option>
   </>
 );
-export function LiveLoadChoice() {
+/** Smart deck loading closes the fader on a double-click. */
+const faderText = (smart: boolean) =>
+  "start in sync at the current fader level." +
+  (smart ? " A double-click lowers the fader to zero." : "");
+function LiveLoadChoice({ smart }: { smart: boolean }) {
   const { live, mute } = useChoices();
   return (
     <div className="setupLiveLoad">
@@ -73,18 +77,25 @@ export function LiveLoadChoice() {
           ? "Tracks load paused. Press Play when you’re ready."
           : mute
             ? "When another deck is playing, matched tracks start in sync with the fader down."
-            : "When another deck is playing, matched tracks start in sync at the current fader level."}
+            : "When another deck is playing, matched tracks " +
+              faderText(smart)}
       </small>
     </div>
   );
 }
 
-export function LoadOptions({ wizard = false }: { wizard?: boolean }) {
+export function LoadOptions({
+  wizard = false,
+  smart,
+}: {
+  wizard?: boolean;
+  smart: boolean;
+}) {
   const p = useChoices();
   const { mode, start } = startChoice(p);
   return (
     <>
-      {wizard && <LiveLoadChoice />}
+      {wizard && <LiveLoadChoice smart={smart} />}
       <div className="pickupSettings">
         {(!wizard || !p.live) && (
           <>
@@ -109,7 +120,7 @@ export function LoadOptions({ wizard = false }: { wizard?: boolean }) {
                   ? "Prepare the start point and wait for Play."
                   : p.mute
                     ? "Matched tracks start in sync with the fader down."
-                    : "Matched tracks start in sync at the current fader level."}
+                    : "Matched tracks " + faderText(smart)}
             </small>
           </>
         )}
@@ -237,6 +248,10 @@ export function PickupSettings({ wizard = false }: { wizard?: boolean }) {
         {custom
           ? "Individual choices saved. Choosing a preset replaces them."
           : presets[p.policy][1]}
+      </small>
+      <small>
+        In a room with other DJs, faders, EQ, filter, trim, crossfader and
+        master always use Catch.
       </small>
       {error && <p role="alert">{error}</p>}
       {!wizard && prefs && (

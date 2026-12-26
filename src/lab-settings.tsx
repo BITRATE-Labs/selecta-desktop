@@ -1,11 +1,4 @@
-import { useState, useSyncExternalStore } from "react";
-import {
-  featureOptions,
-  on,
-  savingFeatures,
-  setFeature,
-  subscribeFeatures,
-} from "./flags";
+import { useState } from "react";
 import { labFeatures, type LabFeature } from "./lab-options";
 import { LabMark, setLab, useLab } from "./labs";
 import { DeckPresentationSettings } from "./deck-presentation";
@@ -54,8 +47,6 @@ function LabOption({ feature }: { feature: LabFeature }) {
 }
 
 export function LabSettings() {
-  const flags = useSyncExternalStore(subscribeFeatures, featureOptions);
-  const busy = useSyncExternalStore(subscribeFeatures, savingFeatures);
   return (
     <>
       {(["Experimental", "Candidate"] as const).map((tier) => (
@@ -73,33 +64,6 @@ export function LabSettings() {
             ))}
         </section>
       ))}
-      {flags.length > 0 && (
-        <section className="labGroup">
-          <h3>Desktop features</h3>
-          <p>Restart Selecta to apply changes.</p>
-          {flags.map((f) => (
-            <div className="labOption" key={f.name}>
-              <label className="labRow">
-                <span>
-                  {f.label}
-                  {f.next !== on(f.name) && (
-                    <small>{f.next ? "On" : "Off"} after restart</small>
-                  )}
-                </span>
-                <input
-                  type="checkbox"
-                  data-id={"feature-" + f.name}
-                  checked={f.next}
-                  disabled={busy}
-                  onChange={(e) =>
-                    void setFeature(f.name, e.currentTarget.checked)
-                  }
-                />
-              </label>
-            </div>
-          ))}
-        </section>
-      )}
     </>
   );
 }

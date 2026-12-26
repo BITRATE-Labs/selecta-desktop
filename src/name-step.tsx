@@ -27,14 +27,22 @@ export function NameStep({
   back,
   hint = "Other DJs see this name.",
   keep = true,
+  optional = false,
+  action = "Continue",
+  skipAction = "Just listen",
 }: {
-  lead: string;
+  lead?: string;
   done: (name: string) => void;
-  skip?: () => void;
+  // Gets the typed name, which is not saved.
+  skip?: (name: string) => void;
   back?: () => void;
   hint?: string;
   // The web listener stores nothing between visits.
   keep?: boolean;
+  // An empty name continues too, and clears a saved one.
+  optional?: boolean;
+  action?: string;
+  skipAction?: string;
 }) {
   const [value, type] = useState(keep ? savedName : "");
   const name = djName(value);
@@ -57,34 +65,35 @@ export function NameStep({
       }}
       onSubmit={(e) => {
         e.preventDefault();
-        if (!name) return;
+        if (!name && !optional) return;
         if (keep) saveName(name);
         done(name);
       }}
     >
-      <p id="welcome-lead">{lead}</p>
+      {lead && <p id="welcome-lead">{lead}</p>}
       <input
         className="welcomeName"
         data-id="welcome-name"
         aria-label="DJ name"
-        aria-describedby="welcome-lead welcome-hint"
+        aria-describedby={(lead ? "welcome-lead " : "") + "welcome-hint"}
         placeholder="Your DJ name"
         autoComplete="nickname"
         spellCheck={false}
         maxLength={nameLimit}
         value={value}
-        style={{ "--chars": Math.max(value.length, 9) } as CSSProperties}
+        // 12 is the length of the placeholder.
+        style={{ "--chars": Math.max(value.length || 12, 9) } as CSSProperties}
         onChange={(e) => type(e.target.value)}
       />
       <p id="welcome-hint">{hint}</p>
       <div className="welcomeActions">
         {skip && (
-          <button type="button" className="bare" onClick={skip}>
-            Just listen
+          <button type="button" className="bare" onClick={() => skip(name)}>
+            {skipAction}
           </button>
         )}
-        <button className="primary" type="submit" disabled={!name}>
-          Continue
+        <button className="primary" type="submit" disabled={!name && !optional}>
+          {action}
         </button>
       </div>
     </form>

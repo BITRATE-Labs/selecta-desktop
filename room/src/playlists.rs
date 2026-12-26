@@ -1,10 +1,11 @@
 //! Native playlists shared by desktop gestures and the local library tool.
 use crate::Library;
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use selecta_engine::Id;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
-    fs::{File, OpenOptions},
+    fs::{self, File, OpenOptions, TryLockError},
+    io::Write,
     path::Path,
 };
 
@@ -34,10 +35,150 @@ pub fn writer(root: &Path) -> Result<File> {
         .read(true)
         .write(true)
         .open(root.join("collection.lock"))?;
-    file.try_lock().context(
-        "This library is in use. Close Selecta before changing playlists from the command line",
-    )?;
+    file.try_lock().with_context(|| {
+        if in_tray(root) {
+            "This library is in use. Selecta is in the tray. Right-click its icon and choose Quit Selecta before changing playlists from the command line"
+        } else {
+            "This library is in use. Close Selecta before changing playlists from the command line"
+        }
+    })?;
     Ok(file)
+}
+
+/// Held by the desktop while it waits in the tray with this profile.
+pub const TRAY_LOCK: &str = "tray.lock";
+pub fn in_tray(root: &Path) -> bool {
+    File::open(root.join(TRAY_LOCK))
+        .is_ok_and(|f| matches!(f.try_lock(), Err(TryLockError::WouldBlock)))
+}
+#[test]
+fn a_refused_edit_says_when_selecta_is_in_the_tray() {
+    let dir = tempfile::tempdir().unwrap();
+    let held = writer(dir.path()).unwrap();
+    let why = || writer(dir.path()).unwrap_err().to_string();
+    assert!(why().contains("in use. Close Selecta"));
+    let tray = File::create(dir.path().join(TRAY_LOCK)).unwrap();
+    assert!(!in_tray(dir.path()), "a left-over file is not a tray");
+    tray.try_lock().unwrap();
+    assert!(why().contains("in use. Selecta is in the tray"));
+    drop(held);
+    assert!(writer(dir.path()).is_ok());
+}
+
+const BOOK: &str = "collection.json";
+/// The contents before the latest save.
+const GOOD: &str = "collection.good.json";
+
+fn write_synced(path: &Path, bytes: &[u8]) -> Result<()> {
+    let mut file = File::create(path)?;
+    file.write_all(bytes)?;
+    Ok(file.sync_all()?)
+}
+
+fn intact(bytes: &[u8]) -> bool {
+    std::str::from_utf8(bytes)
+        .is_ok_and(|s| serde_json::from_str::<serde::de::IgnoredAny>(s).is_ok())
+}
+
+/// Replace the collection. The caller holds the `writer` lock. A power cut at
+/// any step leaves a complete collection.json.
+pub fn save(root: &Path, bytes: &[u8], verify: bool) -> Result<()> {
+    let (book, tmp) = (root.join(BOOK), root.join("collection.tmp"));
+    let next = root.join("collection.good.tmp");
+    let result = (|| {
+        write_synced(&tmp, bytes)?;
+        if verify {
+            ensure!(
+                fs::read(&tmp)? == bytes,
+                "Couldn't verify saved phrase edits"
+            );
+        }
+        let _ = fs::remove_file(&next);
+        // A link costs nothing. Portable drives without links need a copy.
+        let kept = fs::read(&book).is_ok_and(|old| {
+            intact(&old)
+                && (fs::hard_link(&book, &next).is_ok() || write_synced(&next, &old).is_ok())
+        });
+        fs::rename(&tmp, book)?;
+        // Failing to refresh the older copy must not lose the DJ's new edit.
+        if kept {
+            let _ = fs::rename(&next, root.join(GOOD));
+        }
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(tmp);
+        let _ = fs::remove_file(next);
+    }
+    result
+}
+
+enum Found<T> {
+    Missing,
+    Damaged,
+    Ready(T),
+}
+
+fn look<T: DeserializeOwned>(path: &Path) -> Result<Found<T>> {
+    let bytes = match fs::read(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Found::Missing),
+        found => found.with_context(|| format!("Could not read {}", path.display()))?,
+    };
+    match serde_json::from_slice(&bytes) {
+        Ok(data) => Ok(Found::Ready(data)),
+        Err(_) if !intact(&bytes) => Ok(Found::Damaged),
+        // Complete JSON in an unknown shape is not damage. Leave it alone.
+        Err(e) => Err(e).with_context(|| {
+            format!(
+                "This version of Selecta cannot read {}. It may come from a newer version. No files were changed. Install the latest Selecta and try again",
+                path.display()
+            )
+        }),
+    }
+}
+
+/// Read the collection, or the last good copy with a message for the DJ.
+/// `None` is a new profile. Repairing needs the `writer` lock.
+pub fn open<T: DeserializeOwned>(root: &Path, repair: bool) -> Result<(Option<T>, String)> {
+    let (book, good) = (root.join(BOOK), root.join(GOOD));
+    let damaged = match look(&book)? {
+        Found::Ready(data) => return Ok((Some(data), String::new())),
+        Found::Damaged => true,
+        Found::Missing => false,
+    };
+    let data = match look(&good)? {
+        Found::Ready(data) => data,
+        Found::Missing if !damaged => return Ok((None, String::new())),
+        _ => bail!(
+            "Your library file is damaged and there is no good copy to open. No files were changed. They are in {}",
+            root.display()
+        ),
+    };
+    let mut message = format!(
+        "Your library file was {}. Selecta opened the last good copy. Your most recent changes to playlists, cues or grids may be missing.",
+        if damaged { "damaged" } else { "missing" }
+    );
+    if repair {
+        // Have the replacement on disk before moving the damaged file.
+        let tmp = root.join("collection.tmp");
+        write_synced(&tmp, &fs::read(good)?).with_context(|| {
+            format!(
+                "Your library file is damaged or missing. The last good copy is safe, but Selecta could not restore it. Check that the disk has free space, then try again. Your files are in {}",
+                root.display()
+            )
+        })?;
+        if damaged {
+            let name = (1..)
+                .map(|n| format!("collection.damaged-{n}.json"))
+                .find(|name| !root.join(name).exists())
+                .unwrap();
+            fs::rename(&book, root.join(&name))
+                .context("Could not set the damaged library aside")?;
+            message += &format!(" The damaged file was kept as {name}.");
+        }
+        fs::rename(tmp, book).context("Could not restore the last good copy")?;
+    }
+    Ok((Some(data), message))
 }
 
 #[derive(Debug, Deserialize, Serialize)]

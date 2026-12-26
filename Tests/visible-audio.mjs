@@ -10,7 +10,10 @@ const grid = 33456;
 const base = { grid, bar_offset: 0, phrase_offset: 0 };
 const deck = { ...base, bpm: 175 };
 const compare = (patch) => gridDifference(deck, { ...deck, ...patch }, 48000);
-assert.equal(compare({ grid: 16800 }), "Downbeat 1 beat earlier");
+assert.equal(
+  compare({ grid: 16800 }),
+  "Beat 1 of the bar falls 1 beat earlier",
+);
 assert.equal(compare({ grid: grid + 240 }), undefined);
 assert.equal(compare({ grid: grid + 2400 }), "Beat timing 50 ms later");
 assert.equal(compare({ grid: Math.round(grid + 64 * beat) }), undefined);
@@ -31,7 +34,7 @@ assert.equal(compare({ bpm: 174 }), "Tempo 1 BPM slower");
 assert.equal(compare({ bpm: 0 }), undefined);
 assert.equal(
   compare({ grid: Math.round(grid + 2 * beat) }),
-  "Downbeats differ by 2 beats",
+  "Beat 1 of the bar falls 2 beats away",
 );
 assert.equal(compare({ phrase_offset: 2 }), "64-beat groups differ by 8 bars");
 assert.equal(cueShift(base, { ...base, grid: grid + 48 }, beat), 48);

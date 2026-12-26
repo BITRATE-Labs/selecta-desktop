@@ -230,6 +230,7 @@ pub(super) fn run(
     shared: &Arc<Mutex<Status>>,
     controls: &Arc<Mutex<LocalControls>>,
     rx: &Receiver<Request>,
+    backup: &Backup,
 ) -> Result<Option<Request>> {
     let patch = req.choice.asio.as_ref().context("No ASIO selection")?;
     let name = &patch.device.driver;
@@ -245,10 +246,12 @@ pub(super) fn run(
     let counter = heartbeat.clone();
     let mut pump = duplex::Pump::new(source.clone(), patch.clone(), controls.clone());
     pump.desktop = shared.lock().desktop.clone();
-    let mut observe = shared.lock().pulse.observer();
+    pump.mic_peak = shared.lock().mic_peak.clone();
+    pump.handoff = Some(backup.clone());
+    let mut observe = shared.lock().pulse.observer(patch.device.rate);
 
     let mut stream = driver.stream(&spec, move |mut ctx| {
-        observe(ctx.frames());
+        let asked = Instant::now();
         join_audio_task();
         if open.load(Ordering::Acquire) {
             pump.run(&mut ctx);
@@ -257,6 +260,7 @@ pub(super) fn run(
                 ctx.output(i).fill(0.);
             }
         }
+        observe(ctx.frames(), asked);
         counter.fetch_add(1, Ordering::Release);
     })?;
     stream.start()?;
@@ -281,6 +285,10 @@ pub(super) fn run(
             break Err(e);
         }
         match rx.recv_timeout(Duration::from_millis(28)) {
+            // A Windows microphone is not this driver's. Keep playing.
+            Ok(next) if next.mic.is_some() => {
+                next.answer(Err(anyhow::anyhow!("Choose the driver's mic input")));
+            }
             Ok(next) => break Ok(Some(next)),
             Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break Ok(None),
             Err(crossbeam_channel::RecvTimeoutError::Timeout) => (),

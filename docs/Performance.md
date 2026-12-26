@@ -25,6 +25,29 @@ Opening a large collection unpacks it in the background. When you sort a large l
 
 A late frame cannot move an audio cue. The display estimates the playhead only briefly between updates. It stops guessing when updates go stale and resets on a seek or loop. A long stall can still freeze controls or the picture. Losing the audio device, exhausting memory or missing an audio deadline can interrupt sound.
 
+## How do I know this PC is in trouble?
+
+The **Sound load** meter in the bottom bar shows how much of the time for each piece of audio the mix takes. At the end of the meter the sound cuts out. The thin mark is the worst of the last ten seconds. It stays grey below 70%, then turns amber, and red from 100%.
+
+While something is wrong, one line grows out of the meter: above it, or to its left without the library. An amber line can be hidden until it happens again. In a very narrow window the line shortens, down to its warning sign.
+
+Click the meter or the line for **Performance**. With no warning and sound load under 70% for five minutes it begins with "This PC is keeping up". It shows what is wrong and what to do, sound load over five minutes, late frames, room delay and buffer, recording time left, power, and the processor and memory for Selecta and the whole PC. **Diagnostics…** there has the report to save. To hide the meter, turn off **Sound load meter in the bottom bar** under **Layout → Decks**. Warnings still appear.
+
+| Line | Appears when |
+| --- | --- |
+| Sound may be cutting out | The mix missed its deadline, the audio driver reported an overload or the device stopped asking for sound for 0.2 s, in two of the last ten seconds |
+| This PC can’t keep up with the room | The mix is over a second behind for three seconds, or the room had to reconnect this PC because of that |
+| Sound close to cutting out | Mixing took 70% or more of the time available, in three of the last ten seconds |
+| Recording drive is too slow | Two seconds of recording wait to be saved |
+| Recording drive is nearly full | The recording stops by itself within an hour |
+| Room sound is arriving late | The connection held up the room’s sound twice within three minutes |
+| Memory is nearly full | Under 500 MB is free for 30 seconds |
+| Battery is low | 20% or less, unplugged |
+| Windows is saving power | Energy saver is on while music plays or in a room |
+| Only the window is slow | At least 20 late frames in each of two ten-second spells. The sound is on time |
+
+Processor and memory are only background. A busy PC can sound perfect and an idle one can drop out. **Sound load** is the share of each audio block’s time that mixing takes: at 100% the sound is late. Task Manager shows something else. There is no graphics reading, because Windows has none that is both cheap and reliable for one app. The log keeps the processor, memory and power readings from the moment of each warning, and one summary line per five minutes of play.
+
 ## Send the master to OBS on this PC
 
 1. In **Audio → OBS**, choose **Start output** and **Copy OBS address**.

@@ -17,7 +17,15 @@ export function monitorSize(
   ] as const;
 }
 
-export type PreviewStats = { rate: number; gap: number; scale: number };
+export type PreviewStats = {
+  rate: number;
+  gap: number;
+  scale: number;
+  /** Live shaders have no graphics card, so the drawn show stands in. */
+  standIn?: boolean;
+  /** Why the DJ's own logo is not on, in words. */
+  logoFault?: string;
+};
 
 // An iframe can redraw at 60 Hz while a clip is stuck. Track actual copies
 // separately. Only sustained missed redraws justify shrinking the backing store.

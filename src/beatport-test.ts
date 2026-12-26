@@ -1,3 +1,4 @@
+import { openLibraries } from "./tree-test";
 import { HZ, send } from "./api";
 import { callBP, notCached, type Activity } from "./beatport";
 import { browse } from "./rekordbox";
@@ -156,6 +157,7 @@ export async function testBeatport(
     await click("bp-done");
     notes.folder = (await ready("100013"))?.id;
     notes.tagged = (await ready("100014"))?.id;
+    await openLibraries('[data-source="bp-playlist-92"]');
     (await appear(pane + '[data-source="bp-playlist-92"]')).click();
     await wait(
       () =>

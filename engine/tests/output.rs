@@ -415,9 +415,16 @@ fn late_room_confirmations_preserve_the_wav_and_the_actual_device_gap() {
         for _ in 0..4 {
             live.render(&mut device);
         }
-        for _ in 0..gap / 240 {
+        for i in 0..gap / 240 {
+            // The first block fades the last sample out in 5 ms.
+            let last = device[239].master;
             live.render(&mut device);
-            assert!(device.iter().all(|s| s.master == [0.; 2]));
+            if i == 0 {
+                assert!((device[0].master[0] - last[0]).abs() < 0.01);
+                assert_eq!(device[239].master, [0.; 2]);
+            } else {
+                assert!(device.iter().all(|s| s.master == [0.; 2]));
+            }
         }
         assert_eq!(live.mix.frame, 960);
         assert_eq!(
@@ -463,9 +470,16 @@ fn late_room_confirmations_preserve_the_wav_and_the_actual_device_gap() {
             (state.gaps, state.held, state.recovered),
             (1, gap as u64, gap as u64)
         );
-        for _ in 0..4 {
+        for i in 0..4 {
             let start = live.mix.frame as usize;
+            let last = device[239].master;
             live.render(&mut device);
+            if i == 0 {
+                // Fades across the skipped part, then plays the exact mix.
+                assert!((device[0].master[0] - last[0]).abs() < 0.01);
+                assert_eq!(device[239].master, expected[start + 239].master);
+                continue;
+            }
             for (j, out) in device.iter().enumerate() {
                 assert_eq!(out.master, expected[start + j].master);
             }

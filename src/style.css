@@ -557,7 +557,7 @@ header nav {
 .performanceClock button.bare {
   padding-inline: 5px;
 }
-@container title (max-width: 1550px) {
+@container title (max-width: 155rem) {
   .setTimes {
     flex-direction: column;
     gap: 1px;
@@ -610,7 +610,7 @@ header nav {
   display: none;
   font-size: inherit;
 }
-@container title (max-width: 1550px) {
+@container title (max-width: 155rem) {
   header .recordModes span {
     display: none;
   }

@@ -35,6 +35,18 @@ Use `$app = ./Scripts/lab-app.ps1` for desktop tests that need music. This copie
 
 [Recording comparisons](../Tests/recording-variants.py) use eight-second clips from three practice tracks and a single isolated desktop launch. Run this when the decoder or timing changes. Pass a fresh directory under **work** and the folder containing the development executable and its crate.
 
+## Leave nothing running
+
+A check closes every browser, server and copy of Selecta it started, also when it fails. Start browsers with `browser()` in [cdp.mjs](../web/cdp.mjs) and call `close()` in `finally`. A script that starts Edge itself needs `--edge-skip-compat-layer-relaunch`: without it Edge restarts at launch, and stopping the process you started leaves the real browser running.
+
+## Check Beatport sign-in
+
+~~~powershell
+node Tests/beatport-window.mjs work/check-signin path/to/Selecta.exe work/signin-pictures
+~~~
+
+This opens the real sign-in window on local pages that stand in for Beatport’s. It uses made-up details and never contacts Beatport. The pictures are optional.
+
 ## Check Explorer drops, channel meters and replay
 
 Use an unpacked build with the files under its `Selecta` directory. These checks create fresh test profiles and generate their own audio. Run each check in a new directory.
@@ -67,7 +79,7 @@ git push origin v0.6.7
 
 [release.yml](../.github/workflows/release.yml) builds on windows-latest, packages the ZIP and NSIS installer, checks that `Selecta.exe` carries the committed channel, signs the notice with the `SELECTA_UPDATE_SIGNING_KEY` secret, verifies it against the committed key and creates a **draft** release with the installer, ZIP, `channel.json` and `SHA256SUMS`. Check the draft, then publish it. Publishing moves `releases/latest`, so every copy sees the update on its next check. Afterwards run `node Scripts/check-feed.mjs`.
 
-`./Scripts/stable.ps1 -Action Build` and `-Action Sign -Notes '...'` run the same steps on this PC with the protected signing key under `%LOCALAPPDATA%\Selecta Desktop Publisher`. To set up the repository secret once from that key, run `node Scripts/channel-credentials.mjs export-to-github`. It pipes the key to `gh secret set` without displaying or saving it. To rotate the key, ship the new public key in a release signed with the old one. If the key is lost, existing copies need a manual reinstall.
+`./Scripts/stable.ps1 -Action Build` and `-Action Sign -Notes '...'` run the same steps on the publisher's PC with the protected signing key under `%LOCALAPPDATA%\Selecta Desktop Publisher`. To set up the repository secret once from that key, run `node Scripts/channel-credentials.mjs export-to-github`. It pipes the key to `gh secret set` without displaying or saving it. To rotate the key, ship the new public key in a release signed with the old one. If the key is lost, existing copies need a manual reinstall.
 
 **Room rehearsals**
 
@@ -108,13 +120,13 @@ The desktop test turns on Key Lock for deck 2 and raises its speed by the ratio 
 
 The first checks reconnect, a change of leader, removal, code rotation and a late arrival. The second starts two isolated desktop processes with different source rates and compares their WAV files at the same room frames. Add `--inspect` to the second command to repeat the comparison without another network session. The deployed relay is separate from the updater. Changing its source does not publish the service.
 
-The 48 kHz mixer can split a block at an individual sample. The audio callback does no disk I/O. The writer receives reusable buffers from a fixed pool, retaining the original callback boundaries and level measurements. The desktop warns when the drive falls two seconds behind. Exhaustion stops the recording and leaves live audio running. An incomplete recording has no completion marker. Moves and levels use the render clock. The desktop acknowledges a displayed state after a paint opportunity. The delayed-display test checks this estimate against recorded pixels. The offline player has no room control handle.
+The 48 kHz mixer can split a block at an individual sample. The audio callback does no disk I/O. The writer receives reusable buffers from a fixed pool, and joins their level measurements into rows of up to 50 ms, or one row for any length of silence. The sample position of every row stays exact. The desktop warns when the drive falls two seconds behind. Exhaustion stops the recording and leaves live audio running. An incomplete recording has no completion marker. Moves and levels use the render clock. The desktop acknowledges a displayed state after a paint opportunity. The delayed-display test checks this estimate against recorded pixels. The offline player has no room control handle.
 
 `SelectaClock` orders accepted moves and confirms which samples can be rendered. Each client checks the chosen edit, revision and available audio. The room uses separate WebSocket connections for controls and audio. Participants supply decoded audio blocks, while paths and headphone settings remain on their own machines. Any DJ can take over the clock by agreement. Each person chooses whether to record a WAV, a replay, both or neither. A clock transfer preserves the common timeline. There is no automatic recovery from losing the active clock.
 
 ## Room relay service
 
-The relay in `Rooms/` runs on Cloudflare at `selecta-rooms.basicbit.net`. The old `selecta-rooms.perkcord-trials.workers.dev` host stays on the same Worker so 0.6.x builds keep connecting. Desktop builds use the host in `room/src/stage/edge.rs`. Set `SELECTA_ROOMS_HOST` before building to point a build somewhere else.
+The relay in `Rooms/` runs on Cloudflare at `selecta-rooms.basicbit.net`. The old `workers.dev` host stays on the same Worker so 0.6.x builds keep connecting. Desktop builds use the host in `room/src/stage/edge.rs`. Set `SELECTA_ROOMS_HOST` before building to point a build somewhere else.
 
 It needs the **Workers Paid** plan (about $5 a month). The free plan allows 100,000 Durable Object requests a day, roughly three hours of one remote person in a room. [Rooms.md](Rooms.md#what-a-room-costs) has the arithmetic.
 
@@ -141,7 +153,7 @@ Without `ADMIN_TOKEN` the endpoint answers 404.
 
 **Allowed browser pages.** The `ORIGINS` variable in `wrangler.jsonc` lists the pages that may open guest lanes and read the list. Requests from any other page get 403. Requests without an `Origin` header (the desktop) are unaffected.
 
-**Local relay.** `node Tests/room-directory.mjs` starts `wrangler dev` on this computer, lists a room from one process and joins it as a listener from a second process. It needs network access once to fetch Wrangler. `SELECTA_ROOMS_LOCAL=127.0.0.1:<port>` points any debug or release build at such a local relay. Only loopback addresses are accepted.
+**Local relay.** `node Tests/room-directory.mjs` starts `wrangler dev` on this computer, lists a room from one process and joins it as a listener from a second process. It needs network access once to fetch Wrangler. `SELECTA_ROOMS_LOCAL=127.0.0.1:<port>` points any debug or release build at such a local relay. Only loopback addresses are accepted. `node Tests/own-devices.mjs` uses the same kind of relay to pair two temporary libraries and copy tracks between them.
 
 ## Optional analytics
 

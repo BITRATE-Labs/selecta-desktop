@@ -7,10 +7,12 @@ import {
   applyEffects,
   autoCue,
   chooseClip,
+  cueOf,
   loadVenue,
   sceneTargets,
   transitionMs,
   validMedia,
+  withShader,
 } from "../src/visual-show.ts";
 const orbit = JSON.parse(
   readFileSync(new URL("../src/stage-orbit.json", import.meta.url)),
@@ -53,6 +55,62 @@ assert.equal(applyEffects(orbit, group, { effects: "prism" }), orbit);
 assert.equal(assign(orbit, ["dmx"], "cover.png").zones.at(-1).content, "blank");
 assert.equal(assign(orbit, ["tv-1"], "cover.png").zones[0].content, "image");
 assert.equal(validMedia("../file.webm"), false);
+// Shader scenes are cued like clips.
+const live = withShader(orbit, "auto");
+const shown = parseLayout(live).zones.filter((z) => z.content === "shader");
+assert.equal(shown.length, 7);
+assert.ok(shown.every((z) => z.scene === "auto" && z.intensity === 1));
+assert.deepEqual(
+  shown.map((z) => [z.part, z.parts]),
+  [
+    [0, 4],
+    [1, 4],
+    [2, 4],
+    [3, 4],
+    [0, 1],
+    [0, 2],
+    [1, 2],
+  ],
+);
+const pair = assign(edited, ["tv-2", "tv-3", "deck-1x"], "+liquid");
+assert.deepEqual(
+  pair.zones.slice(0, 4).map((z) => [cueOf(z), z.part, z.parts]),
+  [
+    ["eclipse-v1.webm", undefined, undefined],
+    ["+liquid", 0, 2],
+    ["+liquid", 1, 2],
+    ["eclipse-v1.webm", undefined, undefined],
+  ],
+);
+assert.equal(assign(live, ["dmx"], "+liquid").zones.at(-1).content, "blank");
+const calmer = applyEffects(live, ids, { intensity: 0.3 });
+assert.ok(
+  calmer.zones.every((z) => z.content !== "shader" || z.intensity === 0.3),
+);
+assert.equal(applyEffects(live, ids, { effects: "prism" }), live);
+assert.equal(
+  assign(calmer, ids, "+logo").zones[0].intensity,
+  0.3,
+  "a new scene keeps the strength",
+);
+assert.equal(
+  parseLayout(assign(calmer, ids, "a.webm")).zones[0].intensity,
+  0.65,
+);
+assert.equal(
+  parseLayout(assign(reactive, ["tv-1"], "+logo")).zones[0].intensity,
+  1,
+  "footage strength does not hold a shader back",
+);
+assert.equal(
+  chooseClip(
+    ["+wild", "+logo", "+terrain"],
+    "+wild",
+    { "+terrain": "drop" },
+    "drop",
+  ),
+  "+terrain",
+);
 const state = loadVenue(
   "orbit",
   {

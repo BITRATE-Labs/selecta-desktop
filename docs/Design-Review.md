@@ -40,7 +40,7 @@ flowchart TD
     T --> R[Review a deck entry and its bass changes]
     R --> F[Mark a favorite]
     F --> R
-    R --> H[Try again offline at the saved cues]
+    R --> H[Mix it again offline at the saved cues]
     H --> P
 ```
 

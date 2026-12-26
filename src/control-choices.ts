@@ -52,6 +52,8 @@ function subscribe(fn: () => void) {
 export const useChoices = () => useSyncExternalStore(subscribe, getChoices);
 let mapped: readonly string[] = [];
 export function targets(s: Snapshot | undefined) {
+  // Out of the mix, the controller can't be the only way to move a control.
+  if (s?.controller_aside) return [];
   return s?.midi_targets ?? Object.keys(s?.midi_positions ?? {});
 }
 export function setMapped(s: Snapshot | undefined) {

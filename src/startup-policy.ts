@@ -48,6 +48,7 @@ export function idleDesk(s: Snapshot) {
     !s.record &&
     !s.review &&
     !s.checking?.some(Boolean) &&
+    !s.copying?.some(Boolean) &&
     !s.view.board.decks.some((d) => d.length || d.playing) &&
     !s.plan?.decks.some((d) => d.length || d.playing) &&
     !local.mic &&

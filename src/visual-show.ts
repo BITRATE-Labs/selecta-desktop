@@ -37,6 +37,8 @@ export type Inventory = {
   layouts: Record<string, VisualScene>;
   shows: Partial<Record<Venue, Program>>;
   library?: Partial<Record<Venue, Draft>>;
+  limitFlashing?: boolean;
+  logo?: { src: string | null; use: "selecta" | "yours" | "both" };
 };
 export const validMedia = (name: string) =>
   /^(?:[a-z0-9-]{1,40}\.(?:png|webp|jpe?g)|[A-Za-z0-9_-][A-Za-z0-9._-]{0,73}\.webm)$/.test(
@@ -53,6 +55,23 @@ export const sceneTargets = (s: VisualScene) =>
         z.id !== "dmx",
     )
     .map((z) => z.id);
+/** Shader scenes are cued like clips, under the name "+" and their id. */
+export const shaderId = (name: string) =>
+  /^\+([a-z0-9-]{1,40})$/.exec(name)?.[1];
+/** The clip or shader scene a surface shows. */
+export const cueOf = (z: VisualScene["zones"][number]) =>
+  z.content === "shader"
+    ? "+" + (typeof z.scene === "string" ? z.scene : "auto")
+    : typeof z.src === "string"
+      ? z.src
+      : undefined;
+/** A venue layout with a shader scene on every generated picture. */
+export function withShader(s: VisualScene, scene: string): VisualScene {
+  const ids = s.zones
+    .filter((z) => z.content === "show" || z.content === "ring")
+    .map((z) => z.id);
+  return assign(s, ids, "+" + scene);
+}
 export type EffectChange = Partial<
   Pick<Zone, "effects" | "intensity" | "flashes">
 >;
@@ -64,13 +83,28 @@ export function footage(scene: VisualScene, selected: string[]) {
       (z.content === "clip" || z.content === "image"),
   );
 }
+/** Everything the one Intensity control reaches. */
+export function reactive(scene: VisualScene, selected: string[]) {
+  return [
+    ...footage(scene, selected),
+    ...scene.zones.filter(
+      (z) => selected.includes(z.id) && z.content === "shader",
+    ),
+  ];
+}
 export function applyEffects(
   scene: VisualScene,
   selected: string[],
   change: EffectChange,
 ): VisualScene {
   const targets = new Set(footage(scene, selected));
-  if (!targets.size) return scene;
+  const { intensity } = change;
+  const shaders = new Set(
+    intensity === undefined
+      ? []
+      : reactive(scene, selected).filter((z) => !targets.has(z)),
+  );
+  if (!targets.size && !shaders.size) return scene;
   return {
     ...scene,
     zones: scene.zones.map((z) =>
@@ -80,7 +114,9 @@ export function applyEffects(
             ...change,
             ...(change.effects === "off" ? { flashes: false } : {}),
           }
-        : z,
+        : shaders.has(z)
+          ? { ...z, intensity }
+          : z,
     ),
   };
 }
@@ -89,6 +125,28 @@ export function assign(
   ids: string[],
   file: string,
 ): VisualScene {
+  const scene = shaderId(file);
+  if (scene) {
+    // Pillars side by side show one wide picture between them.
+    const pillars = s.zones.filter(
+      (z) => ids.includes(z.id) && z.style === "pillar",
+    );
+    return {
+      ...s,
+      zones: s.zones.map((z) => {
+        if (!ids.includes(z.id) || z.id === "dmx") return z;
+        const next: typeof z = { ...z, content: "shader", scene };
+        delete next.src;
+        // Footage has its own strength. A shader starts with everything.
+        if (z.content !== "shader") delete next.intensity;
+        if (pillars.includes(z)) {
+          next.part = pillars.indexOf(z);
+          next.parts = pillars.length;
+        }
+        return next;
+      }),
+    };
+  }
   if (!validMedia(file)) throw Error("Choose a supported media file.");
   return {
     ...s,
@@ -98,6 +156,7 @@ export function assign(
             ...z,
             content: file.endsWith(".webm") ? "clip" : "image",
             src: file,
+            ...(z.content === "shader" && { intensity: undefined }),
           }
         : z,
     ),

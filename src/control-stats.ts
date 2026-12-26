@@ -1,4 +1,4 @@
-const transports = ["traditional", "wide", "minimal", "snap"] as const;
+export const transports = ["traditional", "wide", "minimal", "snap"] as const;
 export type Transport = (typeof transports)[number];
 export function transportValid(value: unknown): value is Transport {
   return transports.some((t) => t === value);

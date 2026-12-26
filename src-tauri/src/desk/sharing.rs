@@ -1,6 +1,6 @@
 use super::*;
 mod audio;
-mod catalogue;
+pub(super) mod catalogue;
 mod identity;
 mod policy;
 #[cfg(test)]
@@ -10,7 +10,7 @@ use policy::*;
 use sha2::{Digest, Sha256};
 use std::time::{Duration, Instant};
 
-use selecta_desk::sharing::{Item, Message, Rights};
+use selecta_desk::sharing::{Item, Message, Rights, first_page};
 #[derive(Default)]
 struct Peer {
     challenge: String,
@@ -34,7 +34,9 @@ pub(super) struct Sharing {
     revision: u64,
     source: Option<u64>,
     last_transfer: Option<Instant>,
-    lists: HashMap<String, (String, String)>,
+    lists: HashMap<String, catalogue::Offered>,
+    /// Keys of `lists`, in the order of the DJ's own tree.
+    order: Vec<String>,
     tracks: HashMap<String, Vec<Id>>,
 }
 fn wire_key(key: &str) -> String {
@@ -80,10 +82,14 @@ impl Sharing {
         let rev = catalogue::revision(desk);
         if self.source != Some(rev) {
             self.source = Some(rev);
-            self.lists = catalogue::lists(desk)
-                .into_iter()
-                .map(|(k, t)| (wire_key(&k), (k, t)))
-                .collect();
+            self.order.clear();
+            self.lists.clear();
+            for list in catalogue::lists(desk) {
+                let key = wire_key(&list.key);
+                if self.lists.insert(key.clone(), list).is_none() {
+                    self.order.push(key);
+                }
+            }
             self.invalidate();
         }
     }
@@ -107,28 +113,28 @@ impl Sharing {
             r.browse && allow(&r)
         })
     }
-    fn index(&self, desk: &Desk, who: Actor, offset: usize) -> Result<()> {
-        let mut list: Vec<_> = self
-            .lists
+    /// The lists this DJ may browse, in the order of the sharing DJ's tree.
+    fn items(&self, who: Actor) -> Vec<Item> {
+        self.order
             .iter()
-            .filter_map(|(key, (scope, title))| {
-                let mut rights = self.rights(who, scope);
-                rights.contribute &= scope.starts_with("mine-");
+            .filter_map(|key| {
+                let list = self.lists.get(key)?;
+                let mut rights = self.rights(who, &list.key);
+                rights.contribute &= list.key.starts_with("mine-");
                 rights.browse.then(|| Item {
                     key: key.clone(),
-                    title: title
-                        .chars()
-                        .filter(|c| !c.is_control())
-                        .take(120)
-                        .collect(),
+                    title: list.title.clone(),
+                    folder: list.folder.clone(),
                     rights,
                 })
             })
-            .collect();
-        list.sort_by(|a, b| a.title.cmp(&b.title).then(a.key.cmp(&b.key)));
-        ensure!(offset <= list.len(), "Invalid page");
-        let more = offset + 40 < list.len();
-        let lists = list.into_iter().skip(offset).take(40).collect();
+            .collect()
+    }
+    fn index(&self, desk: &Desk, who: Actor, offset: usize) -> Result<()> {
+        let mut lists = self.items(who);
+        ensure!(offset <= lists.len(), "Invalid page");
+        lists.drain(..offset);
+        let more = !first_page(&mut lists)?.is_empty();
         send_to(
             desk,
             self.room,
@@ -217,10 +223,7 @@ impl Sharing {
                 more,
             } => {
                 ensure!(
-                    lists.len() <= 40
-                        && lists
-                            .iter()
-                            .all(|i| i.key.len() == 64 && clean(&i.title, 120) && i.rights.browse),
+                    lists.len() <= 40 && lists.iter().all(Item::valid),
                     "Invalid library"
                 );
                 if offset == 0 {
@@ -233,7 +236,7 @@ impl Sharing {
                     "Unexpected playlist page"
                 );
                 peer.index += lists.len();
-                events.push(json!({"owner":who,"op":"index","offset":offset,"lists":lists,"revision":revision}));
+                events.push(json!({"owner":who,"op":"index","offset":offset,"lists":lists,"revision":revision,"more":more}));
                 if more && !lists.is_empty() {
                     send(Message::More {
                         revision,
@@ -247,7 +250,7 @@ impl Sharing {
                 offset,
             } => {
                 ensure!(revision == self.revision, "Refresh shared playlists");
-                let (scope, _) = self.lists.get(&key).context("Unavailable")?;
+                let scope = &self.lists.get(&key).context("Unavailable")?.key;
                 ensure!(self.rights(who, scope).browse, "Private");
                 let ids = self
                     .tracks
@@ -348,7 +351,7 @@ impl Sharing {
                 }
             }
             Message::Add { key, ids } => {
-                let (scope, _) = self.lists.get(&key).context("Unavailable")?;
+                let scope = &self.lists.get(&key).context("Unavailable")?.key;
                 let rights = self.rights(who, scope);
                 ensure!(
                     rights.browse
@@ -373,6 +376,42 @@ impl Sharing {
     }
 }
 impl Sharing {
+    /// Whether the whole library is shared with this room's DJs. Reads
+    /// without draining messages, which belong to the screen's poll.
+    /// Rules, friends and the DJs in the room with their verified devices,
+    /// without draining messages (agent `GET /sharing`).
+    pub(super) fn agent_view(&mut self, desk: &Desk) -> Result<Value> {
+        self.open(desk)?;
+        let people: Vec<Value> = self
+            .peers
+            .iter()
+            .map(|(role, p)| json!({"role": role, "device": p.device}))
+            .collect();
+        Ok(json!({
+            "epoch": self.epoch, "rules": self.policy.rules, "friends": self.policy.friends,
+            "people": people, "room_share": self.room_share,
+        }))
+    }
+    /// The panel's Save with the current epoch, without draining messages.
+    pub(super) fn agent_save(&mut self, desk: &Desk, policy: Value) -> Result<()> {
+        self.open(desk)?;
+        self.save(desk, &json!({"epoch": self.epoch, "policy": policy}))
+    }
+    pub(super) fn room_share_in(&self, room: u64) -> bool {
+        room != 0 && self.room == room && self.room_share
+    }
+    /// Share the whole library with this room's DJs, like the panel's
+    /// switch, but without draining messages: the screen's poll answers.
+    pub(super) fn share_room(&mut self, desk: &Desk, room: u64, on: bool) -> Result<()> {
+        ensure!(room != 0, "Not in a room");
+        self.open(desk)?;
+        self.enter_room(room);
+        if self.room_share != on {
+            self.room_share = on;
+            self.invalidate();
+        }
+        Ok(())
+    }
     pub(super) fn request(&mut self, desk: &Arc<Desk>, v: &Value) -> Result<Value> {
         if v["action"] == "voice" {
             return desk.mode.lock().session()?.voice_request(v);
@@ -550,7 +589,10 @@ impl Sharing {
                     let mode = desk.mode.lock();
                     let s = mode.session()?;
                     ensure!(s.library_generation() == room, "Room changed");
-                    s.request_library_load(who, field(v, "side")?, field(v, "id")?)?;
+                    let side = field(v, "side")?;
+                    s.request_library_load(who, side, field(v, "id")?)?;
+                    // Never `noted`: end an earlier smart load's catch here.
+                    desk.midi.catch_at_zero(side, false);
                     return Ok(json!({"events":events,"room":room,"people":participants}));
                 }
                 _ => bail!("Unknown sharing action"),
@@ -565,8 +607,8 @@ impl Sharing {
             let mut lists = self
                 .lists
                 .values()
-                .filter(|(k, _)| k != "all")
-                .map(|(key, title)| json!({"key":key,"title":title}))
+                .filter(|l| l.key != "all")
+                .map(|l| json!({"key":l.key,"title":l.title}))
                 .collect::<Vec<_>>();
             lists.sort_by(|a, b| a["title"].as_str().cmp(&b["title"].as_str()));
             result["settings"] = json!({"epoch":self.epoch,"rules":self.policy.rules,"friends":self.policy.friends,"people":participants,"lists":lists,"device":public});

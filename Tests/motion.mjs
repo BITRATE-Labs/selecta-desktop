@@ -5,6 +5,8 @@ import {
   atScreen,
   position,
   firstAfter,
+  reachAfter,
+  readingTime,
 } from "../src/transport-view.ts";
 import { DeskRefresh } from "../src/desk-view.ts";
 import { chase, SCRUB_MAX, SCRUB_MULTIPLIER } from "../src/scratch.ts";
@@ -32,6 +34,27 @@ const tick = (at, changes = {}) => ({
   decks: [{ ...head, pos: head.pos + at, ...changes }],
 });
 const a = anchor(undefined, tick(0), 100);
+// A window that reads every 4 ms answer 160 ms late, as on a slow laptop, must
+// keep the waveform moving and in place instead of stopping it.
+{
+  let frame;
+  for (let sent = 0; sent < 3000; sent += 200) {
+    const read = readingTime(sent, sent + 160, 4);
+    const reach = reachAfter(frame, sent + 160 - read);
+    frame = anchor(frame, tick((sent + 2) * 48), read, reach);
+    // Until the next answer is read, 200 ms later.
+    for (const t of [sent + 170, sent + 359])
+      assert.equal(atScreen(frame, wave, t), 48000 + t * 48);
+  }
+  // Prompt reports bring the short limit back, and it never runs away.
+  for (let n = 0; n < 200; n++)
+    frame = { ...frame, reach: reachAfter(frame, 1) };
+  assert.ok(frame.reach < 183);
+  assert.equal(reachAfter(frame, 9000), 980);
+  assert.equal(readingTime(100, 260, 90), undefined, "a slow desk is vague");
+  assert.equal(readingTime(100, 260), undefined, "unknown answer time");
+  assert.equal(readingTime(100, 120), 110);
+}
 const b = anchor(a, tick(960), 120);
 assert.equal(
   atScreen(b, wave, 115),
@@ -135,8 +158,17 @@ sample.record[0] = 1024;
 assert(change(33)); // remaining time has crossed a second
 sample.view.board.decks[0].pos += 32;
 assert(!change(66));
-assert(!change(125));
-assert(change(150));
+// An open mic, on air or off, is no change to the desk.
+sample.audio = { mic_peak: 0.01, local: { mic: 0 } };
+assert(change(67));
+sample.audio.mic_peak = 0.02;
+assert(!change(99));
+sample.audio.local.mic = 1;
+assert(change(100));
+delete sample.audio;
+assert(change(101));
+assert(!change(215));
+assert(change(216));
 sample.view.board.decks[0].fader = 0.6;
 assert(change(160));
 sample.view.phones.cue[0] = true;
@@ -153,6 +185,33 @@ assert(change(200));
 assert(!change(4000));
 sample.view.board.decks[0].pos++;
 assert(change(4001));
+// A room counts bytes on every snapshot. That alone is no reason to draw the
+// whole window again, but the counts may not go stale either.
+sample.room = {
+  online: true,
+  rtt_ms: 1,
+  group: {
+    sent: 0,
+    received: 0,
+    buffer_ms: 90,
+    correction: 0,
+    people: [{ name: "One", rtt_ms: 1 }],
+    decks: [{ available: [0, 1], focus: 0, prepared: 1, waiting: true }, null],
+  },
+};
+assert(change(4002));
+sample.room.group.sent += 900;
+sample.room.group.buffer_ms = 88;
+sample.room.group.decks[0].available[1] = 2;
+sample.room.group.people[0].rtt_ms = 2;
+assert(!change(4003));
+sample.room.group.decks[0].waiting = false;
+assert(change(4004));
+sample.room.online = false;
+assert(change(4005));
+assert(change(4125));
+delete sample.room;
+assert(change(4126));
 sample.review = { key: "one", cursor: 0, playing: false, seeks: 1 };
 sample.view.board.decks[0].playing = true;
 assert(change(4010));

@@ -1,3 +1,5 @@
+import { readMeter } from "./meters-test";
+import { openLibraries } from "./tree-test";
 import { blank, send } from "./api";
 import type { harness } from "./trial";
 
@@ -29,6 +31,11 @@ export async function checkLinkedDrag(
     list()
       .map((row) => row.dataset.track)
       .join();
+  await wait(
+    () => document.querySelector(pane + '[data-source="xml"]'),
+    "linked library",
+  );
+  await openLibraries();
   const source = await wait(
     () => document.querySelector<HTMLElement>(tree),
     "linked playlist name",
@@ -123,14 +130,14 @@ export async function checkLinkedDrag(
   await wait(
     () =>
       Number(meter.getAttribute("aria-valuenow")) > 0 &&
-      /scaleY\(0\./.test(meter.querySelector("b")!.style.transform),
+      readMeter("b").fill > 0,
     "animated input meter",
   );
   notes.meter = {
     channel: playing.view.levels.pre_fader?.[1],
     post: playing.view.levels.b,
     master: playing.view.levels.master,
-    display: meter.querySelector("b")!.style.transform,
+    display: readMeter("b"),
   };
   await live(1, "fader", 1);
   await until(

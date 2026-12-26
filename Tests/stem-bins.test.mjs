@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { localDetail, mergeRegions } from "../src/stem-bins.ts";
+import { localDetail, mergeRegions, regionUpdate } from "../src/stem-bins.ts";
+import { keepSwings, swingsOf } from "../src/wave-envelope.ts";
 
 test("Studio progress only changes nearby windows, including the 100ms blends", () => {
   const key = (first, last, until) => localDetail(first, last, 600, 0, until);
@@ -29,4 +30,27 @@ test("a partial update preserves the last stem picture, even for silent bins", (
     mergeRegions(first, peaks.slice(), "vocals", [patch(1, 1)]),
   ])
     assert.deepEqual([...changed.bins], [...peaks, 0, 0, 0, 0, 1, 1, 1, 1]);
+});
+
+test("stems carry their own swings beside those of the full track", () => {
+  const peaks = new Uint8Array(12).fill(9);
+  const patch = (offset, n) =>
+    regionUpdate(offset, new Uint8Array([n, n, n, n, 128 + n, 128 - n]), 1);
+  assert.equal(regionUpdate(0, new Uint8Array(4), 1), undefined);
+  // A track without swings keeps the old look in both layers.
+  const old = mergeRegions(undefined, peaks, "vocals", [patch(0, 5)]);
+  assert.equal(swingsOf(old.bins), undefined);
+  const swings = [200, 60, 201, 61, 202, 62];
+  keepSwings(peaks, new Uint8Array(swings));
+  const first = mergeRegions(undefined, peaks, "vocals", [patch(1, 5)]);
+  // Bins still being measured are silent, not full scale.
+  const own = [128, 128, 133, 123, 128, 128];
+  assert.deepEqual([...swingsOf(first.bins)], [...swings, ...own]);
+  const next = mergeRegions(first, peaks, "vocals", [patch(2, 7)]);
+  own.splice(4, 2, 135, 121);
+  assert.deepEqual([...swingsOf(next.bins)], [...swings, ...own]);
+  assert.equal(swingsOf(first.bins).at(-1), 128, "A drawn layer never changes");
+  assert.equal(mergeRegions(next, peaks, "vocals", [patch(2, 7)]), next);
+  const muted = mergeRegions(undefined, peaks, "none", []);
+  assert.deepEqual([...swingsOf(muted.bins).subarray(6)], Array(6).fill(128));
 });

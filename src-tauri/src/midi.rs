@@ -54,7 +54,51 @@ pub struct Mapping {
     flx: HashMap<String, profile::Decoder>,
 }
 impl Mapping {
+    /// What this message does to the mix. Nothing during MIDI Learn.
     fn parse(&mut self, port: &str, msg: &[u8]) -> Option<Gesture> {
+        let gesture = self.read(port, msg, true)?;
+        self.learn.is_none().then_some(gesture)
+    }
+    /// Follow the controller, whether or not it has the mix. `offer` lets MIDI
+    /// Learn propose this message as a new input.
+    fn read(&mut self, port: &str, msg: &[u8], offer: bool) -> Option<Gesture> {
+        let gesture = self.decode(port, msg, offer)?;
+        // A hand still resting on a wheel would bend or seek the deck.
+        let resting = !self.suppressed.is_empty()
+            && gesture.target.split_once('.').is_some_and(|(deck, name)| {
+                let touch = format!("{deck}.touch");
+                matches!(name, "wheel" | "scan" | "beatwheel")
+                    && self
+                        .suppressed
+                        .iter()
+                        .any(|k| self.target(k) == Some(touch.clone()))
+            });
+        (!resting).then_some(gesture)
+    }
+    fn target(&self, key: &Key) -> Option<String> {
+        if let Some((target, _)) = self.controls.iter().find(|(_, b)| b.key == *key) {
+            return Some(target.clone());
+        }
+        let wire = flx10::Wire::plain(key.number, 127);
+        Some(self.flx.get(&key.port)?.native(key, &wire)?.target)
+    }
+    /// The controller joins or leaves the mix here. Buttons that are down do
+    /// nothing more until they are let go. Switches and layers are not held.
+    fn boundary(&mut self) {
+        let held = |k: &&Key| {
+            if let Some((target, _)) = self.controls.iter().find(|(_, b)| b.key == **k) {
+                return learn::shape(target) != Some("axis");
+            }
+            let model = self.flx.get(&k.port).map(profile::Decoder::model);
+            k.status < 0xb0 && !model.is_some_and(|m| m.continuous(k))
+        };
+        self.suppressed = self.down.iter().filter(held).cloned().collect();
+        // Half of a 14-bit message never meets a half from the other side.
+        for decoder in self.flx.values_mut() {
+            decoder.reset();
+        }
+    }
+    fn decode(&mut self, port: &str, msg: &[u8], offer: bool) -> Option<Gesture> {
         let packet::Event { k, wire, old, down } = packet::decode(
             self.flx.get_mut(port),
             &mut self.down,
@@ -63,14 +107,16 @@ impl Mapping {
             Instant::now(),
         )?;
         if self.suppressed.contains(&k) {
-            if !down {
+            // A layer change can drop the release. A new press counts again.
+            if !down || !old {
                 self.suppressed.remove(&k);
             }
-            return None;
+            if !down || old {
+                return None;
+            }
         }
-        if self.learn.is_some() {
-            self.observe(k, &wire, old);
-            return None;
+        if offer {
+            self.observe(&k, &wire, old);
         }
         if let Some((target, binding)) = self.controls.iter().find(|(_, b)| b.key == k) {
             let shape = learn::shape(target)?;
@@ -147,6 +193,8 @@ pub struct Midi {
     runtime: Mutex<runtime::Status>,
     check: Mutex<Option<bench::Check>>,
     trace: Mutex<trace::Monitor>,
+    /// When a controller screen last asked for news.
+    asked: Mutex<Instant>,
     guard: Mutex<()>,
     navigation: Mutex<VecDeque<(Instant, Nav)>>,
     // Serializes dispatch and marks the earliest callback allowed in this mode.
@@ -185,6 +233,7 @@ impl Midi {
             runtime: Mutex::default(),
             check: Mutex::default(),
             trace: Mutex::default(),
+            asked: Mutex::new(Instant::now()),
             guard: Mutex::default(),
             navigation: Mutex::default(),
             serial: Mutex::new(Instant::now()),

@@ -25,6 +25,10 @@ pub struct Settings {
     pub smart_load: bool,
     pub seek_timeout_ms: u32,
     pub confirm_close: bool,
+    /// Closing the window leaves an icon in the Windows tray.
+    pub keep_in_tray: bool,
+    /// Ask before that, even when nothing is active.
+    pub tray_ask: bool,
     /// Prepare Studio stems for each local track as it loads.
     pub studio: bool,
     /// Largest Studio stems cache in GB, or 0 for no limit.
@@ -45,6 +49,8 @@ impl Default for Settings {
             smart_load: true,
             seek_timeout_ms: 2000,
             confirm_close: true,
+            keep_in_tray: false,
+            tray_ask: true,
             studio: true,
             stem_cache: 4,
             speakers: 1.,
@@ -130,6 +136,8 @@ impl Settings {
         match option {
             Choice::Remember => self.remember = on,
             Choice::ConfirmClose => self.confirm_close = on,
+            Choice::KeepInTray => self.keep_in_tray = on,
+            Choice::TrayAsk => self.tray_ask = on,
             Choice::SmartLoad => self.smart_load = on,
             Choice::LiveEject => self.live_eject = on,
             Choice::Studio => self.studio = on,
@@ -166,6 +174,8 @@ pub enum Choice {
     LiveEject,
     SmartLoad,
     ConfirmClose,
+    KeepInTray,
+    TrayAsk,
     Studio,
     Reset,
 }

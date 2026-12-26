@@ -29,6 +29,21 @@ def scenario(who):
 started = time.monotonic()
 try:
     for who in ("host", "friend"):
+        # The verifier compares exact samples, so keep the master neutral.
+        (root / who).mkdir()
+        (root / who / "decks.json").write_text(
+            json.dumps(
+                {
+                    "output": {
+                        "compressor": False,
+                        "makeup": 0,
+                        "headroom": 0,
+                        "clip": False,
+                        "rider": False,
+                    }
+                }
+            )
+        )
         p = subprocess.Popen(
             [str(exe), "--lab", str(root / who), scenario(who)], cwd=app
         )

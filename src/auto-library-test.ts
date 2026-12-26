@@ -1,3 +1,4 @@
+import { openLibraries } from "./tree-test";
 import { send } from "./api";
 import type { harness } from "./trial";
 function verify(ok: unknown, what: string): asserts ok {
@@ -77,7 +78,9 @@ export async function automaticLibrary(
       "filter missing from one of the panes",
     );
     await shot("empty");
-    shelves[0].querySelector<HTMLButtonElement>(".findLists")!.click();
+    shelves[0]
+      .querySelector<HTMLButtonElement>('[data-id^="show-list-search"]')!
+      .click();
     await wait(
       () => shelves[0].querySelector('input[aria-label="Search playlists"]'),
       "find playlist",
@@ -87,8 +90,10 @@ export async function automaticLibrary(
       "playlist search linked across panes",
     );
     shelves[0]
-      .querySelector<HTMLButtonElement>('[aria-label="Clear playlist search"]')!
-      .click();
+      .querySelector('input[aria-label="Search playlists"]')!
+      .dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+      );
     for (let i = 0; i < 2; i++) {
       await click("filters-" + i);
       await wait(
@@ -113,6 +118,8 @@ export async function automaticLibrary(
     return;
   }
   const review = name === "auto-review";
+  await wait(() => find(left + '[data-source="xml"]'), "linked library", 45000);
+  await openLibraries();
   await wait(
     () =>
       find(right + '[data-source="xml"]') &&
@@ -173,7 +180,7 @@ export async function automaticLibrary(
   const tree = find(left + ".sourceList")!;
   tree.scrollTop = tree.scrollHeight;
   await wait(
-    () => find(left + 'button[data-source="local"]'),
+    () => !find(left + 'button[data-source="rk-list-1"]'),
     "scroll past all playlists",
   );
   tree.scrollTop = 0;

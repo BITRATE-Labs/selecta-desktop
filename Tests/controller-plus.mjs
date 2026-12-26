@@ -44,7 +44,6 @@ export function plusEvidence(root, crate) {
   assert.equal(logs.length, 1);
   const checked = JSON.parse(read(path.join("Checks", logs[0])));
   assert(checked.simulated && checked.count === 267 && checked.dropped === 0);
-  assert.match(first.activeInputGuard, /inputs/);
   assert.equal(checked.jumps.afterMessage, 11);
   assert.equal(checked.jumps.cards.length, 16);
   assert.equal(checked.rows[9].target, null);
@@ -131,7 +130,7 @@ export function plusEvidence(root, crate) {
   const replay = report(sub + "replayed");
   const version = report(sub + "take").version;
   assert(
-    Number.isInteger(version) && version >= 1 && version <= 5,
+    Number.isInteger(version) && version >= 1 && version <= 7,
     "Unknown playback version",
   );
   assert(

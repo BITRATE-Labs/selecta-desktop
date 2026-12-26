@@ -16,6 +16,10 @@ symphonia = { version = "0.5", default-features = false, features = ["all"] }
 opus-decoder = "=0.1.1"
 symphonia-metadata = "=0.5.5"
 
+# Silent parts of a recording take no space on disk (src/take/sparse.rs).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_IO", "Win32_System_Ioctl"] }
+
 # Key lock and analysis in the browser: rustfft's SIMD path for wasm
 # (web/build.mjs builds with +simd128).
 [target.'cfg(target_arch = "wasm32")'.dependencies]

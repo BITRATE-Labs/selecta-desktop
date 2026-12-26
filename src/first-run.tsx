@@ -1,12 +1,10 @@
 import { providers, providerNames } from "./music";
 import { AnalyticsPreferences } from "./analytics-ui";
-import { LiveLoadChoice, LoadOptions, PickupSettings } from "./pickup-settings";
-import { useChoices } from "./control-choices";
+import { LoadOptions, PickupSettings } from "./pickup-settings";
 import { useState, useEffect } from "react";
 import { issue, send, type Library, type Snapshot, type Midi } from "./api";
 import { callBP, type Activity } from "./beatport";
-import { savedName, saveName } from "./name-step";
-import { djName, nameLimit } from "./shell-rules";
+import { NameStep, saveName } from "./name-step";
 import { Pop } from "./widgets";
 import "./first-run.css";
 
@@ -51,8 +49,6 @@ export function FirstRun({
   const [customizing, customize] = useState(
     () => step === 2 || setupHistory().seen,
   );
-  const [name, rename] = useState(savedName);
-  const { live } = useChoices();
   const [controller, device] = useState("Checking inputs…");
   const [signed, account] = useState<boolean>();
   useEffect(() => {
@@ -91,21 +87,20 @@ export function FirstRun({
   if (!customizing)
     return (
       <Pop title="Welcome to Selecta" close={finish}>
-        <div className="firstRun setupWelcome">
-          <LiveLoadChoice />
-          <p>Your sessions are recorded on this computer by default.</p>
-          <div className="setupControls">
-            <button className="bare" onClick={finish}>
-              Skip setup
-            </button>
-            <button onClick={() => customize(true)}>Customize</button>
-            <button className="primary" onClick={finish}>
-              {live
-                ? "Use recommended settings"
-                : "Continue with Live load off"}
-            </button>
-          </div>
-        </div>
+        <NameStep
+          optional
+          hint="Optional. Other DJs see this name in rooms."
+          action="Open decks"
+          done={finish}
+          skipAction="Customize"
+          skip={(name) => {
+            saveName(name);
+            customize(true);
+          }}
+        />
+        <p className="setupNote">
+          Your sessions are recorded on this computer by default.
+        </p>
       </Pop>
     );
   const row = (
@@ -135,7 +130,7 @@ export function FirstRun({
       <div className="firstRun">
         {step === 1 ? (
           <>
-            <LoadOptions wizard />
+            <LoadOptions wizard smart={s.deck_settings.smart_load} />
             <label className="check">
               <input
                 type="checkbox"
@@ -150,21 +145,12 @@ export function FirstRun({
               <span>
                 <strong>Smart Load</strong>
                 <small>
-                  Double-click to pick a deck automatically. Audible decks stay
-                  protected.
+                  Double-click to pick a deck automatically and lower its fader
+                  to zero. Audible decks stay protected.
                 </small>
               </span>
             </label>
             <PickupSettings wizard />
-            <label>
-              DJ name (optional)
-              <input
-                value={name}
-                placeholder="Name shown in rooms"
-                maxLength={nameLimit}
-                onChange={(e) => rename(e.target.value)}
-              />
-            </label>
           </>
         ) : (
           <>
@@ -220,12 +206,7 @@ export function FirstRun({
           {step === 2 && <button onClick={() => next(1)}>Back</button>}
           <button
             className="primary"
-            onClick={() => {
-              if (step === 1) {
-                saveName(djName(name));
-                next(2);
-              } else finish();
-            }}
+            onClick={() => (step === 1 ? next(2) : finish())}
           >
             {step === 1 ? "Continue" : "Open decks"}
           </button>

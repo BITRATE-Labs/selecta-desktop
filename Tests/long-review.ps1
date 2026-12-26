@@ -187,7 +187,7 @@ function Test-ControllerReplay($Reviews) {
         Test-PausedReview
     }
     $report.partTargets = $positions
-    Invoke-DeskAction 'Leave review'
+    Invoke-DeskAction 'Back to decks'
     [void](Wait-DeskElement 'B2B' -Button)
     Invoke-DeskAction 'Recordings'
     [void](Wait-DeskElement 'Review' -Button)
@@ -274,7 +274,7 @@ foreach ($attempt in 1..2) {
             $onB = @($entries | Where-Object {$_.deck -eq '2'})
             if ($onB.Count -ne $count -or [long]$onB[-1].first_frame -ne $lastEntry) {throw 'Exported entry differs'}
             $report.exported = $entries.Count
-            Invoke-DeskAction 'Try again · save replay'
+            Invoke-DeskAction 'Mix it again'
             [void](Wait-DeskElement 'B2B' -Button)
             foreach ($letter in '1','2','3','4') { [void](Wait-DeskElement "Play $letter" -Button) }
             $sw.Restart()

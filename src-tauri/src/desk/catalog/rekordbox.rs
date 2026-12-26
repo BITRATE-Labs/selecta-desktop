@@ -27,6 +27,7 @@ pub(crate) struct Edition {
     pub index: Index,
     pub references: exchange::beatport::matching::References,
     pub missing: usize,
+    dropped: exchange::leftovers::Dropped,
     pub buffer: Arc<Vec<u8>>,
     // Query only if a download actually starts. Avoid scanning the whole
     // collection once for every missing track in a large playlist.
@@ -58,6 +59,7 @@ pub(crate) struct Source {
     pub resolving: Mutex<()>,
     pub pending: Mutex<[Option<u64>; DECKS]>,
     scans: Mutex<VecDeque<resolve::Scan>>,
+    pub(super) hashes: offer::Hashes,
 }
 impl Source {
     pub(super) fn originals(&self, link: &Linked) -> Option<Arc<Edition>> {
@@ -67,6 +69,12 @@ impl Source {
             .chain(self.others.lock().values())
             .find(|e| e.file == link.file && e.stamp == link.stamp)
             .cloned()
+    }
+    /// Every linked library that is open.
+    pub(super) fn editions(&self) -> Vec<Arc<Edition>> {
+        let mut open: Vec<_> = self.state.lock().iter().cloned().collect();
+        open.extend(self.others.lock().values().cloned());
+        open
     }
     pub(super) fn beatport_copy(&self, id: &str) -> Option<LocalCopy> {
         let current = self.state.lock().clone()?;

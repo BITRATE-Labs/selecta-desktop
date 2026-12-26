@@ -233,6 +233,7 @@ fn interpret(row: &mut Exported) {
                 } else {
                     name.into()
                 },
+                art: None,
             });
         }
     }

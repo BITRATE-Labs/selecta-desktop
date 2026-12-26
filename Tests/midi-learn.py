@@ -7,7 +7,7 @@ from room_lab import digest,run_desktops,read
 root=Path(sys.argv[1]).resolve()
 app=Path(sys.argv[2] if len(sys.argv)>2 else APP_PATH).resolve(strict=True)
 root.mkdir(parents=True)
-photos=["choose","listen","assign","conflict","saved","compact","large"]
+photos=["choose","listen","assign","conflict","saved","compact","large","live","back"]
 first=run_desktops(root,app,["one"],"mapping",{t:"one" for t in photos},timeout=150)["one"]
 bindings=read(root/"one"/"midi.json")
 assert bindings["b.fader"]=={"port":"lab-spare","status":177,"number":19,"reverse":True}

@@ -143,6 +143,7 @@ Every command the desktop UI can send, and what the practice page does with it. 
 | `transport_view` | desk | Direct command. `Core::motion`. |
 | `waveform` | desk | Direct command. `Core::waveform`. |
 | `part_window` | desk | Direct command. `Core::part_window`. |
+| `wave_swings` | later | The page draws every waveform look without the sound’s own swing. |
 | `log` | page | Notices go to the browser console; there is no crash log. |
 | `display` | page | The tab's size and pixel ratio. The browser applies its own text size. |
 | `selecta_analytics` | never | The browser sends opt-in events from the page. |
@@ -176,6 +177,8 @@ Every command the desktop UI can send, and what the practice page does with it. 
 | `link` | desk | Saves the selected pair and its marks in IndexedDB. |
 | `recall` | desk | Loads a saved pair onto two paused decks in solo mode. |
 | `dual` | desk | Links transport, jogs, loops and jumps on decks 1 and 3 or 2 and 4. |
+| `computers` | never | Pairing your own computers and copying tracks between them needs the desktop app and its music files. |
+| `pick_computer` | never | Pairing your own computers and copying tracks between them needs the desktop app and its music files. |
 | `sharing` | desk | Browse, preview and load desktop shares as an admitted DJ. File downloads, hosting crates and trusted device grants require desktop. |
 | `clip_open` | later | Samples and clips are not available in the browser yet. |
 | `clip_close` | later | Samples and clips are not available in the browser yet. |
@@ -244,6 +247,7 @@ Every command the desktop UI can send, and what the practice page does with it. 
 | `desktop_cue` | never | Sending computer audio to headphones requires Windows loopback capture. |
 | `desktop_cue_level` | never | Computer audio cue volume requires Windows loopback capture. |
 | `audio_devices` | page | List permitted stereo outputs or request access through the browser output chooser. |
+| `voice_key` | never | Push to talk from other windows needs Selecta for Windows. The page listens for the key itself. |
 | `local_audio` | never | ASIO, microphones and line inputs require Selecta for Windows. |
 | `headset` | never | The VR headset display. Needs Selecta for Windows. |
 | `headset_state` | never | The VR headset display. Needs Selecta for Windows. |
@@ -305,7 +309,7 @@ Menu items that lead to a refused command. The menus show them disabled, with th
 | `selecta-open` | `selecta` |
 | `vrdex-open` | `vrdex` |
 | `Record` | `start` |
-| `Stop recording` | `start` |
+| `Finish recording` | `start` |
 | `performance-mode` | `start` |
 | `recording-settings` | `start` |
 | `Recordings` | `takes` |

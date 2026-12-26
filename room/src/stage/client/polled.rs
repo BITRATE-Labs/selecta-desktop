@@ -1,8 +1,8 @@
 //! A DJ in a room for a caller without threads or blocking sockets, such as
 //! a web page: the caller opens and closes WebSockets when asked (`Action`),
 //! passes their frames in (`receive`) and calls `tick` often. Every message
-//! is handled by the same `Client` the desktop runs; only the socket pumps,
-//! the loaders and the join's warm-up are stepped here instead of threads.
+//! is handled by the same `Client` the desktop runs; only the socket pumps
+//! and the loaders are stepped here instead of threads.
 //! A load waits until the caller hands the library the decoded clip
 //! (`wanted`, `refuse`), as a polled practice session does.
 use super::*;
@@ -28,7 +28,7 @@ struct Line {
     route: Route,
     opened: f64,
     /// Bound once both lanes are open: what the client writes to each lane.
-    ports: Option<[Receiver<socket::Bytes>; 2]>,
+    ports: Option<[Arc<socket::Outbox>; 2]>,
     net: Sender<Input>,
     inbox: Option<Receiver<Input>>,
     /// A handoff's pair, until the next clock confirms this DJ.
@@ -36,9 +36,8 @@ struct Line {
     link: Option<SessionLink>,
     /// A confirmed handoff's pair, waiting for the cut.
     ready: Option<Epoch>,
-    /// Audio pages wait their turn on a relayed link, as the desktop pump
+    /// When the next audio page may leave on a relayed link: the desktop pump
     /// spreads them at the same rate.
-    paced: VecDeque<socket::Bytes>,
     send_after: f64,
 }
 
@@ -58,9 +57,6 @@ pub struct PolledRoom {
 }
 
 const PACE: f64 = media::RELAY_PAGE_MS as f64;
-/// Mixing per step while joining: a fraction of a quantum's budget, so a
-/// join never starves the audio callback that steps it.
-const WARM_STEP: u64 = 4800;
 
 pub(in crate::stage) fn open(
     lib: Library,
@@ -227,7 +223,6 @@ impl PolledRoom {
             next,
             link: None,
             ready: None,
-            paced: VecDeque::new(),
             send_after: now,
         });
         self.actions.push_back(Action::Dial(self.serial, endpoint));
@@ -356,6 +351,7 @@ impl PolledRoom {
         while let Ok(a) = c.rx.try_recv() {
             c.local(link, a);
         }
+        c.settle(link, false);
         // Loads: a job waits for its clip from the caller, or its refusal.
         while let Ok(job) = self.work.try_recv().or_else(|_| self.background.try_recv()) {
             if job.1.claim() {
@@ -381,13 +377,7 @@ impl PolledRoom {
             c.complete(link, Done::Source(key, job, result))?;
         }
         self.refused.clear();
-        if let Some((pair, w)) = &mut c.warm {
-            w.target = w.target.max(c.buffer_at);
-            if *pair == link.pair && w.step(WARM_STEP)? && w.target >= c.buffer_at {
-                let (pair, w) = c.warm.take().unwrap();
-                c.complete(link, Done::Warm(pair, Ok(Box::new(w.mix))))?;
-            }
-        }
+        c.chase(link)?;
         while let Ok(m) = net.try_recv() {
             c.input(link, net, m)?;
             // Drain each answer before the next message, as the pump threads
@@ -397,15 +387,12 @@ impl PolledRoom {
         c.periodic()
     }
 
-    /// Seal what the client wrote to each bound lane.
+    /// Seal what the client wrote to each bound control lane.
     fn drain(lines: &mut [Line], now: f64) {
         for l in lines.iter_mut() {
             let Some(ports) = &l.ports else { continue };
-            while let Ok(m) = ports[CONTROL].try_recv() {
+            while let Some(m) = ports[CONTROL].pop(true) {
                 let _ = l.guest.seal(CONTROL, &m, now);
-            }
-            while let Ok(m) = ports[AUDIO].try_recv() {
-                l.paced.push_back(m);
             }
         }
     }
@@ -413,31 +400,23 @@ impl PolledRoom {
     fn flush(&mut self) {
         let now = self.client.given;
         Self::drain(&mut self.lines, now);
-        let mut failed = vec![];
         for l in self.lines.iter_mut() {
             let pace = l.route.remote();
-            while let Some(m) = l.paced.front() {
-                if pace && !m.is_empty() && l.send_after > now {
-                    break;
-                }
-                let m = l.paced.pop_front().unwrap();
+            while let Some(m) = l
+                .ports
+                .as_ref()
+                .and_then(|p| p[AUDIO].pop(!pace || l.send_after <= now))
+            {
                 if l.guest.seal(AUDIO, &m, now).is_err() {
                     break;
                 }
-                if pace && !m.is_empty() {
+                if pace {
                     l.send_after = l.send_after.max(now) + PACE;
                 }
-            }
-            // The desktop pump holds 16 and its queue 16 more.
-            if l.paced.len() > 32 {
-                failed.push(l.conn);
             }
             while let Some((lane, data)) = l.guest.out.pop_front() {
                 self.actions.push_back(Action::Send(l.conn, lane, data));
             }
-        }
-        for conn in failed {
-            self.fail(conn, anyhow!("A link is too far behind. Reconnecting"));
         }
     }
 

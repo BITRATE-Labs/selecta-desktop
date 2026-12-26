@@ -326,7 +326,7 @@ export async function endurance(
   const observeWriter = () => {
     notes.pendingFrames = last.record![4];
     notes.backlogVisible = !!document.querySelector(
-      '[data-id="writer-backlog"]',
+      '[data-kinds~="disk-slow"]',
     );
     check(
       last.record![4] > 8 * HZ && notes.backlogVisible,
@@ -426,7 +426,7 @@ export async function endurance(
     !!finished.record &&
     !finished.record[3] &&
     finished.record[4] < HZ &&
-    !document.querySelector('[data-id="writer-backlog"]');
+    !document.querySelector('[data-kinds~="disk-slow"]');
   check(notes.drained, "writer did not recover before the last beat");
   check(
     finished.view.board.decks.every(

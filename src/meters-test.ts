@@ -1,5 +1,33 @@
 import { send } from "./api";
 import type { harness } from "./trial";
+import { meterBands } from "./level-scale";
+
+const filled = new Set(meterBands(true).map((b) => b.color));
+/** What a channel meter shows, read back from its pixels. */
+export function readMeter(side: string) {
+  const canvas = document.querySelector<HTMLCanvasElement>(
+    ".channel." + side + " .vu canvas",
+  )!;
+  const { width, height } = canvas;
+  const { data } = canvas
+    .getContext("2d")!
+    .getImageData(width >> 1, 0, 1, height);
+  // Colours from the quiet end up.
+  const rows = Array.from({ length: height }, (_, y) => {
+    const at = (height - 1 - y) * 4;
+    return [data[at], data[at + 1], data[at + 2]];
+  });
+  const hex = (c: number[]) =>
+    "#" + c.map((v) => v.toString(16).padStart(2, "0")).join("");
+  const colors = rows.map(hex);
+  const end = colors.findIndex((c) => !filled.has(c));
+  const top = colors.findLastIndex((c) => c !== "#323a40");
+  return {
+    fill: (end < 0 ? height : end) / height,
+    peak: (top + 1) / height,
+    color: top < 0 ? "none" : "rgb(" + rows[top].join(", ") + ")",
+  };
+}
 
 export async function testMeters(
   notes: Record<string, unknown>,
@@ -35,21 +63,6 @@ export async function testMeters(
   notes.master = s.view.levels.master;
   notes.pre = s.view.levels.pre_fader;
   notes.rms = s.view.levels.pre_rms;
-  function readMeter(side: string) {
-    const el = document.querySelector<HTMLElement>(
-      ".channel." + side + " .vu",
-    )!;
-    const marker = el.querySelector<HTMLElement>(".peakMark")!;
-    const h = el.getBoundingClientRect().height;
-    return {
-      fill: 1 - el.querySelector("b")!.getBoundingClientRect().height / h,
-      peak:
-        1 -
-        (marker.getBoundingClientRect().top - el.getBoundingClientRect().top) /
-          h,
-      color: getComputedStyle(marker).color,
-    };
-  }
   notes.display = ["a", "b"].map(readMeter);
   const drums = [];
   for (let n = 0; n < 52; n++) {
@@ -64,14 +77,7 @@ export async function testMeters(
   );
   for (const i of decks) await h.live(i, "pause");
   await h.wait(
-    () =>
-      [
-        ...document.querySelectorAll<HTMLElement>(".channel .vu .peakMark"),
-      ].every(
-        (el) =>
-          el.getBoundingClientRect().top >=
-          el.parentElement!.getBoundingClientRect().bottom - 0.05,
-      ),
+    () => ["a", "b", "c", "d"].every((side) => readMeter(side).peak === 0),
     "decay",
   );
 }

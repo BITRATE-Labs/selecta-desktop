@@ -44,7 +44,7 @@ dialog .welcome input.welcomeName {
   caret-color: var(--accent);
   font-weight: 650;
   letter-spacing: -0.01em;
-  line-height: 1.15;
+  line-height: 1.3;
   /* Shrink long names to fit the column instead of scrolling them. */
   font-size: clamp(3.2rem, calc(min(90rem, 86vw) / (var(--chars) * 0.6)), 8rem);
 }

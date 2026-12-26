@@ -20,9 +20,41 @@ pub struct Panel {
     pub lead: Option<usize>,
     pub flash: [u32; DECKS],
     pub camelot: bool,
+    /// 0 in use. 1 to 5 pick a KEY_STEPS row for the jog key check.
+    pub key_step: u8,
     pub linked: [bool; DECKS],
     pub time: [Option<bool>; DECKS],
     pub bend_only: [bool; DECKS],
+}
+/// Which of the three places that can carry the notation ask for Camelot.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Notation {
+    /// Note 5B on channel 16. E1 page 7, status column.
+    pub shared: bool,
+    /// Note 5B on the deck's channel. The same E1 row, channel column.
+    pub deck: bool,
+    /// Bit 7 of the key byte in the HID state packet.
+    pub hid: bool,
+}
+const fn notation(shared: bool, deck: bool, hid: bool) -> Notation {
+    Notation { shared, deck, hid }
+}
+/// Every combination the jog key check shows, in order. Step 1 is what 0.7.12 sent.
+pub const KEY_STEPS: [Notation; 5] = [
+    notation(true, false, true),
+    notation(false, true, true),
+    notation(true, true, true),
+    notation(false, false, true),
+    notation(true, true, false),
+];
+impl Panel {
+    pub fn notation(&self) -> Notation {
+        let on = self.camelot;
+        KEY_STEPS
+            .get(usize::from(self.key_step).wrapping_sub(1))
+            .copied()
+            .unwrap_or(notation(on, on, on))
+    }
 }
 pub fn key(raw: &str) -> u8 {
     let s = raw
@@ -40,6 +72,13 @@ pub fn key(raw: &str) -> u8 {
             return 0;
         };
         return 1 + i as u8 * 2 + u8::from(s.ends_with(['A', 'a']));
+    }
+    // Open Key, as other DJ software tags it. 1m is A minor, or 8A.
+    if let Some(w) = s.strip_suffix(['m', 'd'])
+        && let Ok(n @ 1..=12) = w.parse::<u8>()
+    {
+        let letter = if s.ends_with('m') { 'A' } else { 'B' };
+        return key(&format!("{}{letter}", (n + 6) % 12 + 1));
     }
     let mut iter = s.chars();
     let Some(first) = iter.next() else { return 0 };
@@ -79,12 +118,15 @@ fn meter(peak: f32) -> u8 {
         .round()
         .clamp(0., 127.) as u8
 }
+const KEY_REFRESH: u8 = 64; // frames of 32 ms
 pub struct Driver {
     seen: Box<[[u16; 128]; 32]>,
     flash: [u32; DECKS],
     hold: [u8; DECKS],
     levels: [u8; DECKS],
     pad_page: [u8; DECKS],
+    notation: Notation,
+    age: u8,
     pub packets: Vec<[u8; 3]>,
 }
 impl Default for Driver {
@@ -95,6 +137,8 @@ impl Default for Driver {
             hold: [0; DECKS],
             levels: [0; DECKS],
             pad_page: [255; DECKS],
+            notation: Notation::default(),
+            age: 0,
             packets: Vec::with_capacity(420),
         }
     }
@@ -126,7 +170,32 @@ impl Driver {
     pub fn draw(&mut self, p: Panel, pref: Preferences) {
         self.packets.clear();
         let b = p.board;
-        self.send(0x9f, 0x5b, light(p.camelot));
+        // The screens change mode after the port opens and can drop a flag sent
+        // once. Repeat it about every two seconds, and send the key after it
+        // so a loaded deck is drawn again in the new notation.
+        let notation = p.notation();
+        self.age = (self.age + 1) % KEY_REFRESH;
+        if self.age == 0 || self.notation != notation {
+            self.notation = notation;
+            self.seen[15][0x5b] = u16::MAX;
+            for i in 0..4 {
+                self.seen[i][0x5b] = u16::MAX;
+                self.seen[16 + i][0x49] = u16::MAX;
+            }
+        }
+        // E1 lists the format on MIDI channels 1 to 4, like the key itself, but
+        // with status 9F. Send both readings of that row. During the check they
+        // can differ: clear one before setting the other, so screens that take
+        // the note on any channel still end up in Camelot.
+        if !notation.shared {
+            self.send(0x9f, 0x5b, 0);
+        }
+        for i in 0..4 {
+            self.send(0x90 | i, 0x5b, light(notation.deck));
+        }
+        if notation.shared {
+            self.send(0x9f, 0x5b, 127);
+        }
         // Mirror the monitor state on the unshifted M9 note. E1 does not
         // document lamp reception, so never infer monitor state from the LED.
         self.send(0x96, 99, light(p.phones.master));

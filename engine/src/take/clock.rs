@@ -73,9 +73,7 @@ pub struct RoomClock {
     short: bool,
     smoothed: f64,
     speed: f64,
-    hold_at: u64,
-    recent_hold: u64,
-    recovery_left: u64,
+    catching: bool,
 }
 impl RoomClock {
     pub fn waiting() -> Self {
@@ -90,8 +88,7 @@ impl RoomClock {
         self.speed = 1.;
         self.primed = false;
         self.short = false;
-        self.recent_hold = 0;
-        self.recovery_left = 0;
+        self.catching = false;
         self.running = true;
         self.smoothed = target as f64;
     }
@@ -122,15 +119,9 @@ impl RoomClock {
             }
             self.primed = true;
         }
-        if ahead < n as u64 {
+        if ahead < n as u64 || self.catching {
             self.held += n as u64;
-            if !self.short {
-                self.gaps += 1;
-                self.hold_at = frame;
-                self.recent_hold = 0;
-                self.recovery_left = 0;
-            }
-            self.recent_hold += n as u64;
+            self.gaps += u64::from(!self.short);
             self.short = true;
             return false;
         }
@@ -184,42 +175,23 @@ impl RoomClock {
     pub fn ratio(&self) -> f64 {
         self.speed
     }
+    /// Frames to mix now, unheard, to return to the usual reserve. A short
+    /// backlog is left to the device rate. A longer one is confirmed sound
+    /// the device had no time for: the link or the device stalled, or the
+    /// link was slow while this mix started.
     fn recovery_chunk(&mut self, frame: u64) -> usize {
         let ahead = self.through.saturating_sub(frame);
         let extra = ahead.saturating_sub(self.target);
-        // Only use an actual, recent device wait to explain a large backlog.
-        // No action on ordinary jitter, an unprimed clock, a long disconnect,
-        // or a large timestamp change without a matching device interruption.
-        if !self.running
-            || !self.primed
-            || ahead > 24_000
-            || frame.saturating_sub(self.hold_at) > 24_000
-        {
-            self.recovery_left = 0;
-            self.recent_hold = 0;
+        self.catching =
+            self.running && extra > 0 && (self.catching || ahead >= 4_800.max(self.target + 2_880));
+        if !self.catching {
             return 0;
         }
-        if self.recovery_left == 0 {
-            if ahead < 4_800.max(self.target + 2_880)
-                || self.recent_hold > 24_000
-                || extra > self.recent_hold + self.target / 2
-            {
-                return 0;
-            }
-            // Ordered messages can arrive in more than one batch. Only spend
-            // the part this batch has actually confirmed. Remaining frames
-            // still expire at the original hold, even after a second pulse.
-            self.recovery_left = extra.min(self.recent_hold);
-            self.recent_hold -= self.recovery_left;
-        }
-        self.recovery_left = self.recovery_left.min(extra);
-        let frames = self.recovery_left.min(240);
-        self.recovery_left -= frames;
+        let frames = extra.min(240);
+        self.catching = extra > frames;
         self.recovered += frames;
-        if frames > 0 {
-            self.smoothed = self.target as f64;
-            self.speed = 1.;
-        }
+        self.smoothed = self.target as f64;
+        self.speed = 1.;
         frames as usize
     }
 }
@@ -237,15 +209,165 @@ impl Live {
             if let Some(recorder) = &mut self.recorder {
                 recorder.note_recovery(n);
             }
+            // Nobody hears this. Keep it from what plays in real time: the
+            // software output already had the silence.
+            let clock = self.clock.take();
+            let local = (self.master_send.take(), self.audition.take());
             self.render(&mut [Output::default(); 240][..n]);
+            (self.master_send, self.audition) = local;
+            self.clock = clock;
+            self.ramp = Ramp::from(self.ramp.last);
         }
         n
+    }
+    /// Room control thread only. Replace a late join's settled mix with the
+    /// room's exact one, at the same frame. What the device plays and the WAV
+    /// fade over in 5 ms. Returns the replaced mix, to drop once the device
+    /// has the lock again.
+    pub fn become_exact(&mut self, exact: Mixer) -> Result<Mixer> {
+        let mut old = self.mix.become_exact(exact)?;
+        self.exact = Some(self.mix.frame);
+        let mut tail = Box::new([Output::default(); Ramp::FRAMES as usize]);
+        let mut at = 0;
+        while at < tail.len() {
+            let n = old.slice_len(tail.len() - at);
+            old.render(&mut tail[at..at + n]);
+            at += n;
+        }
+        self.over = Over {
+            tail: Some(tail),
+            left: Ramp::FRAMES,
+        };
+        Ok(old)
+    }
+}
+
+/// How the mix that was replaced went on, faded out over the new one.
+#[derive(Default)]
+pub(super) struct Over {
+    /// Kept afterwards: the callback never frees memory.
+    tail: Option<Box<[Output; Ramp::FRAMES as usize]>>,
+    left: u16,
+}
+impl Over {
+    pub(super) fn apply(&mut self, out: &mut [Output]) {
+        let Some(tail) = &self.tail else { return };
+        for x in out.iter_mut().take(usize::from(self.left)) {
+            let old = &tail[usize::from(Ramp::FRAMES - self.left)];
+            self.left -= 1;
+            x.blend(old, f32::from(self.left) / f32::from(Ramp::FRAMES));
+        }
+    }
+}
+
+/// Joins the sound on both sides of a stall in 5 ms, without a click.
+#[derive(Default)]
+pub(super) struct Ramp {
+    last: Output,
+    from: Output,
+    left: u16,
+    silent: bool,
+}
+impl Ramp {
+    const FRAMES: u16 = 240;
+    fn from(last: Output) -> Self {
+        Self {
+            last,
+            from: last,
+            left: Self::FRAMES,
+            silent: false,
+        }
+    }
+    /// `silent`: the device got no sound because the clock held it.
+    pub(super) fn apply(&mut self, out: &mut [Output], silent: bool) {
+        if silent != self.silent {
+            self.silent = silent;
+            self.from = self.last;
+            self.left = Self::FRAMES;
+        }
+        for x in out.iter_mut().take(usize::from(self.left)) {
+            self.left -= 1;
+            x.blend(&self.from, f32::from(self.left) / f32::from(Self::FRAMES));
+        }
+        if let Some(x) = out.last() {
+            self.last = *x;
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// The exact mix can take over while the device plays, while the clock
+    /// holds it, or just before a stretch nobody hears.
+    #[test]
+    fn a_recording_does_not_click_when_the_exact_mix_takes_over() {
+        for case in 0..3 {
+            let name = format!("selecta-exact-{case}-{}", std::process::id());
+            let root = std::env::temp_dir().join(name);
+            let audio = (0..48_000)
+                .map(|i| [(i as f32 * 60. * std::f32::consts::TAU / 48_000.).sin() * 0.5; 2])
+                .collect();
+            let clip = Arc::new(Clip::new(Id([1; 32]), audio));
+            // Half a cycle of 60 Hz apart, the worst place to cut.
+            let mix = |pos: f64| {
+                let mut m = Mixer::default();
+                m.board.output.rider = false;
+                m.board.decks[0] = Deck {
+                    id: clip.id,
+                    length: clip.data.len(),
+                    fader: 1.,
+                    rev: 1,
+                    playing: true,
+                    pos,
+                    ..Default::default()
+                };
+                m.clips[0] = Some(clip.clone());
+                m
+            };
+            let (settled, mut exact) = (mix(1_000.), mix(1_400.));
+            let rec = Recorder::start(root.clone(), false, true, Actor::Dj(2), &settled).unwrap();
+            let mut l = Live {
+                mix: settled,
+                recorder: Some(rec),
+                clock: Some(RoomClock::waiting()),
+                ..Default::default()
+            };
+            l.clock.as_mut().unwrap().start(2_440, 480);
+            let mut buf = [Output::default(); 96];
+            for _ in 0..25 {
+                l.render(&mut buf);
+                exact.render(&mut buf);
+            }
+            if case == 1 {
+                l.render(&mut buf);
+                assert_eq!(l.clock.as_ref().unwrap().gaps, 1);
+            }
+            drop(l.become_exact(exact).unwrap());
+            l.clock.as_mut().unwrap().through = 20_000;
+            if case == 2 {
+                while l.recover_confirmed_chunk() > 0 {}
+            }
+            while l.mix.frame < 9_600 {
+                l.render(&mut buf);
+            }
+            assert_eq!(
+                l.recorder.take().unwrap().close().unwrap().frames,
+                l.mix.frame
+            );
+            let mut wav = hound::WavReader::open(root.join("master.wav")).unwrap();
+            let wav: Vec<f32> = wav
+                .samples::<f32>()
+                .step_by(2)
+                .map(Result::unwrap)
+                .collect();
+            std::fs::remove_dir_all(&root).unwrap();
+            let step = |w: &[f32]| w.windows(2).fold(0f32, |s, x| s.max((x[1] - x[0]).abs()));
+            assert!(wav.iter().any(|x| x.abs() > 0.1));
+            let (near, usual) = (step(&wav[2_300..2_800]), step(&wav[4_000..]));
+            assert!(near < usual * 3., "case {case}: {near} against {usual}");
+        }
+    }
     #[test]
     fn online_reserve_accounts_for_the_path_without_losing_beat_order() {
         let mode = Playout::Internet;
@@ -394,13 +516,13 @@ mod tests {
         }
     }
     #[test]
-    fn split_confirmations_spend_a_matching_wait_at_most_once() {
+    fn split_confirmations_catch_up_to_the_reserve_and_no_further() {
         let mut clock = RoomClock::waiting();
         clock.start(960, 960);
         assert!(clock.can_render(0, 960));
         assert!(!clock.can_render(960, 10_800));
         let mut frame = 960;
-        for (confirmed, expected) in [(6_720, 4_800), (12_720, 10_800), (18_720, 10_800)] {
+        for confirmed in [6_720, 12_720, 18_720] {
             clock.confirm(confirmed, std::time::Duration::from_millis(120));
             loop {
                 let chunk = clock.recovery_chunk(frame);
@@ -409,28 +531,31 @@ mod tests {
                 }
                 frame += chunk as u64;
                 assert!(frame + 960 <= confirmed);
+                // The device stays silent until the mix is back.
+                assert_eq!(clock.can_render(frame, 240), !clock.catching);
             }
-            assert_eq!(clock.recovered, expected);
+            assert_eq!(frame + 960, confirmed);
+            assert_eq!(clock.recovered, frame - 960);
         }
     }
     #[test]
-    fn no_recovery_for_a_small_wait_unearned_leap_or_stale_credit() {
-        for (held, ahead, frame) in [
-            (720, 1680, 960),
-            (0, 9000, 960),
-            (7_920, 26_000, 960),
-            (7_920, 8_880, 26_000),
-            (960, 9_840, 960),
+    fn only_a_long_backlog_is_caught_up_with() {
+        for (ahead, caught) in [
+            (1_680, 0),
+            (4_799, 0),
+            (4_800, 3_840),
+            (9_000, 8_040),
+            (96_000, 95_040),
         ] {
             let mut clock = RoomClock::waiting();
             clock.start(960, 960);
             assert!(clock.can_render(0, 960));
-            if held != 0 {
-                assert!(!clock.can_render(960, held));
+            clock.confirm(960 + ahead, std::time::Duration::from_millis(180));
+            let mut frame = 960;
+            while let n @ 1.. = clock.recovery_chunk(frame) {
+                frame += n as u64;
             }
-            clock.confirm(frame + ahead, std::time::Duration::from_millis(180));
-            assert_eq!(clock.recovery_chunk(frame), 0);
-            assert_eq!(clock.recovered, 0);
+            assert_eq!((frame - 960, clock.recovered), (caught, caught));
         }
     }
     #[test]
